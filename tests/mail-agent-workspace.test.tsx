@@ -1,0 +1,118 @@
+import { afterEach, expect, test } from 'bun:test';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { AgentWorkspace } from '../components/agents/AgentSurface';
+import type { AgentCommand, AgentDesk, AgentItem, MailAgent } from '../lib/mail/agents';
+
+const agent: MailAgent = {
+  _id: 'a',
+  name: 'Quotes',
+  sender: 'work.test',
+  subject: '',
+  action: 'reply',
+  status: 'active',
+  instruction: 'Review quotes',
+  fields: ['Price'],
+  accountId: 'account',
+  updatedAt: 101,
+};
+const item: AgentItem = {
+  _id: 'row',
+  agentId: 'a',
+  accountId: 'account',
+  threadId: 'thread',
+  messageId: 'message',
+  sender: 'sam@work.test',
+  subject: 'Offer',
+  receivedAt: 1,
+  updatedAt: 12,
+  status: 'ready',
+  excerpt: '$450 in full',
+  text: 'Original',
+  summary: 'Price confirmed',
+  values: ['$450'],
+};
+const data: AgentDesk = {
+  agents: [agent],
+  accounts: [{ accountId: 'account', email: 'me@example.org' }],
+  items: [item, { ...item, _id: 'done', status: 'done', subject: 'Closed', receipt: 'Reply sent' }],
+  paused: false,
+  more: false,
+};
+let tree: ReactTestRenderer;
+const words = (row: ReactTestInstance): string =>
+  row.children.map((c) => (typeof c === 'string' ? c : words(c))).join('');
+const globals = globalThis as Record<string, unknown>;
+const was = globals.IS_REACT_ACT_ENVIRONMENT;
+afterEach(async () => {
+  await act(async () => tree?.unmount());
+  globals.IS_REACT_ACT_ENVIRONMENT = was;
+});
+async function render(desk: AgentDesk = data) {
+  const sent: AgentCommand[] = [];
+  const opened: AgentItem[] = [];
+  const filters: string[] = [];
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  await act(async () => {
+    tree = create(
+      <AgentWorkspace
+        filter="a"
+        onFilter={(id) => filters.push(id)}
+        open={(row) => opened.push(row)}
+        data={desk}
+        send={async (command) => {
+          sent.push(command);
+          return { agentId: 'saved' };
+        }}
+      />,
+    );
+  });
+  const button = (label: string) => tree.root.findAllByType('button').find((b) => words(b).includes(label))!;
+  const click = (label: string) =>
+    act(async () => {
+      button(label).props.onClick();
+    });
+  return { sent, opened, filters, button, click };
+}
+test('review opens the source, uses edited text and version, table and board use the same rows', async () => {
+  const { click, button, opened, sent } = await render();
+  expect(button('Closed')).toBeUndefined();
+  await click('Offer');
+  await click('Open email');
+  expect(opened).toEqual([item]);
+  await act(async () => tree.root.findByType('textarea').props.onChange({ target: { value: 'Revised' } }));
+  await click('Approve & send');
+  expect(sent).toEqual([{ op: 'approve', itemId: 'row', version: 12, text: 'Revised' }]);
+  await click('Table');
+  expect(words(tree.root.findByType('table'))).toContain('$450');
+  await click('Closed');
+  expect(words(tree.root)).toContain('Reply sent');
+  await click('Board');
+  expect(words(tree.root)).toContain('History');
+  await act(async () => tree.root.findByType('input').props.onChange({ target: { value: 'no match' } }));
+  expect(words(tree.root)).toContain('No results');
+});
+test('a paused decision cannot run and a proposed agent must be started explicitly', async () => {
+  const { sent, click, button } = await render({ ...data, agents: [{ ...agent, status: 'proposed' }] });
+  await click('Offer');
+  expect(button('Approve & send').props.disabled).toBe(true);
+  expect(sent).toEqual([]);
+  await click('Start agent');
+  expect(sent).toEqual([{ op: 'activate', agentId: 'a' }]);
+});
+test('template setup submits custom columns and mailbox only after review', async () => {
+  const { sent, click, filters } = await render({ ...data, agents: [], items: [] });
+  await click('Invoice tracker');
+  expect(sent).toEqual([]);
+  await act(async () =>
+    tree.root
+      .findAllByType('input')
+      .at(-1)
+      ?.props.onChange({ target: { value: 'Store, Due' } }),
+  );
+  await act(async () => tree.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  expect(sent[0]).toMatchObject({
+    op: 'create',
+    rule: { accountId: 'account', action: 'track', fields: ['Store', 'Due'], subject: 'invoice' },
+  });
+  expect(filters).toEqual(['saved']);
+});

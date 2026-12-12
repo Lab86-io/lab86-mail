@@ -62,6 +62,8 @@ const TABLE: Array<[string, unknown, unknown, ToolShapeKind]> = [
     },
     'document',
   ],
+  ['propose_mail_agent', { name: 'Quotes' }, { name: 'Quotes', agentId: 'a', status: 'proposed' }, 'receipt'],
+  ['mail_agent_desk', {}, { items: [{ accountId: 'a', threadId: 't', subject: 'Quote' }] }, 'threads'],
   [
     'area_inbox',
     { areaId: 'studio' },

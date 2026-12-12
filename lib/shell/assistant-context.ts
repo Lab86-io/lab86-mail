@@ -14,6 +14,7 @@ export interface AssistantDocumentContext {
 }
 
 const pagePhrases: Record<PrimaryView, readonly string[]> = {
+  agents: ['Set up a mail agent', 'Compare tracker rows', 'Review pending decisions'],
   today: ['Make room for today', 'Talk through my brief', 'Where should I start?'],
   albatrosses: ['Find my next step', 'Break this down', 'Get this off my mind'],
   mail: ['Draft an email', 'Help me reply', 'Find something in my mail'],

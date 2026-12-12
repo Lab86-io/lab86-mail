@@ -409,6 +409,7 @@ struct MacSourceList: View {
                 Spacer(minLength: 0)
                 // The Now count beside the Needs you row, as the web rail's
                 // bell count and the iOS sidebar show it.
+                if destination == .agents { MailAgentBadge().id(environment.sessionStore.ownerID) }
                 if destination == .needsYou, needsYouNowCount > 0 {
                     Text("\(needsYouNowCount) now")
                         .font(.caption)

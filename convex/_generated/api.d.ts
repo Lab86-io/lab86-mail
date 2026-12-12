@@ -56,6 +56,7 @@ import type * as lib from "../lib.js";
 import type * as liveMail from "../liveMail.js";
 import type * as mailAttachments from "../mailAttachments.js";
 import type * as mailBodies from "../mailBodies.js";
+import type * as mailAgents from "../mailAgents.js";
 import type * as mailCorpus from "../mailCorpus.js";
 import type * as mailOneTimeCodes from "../mailOneTimeCodes.js";
 import type * as mailOutbox from "../mailOutbox.js";
@@ -138,6 +139,7 @@ declare const fullApi: ApiFromModules<{
   liveMail: typeof liveMail;
   mailAttachments: typeof mailAttachments;
   mailBodies: typeof mailBodies;
+  mailAgents: typeof mailAgents;
   mailCorpus: typeof mailCorpus;
   mailOneTimeCodes: typeof mailOneTimeCodes;
   mailOutbox: typeof mailOutbox;

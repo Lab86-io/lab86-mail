@@ -10,7 +10,9 @@ import type { ShapeAction } from '../ai/tool-shapes';
 export type RsvpStatus = 'yes' | 'no' | 'maybe';
 
 export interface ShapeActionStore {
-  setPrimaryView: (view: 'mail' | 'calendar' | 'tasks' | 'albatrosses' | 'areas' | 'files') => void;
+  setPrimaryView: (
+    view: 'agents' | 'mail' | 'calendar' | 'tasks' | 'albatrosses' | 'areas' | 'files',
+  ) => void;
   setSelectedThread: (id: string | null) => void;
   setThreadAccount: (account: string | null) => void;
   setPendingReplyBody: (body: string | null) => void;
@@ -244,6 +246,10 @@ export async function executeShapeAction(
         deps.openDocument(action.documentId, action.path);
         return { kind: 'navigated' };
       case 'open_url':
+        if (action.url === '/?view=agents') {
+          store.setPrimaryView('agents');
+          return { kind: 'navigated' };
+        }
         if (!/^https?:\/\//i.test(action.url))
           return { kind: 'error', message: 'This link cannot be opened.' };
         deps.openUrl(action.url);

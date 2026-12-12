@@ -196,6 +196,10 @@ struct AssistantShapeActions: View {
             environment.navigation.pendingCalendarDay = startISO.flatMap(CalendarDateParser.date(fromString:))
             environment.navigation.openEvent(accountID: account, eventID: eventID, calendarID: calendarID, preview: nil)
         case .openURL(let raw, _):
+            if raw == "/?view=agents" {
+                environment.navigation.open(appPath: raw)
+                break
+            }
             guard let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? "") else {
                 throw BackendError.invalidResponse
             }

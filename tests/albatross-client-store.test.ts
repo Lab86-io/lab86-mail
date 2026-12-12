@@ -396,3 +396,27 @@ test('keeps a whole inbox distinct from teaching and drops selection on scope ch
   expect(useClientStore.getState().chatInboxLinkIds).toBeNull();
   state.setChatScope({ kind: 'global' });
 });
+
+test('entering Agents clears the previous reader, then opens source mail above the decision', () => {
+  const store = useClientStore.getState();
+  try {
+    store.setPrimaryView('mail');
+    store.setThreadAccount('old-account');
+    store.setSelectedThread('old');
+    store.setPrimaryView('agents');
+    expect(useClientStore.getState()).toMatchObject({
+      primaryView: 'agents',
+      selectedThreadId: null,
+      threadAccount: null,
+    });
+    store.setThreadAccount('new-account');
+    store.setSelectedThread('new');
+    expect(useClientStore.getState()).toMatchObject({
+      primaryView: 'agents',
+      selectedThreadId: 'new',
+      threadAccount: 'new-account',
+    });
+  } finally {
+    useClientStore.setState(store);
+  }
+});

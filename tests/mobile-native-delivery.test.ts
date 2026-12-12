@@ -71,6 +71,31 @@ describe('dispatchNativeNotification', () => {
     expect(JSON.stringify(alerts)).not.toContain('Private reply details');
   });
 
+  test('agent decisions route to review, preserve the generic action and honor the mail switch', async () => {
+    const agent = {
+      ...notification,
+      type: 'work_question',
+      title: 'An agent needs your review',
+      body: 'A task is ready to review.',
+      deepLink: '/?view=agents',
+    };
+    const muted = makeDependencies({
+      query: async () => context({ notification: agent, preference: { newMailPushEnabled: false } }),
+    });
+    expect(await dispatchNativeNotification('user-1', agent._id, muted.deps)).toMatchObject({
+      skipped: 'new_mail_disabled',
+    });
+    const alerts: ReturnType<typeof buildAPNsPayload>[] = [];
+    const { deps } = makeDependencies({
+      query: async () => context({ notification: agent }),
+      send: async (envelope: Parameters<typeof buildAPNsPayload>[0]) => {
+        alerts.push(buildAPNsPayload(envelope));
+        return { providerId: 'push' };
+      },
+    });
+    await dispatchNativeNotification('user-1', agent._id, deps);
+    expect(alerts).toMatchObject([{ route: '/?view=agents', aps: { alert: { body: agent.body } } }]);
+  });
   test('skips silently when the notification no longer exists', async () => {
     const { deps, mutations } = makeDependencies({ query: async () => null });
 

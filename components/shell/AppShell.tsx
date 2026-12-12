@@ -34,6 +34,7 @@ import { ShortcutsSheet } from './ShortcutsSheet';
 import { SurfaceErrorBoundary } from './SurfaceErrorBoundary';
 import {
   loadActivitySurface,
+  loadAgentSurface,
   loadAlbatrossesSurface,
   loadAreaHome,
   loadCalendarSurface,
@@ -71,6 +72,7 @@ const ActivitySurface = dynamic(() => loadActivitySurface().then((mod) => mod.Ac
   loading: SurfacePaper,
   ssr: false,
 });
+const AgentSurface = dynamic(() => loadAgentSurface().then((mod) => mod.AgentSurface), { ssr: false });
 const AlbatrossesSurface = dynamic(() => loadAlbatrossesSurface().then((mod) => mod.AlbatrossesSurface), {
   loading: SurfacePaper,
   ssr: false,
@@ -251,7 +253,10 @@ export function AppShell({
   // Areas count as mail-ish: opening a thread from an area home slides the
   // reader in beside it instead of yanking the user back to the inbox.
   const mailish =
-    visiblePrimaryView === 'mail' || visiblePrimaryView === 'today' || visiblePrimaryView === 'areas';
+    visiblePrimaryView === 'mail' ||
+    visiblePrimaryView === 'today' ||
+    visiblePrimaryView === 'areas' ||
+    visiblePrimaryView === 'agents';
   const readerVisible = !!(composeMode || (selectedThreadId && mailish));
   // A new thread clears a failure of the last one. A draft has no thread, and a
   // change of the selection must not mount its composer again.
@@ -490,6 +495,12 @@ function PrimarySurface({ view, selectedWorkId }: { view: PrimaryView; selectedW
       return (
         <SurfaceErrorBoundary surface="Today">
           <Today />
+        </SurfaceErrorBoundary>
+      );
+    case 'agents':
+      return (
+        <SurfaceErrorBoundary surface="Agents">
+          <AgentSurface />
         </SurfaceErrorBoundary>
       );
     case 'albatrosses':

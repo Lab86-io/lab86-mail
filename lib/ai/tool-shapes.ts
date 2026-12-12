@@ -693,6 +693,12 @@ const needsYouReceipt: Mapper = (input, output, tool) =>
 
 const MAPPERS: Record<string, Mapper> = {
   // --- Mail reads ---
+  propose_mail_agent: (input, output, tool) =>
+    receipt(tool, input, output, 'mail', [{ kind: 'open_url', url: '/?view=agents', label: 'Open Agents' }], {
+      name: str(output.name),
+    }),
+  mail_agent_desk: (input, output, tool) =>
+    threadsShape(tool, input, output, asArray(output.items), 'Agents'),
   area_inbox: (input, output, tool) => threadsShape(tool, input, output, asArray(output.items), 'Area inbox'),
   mail_follow_ups: (input, output, tool) => {
     if (Array.isArray(output.replies)) {

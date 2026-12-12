@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useConvexAuth, useQuery_experimental as useConvexQuery } from 'convex/react';
 import { ChevronDown, SquarePen } from 'lucide-react';
 import { useState } from 'react';
+import { AgentReviewLink } from '@/components/agents/AgentReviewLink';
 import { ScheduledSends } from '@/components/inbox/ScheduledSends';
 import { SenderCleanup } from '@/components/inbox/SenderCleanup';
 import { SmartLabelsSettings } from '@/components/inbox/SmartLabelsSettings';
@@ -74,6 +75,7 @@ export function MailNav() {
         query={query}
         smartCategory={smartCategory}
         customLabels={customLabels}
+        agentLink={<AgentReviewLink inMail />}
         counts={counts}
         onCategory={setSmartCategory}
         onFolder={setQuery}
@@ -112,6 +114,7 @@ export function MailNavView({
   smartCategory,
   customLabels,
   counts,
+  agentLink,
   onCategory,
   onFolder,
   onCompose,
@@ -121,6 +124,7 @@ export function MailNavView({
   query: string;
   smartCategory: string | null;
   customLabels: Array<{ _id: string; name: string }>;
+  agentLink?: React.ReactNode;
   counts?: Record<string, { unread: number; attention: boolean }>;
   onCategory: (id: string) => void;
   onFolder: (query: string) => void;
@@ -175,6 +179,7 @@ export function MailNavView({
             </button>
           );
         })}
+        {agentLink}
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

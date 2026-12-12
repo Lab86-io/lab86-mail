@@ -26,6 +26,8 @@ struct RootDestinationView: View {
         switch environment.navigation.selectedTab {
         case .today:
             TodayView()
+        case .agents:
+            MailAgentsView().id(environment.sessionStore.ownerID)
         case .needsYou:
             NeedsYouView()
         case .tasks:

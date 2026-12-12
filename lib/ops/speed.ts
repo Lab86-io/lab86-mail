@@ -15,7 +15,15 @@ export const WEB_SPEED_METRICS = [
 export type WebSpeedMetric = (typeof WEB_SPEED_METRICS)[number];
 
 /** The surfaces that call markSurfaceReady, and `app` for page metrics outside them. */
-export const WEB_SPEED_SURFACES = ['today', 'albatrosses', 'thread', 'mail', 'needs_you', 'app'] as const;
+export const WEB_SPEED_SURFACES = [
+  'today',
+  'agents',
+  'albatrosses',
+  'thread',
+  'mail',
+  'needs_you',
+  'app',
+] as const;
 export type WebSpeedSurface = (typeof WEB_SPEED_SURFACES)[number];
 export type MarkedSurface = Exclude<WebSpeedSurface, 'app'>;
 

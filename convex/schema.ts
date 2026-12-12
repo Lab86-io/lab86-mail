@@ -527,6 +527,60 @@ export default defineSchema({
     .index('by_user_account_label_lastDate', ['userId', 'accountId', 'labelKey', 'lastDate'])
     .index('by_user_account_label_unread', ['userId', 'accountId', 'labelKey', 'unread', 'lastDate']),
 
+  mailAgents: defineTable({
+    userId: v.string(),
+    accountId: v.string(),
+    name: v.string(),
+    sender: v.string(),
+    subject: v.string(),
+    instruction: v.string(),
+    fields: v.array(v.string()),
+    action: v.union(v.literal('reply'), v.literal('task'), v.literal('track')),
+    status: v.union(v.literal('proposed'), v.literal('active'), v.literal('paused')),
+    enabledAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_user', ['userId'])
+    .index('by_user_account', ['userId', 'accountId']),
+  mailAgentItems: defineTable({
+    userId: v.string(),
+    accountId: v.string(),
+    agentId: v.id('mailAgents'),
+    threadId: v.string(),
+    messageId: v.string(),
+    sender: v.string(),
+    subject: v.string(),
+    receivedAt: v.number(),
+    updatedAt: v.number(),
+    attempts: v.number(),
+    runAt: v.optional(v.number()),
+    status: v.union(
+      v.literal('queued'),
+      v.literal('reading'),
+      v.literal('ready'),
+      v.literal('tracked'),
+      v.literal('executing'),
+      v.literal('done'),
+      v.literal('dismissed'),
+      v.literal('failed'),
+      v.literal('uncertain'),
+      v.literal('outdated'),
+      v.literal('skipped'),
+    ),
+    attention: v.boolean(),
+    excerpt: v.optional(v.string()),
+    sourceHash: v.optional(v.string()),
+    summary: v.optional(v.string()),
+    text: v.optional(v.string()),
+    values: v.optional(v.array(v.string())),
+    receipt: v.optional(v.string()),
+  })
+    .index('by_user', ['userId'])
+    .index('by_user_account', ['userId', 'accountId'])
+    .index('by_agent_message', ['agentId', 'messageId'])
+    .index('by_run', ['runAt'])
+    .index('by_user_attention', ['userId', 'attention', 'updatedAt'])
+    .index('by_agent_attention', ['agentId', 'attention', 'updatedAt']),
   mailCorpusMessages: defineTable({
     userId: v.string(),
     accountId: v.string(),

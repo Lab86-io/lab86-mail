@@ -5,6 +5,7 @@ import { createSurfacePreloader, nextSurfaces, whenBrowserIdle } from '@/lib/she
 
 // One chunk per surface. The shell's dynamic() calls and the preloader share
 // these functions, so a preload makes the later render instant.
+export const loadAgentSurface = () => import('@/components/agents/AgentSurface');
 export const loadActivitySurface = () => import('@/components/albatross/ActivitySurface');
 export const loadAlbatrossesSurface = () => import('@/components/albatross/AlbatrossesSurface');
 export const loadAreaHome = () => import('@/components/albatross/AreaHome');
@@ -19,6 +20,7 @@ export const loadThreadView = () => import('@/components/thread/ThreadView');
 
 /** Starts the load of a surface. The rail calls it on hover and on keyboard focus. */
 export const preloadSurface = createSurfacePreloader({
+  agents: loadAgentSurface,
   activity: loadActivitySurface,
   albatrosses: loadAlbatrossesSurface,
   areas: loadAreaHome,

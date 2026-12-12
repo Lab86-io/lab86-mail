@@ -1470,6 +1470,7 @@ export async function enqueueWorkNotice(
     title: string;
     body: string;
     dedupeKey: string;
+    agentDecision?: boolean;
     reply?: { account: string; thread: string; message: string };
   },
 ) {
@@ -1490,11 +1491,13 @@ export async function enqueueWorkNotice(
       type: 'work_question',
       title: truncateText(args.title, 180),
       body: truncateText(args.body, 1_000),
-      entityKind: args.reply ? 'thread' : 'work',
-      entityId: args.reply?.thread ?? args.workId,
-      deepLink: args.reply
-        ? `/mail/thread?${new URLSearchParams(args.reply).toString()}`
-        : `/?view=albatrosses&work=${encodeURIComponent(args.workId)}`,
+      entityKind: args.agentDecision ? undefined : args.reply ? 'thread' : 'work',
+      entityId: args.agentDecision ? undefined : (args.reply?.thread ?? args.workId),
+      deepLink: args.agentDecision
+        ? '/?view=agents'
+        : args.reply
+          ? `/mail/thread?${new URLSearchParams(args.reply).toString()}`
+          : `/?view=albatrosses&work=${encodeURIComponent(args.workId)}`,
       // Store the exact indexed key that both ingest and the watch look up.
       dedupeKey: args.dedupeKey,
       scheduledFor: ts,
@@ -1540,6 +1543,16 @@ export async function enqueueReplyNotice(
     dedupeKey: existing ? work.dedupeKey : mailKey,
   });
   if (existing || !notice.created) return;
+  return scheduleMailNotice(ctx, userId, notice.notificationId, sender, reply);
+}
+
+export async function scheduleMailNotice(
+  ctx: MutationCtx,
+  userId: string,
+  notificationId: Id<'albatrossNotifications'>,
+  sender: string,
+  reply: { account: string; thread: string; message: string },
+) {
   const preference = await preferenceRow(ctx, userId);
   if (nativePushDisabledReason('mail_message', preference)) return;
   const ts = now();
@@ -1549,8 +1562,8 @@ export async function enqueueReplyNotice(
     from: sender,
     priority: false,
   });
-  if (decision.action === 'push') return String(notice.notificationId);
-  await ctx.db.patch(notice.notificationId, {
+  if (decision.action === 'push') return String(notificationId);
+  await ctx.db.patch(notificationId, {
     pushHeldUntil: decision.until,
     pushHold: {
       reason: decision.reason,

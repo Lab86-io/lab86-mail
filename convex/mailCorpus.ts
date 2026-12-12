@@ -17,6 +17,7 @@ import { internalAction, internalQuery, mutation, query } from './_generated/ser
 import { queueIncomingReplies } from './albatrossReplies';
 import { recordInsertedMessages } from './correspondents';
 import { fanOutInternalPost, now, requireInternalSecret } from './lib';
+import { queueAgentMail } from './mailAgents';
 import { deleteMessageAttachmentData, enqueueMessageAttachments } from './mailAttachments';
 import {
   deleteMessageBody,
@@ -266,6 +267,8 @@ export const upsertCorpusBatch = mutation({
     }
     if (replyCandidates.length)
       await queueIncomingReplies(ctx, args.userId, args.accountId, replyCandidates, ts);
+    if (args.corpusReady === undefined && newMessages.length)
+      await queueAgentMail(ctx, args.userId, args.accountId, newMessages);
     // Recipient search: each message counts once, when it is first stored.
     await recordInsertedMessages(ctx, args.userId, args.accountId, newMessages);
 

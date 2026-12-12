@@ -104,6 +104,12 @@ export const SEARCH_PAGES: SearchResult[] = [
   },
   { id: 'page:today', title: 'Today', detail: 'Daily Brief · home', target: { kind: 'page', view: 'today' } },
   {
+    id: 'page:agents',
+    title: 'Agents',
+    detail: 'Review decisions and track incoming mail',
+    target: { kind: 'page', view: 'agents' },
+  },
+  {
     id: 'page:albatrosses',
     title: 'Albatrosses',
     detail: 'Work and plans',

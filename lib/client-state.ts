@@ -503,6 +503,9 @@ export const useClientStore = create<ClientState>()(
             : {
                 primaryView,
                 ...pageNavigationAssistantState(state),
+                ...(primaryView === 'agents' && state.primaryView !== 'agents'
+                  ? { selectedThreadId: null, threadAccount: null }
+                  : {}),
                 ...(primaryView !== 'calendar' ? { calendarSearchTarget: null } : {}),
               },
         ),

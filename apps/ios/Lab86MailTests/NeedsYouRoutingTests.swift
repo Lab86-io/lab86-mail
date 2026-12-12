@@ -158,8 +158,8 @@ struct NeedsYouRoutingTests {
     }
 
     @Test func theSidebarListsNeedsYouOnlyWhileTheFeatureIsOn() {
-        #expect(PrimaryTab.sourceList(showsFiles: true) == [.today, .mail, .work, .calendar, .files])
-        #expect(PrimaryTab.sourceList(showsFiles: true, showsNeedsYou: true) == [.today, .needsYou, .mail, .work, .calendar, .files])
+        #expect(PrimaryTab.sourceList(showsFiles: true) == [.today, .agents, .mail, .work, .calendar, .files])
+        #expect(PrimaryTab.sourceList(showsFiles: true, showsNeedsYou: true) == [.today, .needsYou, .agents, .mail, .work, .calendar, .files])
         #expect(PrimaryTab.needsYou.symbol == "bell")
         #expect(GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .needsYou, hasNestedDestination: false) == false)
         let navigation = NavigationModel()
