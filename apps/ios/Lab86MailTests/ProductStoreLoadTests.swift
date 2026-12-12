@@ -165,6 +165,7 @@ struct ProductStoreLoadTests {
             switch name {
             case "list_accounts": return accountJSON
             case "tasks_get_board": return emptyBoard
+            case "area_list": return .object(["areas": .array([])])
             case "get_latest_daily_report": return report("rep-1", generatedAt: 1_000, status: "ready")
             default: return .object([:])
             }
@@ -173,15 +174,17 @@ struct ProductStoreLoadTests {
 
     private func makeStore(
         tools: any ToolInvoking,
-        cache: ProductCache = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)),
-        mailPages: (any MailPageFetching)? = nil
+        cache: any ProductCaching = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)),
+        mailPages: (any MailPageFetching)? = nil,
+        mailCommands: (any MailCommandQueueing)? = nil
     ) -> ProductStore {
         let store = ProductStore(
             tools: tools,
             backend: BackendClient(baseURL: nil),
             cache: cache,
             spotlight: NoopSpotlight(),
-            mailPages: mailPages
+            mailPages: mailPages,
+            mailCommands: mailCommands
         )
         store.cacheWriteDelay = .zero
         return store
@@ -277,6 +280,226 @@ struct ProductStoreLoadTests {
 
     // MARK: - Cache (K8, flags)
 
+    // Hold the first read while the next session opens with no cached rows.
+    private actor HeldCache: ProductCaching {
+        private var held: CheckedContinuation<ProductSnapshot?, Never>?
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        func load(owner: String) async -> ProductSnapshot? {
+            guard held == nil else { return nil }
+            return await withCheckedContinuation { continuation in
+                held = continuation
+                waiter?.resume()
+                waiter = nil
+            }
+        }
+
+        func waitUntilHeld() async {
+            if held == nil { await withCheckedContinuation { waiter = $0 } }
+        }
+
+        func release(_ snapshot: ProductSnapshot) {
+            held?.resume(returning: snapshot)
+            held = nil
+        }
+
+        private(set) var saved: ProductSnapshot?
+        func save(_ snapshot: ProductSnapshot, owner: String) { saved = snapshot }
+        func remove(owner: String) { saved = nil }
+    }
+
+    @Test(arguments: ["switch", "sign-out", "sign-in-again"])
+    func cacheRestoreCannotOutliveItsSession(_ transition: String) async throws {
+        let cache = HeldCache()
+        let tools = Self.quietTools()
+        var fresh = thread("current", epoch: 500)
+        fresh.unread = true
+        let store = makeStore(tools: tools, cache: cache, mailPages: PagedMail(pages: [page([fresh])]))
+        let previous = try #require(AccountSummary(json: .object([
+            "accountId": .string("old-account"), "email": .string("previous@example.test")
+        ])))
+        let oldMail = MailThreadSummary(
+            id: "previous", accountID: previous.id, subject: "Private mail", sender: "a@example.test",
+            snippet: "", date: .now, unread: true, starred: false
+        )
+        var published: [String] = []
+        store.publishInbox = { owner, snapshot in
+            guard let owner, let snapshot else { return }
+            published += snapshot.rows.map { "\(owner):\($0.threadID)" }
+        }
+
+        let first = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        if transition != "switch" { await store.clearForSignOut() }
+        let nextOwner = transition == "switch" ? "user-2" : "user-1"
+        let signedOut = transition == "sign-out"
+        if !signedOut { await store.bootstrap(cacheOwner: nextOwner) }
+        await cache.release(ProductSnapshot(
+            accounts: [previous], threads: [oldMail], events: [], tasks: [], areas: [],
+            approvals: [], suggestions: [], dailyBrief: "Previous owner's brief", savedAt: .now
+        ))
+        await first.value
+
+        #expect(published == (signedOut ? [] : ["\(nextOwner):current"]))
+        #expect(store.threads.map(\.id) == (signedOut ? [] : ["current"]))
+        #expect(store.accounts.map(\.id) == (signedOut ? [] : ["acct-1"]))
+        #expect(await tools.count(of: "list_accounts") == (signedOut ? 0 : 1))
+        #expect(store.dailyBrief != "Previous owner's brief")
+    }
+
+    @Test(arguments: [true, false])
+    func bootstrapKeepsTheNewestMailWhenAPushFinishesDuringCacheLoad(pushSucceeds: Bool) async throws {
+        let cache = HeldCache()
+        let tools = ScriptedTools { name, _, call in
+            if name == "list_accounts", call == 1, pushSucceeds { return Self.accountJSON }
+            // Bootstrap's own refresh fails, leaving the last successful read on screen.
+            throw URLError(.notConnectedToInternet)
+        }
+        var pushed = thread("pushed", epoch: 500)
+        pushed.unread = true
+        var cached = thread("cached", epoch: 300)
+        cached.unread = true
+        let store = makeStore(tools: tools, cache: cache, mailPages: PagedMail(pages: [page([pushed])]))
+        var published: [InboxWidgetSnapshot] = []
+        store.publishInbox = { _, snapshot in
+            if let snapshot { published.append(snapshot) }
+        }
+
+        let boot = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        await store.refresh(for: RemoteRefreshPlan(domains: [.mail]), appIsActive: false)
+        let pushTime = store.domainRefreshedAt[.mail]
+        let account = try #require(AccountSummary(json: .object([
+            "accountId": .string("acct-1"), "email": .string("cached@example.test")
+        ])))
+        let areaJSON: JSONValue = .object(["_id": .string("studio"), "name": .string("Studio")])
+        let area = try #require(AreaSummary(json: areaJSON))
+        let detail = AreaDetail(json: .object(["area": areaJSON]))
+        let task = TaskSummary(id: "t1", title: "Review", column: "Tasks", due: nil, completed: false, order: 0)
+        await cache.release(ProductSnapshot(
+            accounts: [account], threads: [cached], events: [], tasks: [task], areas: [area],
+            approvals: [], suggestions: [], dailyBrief: "Cached brief", areaDetails: [area.id: detail], savedAt: .now
+        ))
+        await boot.value
+
+        #expect(await tools.count(of: "list_accounts") == 2)
+        #expect(await tools.count(of: "get_latest_daily_report") == 1)
+        #expect(store.mailErrorMessage != nil)
+        #expect(store.threads.map(\.id) == (pushSucceeds ? ["pushed"] : ["cached"]))
+        #expect(store.accounts.first?.email == (pushSucceeds ? "owner@example.com" : "cached@example.test"))
+        #expect(published.map { $0.rows.map(\.threadID) } == (pushSucceeds ? [["pushed"]] : []))
+        #expect(published.first?.fetchedAt == pushTime)
+        #expect(store.domainRefreshedAt[.mail] == pushTime)
+        #expect(store.dailyBrief == "Cached brief")
+        #expect(store.briefDidLoad && store.tasksDidLoad && store.workDidLoad)
+        #expect(store.tasks == [task])
+        #expect(store.areas == [area])
+        #expect(store.areaDetails[area.id] == detail)
+        let saved = try #require(await cache.saved)
+        #expect(saved.threads == store.threads)
+        #expect(saved.dailyBrief == "Cached brief")
+        #expect(saved.tasks == [task])
+        #expect(saved.areas == [area])
+        #expect(saved.areaDetails?[area.id] == detail)
+    }
+
+    @Test(arguments: [true, false])
+    func areasAndWorkRestoreIndependentlyDuringCacheLoad(executionOnly: Bool) async throws {
+        let cache = HeldCache()
+        let tools = ScriptedTools { name, _, call in
+            if executionOnly, name == "work_list" {
+                let fresh: JSONValue = .object(["_id": .string("fresh-work")])
+                return .object([
+                    "work": .array([fresh]),
+                    "execution": .object(["needsYou": .array([fresh])])
+                ])
+            }
+            if !executionOnly, name == "area_list", call == 1 {
+                // A successful empty list must beat cached Areas even if work_list fails.
+                return .object(["areas": .array([])])
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let store = makeStore(tools: tools, cache: cache)
+        let area = try #require(AreaSummary(json: .object([
+            "_id": .string("cached-area"), "name": .string("Studio")
+        ])))
+        let work = try #require(WorkListItem(json: .object(["_id": .string("cached-work")])))
+        let boot = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        if executionOnly { await store.refreshExecution() } else { await store.refreshWork() }
+        await cache.release(ProductSnapshot(
+            accounts: [], threads: [], events: [], tasks: [], areas: [area],
+            approvals: [], suggestions: [], dailyBrief: nil, allWork: [work], savedAt: .now
+        ))
+        await boot.value
+
+        #expect(await tools.count(of: "area_list") == (executionOnly ? 1 : 2))
+        #expect(store.workError != nil)
+        #expect(store.workDidLoad)
+        #expect(store.areas == (executionOnly ? [area] : []))
+        #expect(store.allWork.map(\.id) == (executionOnly ? ["fresh-work"] : ["cached-work"]))
+        #expect(store.workExecution.needsYou.map(\.id) == (executionOnly ? ["fresh-work"] : []))
+        let saved = try #require(await cache.saved)
+        #expect(saved.areas == store.areas)
+        #expect(saved.allWork == store.allWork)
+        #expect(saved.workExecution == store.workExecution)
+    }
+
+    @Test
+    func aMissingAreaListCannotClearTheLastGoodAreas() async throws {
+        let tools = ScriptedTools { _, _, _ in .object([:]) }
+        let store = makeStore(tools: tools)
+        let area = try #require(AreaSummary(json: .object([
+            "_id": .string("studio"), "name": .string("Studio")
+        ])))
+        store.areas = [area]
+        await store.refreshWork()
+        #expect(store.areas == [area])
+        #expect(store.workError != nil)
+    }
+
+    @Test
+    func anExecutionPollAloneCannotSuppressAnAreaPush() async {
+        let tools = Self.quietTools()
+        let store = makeStore(tools: tools)
+        let plan = RemoteRefreshPlan(domains: [.work])
+        await store.refreshExecution()
+        await store.refresh(for: plan, appIsActive: true)
+        #expect(await tools.count(of: "area_list") == 1)
+        await store.refresh(for: plan, appIsActive: true)
+        #expect(await tools.count(of: "area_list") == 1)
+
+        await store.clearForSignOut()
+        await store.refreshExecution()
+        await store.refresh(for: plan, appIsActive: true)
+        #expect(await tools.count(of: "area_list") == 2)
+    }
+
+    @Test
+    func aBriefPushDuringCacheLoadKeepsTheFreshEditionAndRestoresCachedMail() async {
+        let cache = HeldCache()
+        let tools = ScriptedTools { name, _, call in
+            if name == "get_latest_daily_report", call == 1 {
+                return Self.report("fresh", generatedAt: 2_000, status: "ready")
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let store = makeStore(tools: tools, cache: cache)
+        let boot = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        await store.refresh(for: RemoteRefreshPlan(domains: [.brief]), appIsActive: false)
+        await cache.release(ProductSnapshot(
+            accounts: [], threads: [thread("cached", epoch: 300)], events: [], tasks: [], areas: [],
+            approvals: [], suggestions: [], dailyBrief: "Old brief", savedAt: .now
+        ))
+        await boot.value
+
+        #expect(store.dailyReport?.id == "fresh")
+        #expect(store.threads.map(\.id) == ["cached"])
+        #expect(await cache.saved?.dailyReport?.id == "fresh")
+    }
+
     @Test
     func cachedMailAndABriefCountAsLoadedWhenTheNetworkIsDown() async throws {
         let cache = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
@@ -311,14 +534,76 @@ struct ProductStoreLoadTests {
     }
 
     @Test
+    func inboxWidgetFollowsOfflineMarkReadAndRollback() async {
+        var unread = thread("t1", epoch: 300)
+        unread.unread = true
+        let queue = FakeMailCommandQueue()
+        queue.flushResult = (.failed, true, "Offline")
+        let store = makeStore(
+            tools: Self.quietTools(), mailPages: PagedMail(pages: [page([unread])]), mailCommands: queue
+        )
+        var widget: InboxWidgetSnapshot?
+        store.publishInbox = { _, snapshot in widget = snapshot }
+        await store.bootstrap(cacheOwner: "user-1")
+        let initial = widget
+        #expect(initial?.rows.map(\.threadID) == ["t1"])
+
+        await store.markRead(unread)
+        #expect(store.threads.first?.unread == false)
+        #expect(widget?.rows.isEmpty == true)
+        #expect(widget?.fetchedAt == initial?.fetchedAt)
+
+        await store.reconcileMailCommands(queue.settleWaiting(status: .failed, message: "Rejected"))
+        #expect(store.threads.first?.unread == true)
+        #expect(widget == initial)
+    }
+
+    @Test
+    func inboxWidgetFollowsUndoEvenWhenRefreshFails() async {
+        var unread = thread("t1", epoch: 300)
+        unread.unread = true
+        let queue = FakeMailCommandQueue()
+        queue.operationIDFor = { _ in "op-1" }
+        let tools = Self.quietTools()
+        let store = makeStore(
+            tools: tools, mailPages: PagedMail(pages: [page([unread])]), mailCommands: queue
+        )
+        var widget: InboxWidgetSnapshot?
+        store.publishInbox = { _, snapshot in widget = snapshot }
+        await store.bootstrap(cacheOwner: "user-1")
+        let initial = widget
+        #expect(initial?.rows.map(\.threadID) == ["t1"])
+
+        await store.archive(unread)
+        #expect(widget?.rows.isEmpty == true)
+        await tools.answer { name, _, _ in
+            if name == "list_accounts" { throw URLError(.notConnectedToInternet) }
+            return .object([:])
+        }
+        await store.undoLatestOperation()
+        #expect(store.threads.first?.unread == true)
+        #expect(widget == initial)
+    }
+
+    @Test
     func aSignOutDuringAMailRefreshLeavesTheClearedStoreClear() async throws {
         let cache = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         let tools = HeldTools(holding: "list_accounts", call: 2) { name, _, _ in
             name == "list_accounts" ? Self.accountJSON : .object([:])
         }
-        let pages = PagedMail(pages: [page([thread("t1", epoch: 300)]), page([thread("t2", epoch: 200)])])
+        var unread = thread("t1", epoch: 300)
+        unread.unread = true
+        let pages = PagedMail(pages: [page([unread]), page([thread("t2", epoch: 200)])])
         let store = makeStore(tools: tools, cache: cache, mailPages: pages)
+        var widget: InboxWidgetSnapshot?
+        var widgetOwner: String?
+        store.publishInbox = { owner, snapshot in
+            widgetOwner = owner
+            widget = snapshot
+        }
         await store.bootstrap(cacheOwner: "user-1")
+        #expect(widgetOwner == "user-1")
+        #expect(widget?.rows.first?.threadID == unread.id)
         #expect(store.threads.map(\.id) == ["t1"])
         #expect(try await cache.load(owner: "user-1") != nil)
 
@@ -327,6 +612,8 @@ struct ProductStoreLoadTests {
         await store.clearForSignOut()
         await tools.release(Self.accountJSON)
         await late.value
+        #expect(widget == nil)
+        #expect(widgetOwner == nil)
 
         #expect(store.threads.isEmpty)
         #expect(!store.mailDidLoad)

@@ -7,6 +7,7 @@ import {
   type UIMessage,
 } from 'ai';
 import { z } from 'zod';
+import { bindInboxTool, type InboxFocus } from '../albatross/inbox-context';
 import { formQuestionSchema } from '../albatross/thread-contract';
 import { isDeckV2AuthoringEnabled } from '../documents/editor-flags';
 import { pausedAssistantRisks } from '../hosted/standing-orders';
@@ -220,6 +221,10 @@ export const AGENT_TOOL_NAMES = new Set([
   'albatross_capture_work',
   'area_list',
   'area_home',
+  'area_inbox',
+  'watch_mail_reply',
+  'mail_follow_ups',
+  'stop_mail_follow_up',
   'area_create',
   'area_update_identity',
   'area_archive',
@@ -345,6 +350,7 @@ export function stripPatterns<T>(value: T): T {
 }
 
 export interface AgentToolOptions {
+  inboxFocus?: InboxFocus;
   /** Tool groups the chat scope turns on. They are never unloaded. */
   scopeGroups?: readonly string[];
   /** Groups the request text asks for (requestToolGroups). The cap may drop them first. */
@@ -398,6 +404,7 @@ export function liftToolsForAgent(
   presentationSession?: PresentationSession,
   options: AgentToolOptions = {},
 ): Record<string, any> {
+  const inboxFocus = options.inboxFocus;
   const lifted: Record<string, any> = {};
   const rejectedInputs = new Set<string>();
   const clientPlatform = options.clientPlatform ?? 'web';
@@ -431,6 +438,11 @@ export function liftToolsForAgent(
         // A stored call skips the SDK parse on resume. Repair here too, so the
         // checkpoint and the timeout below cover it.
         args = repairToolArgs(t.input, args ?? {});
+        if (inboxFocus) {
+          const bound = bindInboxTool(inboxFocus, name, args);
+          if (!bound.ok) return bound;
+          args = bound.args;
+        }
         const context = getAiRequestContext();
         if (presentationSession && name === 'document_create' && (args as any)?.kind === 'deck') {
           const stage = nextPresentationCheckpoint(presentationSession);
@@ -1350,6 +1362,7 @@ function recordFailedAgentTurn(
 }
 
 export interface AgentRunOpts {
+  inboxFocus?: InboxFocus;
   runId?: string;
   /** The chat of this run. Each write checkpoint keeps it, so the next turn can read what ran. */
   chatId?: string;
@@ -1432,6 +1445,7 @@ export async function runAgent({
   userName,
   userTimezone,
   narrativeTopics,
+  inboxFocus,
   toolGroups,
   preloadGroups,
   clientPlatform = 'web',
@@ -1468,6 +1482,7 @@ export async function runAgent({
   const tools = liftToolsForAgent(operationBatchId, timezone, presentationSession, {
     userId,
     scopeGroups: toolGroups,
+    inboxFocus,
     preloadGroups: preload,
     clientPlatform,
     pausedRisks,

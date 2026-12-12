@@ -77,6 +77,7 @@ import { SecretNotice } from '@/components/shell/SecretNotice';
 import SiriOrb from '@/components/smoothui/siri-orb';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -101,6 +102,7 @@ import { routeEmailPreviewThread } from '@/lib/ai/email-preview-routing';
 import type { ToolShape } from '@/lib/ai/tool-shapes';
 import { seedHandledToolCalls, uiToolFailureText } from '@/lib/ai/ui-tool-calls';
 import { type HoldCard, holdText, kickAdvance } from '@/lib/albatross/capture-client';
+import { chatScopeKey, historyAction, scheduleChatSave } from '@/lib/albatross/chat-history';
 import type { DocumentContextAttachment } from '@/lib/albatross/document-handoff';
 import {
   draftWithMarker,
@@ -147,15 +149,9 @@ import type { SecureItemView, SecureRequestAnswer, SecureRequestInput } from '@/
 import { detectSecretShapes, redactSecretShapes } from '@/lib/secure/redact';
 import { formatDate } from '@/lib/shared/format';
 import { assistantPageContext, assistantPhrases } from '@/lib/shell/assistant-context';
+import type { ChatSessionSummary } from '@/lib/store/chat-sessions';
 import { cn } from '@/lib/utils';
 import { AssistantLauncher } from './ShellActions';
-
-interface ChatSessionSummary {
-  _id: string;
-  title: string;
-  messageCount: number;
-  updatedAt: number;
-}
 
 interface StagedChatUpload {
   uploadId: string;
@@ -361,6 +357,8 @@ export function AssistantChat({
   const primaryView = useClientStore((s) => s.primaryView);
   const assistantDocument = useClientStore((s) => s.assistantDocument);
   const storeScopeKind = useClientStore((s) => s.chatScopeKind);
+  const storeInboxLinkIds = useClientStore((s) => s.chatInboxLinkIds);
+  const inboxLinkIds = thread ? null : storeInboxLinkIds;
   const storeScopeAreaId = useClientStore((s) => s.chatScopeAreaId);
   const storeScopeWorkId = useClientStore((s) => s.chatScopeWorkId);
   const storeScopeLabel = useClientStore((s) => s.chatScopeLabel);
@@ -371,7 +369,12 @@ export function AssistantChat({
   const chatScopeAreaId = thread ? null : storeScopeAreaId;
   const chatScopeWorkId = thread ? thread.scope.workId : storeScopeWorkId;
   const chatScopeLabel = thread ? thread.scope.label : storeScopeLabel;
-  const scopeKey = `${chatScopeKind}:${chatScopeAreaId || ''}:${chatScopeWorkId || ''}`;
+  const scopeKey = chatScopeKey({
+    kind: chatScopeKind,
+    areaId: chatScopeAreaId ?? undefined,
+    workId: chatScopeWorkId ?? undefined,
+    inboxLinkIds: inboxLinkIds ?? undefined,
+  });
   const personalDetails = usePersonalDetails(!preview);
   // Passwords and IDs: the chat card and the composer notice open one add sheet, hosted here.
   const secureDetails = useSecureDetails(!preview);
@@ -487,7 +490,9 @@ export function AssistantChat({
           briefResponse: sharedBriefContext()?.reference,
           areaDiscovery:
             !sharedBriefContext() && chatScopeKind === 'area' && chatScopeAreaId
-              ? { mode: 'area', areaId: chatScopeAreaId }
+              ? inboxLinkIds
+                ? { mode: 'inbox', areaId: chatScopeAreaId, linkIds: inboxLinkIds }
+                : { mode: 'area', areaId: chatScopeAreaId }
               : undefined,
           contextAttachments: workContextAttachments(),
           extraSystem: [
@@ -503,7 +508,7 @@ export function AssistantChat({
             .join('\n'),
         }),
       }),
-    [chatScopeAreaId, chatScopeKind, workContextAttachments, sharedBriefContext],
+    [chatScopeAreaId, chatScopeKind, inboxLinkIds, workContextAttachments, sharedBriefContext],
   );
   const shouldAutoContinueHitl = useMemo(() => createHitlAutoContinueGuard(), []);
   const shouldAutoContinueApproval = useMemo(
@@ -524,6 +529,9 @@ export function AssistantChat({
     addToolApprovalResponse,
     regenerate,
   } = useChat({
+    // useChat retains its original transport until its id changes. Scope
+    // changes must replace it for manual sends and approval continuations.
+    id: scopeKey,
     transport: previewTransport ?? transport,
     onFinish: () => {
       void qc.invalidateQueries({ queryKey: ['brief-v2', 'inactive'] });
@@ -590,34 +598,74 @@ export function AssistantChat({
   const restoredRef = useRef(false);
   // Tool calls this client already acted on. A restored chat fills it, so its old calls never run again.
   const handled = useRef<Set<string>>(new Set());
-  const saveTimer = useRef<number | null>(null);
+  type HistoryChat = ChatSessionSummary & { messages: typeof messages };
+  const [historyPreview, setHistoryPreview] = useState<{ chat: HistoryChat; canReattach: boolean } | null>(
+    null,
+  );
+  const pendingHistory = useRef<HistoryChat | null>(null);
   const priorScopeRef = useRef(scopeKey);
 
   useEffect(() => {
     if (priorScopeRef.current === scopeKey) return;
     priorScopeRef.current = scopeKey;
     sessionLoadGenerationRef.current += 1;
-    sessionIdRef.current = null;
-    setMessages([]);
+    setHistoryPreview(null);
+    const pending = pendingHistory.current;
+    pendingHistory.current = null;
+    if (pending && chatScopeKey(pending.scope) === scopeKey) {
+      sessionIdRef.current = pending._id;
+      seedHandledToolCalls(handled.current, pending.messages);
+      setMessages(pending.messages);
+    } else {
+      sessionIdRef.current = null;
+      setMessages([]);
+    }
   }, [scopeKey, setMessages]);
 
   const loadSession = useCallback(
-    async (id: string) => {
+    async (id: string, mode: 'history' | 'automatic' | 'reattach' = 'history') => {
       if (busy) return false;
       const generation = ++sessionLoadGenerationRef.current;
       const loadScopeKey = activeScopeKeyRef.current;
       try {
-        const res = await fetch(`/api/chats?id=${encodeURIComponent(id)}`);
+        const res = await fetch(`/api/chats?id=${encodeURIComponent(id)}&validateInbox=1`);
         const data = await res.json();
         if (generation !== sessionLoadGenerationRef.current || loadScopeKey !== activeScopeKeyRef.current) {
           return false;
         }
-        if (data?.ok && Array.isArray(data.session?.messages)) {
+        if (data?.ok && data.session?._id === id && Array.isArray(data.session.messages)) {
+          const chat: HistoryChat = data.session;
+          const action = historyAction(loadScopeKey, chat.scope, data.inboxName, mode === 'automatic');
+          if (action === 'ignore') {
+            setLastChatId(null);
+            return false;
+          }
+          if (action !== 'resume') {
+            if (action === 'reattach' && mode === 'reattach' && chat.scope) {
+              // Rechecked on click. Install the transcript only after useChat
+              // has the saved selection's transport.
+              const links = chat.scope.inboxLinkIds;
+              pendingHistory.current = chat;
+              useClientStore.getState().clearBriefResponse();
+              setChatScope({
+                ...chat.scope,
+                label: links
+                  ? links.length
+                    ? `${data.inboxName} · ${links.length} selected`
+                    : `${data.inboxName} inbox`
+                  : 'Area',
+              });
+              return true;
+            }
+            setHistoryPreview({ chat, canReattach: action === 'reattach' });
+            return false;
+          }
           useClientStore.getState().clearBriefResponse();
+          setHistoryPreview(null);
           sessionIdRef.current = id;
-          setLastChatId(id);
-          seedHandledToolCalls(handled.current, data.session.messages);
-          setMessages(data.session.messages);
+          if (chatScopeKind === 'global') setLastChatId(id);
+          seedHandledToolCalls(handled.current, chat.messages);
+          setMessages(chat.messages);
           return true;
         }
       } catch {
@@ -625,7 +673,7 @@ export function AssistantChat({
       }
       return false;
     },
-    [busy, setLastChatId, setMessages],
+    [busy, chatScopeKind, setChatScope, setLastChatId, setMessages],
   );
 
   // First open: pick up where the user left off — but only if that
@@ -644,8 +692,7 @@ export function AssistantChat({
       fresh &&
       messages.length === 0
     ) {
-      sessionIdRef.current = lastChatId;
-      void loadSession(lastChatId);
+      void loadSession(lastChatId, 'automatic');
     }
   }, [preview, thread, aiBarOpen, chatScopeKind, lastChatId, lastChatAt, messages.length, loadSession]);
 
@@ -697,39 +744,42 @@ export function AssistantChat({
     if (preview || status === 'streaming' || status === 'submitted') return;
     if (thread && !threadReady) return;
     if (!messages.length || !sessionIdRef.current) return;
-    if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
     const id = sessionIdRef.current;
-    saveTimer.current = window.setTimeout(() => {
-      saveTimer.current = null;
-      void fetch('/api/chats', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          id,
-          messages,
-          scopeKind: chatScopeKind,
-          areaId: chatScopeAreaId || undefined,
-          workId: chatScopeWorkId || undefined,
-          ...(thread ? { baseUpdatedAt: baseUpdatedAtRef.current } : {}),
-        }),
-      })
-        .then(async (res) => {
-          const data = await res.json().catch(() => null);
-          const at = Number(data?.session?.updatedAt);
-          if (thread && Number.isFinite(at) && at > 0) baseUpdatedAtRef.current = at;
-          // Messages another device wrote: keep them, or the next save drops them.
-          if (thread && Array.isArray(data?.mergedMessages) && data.mergedMessages.length) {
-            seedHandledToolCalls(handled.current, data.mergedMessages);
-            setMessages((current) => addMergedThreadMessages(current, data.mergedMessages as typeof current));
-          }
-          return qc.invalidateQueries({ queryKey: ['chat-sessions'] });
+    return scheduleChatSave(
+      () => {
+        void fetch('/api/chats', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            id,
+            messages,
+            scopeKind: chatScopeKind,
+            areaId: chatScopeAreaId || undefined,
+            inboxLinkIds: inboxLinkIds ?? undefined,
+            workId: chatScopeWorkId || undefined,
+            ...(thread ? { baseUpdatedAt: baseUpdatedAtRef.current } : {}),
+          }),
         })
-        .catch(() => undefined);
-    }, 600);
-    return () => {
-      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
-    };
+          .then(async (res) => {
+            const data = await res.json().catch(() => null);
+            const at = Number(data?.session?.updatedAt);
+            if (thread && Number.isFinite(at) && at > 0) baseUpdatedAtRef.current = at;
+            // Messages another device wrote: keep them, or the next save drops them.
+            if (thread && Array.isArray(data?.mergedMessages) && data.mergedMessages.length) {
+              seedHandledToolCalls(handled.current, data.mergedMessages);
+              setMessages((current) =>
+                addMergedThreadMessages(current, data.mergedMessages as typeof current),
+              );
+            }
+            return qc.invalidateQueries({ queryKey: ['chat-sessions'] });
+          })
+          .catch(() => undefined);
+      },
+      () => !thread && (activeScopeKeyRef.current !== scopeKey || sessionIdRef.current !== id),
+    );
   }, [
+    scopeKey,
+    inboxLinkIds,
     preview,
     thread,
     threadReady,
@@ -829,9 +879,9 @@ export function AssistantChat({
     sessionLoadGenerationRef.current += 1;
     sessionIdRef.current = null;
     useClientStore.getState().clearBriefResponse();
-    setLastChatId(null);
+    if (chatScopeKind === 'global') setLastChatId(null);
     setMessages([]);
-  }, [busy, setLastChatId, setMessages]);
+  }, [busy, chatScopeKind, setLastChatId, setMessages]);
 
   const { data: sessionsData } = useQuery({
     queryKey: ['chat-sessions', scopeKey],
@@ -1083,10 +1133,12 @@ export function AssistantChat({
         useClientStore.getState().primaryView,
         useClientStore.getState().assistantDocument,
       ),
-      activeAccount
-        ? `Active account: ${activeAccount}`
-        : 'Working across all mailboxes (call list_accounts to enumerate).',
-      selectedThreadId ? `Currently focused thread id: ${selectedThreadId}` : '',
+      inboxLinkIds
+        ? ''
+        : activeAccount
+          ? `Active account: ${activeAccount}`
+          : 'Working across all mailboxes (call list_accounts to enumerate).',
+      !inboxLinkIds && selectedThreadId ? `Currently focused thread id: ${selectedThreadId}` : '',
       chatScopeKind === 'area' && chatScopeAreaId
         ? `This conversation is scoped to Albatross Area ${chatScopeAreaId}. Keep context and questions within that Area unless the user explicitly broadens scope.`
         : '',
@@ -1171,21 +1223,7 @@ export function AssistantChat({
   useEffect(() => {
     if (!pendingBriefResponse || busy || thread) return;
     if (chatScopeKind !== 'global') {
-      // Finish and save the existing scoped turn before opening this distinct
-      // handoff. Otherwise a response about Work B would be saved under Work A.
-      if (sessionIdRef.current && messages.length) {
-        void fetch('/api/chats', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            id: sessionIdRef.current,
-            messages,
-            scopeKind: chatScopeKind,
-            areaId: chatScopeAreaId || undefined,
-            workId: chatScopeWorkId || undefined,
-          }),
-        }).catch(() => undefined);
-      }
+      // Changing scope flushes the settled turn into its original session.
       restoredRef.current = true;
       setChatScope({ kind: 'global' });
       return;
@@ -1213,18 +1251,7 @@ export function AssistantChat({
         },
       },
     );
-  }, [
-    pendingBriefResponse,
-    busy,
-    thread,
-    sendMessage,
-    chatScopeKind,
-    chatScopeAreaId,
-    chatScopeWorkId,
-    messages,
-    setChatScope,
-    setLastChatId,
-  ]);
+  }, [pendingBriefResponse, busy, thread, sendMessage, chatScopeKind, setChatScope, setLastChatId]);
 
   const last = messages[messages.length - 1];
   const waitingForContent = busy && (last?.role !== 'assistant' || !hasVisibleContent(last));
@@ -1301,6 +1328,47 @@ export function AssistantChat({
         }
       }}
     >
+      {historyPreview ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              sessionLoadGenerationRef.current += 1;
+              setHistoryPreview(null);
+            }
+          }}
+        >
+          <DialogContent className="max-h-[80dvh] min-w-0 overflow-hidden">
+            <DialogHeader>
+              <DialogTitle className="truncate pr-6">{historyPreview.chat.title}</DialogTitle>
+              <DialogDescription>
+                {historyPreview.canReattach
+                  ? 'This chat uses a different mail selection. Reopen its original context to continue.'
+                  : 'This chat is read-only because its original context is unavailable.'}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="max-h-[48dvh] space-y-3 overflow-y-auto text-sm">
+              {historyPreview.chat.messages.map((message) => (
+                <div key={message.id}>
+                  <div className="text-xs font-medium text-muted-foreground">
+                    {message.role === 'user' ? 'You' : 'Albatross'}
+                  </div>
+                  <p className="whitespace-pre-wrap break-words">
+                    {userTextFromMessage(message) || 'Tool activity'}
+                  </p>
+                </div>
+              ))}
+            </div>
+            {historyPreview.canReattach ? (
+              <Button disabled={busy} onClick={() => void loadSession(historyPreview.chat._id, 'reattach')}>
+                {historyPreview.chat.scope?.inboxLinkIds
+                  ? 'Reattach original mail and continue'
+                  : 'Continue in Area'}
+              </Button>
+            ) : null}
+          </DialogContent>
+        </Dialog>
+      ) : null}
       {thread ? null : (
         <header
           data-assistant-header
@@ -1515,13 +1583,17 @@ export function AssistantChat({
             userName={userName}
           />
           <div className="flex w-full max-w-[320px] flex-col gap-2">
-            {(primaryView === 'files' && assistantDocument
-              ? assistantPhrases(primaryView, assistantDocument)
-              : chatScopeKind === 'work'
-                ? WORK_SUGGESTIONS
-                : selectedThreadId
-                  ? THREAD_SUGGESTIONS
-                  : BASE_SUGGESTIONS
+            {(inboxLinkIds
+              ? inboxLinkIds.length
+                ? SELECTED_MAIL_SUGGESTIONS
+                : AREA_MAIL_SUGGESTIONS
+              : primaryView === 'files' && assistantDocument
+                ? assistantPhrases(primaryView, assistantDocument)
+                : chatScopeKind === 'work'
+                  ? WORK_SUGGESTIONS
+                  : selectedThreadId
+                    ? THREAD_SUGGESTIONS
+                    : BASE_SUGGESTIONS
             ).map((s) => (
               <PromptSuggestion
                 key={s}
@@ -1708,10 +1780,23 @@ const BASE_SUGGESTIONS = [
   'Find every receipt from last year and label them Receipts',
 ];
 
+const AREA_MAIL_SUGGESTIONS = [
+  'Which messages need my reply? Show the original emails.',
+  'What deadlines or decisions came up this week?',
+  'Which replies am I waiting for in this Area?',
+];
+
+const SELECTED_MAIL_SUGGESTIONS = [
+  'Read these conversations and summarize what changed.',
+  'Draft replies for my review where I owe an answer.',
+  'What commitments and dates should I track?',
+];
+
 const THREAD_SUGGESTIONS = [
   'Summarize this thread',
   'Draft a polite no to the latest message',
   'Extract action items',
+  'Watch for a reply to my last sent message and notify me when it arrives.',
 ];
 
 const WORK_SUGGESTIONS = [

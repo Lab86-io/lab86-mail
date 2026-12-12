@@ -1,14 +1,8 @@
 import Kingfisher
 import SwiftUI
 
-// One area's home, brief-first, backed by the read-only `area_home` server tool.
-// Leads with the durable living brief, then the real linked sections the server
-// contract provides. Loads by stable id; a missing/archived area is unavailable
-// with a route back, never invented data.
-//
-// The page is keyed on the Area id (W1): a switch to another Area starts a
-// fresh page with its own cached detail, instead of showing the previous
-// Area's brief and inbox until `area_home` returns.
+// Open to mail. Keep the brief one switch away and retain the inbox state
+// while reading it. A new Area gets a new page and a fresh selection.
 struct AreaDetailView: View {
     let route: AreaRoute
 
@@ -18,20 +12,34 @@ struct AreaDetailView: View {
     }
 }
 
-struct AreaDetailPage: View {
-    private enum AreaSurface: String, CaseIterable, Identifiable {
-        case brief
-        case inbox
+enum AreaSurface: String, CaseIterable, Identifiable {
+    case inbox, brief
+    static let initial: Self = .inbox
+    var id: String { rawValue }
+    var title: String { self == .inbox ? "Inbox" : "Brief" }
+}
 
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .brief: "Brief"
-            case .inbox: "Inbox"
-            }
+enum AreaInboxFilter: String, CaseIterable {
+    case all = "All"
+    case unread = "Unread"
+    case needsReply = "Needs reply"
+    case starred = "Starred"
+
+    func matches(_ row: AreaDetail.MailRow, search: String) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.isEmpty || [row.sender, row.subject, row.snippet].contains(where: {
+            $0.localizedCaseInsensitiveContains(query)
+        }) else { return false }
+        switch self {
+        case .all: return true
+        case .unread: return row.unread
+        case .needsReply: return row.needsReply == true
+        case .starred: return row.starred == true
         }
     }
+}
 
+struct AreaDetailPage: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let route: AreaRoute
@@ -40,7 +48,21 @@ struct AreaDetailPage: View {
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var isUnavailable = false
-    @State private var surface: AreaSurface = .brief
+    @State private var surface = AreaSurface.initial
+    @State private var search = ""
+    @State private var filter = AreaInboxFilter.all
+    @State private var moreRows: [AreaDetail.MailRow] = []
+    @State private var nextCursor: String?
+    @State private var reachedEnd = false
+    @State private var paging = false
+    @State private var pageError = false
+    @State private var pageGeneration = 0
+    @State private var hiddenMail: [String: Date] = [:]
+    @State private var followUps: AreaFollowUps?
+    @State private var followUpGeneration = 0
+    @State private var changingWatch = false
+    @State private var followUpError: String?
+    @State private var outsideWatchID: String?
     @State private var showsImagePrompt = false
     @State private var imageURLDraft = ""
     @State private var showsManagement = false
@@ -152,23 +174,20 @@ struct AreaDetailPage: View {
     @ViewBuilder
     private func loadedBody(_ detail: AreaDetail) -> some View {
         #if os(macOS)
-        // An Area on a desktop is a working context, not a pair of mutually
-        // exclusive tabs. Keep its living brief visible while the complete
-        // Area inbox remains available beside it; the divider is draggable.
         HSplitView {
-            VStack(spacing: 0) {
-                areaBriefHeader(detail)
-                Divider()
-                briefSurface(detail)
-            }
-            .frame(minWidth: 360, idealWidth: 620, maxWidth: .infinity)
-
             VStack(spacing: 0) {
                 areaInboxHeader(detail)
                 Divider()
                 inboxSurface(detail)
             }
-            .frame(minWidth: 280, idealWidth: 380, maxWidth: 520)
+            .frame(minWidth: 360, idealWidth: 620, maxWidth: .infinity)
+
+            VStack(spacing: 0) {
+                areaBriefHeader(detail)
+                Divider()
+                briefSurface(detail)
+            }
+            .frame(minWidth: 300, idealWidth: 380, maxWidth: 520)
         }
         .background(environment.theme.paperColor)
         .accessibilityElement(children: .contain)
@@ -206,7 +225,8 @@ struct AreaDetailPage: View {
             .help(refreshLabel)
             .accessibilityLabel("Refresh Area brief")
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, 62)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
         .background(.bar)
     }
@@ -228,9 +248,7 @@ struct AreaDetailPage: View {
             }
             .help(inboxEditMode.isEditing ? "Finish selecting conversations" : "Select conversations")
         }
-        .padding(.leading, 14)
-        // The trailing space keeps this header clear of the floating Area menu.
-        .padding(.trailing, 62)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
         .background(.bar)
     }
@@ -338,16 +356,159 @@ struct AreaDetailPage: View {
 
     // The area's mail as a first-class inbox list — same rows the brief's Mail
     // section samples, but as the whole surface.
+    private func askInbox(_ rows: [AreaDetail.MailRow]) {
+        let links = rows.compactMap(\.linkID)
+        guard links.count == rows.count, links.count <= 12 else { return }
+        let name = detail?.identity.name ?? route.name ?? "Area"
+        let label = links.isEmpty ? "\(name) inbox" : "\(name) · \(links.count) selected"
+        environment.startAssistantChat(scope: .init(
+            kind: .area, contextID: route.areaID, label: label, inboxLinkIDs: links
+        ))
+    }
+
+    private func loadMoreMail() async {
+        guard !paging else { return }
+        let generation = pageGeneration
+        paging = true
+        pageError = false
+        defer { if generation == pageGeneration { paging = false } }
+        do {
+            let page = try await environment.store.areaMailPage(route.areaID, cursor: nextCursor)
+            guard generation == pageGeneration else { return }
+            moreRows += page.rows
+            nextCursor = page.next
+            reachedEnd = page.next == nil
+        } catch {
+            if generation == pageGeneration && !error.isCancellation { pageError = true }
+        }
+    }
+
+    private func refreshFollowUps() async {
+        followUpGeneration += 1
+        let generation = followUpGeneration
+        do {
+            let result = try await environment.store.areaFollowUps(route.areaID)
+            guard generation == followUpGeneration, !Task.isCancelled else { return }
+            followUps = result
+            followUpError = nil
+        } catch {
+            guard generation == followUpGeneration, !error.isCancellation else { return }
+            followUpError = "Couldn’t refresh follow-ups."
+        }
+    }
+
+    private func changeFollowUp(_ action: () async throws -> Void) async {
+        guard !changingWatch else { return }
+        changingWatch = true
+        followUpGeneration += 1
+        defer { changingWatch = false }
+        do {
+            try await action()
+            await refreshFollowUps()
+        } catch {
+            if !error.isCancellation { followUpError = error.localizedDescription }
+        }
+    }
+
+    @ViewBuilder
+    private var replyWatches: some View {
+        if let followUpError {
+            HStack {
+                Text(followUpError).font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                Button("Refresh") { Task { await refreshFollowUps() } }
+                    .buttonStyle(.borderless)
+            }.selectionDisabled()
+        }
+        if let followUps, !followUps.items.isEmpty {
+            DisclosureGroup {
+                ForEach(followUps.items) { item in
+                    HStack {
+                        Button {
+                            environment.navigation.openWork(id: item.id, title: item.title)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                Text(item.requirement).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }.buttonStyle(.plain)
+                        Spacer()
+                        Button("Stop watching") {
+                            Task {
+                                await changeFollowUp {
+                                    try await environment.store.stopAreaFollowUp(route.areaID, workID: item.id)
+                                }
+                            }
+                        }.buttonStyle(.borderless).disabled(changingWatch)
+                    }
+                }
+            } label: {
+                Text(followUps.paused ? "Follow-ups paused (\(followUps.items.count))" : "Waiting for replies (\(followUps.items.count))")
+                    .font(.subheadline.weight(.medium))
+            }
+            .selectionDisabled()
+        }
+    }
+
     private func inboxSurface(_ detail: AreaDetail) -> some View {
-        List(selection: $inboxSelection) {
-            if detail.mail.isEmpty {
+        let rows = AreaDetail.uniqueMailRows(detail.mail + moreRows)
+            .filter { hiddenMail[$0.id] != $0.date && filter.matches($0, search: search) }
+            .sorted { $0.date > $1.date }
+        let canLoad = detail.hasMoreMail == true && !reachedEnd
+        return List(selection: $inboxSelection) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(detail.identity.name).font(.headline).lineLimit(1)
+                    Spacer()
+                    Button("Ask about mail", systemImage: "bubble.left") { askInbox([]) }
+                        .buttonStyle(.bordered)
+                }
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search loaded mail", text: $search)
+                    if !search.isEmpty {
+                        Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                    Menu {
+                        Picker("Show", selection: $filter) {
+                            ForEach(AreaInboxFilter.allCases, id: \.self) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                    } label: {
+                        Label(filter.rawValue, systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            .listRowSeparator(.hidden)
+            .selectionDisabled()
+            if let loadError {
+                Label("Showing the last saved mail. \(loadError)", systemImage: "wifi.slash")
+                    .font(.footnote).foregroundStyle(.secondary).selectionDisabled()
+            }
+            if let outsideWatchID {
+                HStack {
+                    Text("Already watching for a reply outside this Area.").font(.footnote)
+                    Spacer()
+                    Button("Open") {
+                        environment.navigation.openWork(id: outsideWatchID, title: "Waiting for a reply")
+                        self.outsideWatchID = nil
+                    }.buttonStyle(.borderless)
+                }.selectionDisabled()
+            }
+            replyWatches
+            if rows.isEmpty && (canLoad || !search.isEmpty || filter != .all) {
+                Text("No matches in loaded conversations.").foregroundStyle(.secondary)
+            } else if rows.isEmpty {
                 ContentUnavailableView(
                     "No mail filed here yet",
                     systemImage: "tray",
                     description: Text("The classifier files this area’s conversations as it learns your context.")
                 )
             } else {
-                ForEach(detail.mail) { row in
+                ForEach(rows) { row in
                     if inboxEditMode.isEditing {
                         AreaMailRowView(row: row)
                             .tag(row.id)
@@ -378,18 +539,30 @@ struct AreaDetailPage: View {
                             .tint(.orange)
                         }
                         .contextMenu {
+                            Button("Watch for reply", systemImage: "bell") {
+                                Task {
+                                    await changeFollowUp {
+                                        outsideWatchID = nil
+                                        outsideWatchID = try await environment.store.watchAreaReply(route.areaID, row: row)
+                                    }
+                                }
+                            }
+                            .disabled(changingWatch)
                             inboxMoveMenu(rows: [row])
                         }
                     }
                 }
-                if detail.counts.mail > detail.mail.count {
-                    Text("Showing the \(detail.mail.count) most relevant of \(detail.counts.mail) conversations.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowSeparator(.hidden)
+            }
+            if canLoad {
+                Button(pageError ? "Try loading more mail again" : paging ? "Loading…" : "Load more mail") {
+                    Task { await loadMoreMail() }
                 }
+                .disabled(paging)
+                .selectionDisabled()
             }
         }
+        .onChange(of: search) { inboxSelection.removeAll() }
+        .onChange(of: filter) { inboxSelection.removeAll() }
         .listStyle(.plain)
         .environment(\.editMode, $inboxEditMode)
         .scrollContentBackground(.hidden)
@@ -400,17 +573,24 @@ struct AreaDetailPage: View {
         // Clearance for the floating controls the hidden bar used to provide.
         .contentMargins(.top, 52, for: .scrollContent)
         #endif
-        .refreshable { await load(initial: false) }
+        .task { await refreshFollowUps() }
+        .refreshable {
+            await load(initial: false)
+            await refreshFollowUps()
+        }
         .safeAreaInset(edge: .bottom) {
-            if inboxEditMode.isEditing, !inboxSelection.isEmpty {
-                inboxBulkToolbar(detail)
+            let selected = rows.filter { inboxSelection.contains($0.id) }
+            if inboxEditMode.isEditing, !selected.isEmpty {
+                inboxBulkToolbar(selected)
             }
         }
     }
 
-    private func inboxBulkToolbar(_ detail: AreaDetail) -> some View {
-        let rows = detail.mail.filter { inboxSelection.contains($0.id) }
-        return HStack {
+    private func inboxBulkToolbar(_ rows: [AreaDetail.MailRow]) -> some View {
+        HStack {
+            Button("Ask", systemImage: "bubble.left") { askInbox(rows) }
+                .disabled(rows.isEmpty || rows.count > 12 || rows.contains { $0.linkID == nil })
+            Spacer()
             Button("Archive", systemImage: "archivebox") {
                 Task { await performInboxAction("archive", rows: rows) }
             }
@@ -450,6 +630,9 @@ struct AreaDetailPage: View {
     ) async {
         guard !rows.isEmpty else { return }
         if await environment.store.mutateAreaMail(rows, action: action, category: category) {
+            if action == "archive" || action == "trash" || action == "remove_area" {
+                for row in rows { hiddenMail[row.id] = row.date }
+            }
             inboxSelection.removeAll()
             inboxEditMode = .inactive
             await load(initial: false)
@@ -820,7 +1003,17 @@ struct AreaDetailPage: View {
         if detail == nil { isLoading = true }
         defer { isLoading = false }
         do {
-            detail = try await environment.store.loadAreaDetail(route.areaID)
+            let fresh = try await environment.store.loadAreaDetail(route.areaID)
+            if detail?.mail != fresh.mail || detail?.hasMoreMail != fresh.hasMoreMail {
+                pageGeneration += 1
+                paging = false
+                pageError = false
+                moreRows = []
+                nextCursor = nil
+                reachedEnd = false
+                inboxSelection.formIntersection(fresh.mail.map(\.id))
+            }
+            detail = fresh
             loadError = nil
             isUnavailable = false
         } catch {
@@ -1069,7 +1262,9 @@ private struct AreaMailRowView: View {
                             weight: row.unread ? .semibold : .regular
                         ))
                         .lineLimit(1)
-                    if row.linkStatus == "candidate" { SuggestedTag() }
+                    if row.needsReply == true {
+                        Text("Needs reply").font(.caption2.weight(.medium)).foregroundStyle(.tint)
+                    } else if row.linkStatus == "candidate" { SuggestedTag() }
                     Spacer(minLength: 4)
                     Text(row.date, format: .dateTime.month().day())
                         .font(.caption)

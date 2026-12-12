@@ -3,6 +3,7 @@ export interface ReplyWatch {
   id: string;
   accountId: string;
   threadId: string;
+  threadOnly?: boolean;
   senderEmails: string[];
   requirement: string;
   after: number;
@@ -30,6 +31,7 @@ export function mailAddresses(header: string): string[] {
 /** A candidate must be new incoming mail from the expected person, never our sent copy. */
 export function isReplyCandidate(watch: ReplyWatch, message: ReplyMessage, selfEmails: string[]): boolean {
   if (message.accountId !== watch.accountId || message.receivedAt <= watch.after) return false;
+  if (watch.threadOnly && message.providerThreadId !== watch.threadId) return false;
   const from = mailAddresses(message.from);
   if (!from.length || from.some((email) => selfEmails.includes(email))) return false;
   if (!from.some((email) => watch.senderEmails.includes(email))) return false;

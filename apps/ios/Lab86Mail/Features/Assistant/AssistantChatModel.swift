@@ -48,6 +48,41 @@ struct AssistantChatScope: Equatable, Sendable {
     let contextID: String?
     let label: String?
 
+    // nil keeps Area teaching. An empty selection means its whole inbox.
+    var inboxLinkIDs: [String]? = nil
+
+    var areaReference: JSONValue? {
+        guard kind == .area, let contextID else { return nil }
+        if let inboxLinkIDs {
+            return .object(["mode": .string("inbox"), "areaId": .string(contextID),
+                            "linkIds": .array(inboxLinkIDs.map(JSONValue.string))])
+        }
+        return .object(["mode": .string("area"), "areaId": .string(contextID)])
+    }
+
+    // Opening History always restores the saved scope, even when another
+    // selection was attached to the composer. Only the server verifies mail.
+    static func restored(from session: JSONValue, inboxName: String?) throws -> Self {
+        guard let saved = session["scope"] else { return .global }
+        guard let kind = Kind(rawValue: saved["kind"]?.stringValue ?? "") else {
+            throw BackendError.invalidResponse
+        }
+        if kind == .global { return .global }
+        guard let id = saved[kind == .area ? "areaId" : "workId"]?.stringValue?.nilIfBlank else {
+            throw BackendError.invalidResponse
+        }
+        guard let selection = saved["inboxLinkIds"] else {
+            return Self(kind: kind, contextID: id, label: kind == .area ? "Area" : "Work")
+        }
+        guard kind == .area, let inboxName, let values = selection.arrayValue else {
+            throw BackendError.server(status: 409, message: "This mail selection changed. Select the conversations again.")
+        }
+        let links = values.compactMap(\.stringValue)
+        guard links.count == values.count else { throw BackendError.invalidResponse }
+        let label = links.isEmpty ? "\(inboxName) inbox" : "\(inboxName) · \(links.count) selected"
+        return Self(kind: .area, contextID: id, label: label, inboxLinkIDs: links)
+    }
+
     static let global = AssistantChatScope(kind: .global, contextID: nil, label: nil)
 }
 
@@ -257,7 +292,7 @@ struct AssistantChatMessage: Identifiable, Equatable, Sendable {
 @Observable
 final class AssistantChatModel {
     private(set) var sessionID: String
-    let scope: AssistantChatScope
+    private(set) var scope: AssistantChatScope
     private(set) var messages: [AssistantChatMessage] = []
     private(set) var isStreaming = false
     /// The document open in a Work thread's document mode, sent with every
@@ -1052,9 +1087,7 @@ final class AssistantChatModel {
             scopeLine = scope.contextID.map {
                 "This conversation is scoped to Albatross Area \($0). Keep context and actions within that Area unless the user explicitly broadens scope."
             }
-            if let areaID = scope.contextID {
-                body["areaDiscovery"] = .object(["mode": .string("area"), "areaId": .string(areaID)])
-            }
+            body["areaDiscovery"] = scope.areaReference
         case .work:
             scopeLine = nil
             if let workID = scope.contextID {
@@ -1326,6 +1359,9 @@ final class AssistantChatModel {
             "areaId": scope.kind == .area ? scope.contextID.map(JSONValue.string) ?? .null : .null,
             "workId": scope.kind == .work ? scope.contextID.map(JSONValue.string) ?? .null : .null,
         ]
+        if let links = scope.inboxLinkIDs {
+            body["inboxLinkIds"] = .array(links.map(JSONValue.string))
+        }
         // A Work thread is shared by every device: the server merges by
         // message id from the copy this save started from.
         if WorkThreadSession.isThreadID(sessionID) {
@@ -1657,8 +1693,11 @@ final class AssistantChatModel {
         guard !isStreaming, !isUploading else { return }
         do {
             let encoded = sessionID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sessionID
-            let result = try await backend.get(path: "/api/chats?id=\(encoded)")
-            guard let session = result["session"] else { throw BackendError.invalidResponse }
+            let result = try await backend.get(path: "/api/chats?id=\(encoded)&validateInbox=1")
+            guard let session = result["session"], session.objectValue != nil else { throw BackendError.invalidResponse }
+            let savedScope = try AssistantChatScope.restored(from: session, inboxName: result["inboxName"]?.stringValue)
+            guard !isStreaming, !isUploading, !Task.isCancelled else { return }
+            scope = savedScope
             let restored = (session["messages"]?.arrayValue ?? []).compactMap(Self.message(from:))
             self.sessionID = sessionID
             messages = restored

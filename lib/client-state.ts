@@ -126,6 +126,9 @@ export interface ClientState {
   setAssistantDocument: (document: AssistantDocumentContext | null) => void;
   chatScopeKind: 'global' | 'area' | 'work';
   chatScopeAreaId: string | null;
+  // null is ordinary Area chat. [] means its inbox. Only server-checked link
+  // references travel with questions, never snippets or copied message text.
+  chatInboxLinkIds: string[] | null;
   chatScopeWorkId: string | null;
   chatScopeLabel: string | null;
   // Reader takes over (almost) the whole window; not persisted.
@@ -218,6 +221,7 @@ export interface ClientState {
   setChatScope: (scope: {
     kind: 'global' | 'area' | 'work';
     areaId?: string | null;
+    inboxLinkIds?: string[];
     workId?: string | null;
     label?: string | null;
   }) => void;
@@ -466,6 +470,7 @@ export const useClientStore = create<ClientState>()(
       setAssistantDocument: (assistantDocument) => set({ assistantDocument }),
       chatScopeKind: 'global',
       chatScopeAreaId: null,
+      chatInboxLinkIds: null,
       chatScopeWorkId: null,
       chatScopeLabel: null,
       threadFullscreen: false,
@@ -588,11 +593,13 @@ export const useClientStore = create<ClientState>()(
       setRailWidth: (railWidth) => set({ railWidth }),
       setAiBarOpen: (aiBarOpen) => set({ aiBarOpen }),
       setAssistantPresentation: (assistantPresentation) => set({ assistantPresentation, aiBarOpen: true }),
-      setChatScope: ({ kind, areaId, workId, label }) =>
+      setChatScope: ({ kind, areaId, workId, label, inboxLinkIds }) =>
         set({
           assistantBriefContext: null,
           chatScopeKind: kind,
           chatScopeAreaId: areaId || null,
+          chatInboxLinkIds: kind === 'area' && areaId && inboxLinkIds ? [...inboxLinkIds] : null,
+          assistantInvitation: null,
           chatScopeWorkId: workId || null,
           chatScopeLabel: kind === 'global' ? null : label?.trim() || null,
         }),

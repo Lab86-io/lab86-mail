@@ -637,6 +637,8 @@ final class NavigationModel {
             openSavedFile(id: file, title: query["title"])
         } else if let view = query["view"], !view.isEmpty {
             openPrimaryView(view)
+        } else if url.scheme == "lab86", url.host == "ask" {
+            selectPrimary(.chat)
         } else if Self.isFilesRoute(route) {
             selectPrimary(.files)
         } else if route.contains("needs-you") || route.contains("obligation") {

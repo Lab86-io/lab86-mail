@@ -125,6 +125,50 @@ describe('incoming Area mail', () => {
       return { areaId, linkId };
     });
     const queryArgs = { internalSecret: SECRET, userId: USER, areaId };
+    const page = (cursor: string | null) =>
+      runtime.query(api.albatross.areaInbox, {
+        ...queryArgs,
+        query: 'kickoff',
+        filter: 'unread',
+        paginationOpts: { numItems: 40, cursor },
+      });
+    const one = await page(null);
+    expect(one.page).toEqual([]);
+    expect(one.isDone).toBe(false);
+    const two = await page(one.continueCursor);
+    const last = await page(two.continueCursor);
+    expect(last.isDone).toBe(true);
+    expect(last.page.map((row) => row.linkId)).toEqual([linkId]);
+    const reference = { ...queryArgs, linkIds: [linkId] };
+    expect(await runtime.query(api.albatross.areaInboxFocus, reference)).toEqual({
+      areaId,
+      name: 'Work',
+      threads: [{ account: scope.accountId, threadId: 'thread_1' }],
+    });
+    expect(
+      await runtime.query(api.albatross.areaInboxFocus, { ...reference, userId: 'someone-else' }),
+    ).toBeNull();
+    expect(
+      await runtime.query(api.albatross.areaInboxFocus, { ...reference, linkIds: ['missing'] }),
+    ).toBeNull();
+    expect(
+      await runtime.query(api.albatross.areaInboxFocus, { ...reference, linkIds: [linkId, linkId] }),
+    ).toBeNull();
+    const unrelated = await runtime.run((ctx) =>
+      ctx.db.insert('areas', {
+        userId: USER,
+        name: 'Other',
+        kind: 'project',
+        status: 'active',
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+    );
+    expect(await runtime.query(api.albatross.areaInboxFocus, { ...reference, areaId: unrelated })).toBeNull();
+    await runtime.run((ctx) => ctx.db.patch(linkId, { status: 'rejected' }));
+    expect(await runtime.query(api.albatross.areaInboxFocus, reference)).toBeNull();
+    expect((await page(two.continueCursor)).page).toEqual([]);
+    await runtime.run((ctx) => ctx.db.patch(linkId, { status: 'verified' }));
     const before = await runtime.query(api.albatross.areaHome, queryArgs);
     expect(before.mail.some((row) => row.providerThreadId === 'thread_1')).toBe(false);
     const confirmed = await runtime.run((ctx) => ctx.db.get(linkId));

@@ -1,14 +1,7 @@
 'use client';
 
-// Area home is an Area Brief: an editorial, continuously-updated lead on one
-// area of life, followed by the operational work it owns, then supporting
-// evidence. The brief (generated lede/summary) is the page's thesis — not a
-// card among controls. It answers, in order: what matters now, what needs you,
-// what is moving, which Project/Epic owns the multi-week work, and what evidence
-// supports that understanding. Artifacts (mail/events/tasks/context) are
-// evidence, deliberately capped so a noisy mailbox can't become the center of
-// gravity.
-//
+// The Area inbox loads independently. Opening the brief mounts its existing
+// document, artifact or structured renderer on demand.
 // Research references for the Area Brief:
 // - Mobbin/Asana project overview (0f8c5ba7, 140afee3, 91b6ac7f): a generated
 //   AI summary is the page thesis and coexists with a live state pill + a
@@ -24,7 +17,14 @@
 //   projects guide (summary-coexists-with-live-work, progressive disclosure).
 // Plans have no standalone destination; projects/places are area components.
 
-import { useConvexAuth, useQuery_experimental as useConvexQuery, useMutation, useQuery } from 'convex/react';
+import {
+  useConvexAuth,
+  useQuery_experimental as useConvexQuery,
+  useMutation,
+  usePaginatedQuery,
+  useQuery,
+} from 'convex/react';
+import { ConvexError } from 'convex/values';
 import { ArrowRight, ChevronDown, Inbox, MoreHorizontal, RefreshCw, Search, X } from 'lucide-react';
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -82,10 +82,13 @@ import {
   workNeedsYouRows,
 } from '@/lib/albatross/area-home';
 import {
+  AREA_MAIL_SELECTION_LIMIT,
+  type AreaMailFilter,
   areaMailRowKey,
   areaMailRowVersion,
   filterAreaMailRows,
   selectedVisibleAreaMailRows,
+  uniqueAreaMailRows,
 } from '@/lib/albatross/area-mail';
 import { isBriefArtifactReadyMessage } from '@/lib/albatross/artifact-ready';
 import { WORK_STATE_HINT, WORK_STATE_LABEL } from '@/lib/albatross/work-state';
@@ -105,6 +108,8 @@ import { postBriefTheme } from '@/lib/theme/brief-theme';
 import { cn } from '@/lib/utils';
 
 interface AreaMailRow {
+  linkId: string;
+  needsReply: boolean;
   providerThreadId: string;
   latestMessageId?: string | null;
   accountId: string;
@@ -329,40 +334,17 @@ function useMinuteNow() {
   return now;
 }
 
-// The Area page is a lens on one part of a life: what it says right now, what
-// is being carried inside it, and the mail that feeds it.
-export type AreaView = 'brief' | 'albatrosses';
+export type AreaView = 'inbox' | 'brief' | 'albatrosses';
 
-/**
- * Area detail is one desktop workbench: the editorial brief and the mail that
- * informs it stay visible together. Narrow web widths use the same two
- * surfaces in a vertical reading order rather than hiding either behind tabs.
- */
-function AreaWorkbench({ home, brief }: { home: AreaHomeData; brief: ReactNode }) {
+function AreaBriefPane({ home, brief }: { home: AreaHomeData; brief: ReactNode }) {
   return (
-    <div
-      data-area-workbench
-      className="scrollable grid h-full min-h-0 grid-cols-1 overflow-y-auto bg-[var(--color-bg)] min-[1100px]:grid-cols-[minmax(0,1.15fr)_minmax(380px,0.85fr)] min-[1100px]:grid-rows-1 min-[1100px]:overflow-hidden"
-    >
-      <section
-        aria-label={`${home.area.name} brief`}
-        data-area-brief-column
-        className="min-h-[620px] min-w-0 overflow-hidden border-b border-[var(--color-border)] min-[1100px]:min-h-0 min-[1100px]:border-b-0 min-[1100px]:border-r"
-      >
-        {brief}
-      </section>
-      <aside
-        aria-label={`${home.area.name} inbox`}
-        data-area-inbox-column
-        className="min-h-[520px] min-w-0 overflow-hidden min-[1100px]:min-h-0"
-      >
-        <AreaInbox home={home} />
-      </aside>
-    </div>
+    <section aria-label={`${home.area.name} brief`} className="h-full min-w-0 overflow-hidden">
+      {brief}
+    </section>
   );
 }
 
-function AreaWorkButton({ onOpen, compact = false }: { onOpen: () => void; compact?: boolean }) {
+function AreaInboxButton({ onOpen, compact = false }: { onOpen: () => void; compact?: boolean }) {
   return (
     <button
       type="button"
@@ -372,7 +354,7 @@ function AreaWorkButton({ onOpen, compact = false }: { onOpen: () => void; compa
         compact && 'px-2 py-0.5 text-[10.5px]',
       )}
     >
-      Albatrosses
+      Back to inbox
     </button>
   );
 }
@@ -400,11 +382,8 @@ export function AreaHome() {
 
   // Keyed remount per area: section scroll state and fact busy-state must not
   // leak between areas.
-  return selection.areaId ? (
-    <AreaHomeBody key={selection.areaId} areaId={selection.areaId} />
-  ) : (
-    <AreaChooser />
-  );
+  const area = areas?.find((item) => item._id === selection.areaId);
+  return area ? <AreaHomeBody key={area._id} area={area} /> : <AreaChooser />;
 }
 
 // No area selected: the overview grid doubles as the chooser.
@@ -513,7 +492,7 @@ function AreaChooserCard({ area, onOpen }: { area: AreaOverviewRow; onOpen: () =
         ))}
       </div>
       <span className="mt-3 flex items-center gap-1 text-[11.5px] font-medium text-[var(--color-accent)] opacity-0 transition-opacity group-hover:opacity-100">
-        Open brief <ArrowRight className="size-3" aria-hidden />
+        Open inbox <ArrowRight className="size-3" aria-hidden />
       </span>
     </button>
   );
@@ -529,25 +508,84 @@ function OverviewBadge({ label, tone }: { label: string; tone: 'attention' | 'ac
   return <span className={cn('rounded border px-1.5 py-0.5 text-[10.5px]', toneClass)}>{label}</span>;
 }
 
+// The inbox and brief share one refresh lifecycle for this Area. Switching
+// views unmounts the document, but never starts a second automatic edition.
+function useAreaBriefRefresh(areaId: string) {
+  const requestedInitialArtifact = useRef(false);
+  const [artifactRefreshing, setArtifactRefreshing] = useState(false);
+  const [artifactRefreshError, setArtifactRefreshError] = useState<string | null>(null);
+  const refreshArtifact = useCallback(async () => {
+    if (artifactRefreshing) return;
+    setArtifactRefreshing(true);
+    setArtifactRefreshError(null);
+    try {
+      const response = await fetch(`/api/albatross/area/${encodeURIComponent(areaId)}/brief`, {
+        method: 'POST',
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || 'Area artifact refresh failed.');
+    } catch (error) {
+      setArtifactRefreshError(error instanceof Error ? error.message : 'Area artifact refresh failed.');
+    } finally {
+      setArtifactRefreshing(false);
+    }
+  }, [areaId, artifactRefreshing]);
+
+  return { artifactRefreshing, artifactRefreshError, refreshArtifact, requestedInitialArtifact };
+}
+
 // Thin wrapper so "Try again" can force a fresh mount of the querying content
 // (re-running the Convex read) without smuggling a bogus arg into the validated
 // areaHome query.
-function AreaHomeBody({ areaId }: { areaId: string }) {
+function AreaHomeBody({ area }: { area: AreaOverviewRow }) {
   const [retryKey, setRetryKey] = useState(0);
-  return <AreaHomeContent key={retryKey} areaId={areaId} onRetry={() => setRetryKey((n) => n + 1)} />;
+  const [view, setView] = useState<AreaView>('inbox');
+  const refresh = useAreaBriefRefresh(area._id);
+  const setSelectedAreaId = useClientStore((s) => s.setSelectedAreaId);
+  return (
+    <div data-area-workbench className="h-full min-w-0">
+      <section hidden={view !== 'inbox'} aria-label={`${area.name} inbox`} className="h-full">
+        <AreaInbox area={area} onViewChange={setView} />
+      </section>
+      {view === 'brief' ? (
+        <AreaHomeContent
+          key={retryKey}
+          refresh={refresh}
+          areaId={area._id}
+          onRetry={() => setRetryKey((n) => n + 1)}
+          onOpenInbox={() => setView('inbox')}
+        />
+      ) : null}
+      {view === 'albatrosses' ? (
+        <AreaAlbatrosses
+          areaId={area._id}
+          areaName={area.name}
+          onAllAreas={() => setSelectedAreaId(null)}
+          onViewChange={setView}
+        />
+      ) : null}
+    </div>
+  );
 }
 
-function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => void }) {
+function AreaHomeContent({
+  refresh,
+  areaId,
+  onRetry,
+  onOpenInbox,
+}: {
+  refresh: ReturnType<typeof useAreaBriefRefresh>;
+  areaId: string;
+  onRetry: () => void;
+  onOpenInbox: () => void;
+}) {
   const { isAuthenticated } = useConvexAuth();
   const setSelectedAreaId = useClientStore((s) => s.setSelectedAreaId);
   const setAiBarOpen = useClientStore((s) => s.setAiBarOpen);
   const setChatScope = useClientStore((s) => s.setChatScope);
   const now = useMinuteNow();
-  const [artifactRefreshing, setArtifactRefreshing] = useState(false);
-  const [artifactRefreshError, setArtifactRefreshError] = useState<string | null>(null);
   const [showStructuredFallback, setShowStructuredFallback] = useState(false);
-  const [areaView, setAreaView] = useState<AreaView>('brief');
-  const requestedInitialArtifact = useRef(false);
+  const { artifactRefreshing, artifactRefreshError, refreshArtifact, requestedInitialArtifact } = refresh;
   // Error-tolerant read: the persisted area id can outlive the area (deleted
   // in Settings) — that must degrade honestly, not crash the surface.
   const result = useConvexQuery({
@@ -569,23 +607,6 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
   const needsYouSnapshot = useNeedsYouSnapshot();
 
   const loadedHome = result.status === 'success' ? (result.data as AreaHomeData) : null;
-  const refreshArtifact = useCallback(async () => {
-    if (artifactRefreshing) return;
-    setArtifactRefreshing(true);
-    setArtifactRefreshError(null);
-    try {
-      const response = await fetch(`/api/albatross/area/${encodeURIComponent(areaId)}/brief`, {
-        method: 'POST',
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || 'Area artifact refresh failed.');
-    } catch (error) {
-      setArtifactRefreshError(error instanceof Error ? error.message : 'Area artifact refresh failed.');
-    } finally {
-      setArtifactRefreshing(false);
-    }
-  }, [areaId, artifactRefreshing]);
-
   // Existing Area brief records predate full HTML artifacts. Compose the first
   // document on open once, while leaving the explicit refresh control as the
   // force-new-edition path thereafter.
@@ -600,7 +621,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
     if (requestedInitialArtifact.current) return;
     requestedInitialArtifact.current = true;
     void refreshArtifact();
-  }, [loadedHome, refreshArtifact]);
+  }, [loadedHome, refreshArtifact, requestedInitialArtifact]);
 
   useEffect(() => {
     if (
@@ -636,8 +657,8 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
               <Button type="button" variant="outline" size="sm" onClick={onRetry}>
                 Try again
               </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setSelectedAreaId(null)}>
-                All areas
+              <Button type="button" variant="ghost" size="sm" onClick={onOpenInbox}>
+                Back to inbox
               </Button>
             </div>
           </div>
@@ -650,17 +671,6 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
   }
 
   const home = result.data as AreaHomeData;
-
-  if (areaView === 'albatrosses') {
-    return (
-      <AreaAlbatrosses
-        areaId={home.area._id}
-        areaName={home.area.name}
-        onAllAreas={() => setSelectedAreaId(null)}
-        onViewChange={setAreaView}
-      />
-    );
-  }
 
   // The ledger items that belong to an Albatross of this area join the same
   // section, so "Needs you" means one thing here and on the page. The generated
@@ -694,7 +704,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
     !showStructuredFallback
   ) {
     return (
-      <AreaWorkbench
+      <AreaBriefPane
         home={home}
         brief={withLedger(
           <div className="relative h-full min-h-0 overflow-hidden bg-[var(--color-bg)] pt-14">
@@ -712,7 +722,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
                 <AreaMark area={home.area} />
                 <span className="max-w-48 truncate text-[12px] font-medium">{home.area.name}</span>
                 <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" aria-hidden />
-                <AreaWorkButton onOpen={() => setAreaView('albatrosses')} compact />
+                <AreaInboxButton onOpen={onOpenInbox} compact />
               </div>
               <div className="pointer-events-auto flex items-center gap-1 rounded-ui border border-[var(--color-border)]/80 bg-[var(--color-surface-float)]/95 p-1 shadow-[var(--shadow-soft)] backdrop-blur-md">
                 <button
@@ -759,7 +769,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
     !showStructuredFallback
   ) {
     return (
-      <AreaWorkbench
+      <AreaBriefPane
         home={home}
         brief={withLedger(
           <AreaArtifactCanvas
@@ -775,7 +785,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
               setAiBarOpen(true);
             }}
             onAllAreas={() => setSelectedAreaId(null)}
-            onOpenAlbatrosses={() => setAreaView('albatrosses')}
+            onOpenInbox={onOpenInbox}
             onStructuredFallback={() => setShowStructuredFallback(true)}
             pulse={pulse}
           />,
@@ -787,7 +797,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
   if (!showStructuredFallback) {
     const failed = home.livingBrief?.status === 'error' || Boolean(artifactRefreshError);
     return (
-      <AreaWorkbench
+      <AreaBriefPane
         home={home}
         brief={
           <AreaArtifactUnavailable
@@ -797,7 +807,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
             error={artifactRefreshError || home.livingBrief?.error || null}
             onRefresh={() => void refreshArtifact()}
             onAllAreas={() => setSelectedAreaId(null)}
-            onOpenAlbatrosses={() => setAreaView('albatrosses')}
+            onOpenInbox={onOpenInbox}
             onStructuredFallback={() => setShowStructuredFallback(true)}
           />
         }
@@ -874,7 +884,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
   };
 
   return (
-    <AreaWorkbench
+    <AreaBriefPane
       home={home}
       brief={
         <div className="flex h-full min-h-0 flex-col">
@@ -893,7 +903,7 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
               {home.area.kind}
             </Badge>
             <AreaIndexStatusPill status={indexStatus} />
-            <AreaWorkButton onOpen={() => setAreaView('albatrosses')} />
+            <AreaInboxButton onOpen={onOpenInbox} />
             <span className="ml-auto" />
             <RefreshBriefButton areaId={home.area._id} canGenerate={brief.canGenerate} />
             <ManageLink />
@@ -942,13 +952,51 @@ function AreaHomeContent({ areaId, onRetry }: { areaId: string; onRetry: () => v
   );
 }
 
-function AreaInbox({ home }: { home: AreaHomeData }) {
+const inboxFilters = [
+  ['all', 'All'],
+  ['unread', 'Unread'],
+  ['needsReply', 'Needs reply'],
+  ['starred', 'Starred'],
+] as const;
+
+function AreaInbox({
+  area,
+  onViewChange,
+}: {
+  area: AreaOverviewRow;
+  onViewChange: (view: AreaView) => void;
+}) {
   const { isAuthenticated } = useConvexAuth();
   const areas = useQuery(api.albatross.listAreasOverview, isAuthenticated ? { status: 'active' } : 'skip') as
     | AreaOverviewRow[]
     | undefined;
   const moveThreads = useMutation(api.albatross.moveMailThreadsToArea);
   const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<AreaMailFilter>('all');
+  const setSelectedAreaId = useClientStore((s) => s.setSelectedAreaId);
+  const setSelectedWorkId = useClientStore((s) => s.setSelectedWorkId);
+  const inboxArgs = isAuthenticated ? { areaId: area._id as Id<'areas'> } : 'skip';
+  const { results, status, loadMore } = usePaginatedQuery(api.albatross.areaInbox, inboxArgs, {
+    initialNumItems: 40,
+  });
+  const followUps = useQuery(api.albatrossReplies.followUps, inboxArgs);
+  const followUp = useMutation(api.albatrossReplies.followUp);
+  const stopFollowUp = useMutation(api.albatrossReplies.stopFollowUp);
+  const mail = useMemo(() => uniqueAreaMailRows(results), [results]);
+  const more = status === 'CanLoadMore' || status === 'LoadingMore';
+  const ask = (rows: AreaMailRow[]) => {
+    const state = useClientStore.getState();
+    const count = rows.length;
+    if (count > AREA_MAIL_SELECTION_LIMIT) return;
+    state.setChatScope({
+      kind: 'area',
+      areaId: area._id,
+      inboxLinkIds: rows.map((row) => row.linkId),
+      label: count ? `${area.name} · ${count} selected` : `${area.name} inbox`,
+    });
+    state.setAssistantInvitation(count ? 'Ask about your selection' : 'Ask about this inbox');
+    state.setAssistantPresentation('split');
+  };
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [lastSelectionKey, setLastSelectionKey] = useState<string | null>(null);
   const pendingKeysRef = useRef(new Set<string>());
@@ -958,22 +1006,25 @@ function AreaInbox({ home }: { home: AreaHomeData }) {
   const setThreadAccount = useClientStore((state) => state.setThreadAccount);
   const selectedThreadId = useClientStore((state) => state.selectedThreadId);
   const threadAccount = useClientStore((state) => state.threadAccount);
-  const destinations = (areas || []).filter((area) => area._id !== home.area._id);
-  const rowByKey = useMemo(() => new Map(home.mail.map((row) => [areaMailRowKey(row), row])), [home.mail]);
+  const destinations = (areas || []).filter((candidate) => candidate._id !== area._id);
+  const rowByKey = useMemo(() => new Map(mail.map((row) => [areaMailRowKey(row), row])), [mail]);
+  const available = useMemo(() => filterAreaMailRows(mail, { hiddenVersions }), [hiddenVersions, mail]);
   const visibleRows = useMemo(
-    () => filterAreaMailRows(home.mail, { query: search, hiddenVersions }),
-    [hiddenVersions, home.mail, search],
+    () => filterAreaMailRows(available, { query: search, filter }),
+    [available, search, filter],
   );
   const visibleKeys = useMemo(() => visibleRows.map(areaMailRowKey), [visibleRows]);
   const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys]);
   const selectedVisibleKeys = selectedKeys.filter((key) => visibleKeySet.has(key));
   const selectedRows = selectedVisibleAreaMailRows(visibleRows, selectedVisibleKeys);
   const selectionHasPending = selectedVisibleKeys.some((key) => pendingKeys.includes(key));
-  const unread = home.mail.filter((row) => row.unread).length;
-  const mailboxCount = new Set(home.mail.map((row) => row.accountId)).size;
+  const unread = available.filter((row) => row.unread).length;
+  const mailboxCount = new Set(mail.map((row) => row.accountId)).size;
 
   useEffect(() => {
-    setSelectedKeys((current) => current.filter((key) => rowByKey.has(key)));
+    setSelectedKeys((current) =>
+      current.every((key) => rowByKey.has(key)) ? current : current.filter((key) => rowByKey.has(key)),
+    );
   }, [rowByKey]);
 
   const toggleSelected = useCallback((key: string) => {
@@ -1012,6 +1063,35 @@ function AreaInbox({ home }: { home: AreaHomeData }) {
     setPendingKeys([...pendingKeysRef.current]);
   }, []);
 
+  async function watchReply(row: AreaMailRow) {
+    const key = areaMailRowKey(row);
+    if (!beginPending([key])) return;
+    try {
+      const result = await followUp({
+        areaId: area._id as Id<'areas'>,
+        accountId: row.accountId,
+        threadId: row.providerThreadId,
+        requirement: 'A substantive reply to my latest sent message in this conversation.',
+      });
+      setSelectedKeys((keys) => keys.filter((id) => id !== key));
+      if ('outsideArea' in result && result.outsideArea) {
+        toast('Already watching for a reply outside this Area.', {
+          action: { label: 'Open', onClick: () => setSelectedWorkId(result.workId) },
+        });
+      } else {
+        toast.success(result.created ? 'Watching for a reply' : 'Already watching for a reply');
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof ConvexError && typeof error.data === 'string'
+          ? error.data
+          : 'Could not watch for a reply. Try again.',
+      );
+    } finally {
+      endPending([key]);
+    }
+  }
+
   const moveRows = useCallback(
     async (rows: AreaMailRow[], destination: AreaOverviewRow) => {
       if (!rows.length) return;
@@ -1019,7 +1099,7 @@ function AreaInbox({ home }: { home: AreaHomeData }) {
       if (!beginPending(keys)) return;
       try {
         const result = await moveThreads({
-          sourceAreaId: home.area._id as Id<'areas'>,
+          sourceAreaId: area._id as Id<'areas'>,
           destinationAreaId: destination._id as Id<'areas'>,
           threads: rows.map((row) => ({ accountId: row.accountId, threadId: row.providerThreadId })),
         });
@@ -1035,7 +1115,7 @@ function AreaInbox({ home }: { home: AreaHomeData }) {
         endPending(keys);
       }
     },
-    [beginPending, endPending, home.area._id, moveThreads],
+    [beginPending, endPending, area._id, moveThreads],
   );
 
   const mutateMail = useCallback(
@@ -1078,189 +1158,300 @@ function AreaInbox({ home }: { home: AreaHomeData }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-bg)]">
-      <header className="flex min-h-13 items-center gap-2.5 border-b border-[var(--color-border)] bg-[var(--color-content)] px-4 py-2.5">
-        <Inbox className="size-4 text-[var(--color-text-muted)]" aria-hidden />
-        <div className="min-w-0">
-          <h2 className="truncate text-[14px] font-semibold">Area inbox</h2>
-          <p className="truncate text-[10.5px] text-[var(--color-text-faint)]">{home.area.name}</p>
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--color-border)] px-4 py-2.5">
+        <div className="flex min-w-0 flex-[1_1_160px] items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedAreaId(null)}
+            className="text-[12px] text-[var(--color-text-muted)] hover:underline"
+          >
+            Areas
+          </button>
+          <span aria-hidden className="text-[var(--color-text-faint)]">
+            /
+          </span>
+          <AreaMark area={area} />
+          <h2 className="truncate text-[15px] font-semibold tracking-tight">{area.name}</h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="sm" variant="ghost" onClick={() => onViewChange('brief')}>
+            Brief
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onViewChange('albatrosses')}>
+            Albatrosses
+          </Button>
+          <Button size="sm" onClick={() => ask([])}>
+            Ask about mail
+          </Button>
         </div>
       </header>
-      <section className="flex min-h-0 flex-1 flex-col bg-[var(--color-bg)] p-2 sm:p-3">
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-ui border border-[var(--color-border)] bg-[var(--color-content)]">
-          <div className="flex flex-col border-b border-[var(--color-border)] bg-[var(--color-content)] px-3 py-2.5">
-            <div className="flex items-center gap-2">
-              <InputGroup className="flex-1">
-                <InputGroupAddon>
-                  <Search className="size-4 text-[var(--color-text-faint)]" aria-hidden />
-                </InputGroupAddon>
-                <InputGroupInput
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder={`Search mail in ${home.area.name}`}
-                  aria-label={`Search mail in ${home.area.name}`}
-                  className="text-[13px]"
-                />
-                {search ? (
-                  <InputGroupAddon align="inline-end">
-                    <button
-                      type="button"
-                      onClick={() => setSearch('')}
-                      className="grid size-6 place-items-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-control-hover)]"
-                      aria-label="Clear Area mail search"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </InputGroupAddon>
+      <section className="flex min-h-0 flex-1 flex-col bg-[var(--color-content)]">
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] px-3 py-2">
+          <fieldset aria-label="Filter Area mail" className="flex flex-wrap items-center gap-1">
+            {inboxFilters.map(([key, title]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+                className="inline-flex items-center gap-1.5 rounded-ui px-2.5 py-1.5 text-[12px] font-medium text-[var(--color-text-muted)] hover:bg-[var(--color-hover-soft)] aria-pressed:bg-[var(--color-accent-soft)] aria-pressed:text-[var(--color-accent)]"
+              >
+                {title}
+                {key === 'unread' && unread ? (
+                  <span className="tabular-nums" title="Unread in loaded mail">
+                    {unread}
+                    {more ? '+' : ''}
+                  </span>
                 ) : null}
-              </InputGroup>
-              <div className="shrink-0 text-right">
-                <p className="text-[11px] font-medium tabular-nums text-[var(--color-text)]">
-                  {home.mail.length} mail{unread ? ` · ${unread} unread` : ''}
-                </p>
-                <p className="text-[9.5px] text-[var(--color-text-faint)]">Filed by Area evidence</p>
-              </div>
-            </div>
-          </div>
-
-          {selectedVisibleKeys.length ? (
-            <div className="flex items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-accent-soft)] px-3 py-2 text-[12px]">
-              <span className="font-semibold text-[var(--color-text)]">
-                {selectedVisibleKeys.length} selected
-              </span>
-              {selectedVisibleKeys.length < visibleKeys.length ? (
-                <button
-                  type="button"
-                  onClick={() => setSelectedKeys((current) => [...new Set([...current, ...visibleKeys])])}
-                  className="ml-2 flex items-center gap-1 rounded-lg border border-[var(--color-control-border)] bg-[var(--color-control)] px-2.5 py-1 text-[var(--color-text-muted)] shadow-[var(--shadow-control)] hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)]"
-                >
-                  Select visible
-                </button>
-              ) : null}
-              <AreaMoveMenu
-                areas={destinations}
-                disabled={!selectedRows.length || selectionHasPending}
-                onMove={(area) => void moveRows(selectedRows, area)}
-                trigger={
+              </button>
+            ))}
+          </fieldset>
+          <div className="ml-auto flex min-w-0 flex-[1_1_190px] items-center gap-2 sm:max-w-sm">
+            <InputGroup className="flex-1">
+              <InputGroupAddon>
+                <Search className="size-4 text-[var(--color-text-faint)]" aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={more ? 'Search loaded mail' : `Search mail in ${area.name}`}
+                aria-label={`Search mail in ${area.name}`}
+                className="text-[13px]"
+              />
+              {search ? (
+                <InputGroupAddon align="inline-end">
                   <button
                     type="button"
-                    className="flex items-center gap-1 rounded-lg bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-foreground)] shadow-[var(--shadow-control)] hover:bg-[var(--color-accent-hover)]"
+                    onClick={() => setSearch('')}
+                    className="grid size-6 place-items-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-control-hover)]"
+                    aria-label="Clear Area mail search"
                   >
-                    Move to Area
+                    <X className="size-3" />
                   </button>
-                }
-              />
-              <button
-                type="button"
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+          </div>
+        </div>
+        {followUps?.items.length ? (
+          <details className="max-h-44 overflow-y-auto border-b border-[var(--color-border)] px-4 text-[12px]">
+            <summary className="cursor-pointer py-2 font-medium text-[var(--color-text-muted)]">
+              {followUps.paused ? 'Follow-ups paused' : 'Waiting for replies'} ({followUps.items.length})
+            </summary>
+            {followUps.items.map((item) => (
+              <div key={item.workId} className="flex items-center gap-3 pb-2">
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 truncate text-left hover:underline"
+                  title={item.requirement}
+                  onClick={() => setSelectedWorkId(item.workId)}
+                >
+                  {item.title}
+                </button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      await stopFollowUp({ workId: item.workId });
+                      toast.success('Follow-up stopped');
+                    } catch {
+                      toast.error('Could not stop this follow-up. Refresh and try again.');
+                    }
+                  }}
+                >
+                  Stop watching
+                </Button>
+              </div>
+            ))}
+          </details>
+        ) : null}
+        {selectedVisibleKeys.length ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-accent-soft)] px-3 py-2 text-[12px]">
+            <span className="font-semibold text-[var(--color-text)]">
+              {selectedVisibleKeys.length} selected
+              {selectedRows.length > 50 ? ' · Limit bulk actions to 50' : ''}
+            </span>
+            <Button
+              size="sm"
+              disabled={selectionHasPending || selectedRows.length > AREA_MAIL_SELECTION_LIMIT}
+              onClick={() => ask(selectedRows)}
+            >
+              {selectedRows.length > AREA_MAIL_SELECTION_LIMIT ? 'Ask about up to 12' : 'Ask about selection'}
+            </Button>
+            {selectedRows.length === 1 ? (
+              <Button
+                size="sm"
+                variant="outline"
                 disabled={selectionHasPending}
-                onClick={() => void mutateMail(selectedVisibleKeys, 'archive_thread')}
-                className="flex items-center gap-1 rounded-lg border border-[var(--color-control-border)] bg-[var(--color-control)] px-2.5 py-1 shadow-[var(--shadow-control)] hover:bg-[var(--color-control-hover)] disabled:cursor-wait disabled:opacity-45"
+                onClick={() => void watchReply(selectedRows[0])}
               >
-                Archive
-              </button>
+                Watch for reply
+              </Button>
+            ) : null}
+            {selectedVisibleKeys.length < visibleKeys.length && visibleKeys.length <= 50 ? (
               <button
                 type="button"
-                disabled={selectionHasPending}
-                onClick={() => void mutateMail(selectedVisibleKeys, 'trash_thread')}
-                className="flex items-center gap-1 rounded-lg border border-[var(--color-control-border)] bg-[var(--color-control)] px-2.5 py-1 shadow-[var(--shadow-control)] hover:bg-[var(--color-control-hover)] disabled:cursor-wait disabled:opacity-45"
+                onClick={() => setSelectedKeys((current) => [...new Set([...current, ...visibleKeys])])}
+                className="ml-2 flex items-center gap-1 rounded-lg border border-[var(--color-control-border)] bg-[var(--color-control)] px-2.5 py-1 text-[var(--color-text-muted)] shadow-[var(--shadow-control)] hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)]"
               >
-                Trash
+                Select visible
               </button>
-              <button
-                type="button"
-                onClick={() => setSelectedKeys([])}
-                className="ml-auto grid size-5 place-items-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-elevated)] hover:text-[var(--color-text)]"
-                title="Clear selection"
+            ) : null}
+            <AreaMoveMenu
+              areas={destinations}
+              disabled={!selectedRows.length || selectedRows.length > 50 || selectionHasPending}
+              onMove={(area) => void moveRows(selectedRows, area)}
+              trigger={
+                <button
+                  type="button"
+                  className="flex items-center gap-1 rounded-lg bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-foreground)] shadow-[var(--shadow-control)] hover:bg-[var(--color-accent-hover)]"
+                >
+                  Move to Area
+                </button>
+              }
+            />
+            <button
+              type="button"
+              disabled={selectionHasPending || selectedRows.length > 50}
+              onClick={() => void mutateMail(selectedVisibleKeys, 'archive_thread')}
+              className="flex items-center gap-1 rounded-lg border border-[var(--color-control-border)] bg-[var(--color-control)] px-2.5 py-1 shadow-[var(--shadow-control)] hover:bg-[var(--color-control-hover)] disabled:cursor-wait disabled:opacity-45"
+            >
+              Archive
+            </button>
+            <button
+              type="button"
+              disabled={selectionHasPending || selectedRows.length > 50}
+              onClick={() => void mutateMail(selectedVisibleKeys, 'trash_thread')}
+              className="flex items-center gap-1 rounded-lg border border-[var(--color-control-border)] bg-[var(--color-control)] px-2.5 py-1 shadow-[var(--shadow-control)] hover:bg-[var(--color-control-hover)] disabled:cursor-wait disabled:opacity-45"
+            >
+              Trash
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedKeys([])}
+              className="ml-auto grid size-5 place-items-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-elevated)] hover:text-[var(--color-text)]"
+              title="Clear selection"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        ) : null}
+
+        <div data-mail-results className="scrollable flex min-h-0 flex-1 flex-col">
+          {status === 'LoadingFirstPage' ? (
+            <p role="status" className="px-4 py-6 text-[13px] text-[var(--color-text-muted)]">
+              Loading mail…
+            </p>
+          ) : visibleRows.length ? (
+            <div>
+              {visibleRows.map((row, index) => {
+                const key = areaMailRowKey(row);
+                const previous = index ? visibleRows[index - 1] : null;
+                const group = inboxDateGroupLabel(row.lastDate);
+                const previousGroup = previous ? inboxDateGroupLabel(previous.lastDate) : null;
+                const inboxRow: ThreadRow = {
+                  _id: row.providerThreadId,
+                  account: row.accountId,
+                  from: row.fromAddress,
+                  fromAddress: row.fromAddress,
+                  subject: row.subject,
+                  snippet: row.snippet,
+                  lastDate: row.lastDate,
+                  unread: row.unread,
+                  starred: row.starred,
+                  labels: row.labels,
+                  messageCount: row.messageCount,
+                  smartCategory: row.smartCategory,
+                };
+                return (
+                  <Fragment key={key}>
+                    {group !== previousGroup ? (
+                      <div className="flex items-baseline gap-2.5 px-3 pb-1 pt-3.5 first:pt-2">
+                        <span className="font-display text-[12.5px] italic leading-none text-[var(--color-text-muted)]">
+                          {group}
+                        </span>
+                        <span className="h-px flex-1 self-center bg-[var(--color-border)]/70" />
+                      </div>
+                    ) : null}
+                    <InboxThreadRow
+                      item={inboxRow}
+                      rowId={key}
+                      rowAccount={row.accountId}
+                      senderEmail={emailFromHeader(row.fromAddress) || ''}
+                      providerPhotoUrl={null}
+                      showAccount={mailboxCount > 1}
+                      activeCategory={null}
+                      selected={selectedKeys.includes(key)}
+                      active={selectedThreadId === row.providerThreadId && threadAccount === row.accountId}
+                      selecting={selectedVisibleKeys.length > 0}
+                      actionsDisabled={pendingKeys.includes(key)}
+                      onSelectRange={selectRangeTo}
+                      onToggleSelect={toggleSelected}
+                      onOpen={(accountId, threadId) => {
+                        setThreadAccount(accountId);
+                        setSelectedThread(threadId);
+                      }}
+                      onPrefetch={() => undefined}
+                      onApplyLabels={() => undefined}
+                      onArchive={(rowKey) => void mutateMail([rowKey], 'archive_thread')}
+                      onTrash={(rowKey) => void mutateMail([rowKey], 'trash_thread')}
+                      onCorrect={() => undefined}
+                      onUndoLast={() => undefined}
+                      customLabels={[]}
+                      actionMenu={
+                        <AreaMoveMenu
+                          areas={destinations}
+                          disabled={pendingKeys.includes(key)}
+                          onMove={(area) => void moveRows([row], area)}
+                        />
+                      }
+                    />
+                  </Fragment>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid min-h-64 flex-1 place-items-center px-6 py-12 text-center">
+              <div>
+                <Inbox className="mx-auto size-5 text-[var(--color-text-faint)]" aria-hidden />
+                <p className="mt-3 text-[12.5px] font-medium">
+                  {search || filter !== 'all' || more
+                    ? 'No matches in loaded mail.'
+                    : `No mail in ${area.name} yet.`}
+                </p>
+                {search || filter !== 'all' ? (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    onClick={() => {
+                      setFilter('all');
+                      setSearch('');
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                ) : !more ? (
+                  <p className="mt-1 text-[11.5px] text-[var(--color-text-muted)]">
+                    Move a conversation here to teach Albatross where it belongs.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )}
+          {more ? (
+            <div className="flex shrink-0 items-center justify-center gap-3 py-5 pb-16">
+              <span className="text-[12px] text-[var(--color-text-muted)]">{available.length} loaded</span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={status === 'LoadingMore'}
+                onClick={() => loadMore(40)}
               >
-                <X className="size-3" />
-              </button>
+                {status === 'LoadingMore' ? 'Loading…' : 'Load more mail'}
+              </Button>
             </div>
           ) : null}
-
-          <div data-mail-results className="scrollable flex min-h-0 flex-1 flex-col">
-            {visibleRows.length ? (
-              <div>
-                {visibleRows.map((row, index) => {
-                  const key = areaMailRowKey(row);
-                  const previous = index ? visibleRows[index - 1] : null;
-                  const group = inboxDateGroupLabel(row.lastDate);
-                  const previousGroup = previous ? inboxDateGroupLabel(previous.lastDate) : null;
-                  const inboxRow: ThreadRow = {
-                    _id: row.providerThreadId,
-                    account: row.accountId,
-                    from: row.fromAddress,
-                    fromAddress: row.fromAddress,
-                    subject: row.subject,
-                    snippet: row.snippet,
-                    lastDate: row.lastDate,
-                    unread: row.unread,
-                    starred: row.starred,
-                    labels: row.labels,
-                    messageCount: row.messageCount,
-                    smartCategory: row.smartCategory,
-                  };
-                  return (
-                    <Fragment key={key}>
-                      {group !== previousGroup ? (
-                        <div className="flex items-baseline gap-2.5 px-3 pb-1 pt-3.5 first:pt-2">
-                          <span className="font-display text-[12.5px] italic leading-none text-[var(--color-text-muted)]">
-                            {group}
-                          </span>
-                          <span className="h-px flex-1 self-center bg-[var(--color-border)]/70" />
-                        </div>
-                      ) : null}
-                      <InboxThreadRow
-                        item={inboxRow}
-                        rowId={key}
-                        rowAccount={row.accountId}
-                        senderEmail={emailFromHeader(row.fromAddress) || ''}
-                        providerPhotoUrl={null}
-                        showAccount={mailboxCount > 1}
-                        activeCategory={null}
-                        selected={selectedKeys.includes(key)}
-                        active={selectedThreadId === row.providerThreadId && threadAccount === row.accountId}
-                        selecting={selectedVisibleKeys.length > 0}
-                        actionsDisabled={pendingKeys.includes(key)}
-                        onSelectRange={selectRangeTo}
-                        onToggleSelect={toggleSelected}
-                        onOpen={(accountId, threadId) => {
-                          setThreadAccount(accountId);
-                          setSelectedThread(threadId);
-                        }}
-                        onPrefetch={() => undefined}
-                        onApplyLabels={() => undefined}
-                        onArchive={(rowKey) => void mutateMail([rowKey], 'archive_thread')}
-                        onTrash={(rowKey) => void mutateMail([rowKey], 'trash_thread')}
-                        onCorrect={() => undefined}
-                        onUndoLast={() => undefined}
-                        customLabels={[]}
-                        actionMenu={
-                          <AreaMoveMenu
-                            areas={destinations}
-                            disabled={pendingKeys.includes(key)}
-                            onMove={(area) => void moveRows([row], area)}
-                          />
-                        }
-                      />
-                    </Fragment>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="grid min-h-64 flex-1 place-items-center px-6 py-12 text-center">
-                <div>
-                  <Inbox className="mx-auto size-5 text-[var(--color-text-faint)]" aria-hidden />
-                  <p className="mt-3 text-[12.5px] font-medium">
-                    {search
-                      ? `No mail in ${home.area.name} matches that search.`
-                      : `No mail in ${home.area.name}.`}
-                  </p>
-                  <p className="mt-1 text-[11.5px] text-[var(--color-text-muted)]">
-                    Moving a thread here teaches Albatross how this Area should be filed next time.
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       </section>
     </div>
@@ -1470,7 +1661,7 @@ function AreaArtifactCanvas({
   onRefresh,
   onDiscuss,
   onAllAreas,
-  onOpenAlbatrosses,
+  onOpenInbox,
   onStructuredFallback,
   pulse,
 }: {
@@ -1483,7 +1674,7 @@ function AreaArtifactCanvas({
   onRefresh: () => void;
   onDiscuss: () => void;
   onAllAreas: () => void;
-  onOpenAlbatrosses: () => void;
+  onOpenInbox: () => void;
   onStructuredFallback: () => void;
   pulse?: AreaPulseData;
 }) {
@@ -1701,7 +1892,7 @@ function AreaArtifactCanvas({
           <AreaMark area={area} />
           <span className="max-w-48 truncate text-[12px] font-medium">{area.name}</span>
           <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" aria-hidden />
-          <AreaWorkButton onOpen={onOpenAlbatrosses} compact />
+          <AreaInboxButton onOpen={onOpenInbox} compact />
         </div>
 
         <div className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-ui border border-[var(--color-border)]/80 bg-[var(--color-surface-float)]/95 p-1 shadow-[var(--shadow-soft)] backdrop-blur-md">
@@ -1767,7 +1958,7 @@ function AreaArtifactUnavailable({
   error,
   onRefresh,
   onAllAreas,
-  onOpenAlbatrosses,
+  onOpenInbox,
   onStructuredFallback,
 }: {
   area: AreaIdentityLike;
@@ -1776,7 +1967,7 @@ function AreaArtifactUnavailable({
   error: string | null;
   onRefresh: () => void;
   onAllAreas: () => void;
-  onOpenAlbatrosses: () => void;
+  onOpenInbox: () => void;
   onStructuredFallback: () => void;
 }) {
   return (
@@ -1790,7 +1981,7 @@ function AreaArtifactUnavailable({
         Areas
       </button>
       <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-ui border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-1 shadow-[var(--shadow-soft)]">
-        <AreaWorkButton onOpen={onOpenAlbatrosses} compact />
+        <AreaInboxButton onOpen={onOpenInbox} compact />
       </div>
       <div className="relative m-auto max-w-lg px-8 text-center">
         <AreaMark area={area} size="lg" />
@@ -2791,10 +2982,10 @@ function AreaAlbatrosses({
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{areaName}</span>
         <button
           type="button"
-          onClick={() => onViewChange('brief')}
+          onClick={() => onViewChange('inbox')}
           className="rounded-ui px-2.5 py-1 text-[11.5px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/45"
         >
-          Back to brief &amp; inbox
+          Back to inbox
         </button>
       </header>
 

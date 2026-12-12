@@ -24,7 +24,13 @@ struct ProductSnapshot: Codable, Sendable {
     var savedAt: Date
 }
 
-actor ProductCache {
+protocol ProductCaching: Sendable {
+    func load(owner: String) async throws -> ProductSnapshot?
+    func save(_ snapshot: ProductSnapshot, owner: String) async throws
+    func remove(owner: String) async throws
+}
+
+actor ProductCache: ProductCaching {
     static let shared = ProductCache()
 
     private let directory: URL

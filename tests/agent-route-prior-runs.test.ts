@@ -7,6 +7,7 @@ import * as loop from '../lib/ai/loop';
 import { MAX_TOOL_RESULT_BYTES } from '../lib/ai/tool-result-cap';
 import * as currentUser from '../lib/auth/current-user';
 import * as convex from '../lib/hosted/convex';
+import * as personalDetails from '../lib/personal-details/store';
 import * as rateLimit from '../lib/rate-limit';
 import { OPEN_DOCUMENT_CONTEXT } from '../lib/shell/assistant-context';
 
@@ -179,10 +180,13 @@ describe('the chat client', () => {
 
   test('it seeds the handled calls at every restore path', () => {
     expect(source).toContain(
-      'seedHandledToolCalls(handled.current, data.session.messages);\n          setMessages(data.session.messages);',
+      'seedHandledToolCalls(handled.current, chat.messages);\n          setMessages(chat.messages);',
     );
     expect(source).toContain('seedHandledToolCalls(handled.current, data.mergedMessages);');
-    expect(source.match(/seedHandledToolCalls\(/g)).toHaveLength(3);
+    expect(source).toMatch(
+      /seedHandledToolCalls\(handled.current, pending.messages\);\s+setMessages\(pending.messages\)/,
+    );
+    expect(source.match(/seedHandledToolCalls\(/g)).toHaveLength(4);
   });
 
   test('it reports a failed UI tool to the user and to the next request', () => {
@@ -193,4 +197,42 @@ describe('the chat client', () => {
       'clientToolFailures: takeToolFailures(clientToolFailuresRef, sentToolFailuresRef),',
     );
   });
+});
+
+test('an inbox continuation verifies the original filings once before saving any form answers', async () => {
+  const save = spyOn(personalDetails, 'saveAnsweredDetails').mockResolvedValue({ saved: [], rejected: [] });
+  restores.push(() => save.mockRestore());
+  const body = {
+    continuation: true,
+    areaDiscovery: { mode: 'inbox', areaId: 'studio', linkIds: ['proofs'] },
+    messages: [
+      user('request', 'Fill this in.'),
+      {
+        id: 'answer',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-ask_form',
+            toolCallId: 'details',
+            state: 'output-available',
+            input: {
+              title: 'Contact',
+              fields: [{ id: 'phone', label: 'Phone', kind: 'phone', detailKey: 'phone' }],
+            },
+            output: { values: { phone: '555 555 0100' }, save: true },
+          },
+        ],
+      },
+    ],
+  };
+  convexQuery.mockResolvedValueOnce(null);
+  expect((await send(body))?.status).toBe(400);
+  expect(save).not.toHaveBeenCalled();
+  expect(runAgent).not.toHaveBeenCalled();
+  const focus = { areaId: 'studio', name: 'Studio', threads: [{ account: 'personal', threadId: 'thread' }] };
+  convexQuery.mockResolvedValueOnce(focus);
+  await send(body);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(convexQuery.mock.calls.filter((call: any[]) => call[1]?.linkIds)).toHaveLength(2);
+  expect(runAgent.mock.calls[0][0].inboxFocus).toEqual(focus);
 });

@@ -107,3 +107,107 @@ struct TodayWidgetTests {
         #expect(TodayWidgetSnapshot.placeholder.leadLine == "Open Albatross to bring in today’s brief.")
     }
 }
+
+@MainActor
+struct InboxWidgetTests {
+    @Test
+    func latestUnreadIsBoundedAndMailboxSpecific() throws {
+        let now = Date.now
+        func thread(_ account: String, _ id: String, _ age: Double, unread: Bool = true) -> MailThreadSummary {
+            .init(id: id, accountID: account, subject: "Status", sender: "Robin",
+                  snippet: "Private body", date: now.addingTimeInterval(-age), unread: unread, starred: false)
+        }
+        let snapshot = InboxWidgetSnapshot.make(threads: [
+            thread("a", "old", 6), thread("a", "same", 4), thread("a", "same", 3),
+            thread("b", "same", 2), thread("a", "a&b /?", 1), thread("a", "read", 0, unread: false),
+            thread("disconnected", "new", 0)
+        ], accounts: ["a", "b"], fetchedAt: now)
+        #expect(snapshot.rows.map(\.accountID) == ["a", "b", "a"])
+        #expect(snapshot.rows.map(\.threadID) == ["a&b /?", "same", "same"])
+        let navigation = NavigationModel()
+        navigation.open(try #require(snapshot.rows.first?.link))
+        #expect(navigation.threadRoute == ThreadRoute(accountID: "a", threadID: "a&b /?"))
+        navigation.open(try #require(InboxWidgetSnapshot.mailLink))
+        #expect(navigation.selectedTab == .mail)
+        #expect(navigation.threadRoute == nil)
+        navigation.open(try #require(InboxWidgetSnapshot.askLink))
+        #expect(navigation.selectedTab == .chat)
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { InboxWidgetSnapshot.remove(at: url) }
+        InboxWidgetBridge.update(snapshot, at: url)
+        #expect(InboxWidgetSnapshot.read(from: url, at: now) == snapshot)
+        #expect(try !String(contentsOf: url, encoding: .utf8).contains("Private body"))
+        #expect(InboxWidgetSnapshot.read(from: url, at: snapshot.expiresAt) == nil)
+        InboxWidgetBridge.update(nil, at: url)
+        #expect(InboxWidgetSnapshot.read(from: url, at: now) == nil)
+    }
+
+    @Test
+    func areaMailStartsFirstAndFiltersTheSameRowsItAttaches() throws {
+        #expect(AreaSurface.initial == .inbox)
+        let row = try #require(AreaDetail.decodeMail([.object([
+            "linkId": .string("link"), "accountId": .string("account"), "threadId": .string("thread"),
+            "subject": .string("Project news"), "needsReply": .bool(true), "starred": .bool(true)
+        ])]).first)
+        #expect(AreaInboxFilter.needsReply.matches(row, search: "NEWS"))
+        #expect(!AreaInboxFilter.unread.matches(row, search: ""))
+        #expect(AreaInboxFilter.starred.matches(row, search: "Project"))
+        #expect(!AreaInboxFilter.all.matches(row, search: "unrelated"))
+        let scope = AssistantChatScope(kind: .area, contextID: "area", label: "Project", inboxLinkIDs: ["link"])
+        #expect(scope.areaReference?["mode"]?.stringValue == "inbox")
+        #expect(scope.areaReference?["linkIds"]?.arrayValue?.first?.stringValue == row.linkID)
+        #expect(AssistantChatScope(kind: .area, contextID: "area", label: nil).areaReference?["mode"]?.stringValue == "area")
+    }
+
+    @Test
+    func historyUsesOnlyTheValidatedSavedMailSelection() throws {
+        let session: JSONValue = .object(["scope": .object([
+            "kind": .string("area"), "areaId": .string("studio"), "inboxLinkIds": .array([.string("proofs")])
+        ])])
+        #expect(throws: BackendError.self) { try AssistantChatScope.restored(from: session, inboxName: nil) }
+        let restored = try AssistantChatScope.restored(from: session, inboxName: "Studio")
+        #expect(restored.contextID == "studio")
+        #expect(restored.inboxLinkIDs == ["proofs"])
+        #expect(restored.label == "Studio · 1 selected")
+        #expect(try AssistantChatScope.restored(from: .object([:]), inboxName: nil) == .global)
+    }
+
+    private struct InboxTools: ToolInvoking {
+        var outsideArea = false
+        func invoke(_ name: String, arguments: [String: JSONValue]) async throws -> JSONValue {
+            guard arguments["areaId"]?.stringValue == "studio" else { throw BackendError.invalidResponse }
+            switch name {
+            case "area_inbox" where arguments["cursor"]?.stringValue == "next":
+                return .object(["items": .array([.object([
+                    "accountId": .string("personal"), "threadId": .string("proofs"), "linkId": .string("link")
+                ])]), "nextCursor": .null])
+            case "watch_mail_reply" where arguments["threadId"]?.stringValue == "proofs" && arguments["accountId"]?.stringValue == "personal":
+                return .object(["workId": .string("watch"), "outsideArea": .bool(outsideArea)])
+            case "mail_follow_ups":
+                return .object(["paused": .bool(true), "items": .array([.object([
+                    "workId": .string("watch"), "title": .string("Proofs"), "requirement": .string("Confirmation")
+                ])])])
+            case "stop_mail_follow_up" where arguments["workId"]?.stringValue == "watch":
+                return .object(["stopped": .bool(true)])
+            default: throw BackendError.invalidResponse
+            }
+        }
+    }
+
+    @Test
+    func areaPagesAndWatchesKeepTheirOwnerAndThread() async throws {
+        let store = ProductStore(tools: InboxTools(), backend: BackendClient(baseURL: nil))
+        let page = try await store.areaMailPage("studio", cursor: "next")
+        #expect(page.next == nil)
+        let row = try #require(page.rows.first)
+        #expect(try await store.watchAreaReply("studio", row: row) == nil)
+        let outside = ProductStore(tools: InboxTools(outsideArea: true), backend: BackendClient(baseURL: nil))
+        #expect(try await outside.watchAreaReply("studio", row: row) == "watch")
+        let followUps = try await store.areaFollowUps("studio")
+        #expect(followUps.paused)
+        let watch = try #require(followUps.items.first)
+        #expect(watch.title == "Proofs")
+        try await store.stopAreaFollowUp("studio", workID: watch.id)
+        #expect(throws: BackendError.self) { try AreaFollowUps(.object([:])) }
+    }
+}

@@ -788,6 +788,7 @@ export default defineSchema({
     .index('by_area', ['areaId'])
     .index('by_user_area', ['userId', 'areaId'])
     .index('by_user_area_status', ['userId', 'areaId', 'status'])
+    .index('by_user_area_kind_updatedAt', ['userId', 'areaId', 'artifactKind', 'updatedAt'])
     .index('by_user_area_kind_status_updatedAt', ['userId', 'areaId', 'artifactKind', 'status', 'updatedAt'])
     .index('by_user_status', ['userId', 'status'])
     .index('by_user_artifact', ['userId', 'artifactKind', 'artifactId'])
@@ -1778,6 +1779,7 @@ export default defineSchema({
         id: v.string(),
         accountId: v.string(),
         threadId: v.string(),
+        threadOnly: v.optional(v.boolean()),
         senderEmails: v.array(v.string()),
         requirement: v.string(),
         after: v.number(),

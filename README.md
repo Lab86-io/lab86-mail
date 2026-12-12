@@ -4,6 +4,10 @@ Albatross is Lab86's mail and personal-work assistant. This repository contains 
 
 The web app brings together connected mail, calendar, Areas, Albatross work plans, a Daily Brief, files and document editors, notifications, and an assistant that acts through a shared tool registry. Today opens the Daily Brief; saved navigation links still select their destination.
 
+## Email and follow-ups
+
+Open an Area to see its mail. Use **Ask about mail** for the whole inbox or select conversations to ask about a specific decision. **Watch for reply** tracks an outgoing message and links you back to the answer. On iPhone, the Inbox widget opens your latest unread conversations. See [Area mail and follow-ups](docs/area-mail-and-follow-ups.md) for the workflow, background checks and privacy boundaries.
+
 ## Local development
 
 Use **Bun 1.3.11**, matching `package.json` and CI. Node.js is also used by repository tooling.

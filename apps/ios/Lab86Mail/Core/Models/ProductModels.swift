@@ -1352,6 +1352,28 @@ struct DailyReportModel: Hashable, Codable, Sendable {
     }
 }
 
+struct AreaFollowUps: Sendable {
+    struct Item: Identifiable, Sendable {
+        let id: String
+        let title: String
+        let requirement: String
+    }
+    let paused: Bool
+    let items: [Item]
+
+    init(_ response: JSONValue) throws {
+        guard let rows = response["items"]?.arrayValue, let paused = response["paused"]?.boolValue
+        else { throw BackendError.invalidResponse }
+        self.paused = paused
+        items = try rows.map { row in
+            guard let id = row["workId"]?.stringValue?.nilIfBlank,
+                  let title = row["title"]?.stringValue,
+                  let requirement = row["requirement"]?.stringValue else { throw BackendError.invalidResponse }
+            return Item(id: id, title: title, requirement: requirement)
+        }
+    }
+}
+
 // One area's home surface, decoded from the read-only `area_home` server tool
 // (convex albatross.areaHome). Views read these typed rows; no JSONValue reaches
 // SwiftUI. Server data is authoritative — nothing here is invented on a miss.
@@ -1400,6 +1422,8 @@ struct AreaDetail: Hashable, Codable, Sendable {
         let date: Date
         let unread: Bool
         let linkStatus: String
+        var needsReply: Bool? = nil
+        var starred: Bool? = nil
         var id: String { "\(accountID):\(threadID)" }
     }
 
@@ -1499,6 +1523,7 @@ struct AreaDetail: Hashable, Codable, Sendable {
     let verifiedFacts: [Fact]
     let candidateFacts: [Fact]
     let mail: [MailRow]
+    let hasMoreMail: Bool?
     let events: [EventRow]
     let tasks: [TaskRow]
     let plans: [PlanRow]
@@ -1551,22 +1576,8 @@ struct AreaDetail: Hashable, Codable, Sendable {
         verifiedFacts = (facts?["verified"]?.arrayValue ?? []).compactMap(Self.fact)
         candidateFacts = (facts?["candidate"]?.arrayValue ?? []).compactMap(Self.fact)
 
-        let decodedMail = (json["mail"]?.arrayValue ?? []).compactMap { row -> MailRow? in
-            guard let threadID = row["providerThreadId"]?.stringValue ?? row["threadId"]?.stringValue else {
-                return nil
-            }
-            return MailRow(
-                linkID: row["linkId"]?.stringValue,
-                accountID: row["accountId"]?.stringValue ?? "",
-                threadID: threadID,
-                subject: EmailTextNormalizer.header(row["subject"]?.stringValue).nilIfBlank ?? "(No subject)",
-                sender: MailThreadSummary.addressString(row["fromAddress"] ?? row["from"]) ?? "Unknown sender",
-                snippet: EmailTextNormalizer.preview(row["snippet"]?.stringValue ?? ""),
-                date: CalendarDateParser.date(row["lastDate"]) ?? .distantPast,
-                unread: row["unread"]?.boolValue ?? false,
-                linkStatus: row["linkStatus"]?.stringValue ?? "verified"
-            )
-        }
+        hasMoreMail = json["counts"]?["evidence"]?["mail"]?["hasMore"]?.boolValue
+        let decodedMail = Self.decodeMail(json["mail"]?.arrayValue ?? [])
         mail = Self.uniqueMailRows(decodedMail)
 
         events = (json["events"]?.arrayValue ?? []).compactMap { row in
@@ -1670,7 +1681,28 @@ struct AreaDetail: Hashable, Codable, Sendable {
         )
     }
 
-    private static func uniqueMailRows(_ rows: [MailRow]) -> [MailRow] {
+    static func decodeMail(_ rows: [JSONValue]) -> [MailRow] {
+        rows.compactMap { row -> MailRow? in
+            guard let threadID = row["providerThreadId"]?.stringValue ?? row["threadId"]?.stringValue else {
+                return nil
+            }
+            return MailRow(
+                linkID: row["linkId"]?.stringValue,
+                accountID: row["accountId"]?.stringValue ?? "",
+                threadID: threadID,
+                subject: EmailTextNormalizer.header(row["subject"]?.stringValue).nilIfBlank ?? "(No subject)",
+                sender: MailThreadSummary.addressString(row["fromAddress"] ?? row["from"]) ?? "Unknown sender",
+                snippet: EmailTextNormalizer.preview(row["snippet"]?.stringValue ?? ""),
+                date: CalendarDateParser.date(row["lastDate"]) ?? .distantPast,
+                unread: row["unread"]?.boolValue ?? false,
+                linkStatus: row["linkStatus"]?.stringValue ?? "verified",
+                needsReply: row["needsReply"]?.boolValue,
+                starred: row["starred"]?.boolValue
+            )
+        }
+    }
+
+    static func uniqueMailRows(_ rows: [MailRow]) -> [MailRow] {
         var indexByID: [String: Int] = [:]
         var unique: [MailRow] = []
         for row in rows {

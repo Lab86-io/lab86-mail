@@ -1449,40 +1449,55 @@ export const queueWorkConductorNotice = internalMutation({
     body: v.string(),
     dedupeKey: v.string(),
   },
-  handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query('albatrossNotifications')
-      .withIndex('by_user_dedupe', (q) => q.eq('userId', args.userId).eq('dedupeKey', args.dedupeKey))
-      .unique();
-    if (existing) return { created: false, notificationId: existing._id };
-    const preference = await ctx.db
-      .query('albatrossNotificationPreferences')
-      .withIndex('by_user', (q) => q.eq('userId', args.userId))
-      .unique();
-    const ts = now();
-    const notificationId = await ctx.db.insert(
-      'albatrossNotifications',
-      notificationPayload({
-        userId: args.userId,
-        type: 'work_question',
-        title: truncateText(args.title, 180),
-        body: truncateText(args.body, 1_000),
-        entityKind: 'work',
-        entityId: args.workId,
-        deepLink: `/?view=albatrosses&work=${encodeURIComponent(args.workId)}`,
-        dedupeKey: args.dedupeKey.slice(0, 500),
-        scheduledFor: ts,
-      }),
-    );
-    await ensureInAppDelivery(ctx, {
-      userId: args.userId,
-      notificationId,
-      enabled: preference?.inAppEnabled !== false,
-      timestamp: ts,
-    });
-    return { created: true, notificationId };
-  },
+  handler: enqueueWorkNotice,
 });
+
+// A handoff and the state change it describes can commit in one transaction.
+export async function enqueueWorkNotice(
+  ctx: MutationCtx,
+  args: {
+    userId: string;
+    workId: string;
+    title: string;
+    body: string;
+    dedupeKey: string;
+    reply?: { account: string; thread: string; message: string };
+  },
+) {
+  const existing = await ctx.db
+    .query('albatrossNotifications')
+    .withIndex('by_user_dedupe', (q) => q.eq('userId', args.userId).eq('dedupeKey', args.dedupeKey))
+    .unique();
+  if (existing) return { created: false, notificationId: existing._id };
+  const preference = await ctx.db
+    .query('albatrossNotificationPreferences')
+    .withIndex('by_user', (q) => q.eq('userId', args.userId))
+    .unique();
+  const ts = now();
+  const notificationId = await ctx.db.insert(
+    'albatrossNotifications',
+    notificationPayload({
+      userId: args.userId,
+      type: 'work_question',
+      title: truncateText(args.title, 180),
+      body: truncateText(args.body, 1_000),
+      entityKind: args.reply ? 'thread' : 'work',
+      entityId: args.reply?.thread ?? args.workId,
+      deepLink: args.reply
+        ? `/mail/thread?${new URLSearchParams(args.reply).toString()}`
+        : `/?view=albatrosses&work=${encodeURIComponent(args.workId)}`,
+      dedupeKey: args.dedupeKey.slice(0, 500),
+      scheduledFor: ts,
+    }),
+  );
+  await ensureInAppDelivery(ctx, {
+    userId: args.userId,
+    notificationId,
+    enabled: preference?.inAppEnabled !== false,
+    timestamp: ts,
+  });
+  return { created: true, notificationId };
+}
 
 /** A dormant Work reached its wake date. One calm line, once per sleep date. */
 export const queueHorizonWake = internalMutation({

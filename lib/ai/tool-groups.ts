@@ -72,6 +72,10 @@ export const TOOL_GROUPS = {
       'albatross_split_work',
     ],
   },
+  mail_follow_up: {
+    label: 'Read an Area inbox and start, inspect or stop background reply watches on sent email',
+    tools: ['area_inbox', 'watch_mail_reply', 'mail_follow_ups', 'stop_mail_follow_up'],
+  },
   areas: {
     label: 'Area identity, facts, artifact status, and discovery',
     tools: [
@@ -387,6 +391,12 @@ export function requestToolGroups(
   if (scope.needsYou && NEEDS_YOU_REQUEST.test(value)) groups.push('needs_you');
   if (DOCUMENT_REQUEST.test(value)) groups.push('documents');
   if (PRESENTATION_REQUEST.test(value)) groups.push('documents', 'presentations');
+  if (
+    /\b(?:watch|monitor|track|follow[ -]?ups?|notify me|let me know|when .{0,50}repl(?:y|ies)|area inbox|replies am i waiting for|waiting for (?:a )?repl(?:y|ies))\b/i.test(
+      value,
+    )
+  )
+    groups.push('mail_follow_up');
   if (WORK_PROGRESS_REQUEST.test(value)) groups.push('work_progress');
   if (PERSONAL_DETAIL_REQUEST.test(value)) groups.push('personal_forms');
   if (CONNECTOR_REQUEST.test(value)) groups.push('connectors');

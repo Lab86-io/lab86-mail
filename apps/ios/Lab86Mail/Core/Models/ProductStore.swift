@@ -53,7 +53,7 @@ final class ProductStore {
 
     private let tools: any ToolInvoking
     private let backend: BackendClient
-    private let cache: ProductCache
+    private let cache: any ProductCaching
     private let spotlight: any MailSpotlightIndexing
     private let convex: ConvexClientWithAuth<String>?
     // Typed v1 paged mail reads; nil keeps the legacy per-account tool path.
@@ -71,6 +71,9 @@ final class ProductStore {
     /// How long an undo notice stays. Activity keeps the Undo after that.
     var undoNoticeLifetime: Duration = .seconds(10)
     private var cacheOwner: String?
+    // Only the live iOS environment installs this. Previews, tests and the
+    // Mac never write to the phone's App Group.
+    @ObservationIgnored var publishInbox: ((String?, InboxWidgetSnapshot?) -> Void)?
     private var liveMailTask: Task<Void, Never>?
     private var mailStateOverrides: [String: MailStateOverride] = [:]
     private var suppressedMailThreads: Set<String> = []
@@ -187,6 +190,8 @@ final class ProductStore {
     // domain it names, and skips it while the app is active and the read is
     // this fresh (K2).
     private(set) var domainRefreshedAt: [ProductDomain: Date] = [:]
+    // Today polls work_list without reading area_list. Either read can finish first.
+    private var areaListRefreshedAt: Date?
     /// How fresh a domain read must be for a push to skip it.
     var pushFreshnessWindow: TimeInterval = 60
     // Overlapping mail refreshes: only the newest one writes the list (K10).
@@ -238,7 +243,7 @@ final class ProductStore {
         tools: any ToolInvoking,
         backend: BackendClient,
         convex: ConvexClientWithAuth<String>? = nil,
-        cache: ProductCache = .shared,
+        cache: any ProductCaching = ProductCache.shared,
         spotlight: any MailSpotlightIndexing = MailSpotlightIndexer.shared,
         mailPages: (any MailPageFetching)? = nil,
         mailCommands: (any MailCommandQueueing)? = nil
@@ -256,9 +261,21 @@ final class ProductStore {
         guard !isLoading else { return }
         if let cacheOwner, self.cacheOwner != cacheOwner {
             // Another owner's data must not read as loaded for this one.
-            if self.cacheOwner != nil { resetLoadFlags() }
+            if self.cacheOwner != nil {
+                accountSessionGeneration += 1
+                mailRefreshGeneration += 1
+                resetLoadFlags()
+                accounts = []
+                threads = []
+                publishInbox?(nil, nil)
+            }
             self.cacheOwner = cacheOwner
-            await restoreCache(owner: cacheOwner)
+            let session = accountSessionGeneration
+            let snapshot = try? await cache.load(owner: cacheOwner)
+            // The read may outlive this session, even if the same owner signs
+            // back in. Drop the entire stale bootstrap before it can publish or refresh.
+            guard self.cacheOwner == cacheOwner, session == accountSessionGeneration else { return }
+            if let snapshot { restoreCache(snapshot) }
         }
         isLoading = true
         defer {
@@ -297,8 +314,13 @@ final class ProductStore {
             await refreshIfStale(now: now)
             return
         }
+        // A Work push refreshes both lists. Skip it only when both are fresh.
+        var refreshedAt = domainRefreshedAt
+        if let projection = refreshedAt[.work] {
+            refreshedAt[.work] = areaListRefreshedAt.map { min($0, projection) }
+        }
         let due = plan.due(
-            refreshedAt: domainRefreshedAt,
+            refreshedAt: refreshedAt,
             appIsActive: appIsActive,
             now: now,
             window: pushFreshnessWindow
@@ -335,6 +357,8 @@ final class ProductStore {
     }
 
     private func resetLoadFlags() {
+        workProjectionLoads = 0
+        isLoadingWork = false
         mailDidLoad = false
         briefDidLoad = false
         workDidLoad = false
@@ -342,6 +366,7 @@ final class ProductStore {
         calendarDidLoad = false
         snoozedDidLoad = false
         domainRefreshedAt = [:]
+        areaListRefreshedAt = nil
     }
 
     func refreshMail() async {
@@ -1584,7 +1609,9 @@ final class ProductStore {
         do {
             let result = try await tools.invoke("area_list", arguments: ["status": .string("active")])
             guard sessionGeneration == accountSessionGeneration else { return }
-            areas = (result["areas"]?.arrayValue ?? []).compactMap(AreaSummary.init)
+            guard let rows = result["areas"]?.arrayValue else { throw BackendError.invalidResponse }
+            areas = rows.compactMap(AreaSummary.init)
+            areaListRefreshedAt = .now
             // The Albatrosses page lists work, not areas. A failure here keeps
             // the last-good list rather than blanking the page — but it must not
             // report an empty list as "you are carrying nothing", so with no
@@ -2156,6 +2183,36 @@ final class ProductStore {
 
     func cachedWorkDetail(_ workID: String) -> WorkDetail? { workDetails[workID] }
 
+    func areaMailPage(_ areaID: String, cursor: String?) async throws -> (rows: [AreaDetail.MailRow], next: String?) {
+        var arguments: [String: JSONValue] = ["areaId": .string(areaID)]
+        if let cursor { arguments["cursor"] = .string(cursor) }
+        let result = try await tools.invoke("area_inbox", arguments: arguments)
+        guard let items = result["items"]?.arrayValue else { throw BackendError.invalidResponse }
+        return (AreaDetail.decodeMail(items), result["nextCursor"]?.stringValue)
+    }
+
+    func areaFollowUps(_ areaID: String) async throws -> AreaFollowUps {
+        let response = try await tools.invoke("mail_follow_ups", arguments: ["areaId": .string(areaID)])
+        return try AreaFollowUps(response)
+    }
+
+    /// Returns the existing Work to open when a watch belongs outside this Area.
+    func watchAreaReply(_ areaID: String, row: AreaDetail.MailRow) async throws -> String? {
+        let response = try await tools.invoke("watch_mail_reply", arguments: [
+            "areaId": .string(areaID), "accountId": .string(row.accountID), "threadId": .string(row.threadID),
+            "requirement": .string("A substantive reply to my latest sent message in this conversation.")
+        ])
+        guard let workID = response["workId"]?.stringValue?.nilIfBlank else { throw BackendError.invalidResponse }
+        return response["outsideArea"]?.boolValue == true ? workID : nil
+    }
+
+    func stopAreaFollowUp(_ areaID: String, workID: String) async throws {
+        let response = try await tools.invoke("stop_mail_follow_up", arguments: [
+            "areaId": .string(areaID), "workId": .string(workID)
+        ])
+        guard response["stopped"]?.boolValue == true else { throw BackendError.invalidResponse }
+    }
+
     // Authoritative single-area read via the read-only `area_home` tool. A missing
     // or archived area throws from the server ('Area not found.'); the caller shows
     // an unavailable state and a route back to all areas rather than inventing data.
@@ -2376,6 +2433,9 @@ final class ProductStore {
                 recordMail(error)
             }
         }
+        // A waiting command is already tracked, so reconciliation can be a
+        // no-op while offline. Publish the batch before waiting for the network.
+        syncMailIndex()
         guard sent else { return }
         await reconcileMailCommands(await mailCommands.flush())
     }
@@ -3084,6 +3144,8 @@ final class ProductStore {
                 for operationID in notice.operationIDs.reversed() {
                     mailUndoRollBacks.removeValue(forKey: operationID)?()
                 }
+                scheduleCacheWrite()
+                syncMailIndex()
                 PlatformAccessibility.announce("Undone")
                 await refreshMail()
             case .general:
@@ -3582,6 +3644,7 @@ final class ProductStore {
         // update for the signed-out account.
         let signedOutOwner = cacheOwner
         cacheOwner = nil
+        publishInbox?(nil, nil)
         if let signedOutOwner {
             // The index update in flight lands first, so the removal is last.
             await spotlightTask?.value
@@ -3639,8 +3702,6 @@ final class ProductStore {
         pendingCalendarEventCreations = [:]
         briefError = nil
         workError = nil
-        workProjectionLoads = 0
-        isLoadingWork = false
         workDidLoad = false
         tasksDidLoad = false
         taskError = nil
@@ -3744,7 +3805,11 @@ final class ProductStore {
     func applyLiveMail(_ payload: LiveMailThreadsPayload) async {
         // The row summaries run header and snippet cleanups over every row;
         // they build off the main actor (K9).
-        let live = await Self.liveSummaries(payload).compactMap(applyPendingMailState)
+        let generation = accountSessionGeneration
+        let owner = cacheOwner
+        let summaries = await Self.liveSummaries(payload)
+        guard generation == accountSessionGeneration, owner == cacheOwner, !Task.isCancelled else { return }
+        let live = summaries.compactMap(applyPendingMailState)
         // An empty live window says nothing about mail that was paged in
         // beneath it; replacing the list here would blank the inbox on one
         // empty tick while the cursor still described a partially paged list.
@@ -3752,6 +3817,7 @@ final class ProductStore {
         // The live query owns its recency window; threads paged in beneath it
         // must survive each tick or Load More would visibly undo itself.
         threads = MailListMerge.replacingFirstPage(existing: threads, firstPage: live)
+        noteRefreshed(.mail)
         scheduleCacheWrite()
         syncMailIndex()
     }
@@ -3844,42 +3910,56 @@ final class ProductStore {
         }
     }
 
-    private func restoreCache(owner: String) async {
-        guard let snapshot = try? await cache.load(owner: owner) else { return }
-        accounts = snapshot.accounts
-        // A mail action still in the outbox keeps its thread off the list.
-        threads = snapshot.threads.filter { !isHiddenByMailAction($0) }
-        events = snapshot.events
-        tasks = snapshot.tasks
-        areas = snapshot.areas
-        approvals = snapshot.approvals
-        suggestions = snapshot.suggestions
-        checkin = snapshot.checkin
-        dailyBrief = snapshot.dailyBrief
-        dailyReport = snapshot.dailyReport
+    private func restoreCache(_ snapshot: ProductSnapshot) {
+        // Refresh timestamps reset with the owner. A push can finish while the
+        // disk read is pending, so only fill domains still missing a fresh read.
+        if domainRefreshedAt[.mail] == nil {
+            accounts = snapshot.accounts
+            // A mail action still in the outbox keeps its thread off the list.
+            threads = snapshot.threads.filter { !isHiddenByMailAction($0) }
+            if !threads.isEmpty { mailDidLoad = true }
+            syncMailIndex()
+        }
+        if domainRefreshedAt[.calendar] == nil { events = snapshot.events }
+        if domainRefreshedAt[.tasks] == nil {
+            tasks = snapshot.tasks
+            if !tasks.isEmpty { tasksDidLoad = true }
+        }
+        if domainRefreshedAt[.activity] == nil {
+            approvals = snapshot.approvals
+            suggestions = snapshot.suggestions
+            checkin = snapshot.checkin
+        }
+        if domainRefreshedAt[.brief] == nil {
+            dailyBrief = snapshot.dailyBrief
+            dailyReport = snapshot.dailyReport
+            if dailyReport != nil || dailyBrief != nil { briefDidLoad = true }
+        }
+        if areaListRefreshedAt == nil { areas = snapshot.areas }
+        if domainRefreshedAt[.work] == nil {
+            allWork = snapshot.allWork ?? []
+            laterWork = WorkGrouping.split(allWork, now: .now).later
+            workExecution = snapshot.workExecution ?? WorkExecutionSnapshot(json: nil)
+            if !areas.isEmpty || !allWork.isEmpty { workDidLoad = true }
+        }
+        // Refreshing the lists does not fetch the previously opened details.
         areaDetails = snapshot.areaDetails ?? [:]
         workDetails = snapshot.workDetails ?? [:]
-        allWork = snapshot.allWork ?? []
-        laterWork = WorkGrouping.split(allWork, now: .now).later
-        workExecution = snapshot.workExecution ?? WorkExecutionSnapshot(json: nil)
-        // A nonempty cached Area list is immediately useful: treat it as last-good
-        // so Work shows the list (not a loading/empty state) before the first
-        // server refresh completes.
-        if !areas.isEmpty { workDidLoad = true }
-        if !tasks.isEmpty { tasksDidLoad = true }
-        // A cached list or edition is a loaded state, not "not loaded yet".
-        if !threads.isEmpty { mailDidLoad = true }
-        if dailyReport != nil || dailyBrief != nil { briefDidLoad = true }
         for key in areaDetails.keys.sorted() { recentAreaDetailKeys.touch(key) }
         for key in workDetails.keys.sorted() { recentWorkDetailKeys.touch(key) }
-        lastRefresh = snapshot.savedAt
-        syncMailIndex()
+        if lastRefresh == nil { lastRefresh = snapshot.savedAt }
     }
 
     /// Spotlight follows the list in order, off the loaders' path (K4). The
     /// indexer writes only the rows that changed (K8).
     private func syncMailIndex() {
         guard let cacheOwner else { return }
+        if let publishInbox, let fetchedAt = domainRefreshedAt[.mail] {
+            let connected = Set(accounts.map(\.id))
+            publishInbox(cacheOwner, connected.isEmpty ? nil : .make(
+                threads: threads, accounts: connected, fetchedAt: fetchedAt
+            ))
+        }
         let spotlight = self.spotlight
         let accounts = self.accounts
         let threads = self.threads

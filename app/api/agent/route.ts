@@ -21,6 +21,7 @@ import {
   normalizeDocumentAttachment,
 } from '@/lib/albatross/document-handoff';
 import { applyFormAnswers } from '@/lib/albatross/form-answers';
+import { InboxContextError, inboxContext } from '@/lib/albatross/inbox-context';
 import {
   beginThreadReply,
   finishThreadReply,
@@ -56,7 +57,9 @@ interface AgentRequestBody {
   extraSystem?: string;
   briefResponse?: BriefResponseRef;
   timezone?: string;
-  areaDiscovery?: { mode: 'teach' | 'area'; areaId?: string };
+  areaDiscovery?:
+    | { mode: 'teach' | 'area'; areaId?: string }
+    | { mode: 'inbox'; areaId: string; linkIds: string[] };
   /** The Work of a thread, and the document open in its document mode (docs/albatross-document-handoff.md). */
   contextAttachments?: Array<{ kind: 'work'; id: string } | DocumentContextAttachment>;
   /** The client that renders the chat. Native clients get no web-only UI tools. Default web. */
@@ -208,15 +211,6 @@ export async function POST(req: NextRequest) {
     // A secret the user wrote (an SSN, a card, a key) never reaches the model:
     // the composer warns first, and this is the backstop (docs/albatross-secure-store.md).
     const userMessages = redactUserMessages(body.messages);
-    // A form answer with "Save to my details" saves before the model reads it.
-    const answered = await applyFormAnswers(user, userMessages).catch(() => userMessages);
-    const prepared = prepareAgentMessages(
-      body.continuation === true ? answered.map(compactMessage) : answered,
-    );
-    const compactionNote =
-      prepared.omitted || prepared.compacted
-        ? `Conversation continuity note: ${prepared.omitted} older UI message(s) were omitted and ${prepared.compacted} older message(s) were compacted to text-only form to keep this long conversation stable. Treat the remaining recent transcript as authoritative.`
-        : '';
     const reference =
       body.briefResponse === undefined ? undefined : briefResponseRefSchema.safeParse(body.briefResponse);
     if (reference && !reference.success)
@@ -236,7 +230,21 @@ export async function POST(req: NextRequest) {
       allAttachments.find(
         (attachment): attachment is DocumentContextAttachment => attachment.kind === 'document',
       ) ?? null;
+    const inbox = !briefContext && body.areaDiscovery?.mode === 'inbox' ? body.areaDiscovery : null;
+    // Validate mail before any form can persist personal details. Reuse the
+    // exact verified selection for this turn, including approval continuations.
+    const verifiedInbox = inbox ? await inboxContext(user.userId, inbox) : null;
+    // A form answer with "Save to my details" saves before the model reads it.
+    const answered = await applyFormAnswers(user, userMessages).catch(() => userMessages);
+    const prepared = prepareAgentMessages(
+      body.continuation === true ? answered.map(compactMessage) : answered,
+    );
+    const compactionNote =
+      prepared.omitted || prepared.compacted
+        ? `Conversation continuity note: ${prepared.omitted} older UI message(s) were omitted and ${prepared.compacted} older message(s) were compacted to text-only form to keep this long conversation stable. Treat the remaining recent transcript as authoritative.`
+        : '';
     const narrativeTopics = [
+      ...(inbox ? [`area:${inbox.areaId}`] : []),
       ...contextAttachments.map((item) => `work:${item.id}`),
       ...(body.areaDiscovery?.mode === 'area' && body.areaDiscovery.areaId
         ? [`area:${body.areaDiscovery.areaId}`]
@@ -260,18 +268,20 @@ export async function POST(req: NextRequest) {
         console.warn('[agent-route] prior run read failed', describeModelError(error));
         return '';
       });
-    const [areaDiscoveryContext, attachedContexts, modelMessages, recovery, priorRuns] = await Promise.all([
-      !briefContext && body.areaDiscovery
-        ? readAreaDiscoveryContext({
-            userId: user.userId,
-            areaId: body.areaDiscovery.mode === 'area' ? body.areaDiscovery.areaId : undefined,
-          })
-            .then((result) => result.systemContext)
-            .catch((error) => {
-              console.warn('[agent-route] area discovery context failed', describeModelError(error));
-              return '';
+    const [areaContext, attachedContexts, modelMessages, recovery, priorRuns] = await Promise.all([
+      verifiedInbox
+        ? verifiedInbox
+        : !briefContext && body.areaDiscovery
+          ? readAreaDiscoveryContext({
+              userId: user.userId,
+              areaId: body.areaDiscovery.mode === 'area' ? body.areaDiscovery.areaId : undefined,
             })
-        : '',
+              .then((result) => result.systemContext)
+              .catch((error) => {
+                console.warn('[agent-route] area discovery context failed', describeModelError(error));
+                return '';
+              })
+          : '',
       Promise.all(
         contextAttachments.map((attachment) =>
           readWorkChatContext({ userId: user.userId, workId: attachment.id }).then(
@@ -320,7 +330,7 @@ export async function POST(req: NextRequest) {
         [
           body.extraSystem,
           briefContext?.systemContext,
-          areaDiscoveryContext,
+          typeof areaContext === 'string' ? areaContext : areaContext.systemContext,
           ...attachedContexts,
           documentAttachment ? documentAttachmentContext(documentAttachment) : '',
           compactionNote,
@@ -335,13 +345,17 @@ export async function POST(req: NextRequest) {
       userName: user.name,
       userTimezone: typeof body.timezone === 'string' ? body.timezone : undefined,
       narrativeTopics,
+      inboxFocus: typeof areaContext === 'string' ? undefined : areaContext.focus,
       clientPlatform: normalizeClientPlatform(body.clientPlatform),
       clientCapabilities: normalizeClientCapabilities(body.clientCapabilities),
-      toolGroups: initialToolGroups({
-        hasWorkContext: contextAttachments.some((attachment) => attachment.kind === 'work'),
-        hasAreaContext: Boolean(body.areaDiscovery),
-        narrativeEnabled: narrativeEnabled(user.userId),
-      }),
+      toolGroups: [
+        ...(inbox ? (['mail_follow_up'] as const) : []),
+        ...initialToolGroups({
+          hasWorkContext: contextAttachments.some((attachment) => attachment.kind === 'work'),
+          hasAreaContext: Boolean(body.areaDiscovery),
+          narrativeEnabled: narrativeEnabled(user.userId),
+        }),
+      ],
       preloadGroups: [
         ...requestToolGroups(latestUser ? messageText(latestUser) : '', {
           needsYou: needsYouFlagFor(user.userId),
@@ -406,7 +420,7 @@ export async function POST(req: NextRequest) {
         ? err.status
         : err instanceof AuthRequiredError
           ? 401
-          : err instanceof InvalidContextAttachmentError
+          : err instanceof InvalidContextAttachmentError || err instanceof InboxContextError
             ? 400
             : err instanceof WorkContextNotFoundError
               ? 404

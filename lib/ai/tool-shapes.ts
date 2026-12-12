@@ -693,6 +693,31 @@ const needsYouReceipt: Mapper = (input, output, tool) =>
 
 const MAPPERS: Record<string, Mapper> = {
   // --- Mail reads ---
+  area_inbox: (input, output, tool) => threadsShape(tool, input, output, asArray(output.items), 'Area inbox'),
+  mail_follow_ups: (input, output, tool) => {
+    const rows = asArray(output.items)
+      .map((row) => workRow({ ...row, currentStep: row.requirement }))
+      .filter((row): row is WorkRow => Boolean(row));
+    if (!rows.length) return null;
+    return {
+      kind: 'works',
+      ...base(
+        tool,
+        input,
+        output,
+        output.paused ? 'Follow-ups paused' : 'Waiting for replies',
+        `${rows.length} follow-ups`,
+      ),
+      items: rows.slice(0, SHAPE_LIST_LIMIT),
+      actions: [],
+    };
+  },
+  watch_mail_reply: (input, output, tool) =>
+    receipt(tool, input, output, 'albatross', [{ kind: 'open_work', workId: str(output.workId) }], {
+      workId: str(output.workId),
+    }),
+  stop_mail_follow_up: (input, output, tool) =>
+    receipt(tool, input, output, 'albatross', [], { workId: str(input.workId) }),
   search_threads: (input, output, tool) =>
     threadsShape(tool, input, output, asArray(output.items), `Mail matching “${clip(str(input.query), 60)}”`),
   list_smart_category: (input, output, tool) =>

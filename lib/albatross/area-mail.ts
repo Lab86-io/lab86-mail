@@ -9,6 +9,8 @@ export interface AreaMailListRow {
   lastDate: number;
   snippet: string;
   unread: boolean;
+  starred?: boolean;
+  needsReply?: boolean;
 }
 
 export function areaMailRowKey(row: Pick<AreaMailListRow, 'accountId' | 'providerThreadId'>) {
@@ -21,13 +23,20 @@ export function areaMailRowVersion(row: Pick<AreaMailListRow, 'lastDate' | 'late
 
 export function filterAreaMailRows<T extends AreaMailListRow>(
   rows: T[],
-  input: { query?: string; unreadOnly?: boolean; hiddenVersions?: ReadonlyMap<string, string> },
+  input: {
+    query?: string;
+    filter?: AreaMailFilter;
+    unreadOnly?: boolean;
+    hiddenVersions?: ReadonlyMap<string, string>;
+  },
 ) {
   const query = (input.query || '').trim().toLowerCase();
   return rows
     .filter((row) => {
       if (input.hiddenVersions?.get(areaMailRowKey(row)) === areaMailRowVersion(row)) return false;
-      if (input.unreadOnly && !row.unread) return false;
+      if ((input.unreadOnly || input.filter === 'unread') && !row.unread) return false;
+      if (input.filter === 'starred' && !row.starred) return false;
+      if (input.filter === 'needsReply' && !row.needsReply) return false;
       if (!query) return true;
       return `${row.fromAddress} ${row.subject} ${row.snippet}`.toLowerCase().includes(query);
     })
@@ -71,4 +80,20 @@ export function areaMailMoveConfirmation(input: {
     prompt: `Move this mail thread from ${input.sourceAreaName} to ${input.destinationAreaName}.`,
     sourceRefId: input.threadId,
   };
+}
+
+export const AREA_MAIL_FILTERS = ['all', 'unread', 'needsReply', 'starred'] as const;
+export type AreaMailFilter = (typeof AREA_MAIL_FILTERS)[number];
+export const AREA_MAIL_SELECTION_LIMIT = 12;
+
+export function uniqueAreaMailRows<T extends AreaMailListRow & { linkStatus: string }>(rows: T[]): T[] {
+  const unique = new Map<string, T>();
+  for (const row of rows) {
+    const key = areaMailRowKey(row);
+    const previous = unique.get(key);
+    if (!previous || (previous.linkStatus !== 'verified' && row.linkStatus === 'verified')) {
+      unique.set(key, row);
+    }
+  }
+  return [...unique.values()];
 }

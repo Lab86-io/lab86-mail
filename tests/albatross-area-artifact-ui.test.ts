@@ -28,8 +28,8 @@ describe('generated Area screen host contract', () => {
     const source = read('components/albatross/AreaHome.tsx');
     expect(source).toContain('InboxThreadRow');
     expect(source).toContain('inboxDateGroupLabel');
-    expect(source).toContain(['Search mail in ', '$', '{home.area.name}'].join(''));
-    expect(source).toContain('Filed by Area evidence');
+    expect(source).toContain(['Search mail in ', '$', '{area.name}'].join(''));
+    expect(source).toContain('Filter Area mail');
     expect(source).not.toContain('Recent Area mail');
     expect(source).not.toContain('What this inbox knows');
   });

@@ -268,6 +268,8 @@ struct TourRoutes: Sendable {
             let workID = arguments?["workId"]?.stringValue ?? ""
             guard let detail = fixtures["workHome"]?[workID] else { return nil }
             return .object(["detail": detail])
+        case "mail_follow_ups":
+            return .object(["items": .array([]), "paused": .bool(false)])
         case "area_home":
             let areaID = arguments?["areaId"]?.stringValue ?? ""
             guard let home = fixtures["areaHome"]?[areaID] else { return nil }
