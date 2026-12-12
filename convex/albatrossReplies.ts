@@ -6,6 +6,7 @@ import { storedBodyText } from '../lib/mail/corpus-body';
 import { truncateText } from '../lib/shared/text';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import { mutation, query } from './_generated/server';
+import { enqueueWorkNotice } from './albatrossNotifications';
 import { now, requireInternalSecret } from './lib';
 import { scheduleNarrativeSource } from './narrative';
 
@@ -28,6 +29,226 @@ async function ownedWork(ctx: QueryCtx | MutationCtx, userId: string, rawId: str
     throw new ConvexError('Albatross not found. Refresh its context and try again.');
   return work;
 }
+
+async function resolveWatchSource(
+  ctx: MutationCtx,
+  userId: string,
+  request: {
+    accountId: string;
+    threadId: string;
+    requirement: string;
+    senderEmail?: string;
+  },
+) {
+  const accounts = await ctx.db
+    .query('connectedAccounts')
+    .withIndex('by_user', (q) => q.eq('userId', userId))
+    .collect();
+  const account = accounts.find((row) => row.accountId === request.accountId && row.status === 'connected');
+  if (!account) throw new ConvexError('Choose a connected mail account for the reply watch.');
+  const thread = await ctx.db
+    .query('mailCorpusThreads')
+    .withIndex('by_user_account_thread', (q) =>
+      q.eq('userId', userId).eq('accountId', request.accountId).eq('providerThreadId', request.threadId),
+    )
+    .unique();
+  if (!thread)
+    throw new ConvexError('Find the sent email first, then use its account and thread for the reply watch.');
+  const self = accounts.flatMap((row) => mailAddresses(row.email));
+  const messages = await ctx.db
+    .query('mailCorpusMessages')
+    .withIndex('by_user_account_thread_received', (q) =>
+      q.eq('userId', userId).eq('accountId', request.accountId).eq('providerThreadId', request.threadId),
+    )
+    .order('desc')
+    .take(100);
+  const sent = messages.find(
+    (message) =>
+      mailAddresses(message.from).some((email) => self.includes(email)) &&
+      !message.labels.some((label) => /^drafts?$/i.test(label)),
+  );
+  const recipients = sent
+    ? mailAddresses(`${sent.to},${sent.cc || ''}`).filter((email) => !self.includes(email))
+    : [];
+  const senderEmails = request.senderEmail
+    ? mailAddresses(request.senderEmail).filter((email) => !self.includes(email))
+    : recipients;
+  if (!sent && !request.senderEmail) throw new ConvexError('Choose a conversation where you sent a message.');
+  if (!senderEmails.length)
+    throw new ConvexError('Specify the email address of the person whose reply you are waiting for.');
+  const requirement = truncateText(request.requirement.trim(), 600);
+  if (!requirement) throw new ConvexError('Describe which reply will let this Albatross move forward.');
+  return { senderEmails, requirement, sent, thread };
+}
+
+const FOLLOW_UP_PREFIX = 'mail-follow-up:';
+
+async function watchesPaused(ctx: QueryCtx | MutationCtx, userId: string) {
+  const settings = await ctx.db
+    .query('userDocs')
+    .withIndex('by_user_kind_key', (q) =>
+      q.eq('userId', userId).eq('kind', 'standingOrders').eq('key', 'default'),
+    )
+    .unique();
+  return settings?.doc?.paused?.watches === true;
+}
+
+// A follow-up is a Work in its own right. Its stable identity comes from the
+// sent message, so retries and concurrent clients cannot arm duplicate watches.
+export const followUp = mutation({
+  args: {
+    ...callerArgs,
+    accountId: v.string(),
+    threadId: v.string(),
+    requirement: v.string(),
+    areaId: v.optional(v.id('areas')),
+  },
+  handler: async (ctx, args) => {
+    const userId = await caller(ctx, args);
+    if (await watchesPaused(ctx, userId))
+      throw new ConvexError('Mail watches are paused in Standing orders.');
+    const { senderEmails, requirement, sent, thread } = await resolveWatchSource(ctx, userId, args);
+    if (!sent || thread.labels.some((label) => /^(trash|spam|junk)$/i.test(label)))
+      throw new ConvexError('Select a conversation with a sent message first.');
+    if (args.areaId) {
+      const area = await ctx.db.get(args.areaId);
+      const links = await ctx.db
+        .query('areaArtifactLinks')
+        .withIndex('by_user_account_artifact', (q) =>
+          q
+            .eq('userId', userId)
+            .eq('accountId', thread.accountId)
+            .eq('artifactKind', 'mailThread')
+            .eq('artifactId', thread.providerThreadId),
+        )
+        .collect();
+      if (
+        !area ||
+        area.userId !== userId ||
+        area.status !== 'active' ||
+        !links.some((link) => link.areaId === area._id && link.status !== 'rejected')
+      )
+        throw new ConvexError('The conversation is no longer in this Area.');
+    }
+    const externalId = FOLLOW_UP_PREFIX + sent._id;
+    const prior = await ctx.db
+      .query('albatrossIntents')
+      .withIndex('by_user_external', (q) => q.eq('userId', userId).eq('externalId', externalId))
+      .unique();
+    if (prior && !isTerminalWork(prior)) {
+      if (prior.workState !== 'waiting' || !prior.replyWatch)
+        throw new ConvexError(
+          'A follow-up already exists. Check the existing Albatross before starting another.',
+        );
+      return { workId: String(prior._id), created: false, requirement: prior.replyWatch.requirement };
+    }
+    const ts = now();
+    // A stopped follow-up stays in history. Release its identity on explicit restart.
+    if (prior) await ctx.db.patch(prior._id, { externalId: undefined });
+    const workId = await ctx.db.insert('albatrossIntents', {
+      userId,
+      externalId,
+      title: truncateText(`Waiting for a reply · ${thread.subject || 'No subject'}`, 180),
+      rawText: requirement,
+      source: 'chat',
+      status: 'ready',
+      shape: 'monitor',
+      areaId: args.areaId,
+      primaryAreaId: args.areaId,
+      workState: 'waiting',
+      agentState: 'idle',
+      lastUserTouchAt: ts,
+      mailWatchAt: ts,
+      replyWatch: {
+        id: `${externalId}:${ts}`,
+        accountId: thread.accountId,
+        threadId: thread.providerThreadId,
+        threadOnly: true,
+        senderEmails,
+        requirement,
+        after: Math.max(ts, sent.receivedAt),
+        startedAt: ts,
+      },
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.db.patch(workId, { conversationId: `work_${workId}` });
+    await ctx.db.insert('albatrossEvidence', {
+      userId,
+      targetKind: 'work',
+      targetId: workId,
+      sourceKind: 'mail_thread',
+      sourceId: thread.providerThreadId,
+      accountId: thread.accountId,
+      title: thread.subject || 'Sent mail',
+      claim: requirement,
+      summary: truncateText(sent.snippet, 600),
+      trust: 'observed',
+      weight: 1,
+      confidence: 1,
+      occurredAt: sent.receivedAt,
+      dedupeKey: `sent:${workId}`,
+      searchText: requirement,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    return { workId: String(workId), created: true, requirement };
+  },
+});
+
+export const stopFollowUp = mutation({
+  args: { ...callerArgs, workId: v.string(), areaId: v.optional(v.id('areas')) },
+  handler: async (ctx, args) => {
+    const work = await ownedWork(ctx, await caller(ctx, args), args.workId);
+    if (
+      (args.areaId && args.areaId !== work.primaryAreaId) ||
+      !work.externalId?.startsWith(FOLLOW_UP_PREFIX) ||
+      work.workState !== 'waiting' ||
+      !work.replyWatch
+    )
+      throw new ConvexError('This follow-up is no longer waiting.');
+    await ctx.db.patch(work._id, {
+      status: 'archived',
+      workState: 'archived',
+      replyWatch: undefined,
+      mailWatchAt: undefined,
+      mailWatchClaimedAt: undefined,
+      updatedAt: now(),
+    });
+    return { stopped: true };
+  },
+});
+
+export const followUps = query({
+  args: { ...callerArgs, areaId: v.optional(v.id('areas')) },
+  handler: async (ctx, args) => {
+    const userId = await caller(ctx, args);
+    const rows = await ctx.db
+      .query('albatrossIntents')
+      .withIndex('by_user_work_state', (q) => q.eq('userId', userId).eq('workState', 'waiting'))
+      .order('desc')
+      .take(200);
+    return {
+      paused: await watchesPaused(ctx, userId),
+      items: rows.flatMap((row) =>
+        row.externalId?.startsWith(FOLLOW_UP_PREFIX) &&
+        row.replyWatch &&
+        (!args.areaId || row.primaryAreaId === args.areaId)
+          ? [
+              {
+                workId: String(row._id),
+                accountId: row.replyWatch.accountId,
+                threadId: row.replyWatch.threadId,
+                title: row.title,
+                requirement: row.replyWatch.requirement,
+                startedAt: row.replyWatch.startedAt,
+              },
+            ]
+          : [],
+      ),
+    };
+  },
+});
 
 /** A user report is progress, not outcome proof. Saving it never runs completion logic. */
 export const recordProgress = mutation({
@@ -58,47 +279,7 @@ export const recordProgress = mutation({
     let replyWatch: ReplyWatch | undefined;
     if (args.waitingForReply) {
       const request = args.waitingForReply;
-      const accounts = await ctx.db
-        .query('connectedAccounts')
-        .withIndex('by_user', (q) => q.eq('userId', userId))
-        .collect();
-      const account = accounts.find(
-        (row) => row.accountId === request.accountId && row.status === 'connected',
-      );
-      if (!account) throw new ConvexError('Choose a connected mail account for the reply watch.');
-      const thread = await ctx.db
-        .query('mailCorpusThreads')
-        .withIndex('by_user_account_thread', (q) =>
-          q.eq('userId', userId).eq('accountId', request.accountId).eq('providerThreadId', request.threadId),
-        )
-        .unique();
-      if (!thread)
-        throw new ConvexError(
-          'Find the sent email first, then use its account and thread for the reply watch.',
-        );
-      const self = accounts.flatMap((row) => mailAddresses(row.email));
-      const messages = await ctx.db
-        .query('mailCorpusMessages')
-        .withIndex('by_user_account_thread_received', (q) =>
-          q.eq('userId', userId).eq('accountId', request.accountId).eq('providerThreadId', request.threadId),
-        )
-        .order('desc')
-        .take(100);
-      const sent = messages.find(
-        (message) =>
-          mailAddresses(message.from).some((email) => self.includes(email)) &&
-          !message.labels.some((label) => /^drafts?$/i.test(label)),
-      );
-      const recipients = sent
-        ? mailAddresses(`${sent.to},${sent.cc || ''}`).filter((email) => !self.includes(email))
-        : [];
-      const senderEmails = request.senderEmail
-        ? mailAddresses(request.senderEmail).filter((email) => !self.includes(email))
-        : recipients;
-      if (!senderEmails.length)
-        throw new ConvexError('Specify the email address of the person whose reply you are waiting for.');
-      const requirement = truncateText(request.requirement.trim(), 600);
-      if (!requirement) throw new ConvexError('Describe which reply will let this Albatross move forward.');
+      const { senderEmails, requirement, sent } = await resolveWatchSource(ctx, userId, request);
       const sameWatch =
         work.replyWatch &&
         work.workState === 'waiting' &&
@@ -197,6 +378,8 @@ export const waiting = query({
   args: { ...callerArgs, workId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const userId = await caller(ctx, args);
+    if (await watchesPaused(ctx, userId))
+      return { watches: [], selfEmails: [], scanCursor: null, watchKey: '' };
     const rows = await waitingRows(ctx, userId, args.workId);
     const watchKey = scanWatchKey(rows);
     const scan = await scanRow(ctx, userId, args.workId);
@@ -207,9 +390,15 @@ export const waiting = query({
     return {
       watchKey,
       scanCursor: scan?.doc?.watchKey === watchKey ? scan.doc.cursor : null,
+      declined: scan?.doc?.watchKey === watchKey ? (scan.doc.declined ?? []) : [],
       selfEmails: accounts.flatMap((row) => mailAddresses(row.email)),
       watches: rows
-        .filter((row) => row.workState === 'waiting' && row.replyWatch)
+        .filter(
+          (row) =>
+            row.workState === 'waiting' &&
+            row.replyWatch &&
+            accounts.some((a) => a.accountId === row.replyWatch?.accountId && a.status === 'connected'),
+        )
         .map((row) => ({
           workId: String(row._id),
           title: row.title || row.rawText,
@@ -225,6 +414,7 @@ export const checkpoint = mutation({
     ...callerArgs,
     workId: v.optional(v.string()),
     watchKey: v.string(),
+    declined: v.optional(v.array(v.string())),
     previousCursor: v.union(v.string(), v.null()),
     cursor: v.union(v.string(), v.null()),
   },
@@ -234,7 +424,8 @@ export const checkpoint = mutation({
     const row = await scanRow(ctx, userId, args.workId);
     const current = row?.doc?.watchKey === args.watchKey ? row.doc.cursor : null;
     if (current !== args.previousCursor) return false;
-    const doc = { watchKey: args.watchKey, cursor: args.cursor };
+    const declined = args.declined?.slice(-64).filter((key) => key.length < 200);
+    const doc = { watchKey: args.watchKey, cursor: args.cursor, ...(declined ? { declined } : {}) };
     if (row) await ctx.db.patch(row._id, { doc, updatedAt: now() });
     else
       await ctx.db.insert('userDocs', {
@@ -251,21 +442,35 @@ export const checkpoint = mutation({
 
 /** Page the entire incoming interval, including read and archived mail; never just the top 40 threads. */
 export const messages = query({
-  args: { ...callerArgs, after: v.number(), paginationOpts: paginationOptsValidator },
+  args: {
+    ...callerArgs,
+    after: v.number(),
+    thread: v.optional(v.object({ accountId: v.string(), threadId: v.string() })),
+    paginationOpts: paginationOptsValidator,
+  },
   handler: async (ctx, args) => {
     const userId = await caller(ctx, args);
-    const result = await ctx.db
-      .query('mailCorpusMessages')
-      .withIndex('by_user_received', (q) => q.eq('userId', userId).gt('receivedAt', args.after))
-      .paginate({
-        ...args.paginationOpts,
-        numItems: Math.min(args.paginationOpts.numItems, 100),
-        maximumBytesRead: 1_000_000,
-      });
+    const thread = args.thread;
+    const messages = ctx.db.query('mailCorpusMessages');
+    const interval = thread
+      ? messages.withIndex('by_user_account_thread_received', (q) =>
+          q
+            .eq('userId', userId)
+            .eq('accountId', thread.accountId)
+            .eq('providerThreadId', thread.threadId)
+            .gt('receivedAt', args.after),
+        )
+      : messages.withIndex('by_user_received', (q) => q.eq('userId', userId).gt('receivedAt', args.after));
+    const result = await interval.paginate({
+      ...args.paginationOpts,
+      numItems: Math.min(args.paginationOpts.numItems, 100),
+      maximumBytesRead: 1_000_000,
+    });
     return {
       ...result,
       page: result.page.map((row) => ({
         _id: row._id,
+        updatedAt: row.updatedAt,
         accountId: row.accountId,
         providerThreadId: row.providerThreadId,
         from: row.from,
@@ -293,12 +498,19 @@ export const resume = mutation({
   handler: async (ctx, args) => {
     const userId = await caller(ctx, args);
     const work = await ownedWork(ctx, userId, args.workId);
-    if (work.workState !== 'waiting' || work.replyWatch?.id !== args.watchId) return { resumed: false };
+    if (
+      work.workState !== 'waiting' ||
+      work.replyWatch?.id !== args.watchId ||
+      (await watchesPaused(ctx, userId))
+    )
+      return { resumed: false };
     const message = await ctx.db.get(args.messageId);
     const accounts = await ctx.db
       .query('connectedAccounts')
       .withIndex('by_user', (q) => q.eq('userId', userId))
       .collect();
+    if (!accounts.some((a) => a.accountId === work.replyWatch?.accountId && a.status === 'connected'))
+      return { resumed: false };
     if (
       !message ||
       message.userId !== userId ||
@@ -332,7 +544,14 @@ export const resume = mutation({
       createdAt: ts,
       updatedAt: ts,
     });
+    const standalone = work.externalId?.startsWith(FOLLOW_UP_PREFIX);
     await ctx.db.patch(work._id, {
+      ...(standalone
+        ? {
+            title: truncateText(`Reply received · ${message.subject || message.from}`, 180),
+            mailWatchAt: undefined,
+          }
+        : {}),
       replyWatch: undefined,
       workState: 'active',
       agentState: 'idle',
@@ -352,6 +571,20 @@ export const resume = mutation({
       updatedAt: ts,
     });
     await scheduleNarrativeSource(ctx, userId, 'albatrossIntents', String(work._id));
+    if (standalone) {
+      await enqueueWorkNotice(ctx, {
+        userId,
+        workId: String(work._id),
+        title: 'A reply arrived',
+        body: reason,
+        reply: {
+          account: message.accountId,
+          thread: message.providerThreadId,
+          message: message.providerMessageId,
+        },
+        dedupeKey: `mail-follow-up:${work._id}:${message._id}`,
+      });
+    }
     return { resumed: true };
   },
 });

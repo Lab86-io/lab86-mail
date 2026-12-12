@@ -1,3 +1,4 @@
+import { paginationOptsValidator } from 'convex/server';
 import { v } from 'convex/values';
 import {
   AREA_CLASSIFIER_VERSION,
@@ -16,7 +17,12 @@ import {
   shouldRetireDeterministicAreaLink,
 } from '../lib/albatross/area-home';
 import { validateAreaImageUpload } from '../lib/albatross/area-image';
-import { areaMailMoveConfirmation, areaMailMoveReason } from '../lib/albatross/area-mail';
+import {
+  AREA_MAIL_SELECTION_LIMIT,
+  areaMailMoveConfirmation,
+  areaMailMoveReason,
+  filterAreaMailRows,
+} from '../lib/albatross/area-mail';
 import { areaMcpExternalId, mcpAreaLinkIdentity } from '../lib/albatross/area-mcp-identity';
 import {
   AREA_REINDEX_MAX_PAGES,
@@ -1484,7 +1490,7 @@ async function resolveMailLink(ctx: QueryCtx | MutationCtx, userId: string, link
       q.eq('userId', userId).eq('accountId', link.accountId).eq('providerThreadId', link.artifactId),
     )
     .first();
-  if (!thread) return null;
+  if (!thread || thread.labels.some((label) => /^(trash|spam|junk)$/i.test(label))) return null;
   return {
     linkId: String(link._id),
     providerThreadId: thread.providerThreadId,
@@ -1497,6 +1503,7 @@ async function resolveMailLink(ctx: QueryCtx | MutationCtx, userId: string, link
     labels: thread.labels,
     unread: thread.unread,
     starred: thread.starred ?? false,
+    needsReply: thread.jevNeedsReply === true,
     messageCount: thread.messageCount ?? 1,
     smartCategory: thread.smartCategory ?? null,
     linkStatus: link.status,
@@ -1504,6 +1511,75 @@ async function resolveMailLink(ctx: QueryCtx | MutationCtx, userId: string, link
     reason: link.reason ?? null,
   };
 }
+
+// Page the filing index, not the 30-row brief preview. Limits apply before
+// hydration, even for sparse searches or a long run of rejected links.
+export const areaInbox = query({
+  args: {
+    ...callerArgs,
+    areaId: v.id('areas'),
+    paginationOpts: paginationOptsValidator,
+    filter: v.optional(
+      v.union(v.literal('all'), v.literal('unread'), v.literal('needsReply'), v.literal('starred')),
+    ),
+    query: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const userId = await resolveUserId(ctx, args);
+    const area = await requireArea(ctx, args.areaId, userId);
+    if (area.status !== 'active') throw new Error('Area not found.');
+    const result = await ctx.db
+      .query('areaArtifactLinks')
+      .withIndex('by_user_area_kind_updatedAt', (q) =>
+        q.eq('userId', userId).eq('areaId', area._id).eq('artifactKind', 'mailThread'),
+      )
+      .order('desc')
+      .paginate({ ...args.paginationOpts, numItems: Math.min(50, args.paginationOpts.numItems) });
+    const links = uniqueAreaMailLinks(result.page.filter((link) => link.status !== 'rejected'));
+    const resolved = await Promise.all(links.map((link) => resolveMailLink(ctx, userId, link)));
+    const rows = resolved.filter((row): row is NonNullable<typeof row> => row !== null);
+    return { ...result, page: filterAreaMailRows(rows, { filter: args.filter, query: args.query }) };
+  },
+});
+
+// Clients attach only link IDs. Recheck each link at turn time so a moved
+// thread or a stale selection cannot silently widen a question to all mail.
+export const areaInboxFocus = query({
+  args: { ...callerArgs, areaId: v.string(), linkIds: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const userId = await resolveUserId(ctx, args);
+    const areaId = ctx.db.normalizeId('areas', args.areaId);
+    const area = areaId && (await ctx.db.get(areaId));
+    if (
+      !area ||
+      area.userId !== userId ||
+      area.status !== 'active' ||
+      args.linkIds.length > AREA_MAIL_SELECTION_LIMIT ||
+      new Set(args.linkIds).size !== args.linkIds.length
+    )
+      return null;
+    const threads = await Promise.all(
+      args.linkIds.map(async (rawId) => {
+        const id = ctx.db.normalizeId('areaArtifactLinks', rawId);
+        const link = id && (await ctx.db.get(id));
+        if (
+          !link ||
+          link.userId !== userId ||
+          link.areaId !== area._id ||
+          link.status === 'rejected' ||
+          link.artifactKind !== 'mailThread' ||
+          !link.accountId
+        )
+          return null;
+        const row = await resolveMailLink(ctx, userId, link);
+        if (!row) return null;
+        return { account: row.accountId, threadId: row.providerThreadId };
+      }),
+    );
+    if (threads.includes(null)) return null;
+    return { areaId: area._id, name: area.name, threads };
+  },
+});
 
 function uniqueAreaMailLinks(links: any[]) {
   const byThread = new Map<string, any>();

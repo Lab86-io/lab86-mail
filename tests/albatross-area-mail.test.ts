@@ -8,6 +8,7 @@ import {
   areaMailRowVersion,
   filterAreaMailRows,
   selectedVisibleAreaMailRows,
+  uniqueAreaMailRows,
 } from '../lib/albatross/area-mail';
 
 const rows = [
@@ -37,6 +38,17 @@ describe('Area mail inbox', () => {
     expect(filterAreaMailRows(rows, { query: 'onboarding' })).toEqual([rows[0]]);
     expect(filterAreaMailRows(rows, { query: 'DMV', unreadOnly: true })).toEqual([]);
     expect(filterAreaMailRows(rows, { unreadOnly: true })).toEqual([rows[0]]);
+  });
+
+  test('merges overlapping pages by mailbox and prefers confirmed filing before applying filters', () => {
+    const first = { ...rows[0], linkStatus: 'candidate', needsReply: true };
+    const confirmed = { ...first, linkStatus: 'verified' };
+    const second = { ...first, accountId: 'account-b', starred: true, needsReply: false, unread: false };
+    const mail = uniqueAreaMailRows([first, second, confirmed, first]);
+    expect(mail).toEqual([confirmed, second]);
+    expect(filterAreaMailRows(mail, { filter: 'starred' })).toEqual([second]);
+    expect(filterAreaMailRows(mail, { filter: 'needsReply', query: 'ONBOARD' })).toEqual([confirmed]);
+    expect(filterAreaMailRows(mail, { filter: 'unread' })).toEqual([confirmed]);
   });
 
   test('bulk actions target selected rows that remain in the current search result', () => {

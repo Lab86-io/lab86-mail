@@ -19,24 +19,36 @@ export async function checkWaitingReplies(
     watches: Array<{ workId: string; title: string; watch: ReplyWatch }>;
     watchKey?: string;
     scanCursor?: string | null;
+    declined?: string[];
   }>(api.albatrossReplies.waiting, input);
   const pending = new Map(state.watches.map((row) => [row.workId, row]));
   const result = { watched: pending.size, resumed: 0, unavailable: false };
   if (!pending.size) return result;
   const after = Math.min(...state.watches.map((row) => row.watch.after));
+  // Per-Work cron checks for a specific thread should never read the whole mailbox.
+  const watch = input.workId && state.watches.length === 1 ? state.watches[0].watch : null;
+  // A negative verdict is valid only for this watch and this version of
+  // the message. A delayed body sync or an unavailable judge must be retried.
+  const declined = new Set(state.declined);
   const startCursor = state.scanCursor || null;
   let cursor = startCursor;
   let pages = 0;
   do {
-    const page: { page: Array<ReplyMessage & { _id: string }>; isDone: boolean; continueCursor: string } =
-      await deps.convexQuery(api.albatrossReplies.messages, {
-        userId: input.userId,
-        after,
-        paginationOpts: { cursor, numItems: 100 },
-      });
+    const page: {
+      page: Array<ReplyMessage & { _id: string; updatedAt?: number }>;
+      isDone: boolean;
+      continueCursor: string;
+    } = await deps.convexQuery(api.albatrossReplies.messages, {
+      userId: input.userId,
+      after,
+      ...(watch?.threadOnly ? { thread: { accountId: watch.accountId, threadId: watch.threadId } } : {}),
+      paginationOpts: { cursor, numItems: 100 },
+    });
     for (const message of page.page) {
       for (const row of pending.values()) {
         if (!isReplyCandidate(row.watch, message, state.selfEmails)) continue;
+        const version = `${message._id}:${message.updatedAt}`;
+        if (watch?.threadOnly && declined.has(version)) continue;
         const verdict = await deps.evidenceSatisfies({
           userId: input.userId,
           workTitle: row.title,
@@ -52,7 +64,10 @@ export async function checkWaitingReplies(
           result.unavailable = true;
           continue;
         }
-        if (!verdict.satisfies) continue;
+        if (!verdict.satisfies) {
+          if (watch?.threadOnly) declined.add(version);
+          continue;
+        }
         const saved = await deps.convexMutation<{ resumed: boolean }>(api.albatrossReplies.resume, {
           userId: input.userId,
           workId: row.workId,
@@ -81,6 +96,7 @@ export async function checkWaitingReplies(
       ...input,
       watchKey: state.watchKey,
       previousCursor: startCursor,
+      ...(watch?.threadOnly ? { declined: [...declined].slice(-64) } : {}),
       cursor,
     });
   return result;

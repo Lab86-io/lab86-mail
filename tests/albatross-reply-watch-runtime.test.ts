@@ -424,3 +424,186 @@ describe('waiting for an email reply', () => {
     });
   });
 });
+
+describe('standalone mail follow-ups', () => {
+  const request = { accountId: 'personal', threadId: 'llc', requirement: 'An answer to my LLC question' };
+  test('a retry reuses the sent message, then one matching reply produces one exact handoff', async () => {
+    const s = await setup();
+    const first = await s.user.mutation(api.albatrossReplies.followUp, request);
+    expect(first.created).toBe(true);
+    const again = await s.user.mutation(api.albatrossReplies.followUp, {
+      ...request,
+      requirement: 'Changed on retry',
+    });
+    expect(again).toEqual({ ...first, created: false });
+    const workId = first.workId;
+    expect((await s.user.query(api.albatrossReplies.followUps, {})).items).toMatchObject([
+      { workId, requirement: request.requirement },
+    ]);
+    expect(await s.t.query(internal.albatrossWorkV2.mailWatchCandidates, {})).toEqual([{ userId, workId }]);
+    await s.message({ receivedAt: sentAt + 10 });
+    await s.message({ receivedAt: Date.now() + 1000, providerThreadId: 'unrelated' });
+    let checked = 0;
+    const deps = s.deps(async () => {
+      checked++;
+      return { satisfies: true, reason: 'Here is the advice.' };
+    });
+    expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(0);
+    expect(checked).toBe(0);
+    await s.message({ providerMessageId: 'reply & 1', receivedAt: Date.now() + 2000 });
+    expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(1);
+    expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(0);
+    expect(checked).toBe(1);
+    expect((await s.user.query(api.albatrossReplies.followUps, {})).items).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.query('albatrossEvidence').collect())).toHaveLength(2);
+    const notices = await s.t.run((ctx) => ctx.db.query('albatrossNotifications').collect());
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      entityKind: 'thread',
+      deepLink: '/mail/thread?account=personal&thread=llc&message=reply+%26+1',
+    });
+    expect(await s.t.query(internal.albatrossWorkV2.mailWatchCandidates, {})).toEqual([]);
+  });
+
+  test('retries unavailable verdicts and updated evidence, and skips unchanged misses on later ticks', async () => {
+    const s = await setup();
+    const { workId } = await s.user.mutation(api.albatrossReplies.followUp, request);
+    const id = await s.message({ receivedAt: Date.now() + 1000 });
+    let checks = 0;
+    const deps = s.deps(async () => {
+      checks++;
+      return { unavailable: checks === 1, satisfies: checks > 2, reason: 'Verdict' };
+    });
+    const tick = () => checkWaitingReplies({ userId, workId }, deps);
+    expect((await tick()).unavailable).toBe(true);
+    expect((await tick()).resumed).toBe(0);
+    expect((await tick()).resumed).toBe(0);
+    expect(checks).toBe(2);
+    await s.t.run((ctx) => ctx.db.patch(id, { updatedAt: 2, textBody: 'New advice' }));
+    expect((await tick()).resumed).toBe(1);
+    expect(checks).toBe(3);
+  });
+
+  test('pausing, stop and restart each fence out a late result', async () => {
+    const s = await setup();
+    const { workId } = await s.user.mutation(api.albatrossReplies.followUp, request);
+    const waiting = await s.user.query(api.albatrossReplies.waiting, { workId });
+    const messageId = await s.message({ receivedAt: Date.now() + 5000 });
+    const resume = () =>
+      s.user.mutation(api.albatrossReplies.resume, {
+        workId,
+        watchId: waiting.watches[0].watch.id,
+        messageId,
+        reason: 'Late reply',
+      });
+    const settingsId = await s.t.run((ctx) =>
+      ctx.db.insert('userDocs', {
+        userId,
+        kind: 'standingOrders',
+        key: 'default',
+        doc: { paused: { watches: true } },
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    expect(await resume()).toEqual({ resumed: false });
+    expect((await s.user.query(api.albatrossReplies.waiting, {})).watches).toEqual([]);
+    await expect(s.user.mutation(api.albatrossReplies.followUp, request)).rejects.toThrow(/paused/);
+    await expect(
+      s.t
+        .withIdentity({ subject: 'foreign' })
+        .mutation(api.albatrossReplies.stopFollowUp, { workId, userId }),
+    ).rejects.toThrow();
+    await expect(s.user.mutation(api.albatrossReplies.stopFollowUp, { workId: s.workId })).rejects.toThrow();
+    expect(await s.user.mutation(api.albatrossReplies.stopFollowUp, { workId })).toEqual({ stopped: true });
+    await s.t.run((ctx) => ctx.db.delete(settingsId));
+    const second = await s.user.mutation(api.albatrossReplies.followUp, request);
+    expect(second.workId).not.toBe(workId);
+    expect(await resume()).toEqual({ resumed: false });
+    expect(await s.t.run((ctx) => ctx.db.query('albatrossNotifications').collect())).toHaveLength(0);
+  });
+
+  test('an Area watch belongs to its own inbox and cannot resume after disconnect', async () => {
+    const s = await setup();
+    const [areaId, other] = await s.t.run(async (ctx) => {
+      const create = (name: string) =>
+        ctx.db.insert('areas', {
+          userId,
+          name,
+          kind: 'project',
+          status: 'active',
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      const studio = await create('Studio');
+      await ctx.db.insert('areaArtifactLinks', {
+        userId,
+        areaId: studio,
+        artifactKind: 'mailThread',
+        artifactId: 'llc',
+        accountId: 'personal',
+        role: 'supporting',
+        status: 'candidate',
+        sourceRefs: [],
+        confirmationRefs: [],
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      return [studio, await create('Other')];
+    });
+    const { workId } = await s.user.mutation(api.albatrossReplies.followUp, { ...request, areaId });
+    expect((await s.user.query(api.albatrossReplies.followUps, { areaId })).items[0].workId).toBe(workId);
+    expect((await s.user.query(api.albatrossReplies.followUps, { areaId: other })).items).toEqual([]);
+    await expect(
+      s.user.mutation(api.albatrossReplies.stopFollowUp, { workId, areaId: other }),
+    ).rejects.toThrow();
+    const waiting = await s.user.query(api.albatrossReplies.waiting, { workId });
+    const messageId = await s.message({ receivedAt: Date.now() + 5000 });
+    await s.t.run(async (ctx) => {
+      const account = await ctx.db.query('connectedAccounts').first();
+      await ctx.db.delete(account!._id);
+    });
+    expect(
+      await s.user.mutation(api.albatrossReplies.resume, {
+        workId,
+        watchId: waiting.watches[0].watch.id,
+        messageId,
+        reason: 'No longer connected',
+      }),
+    ).toEqual({ resumed: false });
+    expect((await s.user.query(api.albatrossReplies.waiting, { workId })).watches).toEqual([]);
+    expect(await s.user.mutation(api.albatrossReplies.stopFollowUp, { workId, areaId })).toEqual({
+      stopped: true,
+    });
+  });
+
+  test('checks the current Area, account, user and sent copy before starting', async () => {
+    const s = await setup();
+    const areaId = await s.t.run((ctx) =>
+      ctx.db.insert('areas', {
+        userId,
+        name: 'Example',
+        kind: 'project',
+        status: 'active',
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    await expect(s.user.mutation(api.albatrossReplies.followUp, { ...request, areaId })).rejects.toThrow(
+      /Area/,
+    );
+    await expect(
+      s.user.mutation(api.albatrossReplies.followUp, { ...request, accountId: 'unknown' }),
+    ).rejects.toThrow(/connected/);
+    const foreign = s.t.withIdentity({ subject: 'foreign' });
+    await expect(foreign.mutation(api.albatrossReplies.followUp, { ...request, userId })).rejects.toThrow(
+      /connected/,
+    );
+    await s.t.run(async (ctx) => {
+      const sent = await ctx.db.query('mailCorpusMessages').first();
+      await ctx.db.patch(sent!._id, { labels: ['DRAFT'] });
+    });
+    await expect(s.user.mutation(api.albatrossReplies.followUp, request)).rejects.toThrow(/sent/);
+    expect((await s.user.query(api.albatrossReplies.followUps, {})).items).toEqual([]);
+  });
+});

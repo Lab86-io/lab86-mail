@@ -465,6 +465,16 @@ export const TOOL_SENTENCES: Record<string, SentenceBuilder> = {
     'Preparing the draft failed',
   ),
 
+  // --- Area inbox and follow-ups ---
+  area_inbox: fixed('Reading area mail', 'Read area mail', 'Could not read area mail'),
+  watch_mail_reply: fixed('Setting up a follow-up', 'Watching for a reply', 'Could not start the follow-up'),
+  mail_follow_ups: fixed('Checking follow-ups', 'Checked follow-ups', 'Could not check follow-ups'),
+  stop_mail_follow_up: fixed(
+    'Stopping the follow-up',
+    'Stopped the follow-up',
+    'Could not stop the follow-up',
+  ),
+
   // --- Mail reads ---
   search_threads: searchSentences('your mail', 'Mail search failed'),
   nl_search: searchSentences('your mail', 'Mail search failed'),
