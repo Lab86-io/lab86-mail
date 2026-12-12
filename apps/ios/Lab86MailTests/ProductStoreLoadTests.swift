@@ -300,8 +300,9 @@ struct ProductStoreLoadTests {
             held = nil
         }
 
-        func save(_ snapshot: ProductSnapshot, owner: String) {}
-        func remove(owner: String) {}
+        private(set) var saved: ProductSnapshot?
+        func save(_ snapshot: ProductSnapshot, owner: String) { saved = snapshot }
+        func remove(owner: String) { saved = nil }
     }
 
     @Test(arguments: ["switch", "sign-out", "sign-in-again"])
@@ -368,9 +369,13 @@ struct ProductStoreLoadTests {
         let account = try #require(AccountSummary(json: .object([
             "accountId": .string("acct-1"), "email": .string("cached@example.test")
         ])))
+        let areaJSON: JSONValue = .object(["_id": .string("studio"), "name": .string("Studio")])
+        let area = try #require(AreaSummary(json: areaJSON))
+        let detail = AreaDetail(json: .object(["area": areaJSON]))
+        let task = TaskSummary(id: "t1", title: "Review", column: "Tasks", due: nil, completed: false, order: 0)
         await cache.release(ProductSnapshot(
-            accounts: [account], threads: [cached], events: [], tasks: [], areas: [],
-            approvals: [], suggestions: [], dailyBrief: "Cached brief", savedAt: .now
+            accounts: [account], threads: [cached], events: [], tasks: [task], areas: [area],
+            approvals: [], suggestions: [], dailyBrief: "Cached brief", areaDetails: [area.id: detail], savedAt: .now
         ))
         await boot.value
 
@@ -381,6 +386,42 @@ struct ProductStoreLoadTests {
         #expect(store.accounts.first?.email == (pushSucceeds ? "owner@example.com" : "cached@example.test"))
         #expect(published.map { $0.rows.map(\.threadID) } == (pushSucceeds ? [["pushed"]] : []))
         #expect(published.first?.fetchedAt == pushTime)
+        #expect(store.domainRefreshedAt[.mail] == pushTime)
+        #expect(store.dailyBrief == "Cached brief")
+        #expect(store.briefDidLoad && store.tasksDidLoad && store.workDidLoad)
+        #expect(store.tasks == [task])
+        #expect(store.areas == [area])
+        #expect(store.areaDetails[area.id] == detail)
+        let saved = try #require(await cache.saved)
+        #expect(saved.threads == store.threads)
+        #expect(saved.dailyBrief == "Cached brief")
+        #expect(saved.tasks == [task])
+        #expect(saved.areas == [area])
+        #expect(saved.areaDetails?[area.id] == detail)
+    }
+
+    @Test
+    func aBriefPushDuringCacheLoadKeepsTheFreshEditionAndRestoresCachedMail() async {
+        let cache = HeldCache()
+        let tools = ScriptedTools { name, _, call in
+            if name == "get_latest_daily_report", call == 1 {
+                return Self.report("fresh", generatedAt: 2_000, status: "ready")
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let store = makeStore(tools: tools, cache: cache)
+        let boot = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        await store.refresh(for: RemoteRefreshPlan(domains: [.brief]), appIsActive: false)
+        await cache.release(ProductSnapshot(
+            accounts: [], threads: [thread("cached", epoch: 300)], events: [], tasks: [], areas: [],
+            approvals: [], suggestions: [], dailyBrief: "Old brief", savedAt: .now
+        ))
+        await boot.value
+
+        #expect(store.dailyReport?.id == "fresh")
+        #expect(store.threads.map(\.id) == ["cached"])
+        #expect(await cache.saved?.dailyReport?.id == "fresh")
     }
 
     @Test

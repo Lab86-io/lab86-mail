@@ -269,16 +269,11 @@ final class ProductStore {
             }
             self.cacheOwner = cacheOwner
             let session = accountSessionGeneration
-            let mailRefreshedAt = domainRefreshedAt[.mail]
             let snapshot = try? await cache.load(owner: cacheOwner)
             // The read may outlive this session, even if the same owner signs
             // back in. Drop the entire stale bootstrap before it can publish or refresh.
             guard self.cacheOwner == cacheOwner, session == accountSessionGeneration else { return }
-            // A successful push during the read already supplied newer mail.
-            // Keep it and its widget timestamp, then run the normal startup refreshes.
-            if let snapshot, domainRefreshedAt[.mail] == mailRefreshedAt {
-                restoreCache(snapshot)
-            }
+            if let snapshot { restoreCache(snapshot) }
         }
         isLoading = true
         defer {
@@ -3901,34 +3896,43 @@ final class ProductStore {
     }
 
     private func restoreCache(_ snapshot: ProductSnapshot) {
-        accounts = snapshot.accounts
-        // A mail action still in the outbox keeps its thread off the list.
-        threads = snapshot.threads.filter { !isHiddenByMailAction($0) }
-        events = snapshot.events
-        tasks = snapshot.tasks
-        areas = snapshot.areas
-        approvals = snapshot.approvals
-        suggestions = snapshot.suggestions
-        checkin = snapshot.checkin
-        dailyBrief = snapshot.dailyBrief
-        dailyReport = snapshot.dailyReport
+        // Refresh timestamps reset with the owner. A push can finish while the
+        // disk read is pending, so only fill domains still missing a fresh read.
+        if domainRefreshedAt[.mail] == nil {
+            accounts = snapshot.accounts
+            // A mail action still in the outbox keeps its thread off the list.
+            threads = snapshot.threads.filter { !isHiddenByMailAction($0) }
+            if !threads.isEmpty { mailDidLoad = true }
+            syncMailIndex()
+        }
+        if domainRefreshedAt[.calendar] == nil { events = snapshot.events }
+        if domainRefreshedAt[.tasks] == nil {
+            tasks = snapshot.tasks
+            if !tasks.isEmpty { tasksDidLoad = true }
+        }
+        if domainRefreshedAt[.activity] == nil {
+            approvals = snapshot.approvals
+            suggestions = snapshot.suggestions
+            checkin = snapshot.checkin
+        }
+        if domainRefreshedAt[.brief] == nil {
+            dailyBrief = snapshot.dailyBrief
+            dailyReport = snapshot.dailyReport
+            if dailyReport != nil || dailyBrief != nil { briefDidLoad = true }
+        }
+        if domainRefreshedAt[.work] == nil {
+            areas = snapshot.areas
+            allWork = snapshot.allWork ?? []
+            laterWork = WorkGrouping.split(allWork, now: .now).later
+            workExecution = snapshot.workExecution ?? WorkExecutionSnapshot(json: nil)
+            if !areas.isEmpty { workDidLoad = true }
+        }
+        // Refreshing the lists does not fetch the previously opened details.
         areaDetails = snapshot.areaDetails ?? [:]
         workDetails = snapshot.workDetails ?? [:]
-        allWork = snapshot.allWork ?? []
-        laterWork = WorkGrouping.split(allWork, now: .now).later
-        workExecution = snapshot.workExecution ?? WorkExecutionSnapshot(json: nil)
-        // A nonempty cached Area list is immediately useful: treat it as last-good
-        // so Work shows the list (not a loading/empty state) before the first
-        // server refresh completes.
-        if !areas.isEmpty { workDidLoad = true }
-        if !tasks.isEmpty { tasksDidLoad = true }
-        // A cached list or edition is a loaded state, not "not loaded yet".
-        if !threads.isEmpty { mailDidLoad = true }
-        if dailyReport != nil || dailyBrief != nil { briefDidLoad = true }
         for key in areaDetails.keys.sorted() { recentAreaDetailKeys.touch(key) }
         for key in workDetails.keys.sorted() { recentWorkDetailKeys.touch(key) }
-        lastRefresh = snapshot.savedAt
-        syncMailIndex()
+        if lastRefresh == nil { lastRefresh = snapshot.savedAt }
     }
 
     /// Spotlight follows the list in order, off the loaders' path (K4). The
