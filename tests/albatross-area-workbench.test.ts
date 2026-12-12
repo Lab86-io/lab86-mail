@@ -5,21 +5,28 @@ import { join } from 'node:path';
 const read = (relativePath: string) => readFileSync(join(import.meta.dir, '..', relativePath), 'utf8');
 
 describe('the Area detail workbench', () => {
-  test('keeps Brief left and Area Inbox right without a primary tab rail', () => {
+  test('mounts the inbox immediately and only mounts a brief on request', () => {
     const source = read('components/albatross/AreaHome.tsx');
-    expect(source).toContain('data-area-workbench');
-    expect(source).toContain('data-area-brief-column');
-    expect(source.indexOf('data-area-brief-column')).toBeLessThan(source.indexOf('data-area-inbox-column'));
-    expect(source).toContain('min-[1100px]:grid-cols-[minmax(0,1.15fr)_minmax(380px,0.85fr)]');
-    expect(source).toContain('<AreaInbox home={home} />');
-    expect(source).not.toContain('role="tablist"');
-    expect(source).not.toContain("areaView === 'inbox'");
+    const shell = source.slice(
+      source.indexOf('function AreaHomeBody'),
+      source.indexOf('function AreaHomeContent'),
+    );
+    expect(shell).toContain("useState<AreaView>('inbox')");
+    expect(shell).toContain("hidden={view !== 'inbox'}");
+    expect(shell).toContain('<AreaInbox area={area}');
+    expect(shell).toMatch(/view === 'brief' \? \(\s*<AreaHomeContent/);
+    expect(shell).not.toContain('areaHome,');
+    expect(source).toContain('api.albatross.areaInbox');
+    expect(source).toContain('Ask about selection');
+    expect(source).toContain('api.albatrossReplies.followUp');
+    expect(source).toContain('api.albatrossReplies.stopFollowUp');
   });
 
-  test('preserves a secondary route to Area Albatrosses', () => {
+  test('preserves secondary routes to the Brief and Area Albatrosses', () => {
     const source = read('components/albatross/AreaHome.tsx');
-    expect(source).toContain("setAreaView('albatrosses')");
-    expect(source).toContain('Back to brief &amp; inbox');
+    expect(source).toContain("onViewChange('albatrosses')");
+    expect(source).toContain("onViewChange('brief')");
+    expect(source).toContain('Back to inbox');
   });
 });
 

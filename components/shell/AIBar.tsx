@@ -361,6 +361,8 @@ export function AssistantChat({
   const primaryView = useClientStore((s) => s.primaryView);
   const assistantDocument = useClientStore((s) => s.assistantDocument);
   const storeScopeKind = useClientStore((s) => s.chatScopeKind);
+  const storeInboxLinkIds = useClientStore((s) => s.chatInboxLinkIds);
+  const inboxLinkIds = thread ? null : storeInboxLinkIds;
   const storeScopeAreaId = useClientStore((s) => s.chatScopeAreaId);
   const storeScopeWorkId = useClientStore((s) => s.chatScopeWorkId);
   const storeScopeLabel = useClientStore((s) => s.chatScopeLabel);
@@ -371,7 +373,7 @@ export function AssistantChat({
   const chatScopeAreaId = thread ? null : storeScopeAreaId;
   const chatScopeWorkId = thread ? thread.scope.workId : storeScopeWorkId;
   const chatScopeLabel = thread ? thread.scope.label : storeScopeLabel;
-  const scopeKey = `${chatScopeKind}:${chatScopeAreaId || ''}:${chatScopeWorkId || ''}`;
+  const scopeKey = JSON.stringify([chatScopeKind, chatScopeAreaId, chatScopeWorkId, inboxLinkIds]);
   const personalDetails = usePersonalDetails(!preview);
   // Passwords and IDs: the chat card and the composer notice open one add sheet, hosted here.
   const secureDetails = useSecureDetails(!preview);
@@ -487,7 +489,9 @@ export function AssistantChat({
           briefResponse: sharedBriefContext()?.reference,
           areaDiscovery:
             !sharedBriefContext() && chatScopeKind === 'area' && chatScopeAreaId
-              ? { mode: 'area', areaId: chatScopeAreaId }
+              ? inboxLinkIds
+                ? { mode: 'inbox', areaId: chatScopeAreaId, linkIds: inboxLinkIds }
+                : { mode: 'area', areaId: chatScopeAreaId }
               : undefined,
           contextAttachments: workContextAttachments(),
           extraSystem: [
@@ -503,7 +507,7 @@ export function AssistantChat({
             .join('\n'),
         }),
       }),
-    [chatScopeAreaId, chatScopeKind, workContextAttachments, sharedBriefContext],
+    [chatScopeAreaId, chatScopeKind, inboxLinkIds, workContextAttachments, sharedBriefContext],
   );
   const shouldAutoContinueHitl = useMemo(() => createHitlAutoContinueGuard(), []);
   const shouldAutoContinueApproval = useMemo(
@@ -524,6 +528,9 @@ export function AssistantChat({
     addToolApprovalResponse,
     regenerate,
   } = useChat({
+    // useChat retains its original transport until its id changes. Scope
+    // changes must replace it for manual sends and approval continuations.
+    id: scopeKey,
     transport: previewTransport ?? transport,
     onFinish: () => {
       void qc.invalidateQueries({ queryKey: ['brief-v2', 'inactive'] });
@@ -1083,10 +1090,12 @@ export function AssistantChat({
         useClientStore.getState().primaryView,
         useClientStore.getState().assistantDocument,
       ),
-      activeAccount
-        ? `Active account: ${activeAccount}`
-        : 'Working across all mailboxes (call list_accounts to enumerate).',
-      selectedThreadId ? `Currently focused thread id: ${selectedThreadId}` : '',
+      inboxLinkIds
+        ? ''
+        : activeAccount
+          ? `Active account: ${activeAccount}`
+          : 'Working across all mailboxes (call list_accounts to enumerate).',
+      !inboxLinkIds && selectedThreadId ? `Currently focused thread id: ${selectedThreadId}` : '',
       chatScopeKind === 'area' && chatScopeAreaId
         ? `This conversation is scoped to Albatross Area ${chatScopeAreaId}. Keep context and questions within that Area unless the user explicitly broadens scope.`
         : '',
@@ -1515,13 +1524,17 @@ export function AssistantChat({
             userName={userName}
           />
           <div className="flex w-full max-w-[320px] flex-col gap-2">
-            {(primaryView === 'files' && assistantDocument
-              ? assistantPhrases(primaryView, assistantDocument)
-              : chatScopeKind === 'work'
-                ? WORK_SUGGESTIONS
-                : selectedThreadId
-                  ? THREAD_SUGGESTIONS
-                  : BASE_SUGGESTIONS
+            {(inboxLinkIds
+              ? inboxLinkIds.length
+                ? SELECTED_MAIL_SUGGESTIONS
+                : AREA_MAIL_SUGGESTIONS
+              : primaryView === 'files' && assistantDocument
+                ? assistantPhrases(primaryView, assistantDocument)
+                : chatScopeKind === 'work'
+                  ? WORK_SUGGESTIONS
+                  : selectedThreadId
+                    ? THREAD_SUGGESTIONS
+                    : BASE_SUGGESTIONS
             ).map((s) => (
               <PromptSuggestion
                 key={s}
@@ -1708,10 +1721,23 @@ const BASE_SUGGESTIONS = [
   'Find every receipt from last year and label them Receipts',
 ];
 
+const AREA_MAIL_SUGGESTIONS = [
+  'Which messages need my reply? Show the original emails.',
+  'What deadlines or decisions came up this week?',
+  'Which replies am I waiting for in this Area?',
+];
+
+const SELECTED_MAIL_SUGGESTIONS = [
+  'Read these conversations and summarize what changed.',
+  'Draft replies for my review where I owe an answer.',
+  'What commitments and dates should I track?',
+];
+
 const THREAD_SUGGESTIONS = [
   'Summarize this thread',
   'Draft a polite no to the latest message',
   'Extract action items',
+  'Watch for a reply to my last sent message and notify me when it arrives.',
 ];
 
 const WORK_SUGGESTIONS = [

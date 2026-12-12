@@ -382,3 +382,17 @@ describe('moving between mailboxes and smart labels', () => {
     expect(after.querySource).toBe('typed');
   });
 });
+
+test('keeps a whole inbox distinct from teaching and drops selection on scope changes', () => {
+  const state = useClientStore.getState();
+  state.setChatScope({ kind: 'area', areaId: 'area', inboxLinkIds: [] });
+  expect(useClientStore.getState().chatInboxLinkIds).toEqual([]);
+  const links = ['one', 'two'];
+  state.setChatScope({ kind: 'area', areaId: 'area', inboxLinkIds: links });
+  links.pop();
+  expect(useClientStore.getState().chatInboxLinkIds).toEqual(['one', 'two']);
+  expect(persistedClientState(useClientStore.getState())).not.toHaveProperty('chatInboxLinkIds');
+  state.setChatScope({ kind: 'area', areaId: 'area' });
+  expect(useClientStore.getState().chatInboxLinkIds).toBeNull();
+  state.setChatScope({ kind: 'global' });
+});
