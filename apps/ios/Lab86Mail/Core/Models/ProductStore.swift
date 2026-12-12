@@ -2433,6 +2433,9 @@ final class ProductStore {
                 recordMail(error)
             }
         }
+        // A waiting command is already tracked, so reconciliation can be a
+        // no-op while offline. Publish the batch before waiting for the network.
+        syncMailIndex()
         guard sent else { return }
         await reconcileMailCommands(await mailCommands.flush())
     }
@@ -3141,6 +3144,8 @@ final class ProductStore {
                 for operationID in notice.operationIDs.reversed() {
                     mailUndoRollBacks.removeValue(forKey: operationID)?()
                 }
+                scheduleCacheWrite()
+                syncMailIndex()
                 PlatformAccessibility.announce("Undone")
                 await refreshMail()
             case .general:

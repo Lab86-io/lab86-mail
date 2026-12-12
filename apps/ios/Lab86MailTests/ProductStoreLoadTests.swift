@@ -175,14 +175,16 @@ struct ProductStoreLoadTests {
     private func makeStore(
         tools: any ToolInvoking,
         cache: any ProductCaching = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)),
-        mailPages: (any MailPageFetching)? = nil
+        mailPages: (any MailPageFetching)? = nil,
+        mailCommands: (any MailCommandQueueing)? = nil
     ) -> ProductStore {
         let store = ProductStore(
             tools: tools,
             backend: BackendClient(baseURL: nil),
             cache: cache,
             spotlight: NoopSpotlight(),
-            mailPages: mailPages
+            mailPages: mailPages,
+            mailCommands: mailCommands
         )
         store.cacheWriteDelay = .zero
         return store
@@ -529,6 +531,58 @@ struct ProductStoreLoadTests {
         #expect(!store.mailDidLoad)
         #expect(!store.briefDidLoad)
         #expect(store.threads.isEmpty)
+    }
+
+    @Test
+    func inboxWidgetFollowsOfflineMarkReadAndRollback() async {
+        var unread = thread("t1", epoch: 300)
+        unread.unread = true
+        let queue = FakeMailCommandQueue()
+        queue.flushResult = (.failed, true, "Offline")
+        let store = makeStore(
+            tools: Self.quietTools(), mailPages: PagedMail(pages: [page([unread])]), mailCommands: queue
+        )
+        var widget: InboxWidgetSnapshot?
+        store.publishInbox = { _, snapshot in widget = snapshot }
+        await store.bootstrap(cacheOwner: "user-1")
+        let initial = widget
+        #expect(initial?.rows.map(\.threadID) == ["t1"])
+
+        await store.markRead(unread)
+        #expect(store.threads.first?.unread == false)
+        #expect(widget?.rows.isEmpty == true)
+        #expect(widget?.fetchedAt == initial?.fetchedAt)
+
+        await store.reconcileMailCommands(queue.settleWaiting(status: .failed, message: "Rejected"))
+        #expect(store.threads.first?.unread == true)
+        #expect(widget == initial)
+    }
+
+    @Test
+    func inboxWidgetFollowsUndoEvenWhenRefreshFails() async {
+        var unread = thread("t1", epoch: 300)
+        unread.unread = true
+        let queue = FakeMailCommandQueue()
+        queue.operationIDFor = { _ in "op-1" }
+        let tools = Self.quietTools()
+        let store = makeStore(
+            tools: tools, mailPages: PagedMail(pages: [page([unread])]), mailCommands: queue
+        )
+        var widget: InboxWidgetSnapshot?
+        store.publishInbox = { _, snapshot in widget = snapshot }
+        await store.bootstrap(cacheOwner: "user-1")
+        let initial = widget
+        #expect(initial?.rows.map(\.threadID) == ["t1"])
+
+        await store.archive(unread)
+        #expect(widget?.rows.isEmpty == true)
+        await tools.answer { name, _, _ in
+            if name == "list_accounts" { throw URLError(.notConnectedToInternet) }
+            return .object([:])
+        }
+        await store.undoLatestOperation()
+        #expect(store.threads.first?.unread == true)
+        #expect(widget == initial)
     }
 
     @Test
