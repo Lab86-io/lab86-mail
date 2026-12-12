@@ -48,6 +48,18 @@ struct AssistantChatScope: Equatable, Sendable {
     let contextID: String?
     let label: String?
 
+    // nil keeps Area teaching. An empty selection means its whole inbox.
+    var inboxLinkIDs: [String]? = nil
+
+    var areaReference: JSONValue? {
+        guard kind == .area, let contextID else { return nil }
+        if let inboxLinkIDs {
+            return .object(["mode": .string("inbox"), "areaId": .string(contextID),
+                            "linkIds": .array(inboxLinkIDs.map(JSONValue.string))])
+        }
+        return .object(["mode": .string("area"), "areaId": .string(contextID)])
+    }
+
     static let global = AssistantChatScope(kind: .global, contextID: nil, label: nil)
 }
 
@@ -1052,9 +1064,7 @@ final class AssistantChatModel {
             scopeLine = scope.contextID.map {
                 "This conversation is scoped to Albatross Area \($0). Keep context and actions within that Area unless the user explicitly broadens scope."
             }
-            if let areaID = scope.contextID {
-                body["areaDiscovery"] = .object(["mode": .string("area"), "areaId": .string(areaID)])
-            }
+            body["areaDiscovery"] = scope.areaReference
         case .work:
             scopeLine = nil
             if let workID = scope.contextID {

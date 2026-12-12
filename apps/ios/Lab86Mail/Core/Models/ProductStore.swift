@@ -71,6 +71,9 @@ final class ProductStore {
     /// How long an undo notice stays. Activity keeps the Undo after that.
     var undoNoticeLifetime: Duration = .seconds(10)
     private var cacheOwner: String?
+    // Only the live iOS environment installs this. Previews, tests and the
+    // Mac never write to the phone's App Group.
+    @ObservationIgnored var publishInbox: ((String?, InboxWidgetSnapshot?) -> Void)?
     private var liveMailTask: Task<Void, Never>?
     private var mailStateOverrides: [String: MailStateOverride] = [:]
     private var suppressedMailThreads: Set<String> = []
@@ -256,7 +259,13 @@ final class ProductStore {
         guard !isLoading else { return }
         if let cacheOwner, self.cacheOwner != cacheOwner {
             // Another owner's data must not read as loaded for this one.
-            if self.cacheOwner != nil { resetLoadFlags() }
+            if self.cacheOwner != nil {
+                mailRefreshGeneration += 1
+                resetLoadFlags()
+                accounts = []
+                threads = []
+                publishInbox?(nil, nil)
+            }
             self.cacheOwner = cacheOwner
             await restoreCache(owner: cacheOwner)
         }
@@ -2156,6 +2165,34 @@ final class ProductStore {
 
     func cachedWorkDetail(_ workID: String) -> WorkDetail? { workDetails[workID] }
 
+    func areaMailPage(_ areaID: String, cursor: String?) async throws -> (rows: [AreaDetail.MailRow], next: String?) {
+        var arguments: [String: JSONValue] = ["areaId": .string(areaID)]
+        if let cursor { arguments["cursor"] = .string(cursor) }
+        let result = try await tools.invoke("area_inbox", arguments: arguments)
+        guard let items = result["items"]?.arrayValue else { throw BackendError.invalidResponse }
+        return (AreaDetail.decodeMail(items), result["nextCursor"]?.stringValue)
+    }
+
+    func areaFollowUps(_ areaID: String) async throws -> AreaFollowUps {
+        let response = try await tools.invoke("mail_follow_ups", arguments: ["areaId": .string(areaID)])
+        return try AreaFollowUps(response)
+    }
+
+    func watchAreaReply(_ areaID: String, row: AreaDetail.MailRow) async throws {
+        let response = try await tools.invoke("watch_mail_reply", arguments: [
+            "areaId": .string(areaID), "accountId": .string(row.accountID), "threadId": .string(row.threadID),
+            "requirement": .string("A substantive reply to my latest sent message in this conversation.")
+        ])
+        guard response["workId"]?.stringValue?.nilIfBlank != nil else { throw BackendError.invalidResponse }
+    }
+
+    func stopAreaFollowUp(_ areaID: String, workID: String) async throws {
+        let response = try await tools.invoke("stop_mail_follow_up", arguments: [
+            "areaId": .string(areaID), "workId": .string(workID)
+        ])
+        guard response["stopped"]?.boolValue == true else { throw BackendError.invalidResponse }
+    }
+
     // Authoritative single-area read via the read-only `area_home` tool. A missing
     // or archived area throws from the server ('Area not found.'); the caller shows
     // an unavailable state and a route back to all areas rather than inventing data.
@@ -3582,6 +3619,7 @@ final class ProductStore {
         // update for the signed-out account.
         let signedOutOwner = cacheOwner
         cacheOwner = nil
+        publishInbox?(nil, nil)
         if let signedOutOwner {
             // The index update in flight lands first, so the removal is last.
             await spotlightTask?.value
@@ -3744,7 +3782,11 @@ final class ProductStore {
     func applyLiveMail(_ payload: LiveMailThreadsPayload) async {
         // The row summaries run header and snippet cleanups over every row;
         // they build off the main actor (K9).
-        let live = await Self.liveSummaries(payload).compactMap(applyPendingMailState)
+        let generation = accountSessionGeneration
+        let owner = cacheOwner
+        let summaries = await Self.liveSummaries(payload)
+        guard generation == accountSessionGeneration, owner == cacheOwner, !Task.isCancelled else { return }
+        let live = summaries.compactMap(applyPendingMailState)
         // An empty live window says nothing about mail that was paged in
         // beneath it; replacing the list here would blank the inbox on one
         // empty tick while the cursor still described a partially paged list.
@@ -3752,6 +3794,7 @@ final class ProductStore {
         // The live query owns its recency window; threads paged in beneath it
         // must survive each tick or Load More would visibly undo itself.
         threads = MailListMerge.replacingFirstPage(existing: threads, firstPage: live)
+        noteRefreshed(.mail)
         scheduleCacheWrite()
         syncMailIndex()
     }
@@ -3880,6 +3923,12 @@ final class ProductStore {
     /// indexer writes only the rows that changed (K8).
     private func syncMailIndex() {
         guard let cacheOwner else { return }
+        if let publishInbox, let fetchedAt = domainRefreshedAt[.mail] {
+            let connected = Set(accounts.map(\.id))
+            publishInbox(cacheOwner, connected.isEmpty ? nil : .make(
+                threads: threads, accounts: connected, fetchedAt: fetchedAt
+            ))
+        }
         let spotlight = self.spotlight
         let accounts = self.accounts
         let threads = self.threads

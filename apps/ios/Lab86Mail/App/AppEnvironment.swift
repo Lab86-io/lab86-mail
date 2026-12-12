@@ -196,6 +196,12 @@ final class AppEnvironment {
             mailCommands: mailCommands
         )
         self.store = store
+        #if os(iOS)
+        store.publishInbox = { owner, snapshot in
+            guard owner == nil || owner == sessionStore.ownerID else { return }
+            InboxWidgetBridge.update(snapshot)
+        }
+        #endif
         assistantDrafts = AssistantDraftStore(transport: store)
         mailIdentity = MailIdentityStore(tools: tools, baseURL: configuration.apiBaseURL)
         notifications = NotificationCoordinator(

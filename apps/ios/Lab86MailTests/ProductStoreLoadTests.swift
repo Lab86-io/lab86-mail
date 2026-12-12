@@ -316,9 +316,19 @@ struct ProductStoreLoadTests {
         let tools = HeldTools(holding: "list_accounts", call: 2) { name, _, _ in
             name == "list_accounts" ? Self.accountJSON : .object([:])
         }
-        let pages = PagedMail(pages: [page([thread("t1", epoch: 300)]), page([thread("t2", epoch: 200)])])
+        var unread = thread("t1", epoch: 300)
+        unread.unread = true
+        let pages = PagedMail(pages: [page([unread]), page([thread("t2", epoch: 200)])])
         let store = makeStore(tools: tools, cache: cache, mailPages: pages)
+        var widget: InboxWidgetSnapshot?
+        var widgetOwner: String?
+        store.publishInbox = { owner, snapshot in
+            widgetOwner = owner
+            widget = snapshot
+        }
         await store.bootstrap(cacheOwner: "user-1")
+        #expect(widgetOwner == "user-1")
+        #expect(widget?.rows.first?.threadID == unread.id)
         #expect(store.threads.map(\.id) == ["t1"])
         #expect(try await cache.load(owner: "user-1") != nil)
 
@@ -327,6 +337,8 @@ struct ProductStoreLoadTests {
         await store.clearForSignOut()
         await tools.release(Self.accountJSON)
         await late.value
+        #expect(widget == nil)
+        #expect(widgetOwner == nil)
 
         #expect(store.threads.isEmpty)
         #expect(!store.mailDidLoad)

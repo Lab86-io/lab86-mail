@@ -157,7 +157,6 @@ struct TodayWidgetView: View {
     }
 }
 
-@main
 struct AlbatrossTodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: TodayWidgetSnapshot.widgetKind, provider: TodayProvider()) { entry in

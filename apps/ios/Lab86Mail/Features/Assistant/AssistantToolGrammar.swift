@@ -430,6 +430,10 @@ extension AssistantToolGrammar {
         "albatross_record_progress": fixed("Recording progress", "Recorded progress", "Recording progress failed"),
         "albatross_replan_work": fixed("Replanning the Work", "Replanned the Work", "Replanning failed"),
         "area_list": fixed("Checking saved areas", "Checked saved areas", "Checking saved areas failed"),
+        "area_inbox": fixed("Reading area mail", "Read area mail", "Could not read area mail"),
+        "watch_mail_reply": fixed("Setting up a follow-up", "Watching for a reply", "Could not start the follow-up"),
+        "mail_follow_ups": fixed("Checking follow-ups", "Checked follow-ups", "Could not check follow-ups"),
+        "stop_mail_follow_up": fixed("Stopping the follow-up", "Stopped the follow-up", "Could not stop the follow-up"),
         "area_home": fixed("Opening the area", "Read the area", "Opening the area failed"),
         "area_create": { args, out in
             let name = str(args["name"]).nilIfBlank ?? str(out["name"])

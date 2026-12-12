@@ -241,15 +241,14 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         SUPPORTS_MACCATALYST: false
 
-  # The Today widget (round 2): the brief's lead line, the next move, and the
-  # next meeting. It reads the summary the app writes to the shared App Group
-  # and never calls the server, so it depends on one Foundation-only file.
+  # Both widgets consume expiring or time-aware App Group snapshots from the app.
   Lab86MailWidget:
     type: app-extension
     platform: iOS
     sources:
       - path: Lab86MailWidget
       - path: Lab86Mail/Core/Widget/TodayWidgetSnapshot.swift
+      - path: Lab86Mail/Core/Widget/InboxWidgetSnapshot.swift
     configFiles:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig
