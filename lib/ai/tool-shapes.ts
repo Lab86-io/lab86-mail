@@ -695,15 +695,25 @@ const MAPPERS: Record<string, Mapper> = {
   // --- Mail reads ---
   area_inbox: (input, output, tool) => threadsShape(tool, input, output, asArray(output.items), 'Area inbox'),
   mail_follow_ups: (input, output, tool) => {
-    const replies = asArray(output.replies);
-    if (replies.length)
+    if (Array.isArray(output.replies)) {
+      const title = 'Replies received';
+      if (output.replies.length === 0) {
+        return {
+          kind: 'threads',
+          ...base(tool, input, output, title, 'No matching replies yet.'),
+          items: [],
+          total: 0,
+          actions: [],
+        };
+      }
       return threadsShape(
         tool,
         input,
         output,
-        replies.map((reply) => ({ ...reply, snippet: reply.reason })),
-        'Replies received',
+        asArray(output.replies).map((reply) => ({ ...reply, snippet: reply.reason })),
+        title,
       );
+    }
     const rows = asArray(output.items)
       .map((row) => workRow({ ...row, currentStep: row.requirement }))
       .filter((row): row is WorkRow => Boolean(row));

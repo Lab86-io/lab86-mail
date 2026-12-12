@@ -1495,7 +1495,8 @@ export async function enqueueWorkNotice(
       deepLink: args.reply
         ? `/mail/thread?${new URLSearchParams(args.reply).toString()}`
         : `/?view=albatrosses&work=${encodeURIComponent(args.workId)}`,
-      dedupeKey: args.dedupeKey.slice(0, 500),
+      // Store the exact indexed key that both ingest and the watch look up.
+      dedupeKey: args.dedupeKey,
       scheduledFor: ts,
     }),
   );

@@ -624,6 +624,26 @@ describe('tool shape table', () => {
     });
   }
 
+  test('no answered follow-ups stays separate from pending watches', () => {
+    const waiting = { workId: 'w1', title: 'Print proofs', requirement: 'Confirm proofs' };
+    for (const items of [[], [waiting]]) {
+      expect(
+        resolveToolShape('mail_follow_ups', { includeReplies: true }, { items, replies: [], paused: true }),
+      ).toMatchObject({
+        kind: 'threads',
+        title: 'Replies received',
+        summary: 'No matching replies yet.',
+        items: [],
+        total: 0,
+        actions: [],
+      });
+    }
+    expect(resolveToolShape('mail_follow_ups', {}, { items: [waiting], paused: false })).toMatchObject({
+      kind: 'works',
+      title: 'Waiting for replies',
+    });
+  });
+
   test('empty list outputs resolve to nothing instead of an empty card', () => {
     expect(resolveToolShape('search_threads', { query: 'q' }, { items: [] })).toBeNull();
     expect(resolveToolShape('calendar_list_events', {}, { events: [] })).toBeNull();

@@ -585,7 +585,7 @@ describe('standalone mail follow-ups', () => {
     const internalSecret = 'synthetic-reply-notification';
     process.env.LAB86_CONVEX_INTERNAL_SECRET = internalSecret;
     try {
-      for (const first of ['ordinary', 'urgent', 'watch']) {
+      for (const first of ['ordinary', 'urgent', 'watch', 'watchLongId']) {
         const s = await setup();
         const { workId } = await s.user.mutation(api.albatrossReplies.followUp, request);
         const args = {
@@ -593,7 +593,7 @@ describe('standalone mail follow-ups', () => {
           userId,
           accountId: 'personal',
           threadId: 'llc',
-          messageId: 'one',
+          messageId: first === 'watchLongId' ? 'm'.repeat(520) : 'one',
           sender,
           subject: 'Advice',
         };
@@ -620,8 +620,20 @@ describe('standalone mail follow-ups', () => {
         );
         if (!handoff) throw new Error('Missing follow-up notice');
         expect(handoff.title).toBe('A reply arrived');
-        expect(alerts).toEqual(first === 'watch' ? [handoff._id] : []);
-        if (first === 'watch') expect((await ordinary()).created).toBe(false);
+        const watchFirst = first === 'watch' || first === 'watchLongId';
+        expect(alerts).toEqual(watchFirst ? [handoff._id] : []);
+        if (watchFirst) {
+          expect(await ordinary()).toEqual({ created: false, notificationId: handoff._id });
+          expect(
+            (
+              await s.t.mutation(api.albatrossNotifications.queueMailNotification, {
+                ...args,
+                messageId: `${args.messageId}2`,
+                snippet: 'A separate message',
+              })
+            ).created,
+          ).toBe(true);
+        }
       }
     } finally {
       if (oldSecret === undefined) delete process.env.LAB86_CONVEX_INTERNAL_SECRET;

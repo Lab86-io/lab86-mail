@@ -111,21 +111,47 @@ final class MailFollowUpsModel {
     // Subscribe only while the sheet is visible and active. The tool read
     // remains available for pull-to-refresh and clients without a live session.
     func follow(_ environment: AppEnvironment) async {
+        guard let owner = environment.sessionStore.ownerID, !Task.isCancelled else { return }
         await refresh(environment.store)
-        guard let convex = environment.convex, let owner = environment.sessionStore.ownerID,
-              !Task.isCancelled else { return }
-        do {
-            let updates = convex.subscribe(
-                to: "albatrossReplies:followUps", with: ["includeReplies": true], yielding: JSONValue.self
-            ).values
-            for try await value in updates {
-                guard !Task.isCancelled, owner == environment.sessionStore.ownerID else { return }
-                try receive(value)
+        guard let convex = environment.convex else { return }
+        await followUpdates(
+            store: environment.store,
+            isCurrent: { owner == environment.sessionStore.ownerID },
+            subscribe: {
+                convex.subscribe(
+                    to: "albatrossReplies:followUps", with: ["includeReplies": true], yielding: JSONValue.self
+                ).values
             }
-        } catch {
-            if !error.isCancellation, owner == environment.sessionStore.ownerID {
-                await refresh(environment.store)
+        )
+    }
+
+    func followUpdates<Updates: AsyncSequence>(
+        store: ProductStore,
+        isCurrent: () -> Bool,
+        subscribe: () -> Updates,
+        sleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) async where Updates.Element == JSONValue {
+        var delay = 1
+        while !Task.isCancelled && isCurrent() {
+            do {
+                for try await value in subscribe() {
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    try receive(value)
+                    delay = 1
+                }
+            } catch {
+                // A dropped stream may throw or simply finish. Recover both ways
+                // while the sheet is still active for this account.
             }
+            guard !Task.isCancelled, isCurrent() else { return }
+            await refresh(store)
+            guard !Task.isCancelled, isCurrent() else { return }
+            do {
+                try await sleep(.seconds(delay))
+            } catch {
+                return
+            }
+            delay = min(30, delay * 2)
         }
     }
 

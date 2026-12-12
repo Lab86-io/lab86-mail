@@ -103,6 +103,73 @@ struct MailFollowUpsTests {
     }
 
     @Test
+    func liveFollowUpsReconnectWithCappedDelaysAndResetAfterAValidUpdate() async {
+        let tools = Tools()
+        let store = ProductStore(tools: tools, backend: BackendClient(baseURL: nil))
+        let model = MailFollowUpsModel()
+        await model.refresh(store)
+        await tools.setFail(true)
+        var delays: [Duration] = []
+        var subscriptions = 0
+        var current = true
+        await model.followUpdates(store: store, isCurrent: { current }, subscribe: {
+            subscriptions += 1
+            let (stream, continuation) = AsyncThrowingStream<JSONValue, Error>.makeStream()
+            if subscriptions == 8 {
+                continuation.yield(.object(["items": .array([]), "paused": .bool(true)]))
+            }
+            if subscriptions == 2 {
+                continuation.finish()
+            } else {
+                continuation.finish(throwing: URLError(.networkConnectionLost))
+            }
+            return stream
+        }, sleep: { delay in
+            delays.append(delay)
+            if delays.count < 8 {
+                #expect(model.result?.items.first?.id == "w1")
+            } else {
+                current = false
+            }
+        })
+        #expect(subscriptions == 8)
+        #expect(delays == [1, 2, 4, 8, 16, 30, 30, 1].map { Duration.seconds($0) })
+        #expect(model.result?.paused == true)
+        #expect(await tools.calls.count == 9)
+    }
+
+    @Test
+    func aChangeOfOwnerRejectsLateLiveDataAndSkipsRecovery() async {
+        let tools = Tools()
+        let store = ProductStore(tools: tools, backend: BackendClient(baseURL: nil))
+        let model = MailFollowUpsModel()
+        var current = true
+        await model.followUpdates(store: store, isCurrent: { current }, subscribe: {
+            let (stream, continuation) = AsyncThrowingStream<JSONValue, Error>.makeStream()
+            current = false
+            continuation.yield(.object(["items": .array([]), "paused": .bool(false)]))
+            continuation.finish()
+            return stream
+        }, sleep: { _ in Issue.record("A previous owner must not reconnect") })
+        #expect(model.result == nil)
+        #expect(await tools.calls.isEmpty)
+    }
+
+    @Test
+    func cancellingDuringBackoffEndsTheSubscription() async {
+        let tools = Tools()
+        let store = ProductStore(tools: tools, backend: BackendClient(baseURL: nil))
+        let model = MailFollowUpsModel()
+        var subscriptions = 0
+        await model.followUpdates(store: store, isCurrent: { true }, subscribe: {
+            subscriptions += 1
+            return AsyncThrowingStream<JSONValue, Error> { $0.finish(throwing: URLError(.timedOut)) }
+        }, sleep: { _ in throw CancellationError() })
+        #expect(subscriptions == 1)
+        #expect(model.result?.items.first?.id == "w1")
+    }
+
+    @Test
     func notificationAndListOpenTheMatchedMessageEvenAfterANewerReply() throws {
         let navigation = NavigationModel()
         navigation.open(appPath: "/mail/thread?account=personal&thread=proofs&message=m%2B1")
