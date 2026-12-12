@@ -53,7 +53,7 @@ final class ProductStore {
 
     private let tools: any ToolInvoking
     private let backend: BackendClient
-    private let cache: ProductCache
+    private let cache: any ProductCaching
     private let spotlight: any MailSpotlightIndexing
     private let convex: ConvexClientWithAuth<String>?
     // Typed v1 paged mail reads; nil keeps the legacy per-account tool path.
@@ -241,7 +241,7 @@ final class ProductStore {
         tools: any ToolInvoking,
         backend: BackendClient,
         convex: ConvexClientWithAuth<String>? = nil,
-        cache: ProductCache = .shared,
+        cache: any ProductCaching = ProductCache.shared,
         spotlight: any MailSpotlightIndexing = MailSpotlightIndexer.shared,
         mailPages: (any MailPageFetching)? = nil,
         mailCommands: (any MailCommandQueueing)? = nil
@@ -260,6 +260,7 @@ final class ProductStore {
         if let cacheOwner, self.cacheOwner != cacheOwner {
             // Another owner's data must not read as loaded for this one.
             if self.cacheOwner != nil {
+                accountSessionGeneration += 1
                 mailRefreshGeneration += 1
                 resetLoadFlags()
                 accounts = []
@@ -267,7 +268,12 @@ final class ProductStore {
                 publishInbox?(nil, nil)
             }
             self.cacheOwner = cacheOwner
-            await restoreCache(owner: cacheOwner)
+            let session = accountSessionGeneration
+            let snapshot = try? await cache.load(owner: cacheOwner)
+            // The read may outlive this session, even if the same owner signs
+            // back in. Drop the entire stale bootstrap before it can publish or refresh.
+            guard self.cacheOwner == cacheOwner, session == accountSessionGeneration else { return }
+            if let snapshot { restoreCache(snapshot) }
         }
         isLoading = true
         defer {
@@ -344,6 +350,8 @@ final class ProductStore {
     }
 
     private func resetLoadFlags() {
+        workProjectionLoads = 0
+        isLoadingWork = false
         mailDidLoad = false
         briefDidLoad = false
         workDidLoad = false
@@ -3679,8 +3687,6 @@ final class ProductStore {
         pendingCalendarEventCreations = [:]
         briefError = nil
         workError = nil
-        workProjectionLoads = 0
-        isLoadingWork = false
         workDidLoad = false
         tasksDidLoad = false
         taskError = nil
@@ -3889,8 +3895,7 @@ final class ProductStore {
         }
     }
 
-    private func restoreCache(owner: String) async {
-        guard let snapshot = try? await cache.load(owner: owner) else { return }
+    private func restoreCache(_ snapshot: ProductSnapshot) {
         accounts = snapshot.accounts
         // A mail action still in the outbox keeps its thread off the list.
         threads = snapshot.threads.filter { !isHiddenByMailAction($0) }

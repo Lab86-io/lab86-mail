@@ -173,7 +173,7 @@ struct ProductStoreLoadTests {
 
     private func makeStore(
         tools: any ToolInvoking,
-        cache: ProductCache = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)),
+        cache: any ProductCaching = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)),
         mailPages: (any MailPageFetching)? = nil
     ) -> ProductStore {
         let store = ProductStore(
@@ -276,6 +276,72 @@ struct ProductStoreLoadTests {
     }
 
     // MARK: - Cache (K8, flags)
+
+    // Hold the first read while the next session opens with no cached rows.
+    private actor HeldCache: ProductCaching {
+        private var held: CheckedContinuation<ProductSnapshot?, Never>?
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        func load(owner: String) async -> ProductSnapshot? {
+            guard held == nil else { return nil }
+            return await withCheckedContinuation { continuation in
+                held = continuation
+                waiter?.resume()
+                waiter = nil
+            }
+        }
+
+        func waitUntilHeld() async {
+            if held == nil { await withCheckedContinuation { waiter = $0 } }
+        }
+
+        func release(_ snapshot: ProductSnapshot) {
+            held?.resume(returning: snapshot)
+            held = nil
+        }
+
+        func save(_ snapshot: ProductSnapshot, owner: String) {}
+        func remove(owner: String) {}
+    }
+
+    @Test(arguments: ["switch", "sign-out", "sign-in-again"])
+    func cacheRestoreCannotOutliveItsSession(_ transition: String) async throws {
+        let cache = HeldCache()
+        let tools = Self.quietTools()
+        var fresh = thread("current", epoch: 500)
+        fresh.unread = true
+        let store = makeStore(tools: tools, cache: cache, mailPages: PagedMail(pages: [page([fresh])]))
+        let previous = try #require(AccountSummary(json: .object([
+            "accountId": .string("old-account"), "email": .string("previous@example.test")
+        ])))
+        let oldMail = MailThreadSummary(
+            id: "previous", accountID: previous.id, subject: "Private mail", sender: "a@example.test",
+            snippet: "", date: .now, unread: true, starred: false
+        )
+        var published: [String] = []
+        store.publishInbox = { owner, snapshot in
+            guard let owner, let snapshot else { return }
+            published += snapshot.rows.map { "\(owner):\($0.threadID)" }
+        }
+
+        let first = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        if transition != "switch" { await store.clearForSignOut() }
+        let nextOwner = transition == "switch" ? "user-2" : "user-1"
+        let signedOut = transition == "sign-out"
+        if !signedOut { await store.bootstrap(cacheOwner: nextOwner) }
+        await cache.release(ProductSnapshot(
+            accounts: [previous], threads: [oldMail], events: [], tasks: [], areas: [],
+            approvals: [], suggestions: [], dailyBrief: "Previous owner's brief", savedAt: .now
+        ))
+        await first.value
+
+        #expect(published == (signedOut ? [] : ["\(nextOwner):current"]))
+        #expect(store.threads.map(\.id) == (signedOut ? [] : ["current"]))
+        #expect(store.accounts.map(\.id) == (signedOut ? [] : ["acct-1"]))
+        #expect(await tools.count(of: "list_accounts") == (signedOut ? 0 : 1))
+        #expect(store.dailyBrief != "Previous owner's brief")
+    }
 
     @Test
     func cachedMailAndABriefCountAsLoadedWhenTheNetworkIsDown() async throws {
