@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { runWithAiRequestContext } from '@/lib/ai/context';
+import { InboxContextError, inboxContext, inboxReference } from '@/lib/albatross/inbox-context';
 import { AuthRequiredError, requireCurrentUser } from '@/lib/auth/current-user';
 import { enforceUserRateLimit, RateLimitError, rateLimitJson } from '@/lib/rate-limit';
 import { errorAnswerMessage } from '@/lib/security/error-answer';
@@ -20,11 +21,11 @@ export const dynamic = 'force-dynamic';
 // AI chat history. All access runs inside the per-user request context, so
 // sessions are tenant-scoped exactly like every other userDocs record.
 
-async function withUser<T>(fn: () => Promise<T>) {
+async function withUser<T>(fn: (userId: string) => Promise<T>) {
   const user = await requireCurrentUser();
   return await runWithAiRequestContext(
     { userId: user.userId, userEmail: user.email, userName: user.name, agent: 'user' },
-    fn,
+    () => fn(user.userId),
   );
 }
 
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get('id');
   const workThread = (req.nextUrl.searchParams.get('workThread') || '').trim().slice(0, 64);
   try {
-    return await withUser(async () => {
+    return await withUser(async (userId) => {
       // The conversation of one Work (docs/albatross-thread.md).
       if (workThread) {
         const session = await getWorkThreadSession(workThread);
@@ -49,6 +50,17 @@ export async function GET(req: NextRequest) {
       }
       if (id) {
         const session = await getChatSession(id);
+        const scope = session?.scope;
+        // Keep a stale transcript readable, but never authorize its tools or
+        // substitute the caller's current mail for its original selection.
+        if (req.nextUrl.searchParams.get('validateInbox') === '1' && scope?.inboxLinkIds !== undefined) {
+          const reference = { mode: 'inbox', areaId: scope.areaId, linkIds: scope.inboxLinkIds };
+          const inbox = await inboxContext(userId, reference).catch((error) => {
+            if (error instanceof InboxContextError) return null;
+            throw error;
+          });
+          return NextResponse.json({ ok: true, session, inboxName: inbox?.focus.name ?? null });
+        }
         return NextResponse.json({ ok: true, session });
       }
       const kind = req.nextUrl.searchParams.get('scopeKind');
@@ -77,6 +89,7 @@ export async function POST(req: NextRequest) {
     scopeKind?: string;
     areaId?: string;
     workId?: string;
+    inboxLinkIds?: string[];
     /** Work threads: the updatedAt of the copy the client loaded, so the save merges. */
     baseUpdatedAt?: number;
   };
@@ -111,6 +124,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'workId required for Work chat' }, { status: 400 });
   }
   const scope: ChatSessionScope = { kind: kind as ChatSessionScope['kind'], areaId, workId };
+  const linkIds = body.scope?.inboxLinkIds ?? body.inboxLinkIds;
+  if (linkIds !== undefined) {
+    const parsed = inboxReference.safeParse({ mode: 'inbox', areaId, linkIds });
+    if (kind !== 'area' || !parsed.success || new Set(linkIds).size !== linkIds.length) {
+      return NextResponse.json({ ok: false, error: 'invalid inbox selection' }, { status: 400 });
+    }
+    scope.inboxLinkIds = parsed.data.linkIds;
+  }
   try {
     const user = await requireCurrentUser();
     await enforceUserRateLimit({ userId: user.userId, key: 'chat-save', limit: 120, windowMs: 60_000 });

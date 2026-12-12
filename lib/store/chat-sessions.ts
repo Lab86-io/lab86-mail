@@ -34,6 +34,8 @@ export interface ChatSessionScope {
   kind: 'global' | 'area' | 'work';
   areaId?: string;
   workId?: string;
+  /** Omitted for ordinary Area chats. An empty list means the entire inbox. */
+  inboxLinkIds?: string[];
 }
 
 const KIND = 'chatSession';

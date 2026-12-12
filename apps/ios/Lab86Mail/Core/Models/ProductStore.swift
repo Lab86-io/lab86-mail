@@ -2178,12 +2178,14 @@ final class ProductStore {
         return try AreaFollowUps(response)
     }
 
-    func watchAreaReply(_ areaID: String, row: AreaDetail.MailRow) async throws {
+    /// Returns the existing Work to open when a watch belongs outside this Area.
+    func watchAreaReply(_ areaID: String, row: AreaDetail.MailRow) async throws -> String? {
         let response = try await tools.invoke("watch_mail_reply", arguments: [
             "areaId": .string(areaID), "accountId": .string(row.accountID), "threadId": .string(row.threadID),
             "requirement": .string("A substantive reply to my latest sent message in this conversation.")
         ])
-        guard response["workId"]?.stringValue?.nilIfBlank != nil else { throw BackendError.invalidResponse }
+        guard let workID = response["workId"]?.stringValue?.nilIfBlank else { throw BackendError.invalidResponse }
+        return response["outsideArea"]?.boolValue == true ? workID : nil
     }
 
     func stopAreaFollowUp(_ areaID: String, workID: String) async throws {

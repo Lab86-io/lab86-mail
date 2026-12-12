@@ -72,7 +72,7 @@ export const areaInbox = defineTool({
 export const watchMailReply = defineTool({
   name: 'watch_mail_reply',
   description:
-    'Only when the user asks to track a reply to sent mail. Create a background follow-up and notify the user when a relevant reply arrives. Repeating the same sent message returns its existing requirement. Never sends mail. For an existing Work use albatross_record_progress instead.',
+    'Only when the user asks to track a reply to sent mail. Create a background follow-up and notify the user when a relevant reply arrives. Repeating the same sent message returns its existing requirement. If outsideArea is true, explain that the existing watch belongs outside this Area and offer to open its Work. Never sends mail. For an existing Work use albatross_record_progress instead.',
   category: 'mail',
   mutating: true,
   risk: 'write_self',
@@ -82,9 +82,14 @@ export const watchMailReply = defineTool({
     areaId: z.string().optional(),
     requirement: z.string().trim().min(1).max(600).describe('What the user wants the reply to address'),
   }),
-  output: z.object({ workId: z.string(), created: z.boolean(), requirement: z.string() }),
+  output: z.object({
+    workId: z.string(),
+    created: z.boolean(),
+    requirement: z.string(),
+    outsideArea: z.boolean().optional(),
+  }),
   async handler(args, ctx) {
-    return convexMutation<{ workId: string; created: boolean; requirement: string }>(
+    return convexMutation<{ workId: string; created: boolean; requirement: string; outsideArea?: boolean }>(
       api.albatrossReplies.followUp,
       { ...args, userId: owner(ctx.userId) },
     );
@@ -94,7 +99,7 @@ export const watchMailReply = defineTool({
 export const mailFollowUps = defineTool({
   name: 'mail_follow_ups',
   description:
-    'List active standalone mail follow-ups among the 200 latest waiting Works and whether checks are paused. Optionally restrict to an Area.',
+    'List up to 200 recent active standalone mail follow-ups and whether checks are paused. Optionally restrict to an Area.',
   category: 'mail',
   mutating: false,
   input: z.object({ areaId: z.string().optional() }),

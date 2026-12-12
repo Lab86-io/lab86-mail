@@ -140,7 +140,12 @@ export const followUp = mutation({
         throw new ConvexError(
           'A follow-up already exists. Check the existing Albatross before starting another.',
         );
-      return { workId: String(prior._id), created: false, requirement: prior.replyWatch.requirement };
+      return {
+        workId: String(prior._id),
+        created: false,
+        requirement: prior.replyWatch.requirement,
+        ...(args.areaId && args.areaId !== prior.primaryAreaId ? { outsideArea: true } : {}),
+      };
     }
     const ts = now();
     // A stopped follow-up stays in history. Release its identity on explicit restart.
@@ -227,13 +232,20 @@ export const followUps = query({
       .query('albatrossIntents')
       .withIndex('by_user_work_state', (q) => q.eq('userId', userId).eq('workState', 'waiting'))
       .order('desc')
+      // Match standalone sent-message watches before applying the display cap.
+      .filter((q) =>
+        q.and(
+          q.gte(q.field('externalId'), FOLLOW_UP_PREFIX),
+          q.lt(q.field('externalId'), `${FOLLOW_UP_PREFIX}\uffff`),
+          q.neq(q.field('replyWatch'), undefined),
+          ...(args.areaId ? [q.eq(q.field('primaryAreaId'), args.areaId)] : []),
+        ),
+      )
       .take(200);
     return {
       paused: await watchesPaused(ctx, userId),
       items: rows.flatMap((row) =>
-        row.externalId?.startsWith(FOLLOW_UP_PREFIX) &&
-        row.replyWatch &&
-        (!args.areaId || row.primaryAreaId === args.areaId)
+        row.replyWatch
           ? [
               {
                 workId: String(row._id),

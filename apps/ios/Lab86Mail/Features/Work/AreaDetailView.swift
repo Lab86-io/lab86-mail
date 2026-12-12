@@ -62,6 +62,7 @@ struct AreaDetailPage: View {
     @State private var followUpGeneration = 0
     @State private var changingWatch = false
     @State private var followUpError: String?
+    @State private var outsideWatchID: String?
     @State private var showsImagePrompt = false
     @State private var imageURLDraft = ""
     @State private var showsManagement = false
@@ -483,6 +484,20 @@ struct AreaDetailPage: View {
             }
             .listRowSeparator(.hidden)
             .selectionDisabled()
+            if let loadError {
+                Label("Showing the last saved mail. \(loadError)", systemImage: "wifi.slash")
+                    .font(.footnote).foregroundStyle(.secondary).selectionDisabled()
+            }
+            if let outsideWatchID {
+                HStack {
+                    Text("Already watching for a reply outside this Area.").font(.footnote)
+                    Spacer()
+                    Button("Open") {
+                        environment.navigation.openWork(id: outsideWatchID, title: "Waiting for a reply")
+                        self.outsideWatchID = nil
+                    }.buttonStyle(.borderless)
+                }.selectionDisabled()
+            }
             replyWatches
             if rows.isEmpty && (canLoad || !search.isEmpty || filter != .all) {
                 Text("No matches in loaded conversations.").foregroundStyle(.secondary)
@@ -527,7 +542,8 @@ struct AreaDetailPage: View {
                             Button("Watch for reply", systemImage: "bell") {
                                 Task {
                                     await changeFollowUp {
-                                        try await environment.store.watchAreaReply(route.areaID, row: row)
+                                        outsideWatchID = nil
+                                        outsideWatchID = try await environment.store.watchAreaReply(route.areaID, row: row)
                                     }
                                 }
                             }

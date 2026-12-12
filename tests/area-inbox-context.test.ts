@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { liftToolsForAgent } from '../lib/ai/loop';
+import { buildSystemPrompt } from '../lib/ai/system-prompt';
 import { requestToolGroups } from '../lib/ai/tool-groups';
 import { bindInboxTool, InboxContextError, inboxContext } from '../lib/albatross/inbox-context';
 import type { convexQuery } from '../lib/hosted/convex';
@@ -65,4 +66,10 @@ test('the model tool adapter blocks the wrong mailbox before it reaches a mail p
   expect(
     await tools.watch_mail_reply.execute({ accountId: 'other', threadId: 'same', requirement: 'A reply' }),
   ).toMatchObject({ ok: false, status: 'outside_inbox' });
+});
+
+test('system guidance routes a selection directly to the allowed thread tool', () => {
+  const prompt = buildSystemPrompt();
+  expect(prompt).toContain('For selected mail, use read_thread directly');
+  expect(prompt).toContain('For a whole Area inbox, use area_inbox');
 });

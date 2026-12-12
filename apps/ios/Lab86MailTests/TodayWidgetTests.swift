@@ -159,7 +159,21 @@ struct InboxWidgetTests {
         #expect(AssistantChatScope(kind: .area, contextID: "area", label: nil).areaReference?["mode"]?.stringValue == "area")
     }
 
+    @Test
+    func historyUsesOnlyTheValidatedSavedMailSelection() throws {
+        let session: JSONValue = .object(["scope": .object([
+            "kind": .string("area"), "areaId": .string("studio"), "inboxLinkIds": .array([.string("proofs")])
+        ])])
+        #expect(throws: BackendError.self) { try AssistantChatScope.restored(from: session, inboxName: nil) }
+        let restored = try AssistantChatScope.restored(from: session, inboxName: "Studio")
+        #expect(restored.contextID == "studio")
+        #expect(restored.inboxLinkIDs == ["proofs"])
+        #expect(restored.label == "Studio · 1 selected")
+        #expect(try AssistantChatScope.restored(from: .object([:]), inboxName: nil) == .global)
+    }
+
     private struct InboxTools: ToolInvoking {
+        var outsideArea = false
         func invoke(_ name: String, arguments: [String: JSONValue]) async throws -> JSONValue {
             guard arguments["areaId"]?.stringValue == "studio" else { throw BackendError.invalidResponse }
             switch name {
@@ -168,7 +182,7 @@ struct InboxWidgetTests {
                     "accountId": .string("personal"), "threadId": .string("proofs"), "linkId": .string("link")
                 ])]), "nextCursor": .null])
             case "watch_mail_reply" where arguments["threadId"]?.stringValue == "proofs" && arguments["accountId"]?.stringValue == "personal":
-                return .object(["workId": .string("watch")])
+                return .object(["workId": .string("watch"), "outsideArea": .bool(outsideArea)])
             case "mail_follow_ups":
                 return .object(["paused": .bool(true), "items": .array([.object([
                     "workId": .string("watch"), "title": .string("Proofs"), "requirement": .string("Confirmation")
@@ -186,7 +200,9 @@ struct InboxWidgetTests {
         let page = try await store.areaMailPage("studio", cursor: "next")
         #expect(page.next == nil)
         let row = try #require(page.rows.first)
-        try await store.watchAreaReply("studio", row: row)
+        #expect(try await store.watchAreaReply("studio", row: row) == nil)
+        let outside = ProductStore(tools: InboxTools(outsideArea: true), backend: BackendClient(baseURL: nil))
+        #expect(try await outside.watchAreaReply("studio", row: row) == "watch")
         let followUps = try await store.areaFollowUps("studio")
         #expect(followUps.paused)
         let watch = try #require(followUps.items.first)

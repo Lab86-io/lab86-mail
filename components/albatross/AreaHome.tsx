@@ -492,7 +492,7 @@ function AreaChooserCard({ area, onOpen }: { area: AreaOverviewRow; onOpen: () =
         ))}
       </div>
       <span className="mt-3 flex items-center gap-1 text-[11.5px] font-medium text-[var(--color-accent)] opacity-0 transition-opacity group-hover:opacity-100">
-        Open brief <ArrowRight className="size-3" aria-hidden />
+        Open inbox <ArrowRight className="size-3" aria-hidden />
       </span>
     </button>
   );
@@ -508,12 +508,39 @@ function OverviewBadge({ label, tone }: { label: string; tone: 'attention' | 'ac
   return <span className={cn('rounded border px-1.5 py-0.5 text-[10.5px]', toneClass)}>{label}</span>;
 }
 
+// The inbox and brief share one refresh lifecycle for this Area. Switching
+// views unmounts the document, but never starts a second automatic edition.
+function useAreaBriefRefresh(areaId: string) {
+  const requestedInitialArtifact = useRef(false);
+  const [artifactRefreshing, setArtifactRefreshing] = useState(false);
+  const [artifactRefreshError, setArtifactRefreshError] = useState<string | null>(null);
+  const refreshArtifact = useCallback(async () => {
+    if (artifactRefreshing) return;
+    setArtifactRefreshing(true);
+    setArtifactRefreshError(null);
+    try {
+      const response = await fetch(`/api/albatross/area/${encodeURIComponent(areaId)}/brief`, {
+        method: 'POST',
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || 'Area artifact refresh failed.');
+    } catch (error) {
+      setArtifactRefreshError(error instanceof Error ? error.message : 'Area artifact refresh failed.');
+    } finally {
+      setArtifactRefreshing(false);
+    }
+  }, [areaId, artifactRefreshing]);
+
+  return { artifactRefreshing, artifactRefreshError, refreshArtifact, requestedInitialArtifact };
+}
+
 // Thin wrapper so "Try again" can force a fresh mount of the querying content
 // (re-running the Convex read) without smuggling a bogus arg into the validated
 // areaHome query.
 function AreaHomeBody({ area }: { area: AreaOverviewRow }) {
   const [retryKey, setRetryKey] = useState(0);
   const [view, setView] = useState<AreaView>('inbox');
+  const refresh = useAreaBriefRefresh(area._id);
   const setSelectedAreaId = useClientStore((s) => s.setSelectedAreaId);
   return (
     <div data-area-workbench className="h-full min-w-0">
@@ -523,6 +550,7 @@ function AreaHomeBody({ area }: { area: AreaOverviewRow }) {
       {view === 'brief' ? (
         <AreaHomeContent
           key={retryKey}
+          refresh={refresh}
           areaId={area._id}
           onRetry={() => setRetryKey((n) => n + 1)}
           onOpenInbox={() => setView('inbox')}
@@ -541,10 +569,12 @@ function AreaHomeBody({ area }: { area: AreaOverviewRow }) {
 }
 
 function AreaHomeContent({
+  refresh,
   areaId,
   onRetry,
   onOpenInbox,
 }: {
+  refresh: ReturnType<typeof useAreaBriefRefresh>;
   areaId: string;
   onRetry: () => void;
   onOpenInbox: () => void;
@@ -554,10 +584,8 @@ function AreaHomeContent({
   const setAiBarOpen = useClientStore((s) => s.setAiBarOpen);
   const setChatScope = useClientStore((s) => s.setChatScope);
   const now = useMinuteNow();
-  const [artifactRefreshing, setArtifactRefreshing] = useState(false);
-  const [artifactRefreshError, setArtifactRefreshError] = useState<string | null>(null);
   const [showStructuredFallback, setShowStructuredFallback] = useState(false);
-  const requestedInitialArtifact = useRef(false);
+  const { artifactRefreshing, artifactRefreshError, refreshArtifact, requestedInitialArtifact } = refresh;
   // Error-tolerant read: the persisted area id can outlive the area (deleted
   // in Settings) — that must degrade honestly, not crash the surface.
   const result = useConvexQuery({
@@ -579,23 +607,6 @@ function AreaHomeContent({
   const needsYouSnapshot = useNeedsYouSnapshot();
 
   const loadedHome = result.status === 'success' ? (result.data as AreaHomeData) : null;
-  const refreshArtifact = useCallback(async () => {
-    if (artifactRefreshing) return;
-    setArtifactRefreshing(true);
-    setArtifactRefreshError(null);
-    try {
-      const response = await fetch(`/api/albatross/area/${encodeURIComponent(areaId)}/brief`, {
-        method: 'POST',
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || 'Area artifact refresh failed.');
-    } catch (error) {
-      setArtifactRefreshError(error instanceof Error ? error.message : 'Area artifact refresh failed.');
-    } finally {
-      setArtifactRefreshing(false);
-    }
-  }, [areaId, artifactRefreshing]);
-
   // Existing Area brief records predate full HTML artifacts. Compose the first
   // document on open once, while leaving the explicit refresh control as the
   // force-new-edition path thereafter.
@@ -610,7 +621,7 @@ function AreaHomeContent({
     if (requestedInitialArtifact.current) return;
     requestedInitialArtifact.current = true;
     void refreshArtifact();
-  }, [loadedHome, refreshArtifact]);
+  }, [loadedHome, refreshArtifact, requestedInitialArtifact]);
 
   useEffect(() => {
     if (
@@ -1063,7 +1074,13 @@ function AreaInbox({
         requirement: 'A substantive reply to my latest sent message in this conversation.',
       });
       setSelectedKeys((keys) => keys.filter((id) => id !== key));
-      toast.success(result.created ? 'Watching for a reply' : 'Already watching for a reply');
+      if ('outsideArea' in result && result.outsideArea) {
+        toast('Already watching for a reply outside this Area.', {
+          action: { label: 'Open', onClick: () => setSelectedWorkId(result.workId) },
+        });
+      } else {
+        toast.success(result.created ? 'Watching for a reply' : 'Already watching for a reply');
+      }
     } catch (error) {
       toast.error(
         error instanceof ConvexError && typeof error.data === 'string'

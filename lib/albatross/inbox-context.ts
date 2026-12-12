@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { api, convexQuery } from '../hosted/convex';
 import { AREA_MAIL_SELECTION_LIMIT } from './area-mail';
 
-const inboxReference = z
+export const inboxReference = z
   .object({
     mode: z.literal('inbox'),
     areaId: z.string().min(1).max(180),

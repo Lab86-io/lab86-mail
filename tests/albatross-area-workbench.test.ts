@@ -14,6 +14,10 @@ describe('the Area detail workbench', () => {
     expect(shell).toContain("useState<AreaView>('inbox')");
     expect(shell).toContain("hidden={view !== 'inbox'}");
     expect(shell).toContain('<AreaInbox area={area}');
+    expect(source).toContain('Open inbox <ArrowRight');
+    expect(shell).toContain('useAreaBriefRefresh(area._id)');
+    expect(shell).toContain('refresh={refresh}');
+    expect(source).toContain('onClick: () => setSelectedWorkId(result.workId)');
     expect(shell).toMatch(/view === 'brief' \? \(\s*<AreaHomeContent/);
     expect(shell).not.toContain('areaHome,');
     expect(source).toContain('api.albatross.areaInbox');

@@ -523,9 +523,8 @@ describe('standalone mail follow-ups', () => {
     expect(await s.t.run((ctx) => ctx.db.query('albatrossNotifications').collect())).toHaveLength(0);
   });
 
-  test('an Area watch belongs to its own inbox and cannot resume after disconnect', async () => {
-    const s = await setup();
-    const [areaId, other] = await s.t.run(async (ctx) => {
+  async function linkedAreas(s: Awaited<ReturnType<typeof setup>>) {
+    return s.t.run(async (ctx) => {
       const create = (name: string) =>
         ctx.db.insert('areas', {
           userId,
@@ -536,21 +535,74 @@ describe('standalone mail follow-ups', () => {
           updatedAt: 1,
         });
       const studio = await create('Studio');
-      await ctx.db.insert('areaArtifactLinks', {
-        userId,
-        areaId: studio,
-        artifactKind: 'mailThread',
-        artifactId: 'llc',
-        accountId: 'personal',
-        role: 'supporting',
-        status: 'candidate',
-        sourceRefs: [],
-        confirmationRefs: [],
-        createdAt: 1,
-        updatedAt: 1,
-      });
-      return [studio, await create('Other')];
+      const other = await create('Other');
+      for (const areaId of [studio, other])
+        await ctx.db.insert('areaArtifactLinks', {
+          userId,
+          areaId,
+          artifactKind: 'mailThread',
+          artifactId: 'llc',
+          accountId: 'personal',
+          role: 'supporting',
+          status: 'candidate',
+          sourceRefs: [],
+          confirmationRefs: [],
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      return [studio, other] as const;
     });
+  }
+
+  test('an unfiled or differently filed watch keeps its owner and can be opened from the conflict', async () => {
+    for (const unfiled of [true, false]) {
+      const s = await setup();
+      const [areaId, other] = await linkedAreas(s);
+      const original = { ...request, areaId: unfiled ? undefined : areaId };
+      const watch = await s.user.mutation(api.albatrossReplies.followUp, original);
+      expect(await s.user.mutation(api.albatrossReplies.followUp, original)).toEqual({
+        ...watch,
+        created: false,
+      });
+      expect(await s.user.mutation(api.albatrossReplies.followUp, { ...request, areaId: other })).toEqual({
+        ...watch,
+        created: false,
+        outsideArea: true,
+      });
+      expect((await s.user.query(api.albatrossReplies.followUps, {})).items).toHaveLength(1);
+      expect((await s.user.query(api.albatrossReplies.followUps, { areaId: other })).items).toEqual([]);
+      await expect(
+        s.user.mutation(api.albatrossReplies.stopFollowUp, { workId: watch.workId, areaId: other }),
+      ).rejects.toThrow();
+    }
+  });
+
+  test('the 200-watch limit applies after filtering waiting Work and Area ownership', async () => {
+    const s = await setup();
+    const [areaId, other] = await linkedAreas(s);
+    const { workId } = await s.user.mutation(api.albatrossReplies.followUp, { ...request, areaId });
+    await s.t.run(async (ctx) => {
+      const first = await ctx.db.get('albatrossIntents', workId as typeof s.workId);
+      const { _id, _creationTime, ...base } = first!;
+      for (let index = 0; index < 201; index++) {
+        await ctx.db.insert('albatrossIntents', {
+          ...base,
+          primaryAreaId: other,
+          areaId: other,
+          externalId: `mail-follow-up:other-${index}`,
+        });
+        await ctx.db.insert('albatrossIntents', { ...base, externalId: `progress-${index}` });
+      }
+    });
+    expect(
+      (await s.user.query(api.albatrossReplies.followUps, { areaId })).items.map((item) => item.workId),
+    ).toEqual([workId]);
+    expect((await s.user.query(api.albatrossReplies.followUps, {})).items).toHaveLength(200);
+  });
+
+  test('an Area watch belongs to its own inbox and cannot resume after disconnect', async () => {
+    const s = await setup();
+    const [areaId, other] = await linkedAreas(s);
     const { workId } = await s.user.mutation(api.albatrossReplies.followUp, { ...request, areaId });
     expect((await s.user.query(api.albatrossReplies.followUps, { areaId })).items[0].workId).toBe(workId);
     expect((await s.user.query(api.albatrossReplies.followUps, { areaId: other })).items).toEqual([]);

@@ -211,15 +211,6 @@ export async function POST(req: NextRequest) {
     // A secret the user wrote (an SSN, a card, a key) never reaches the model:
     // the composer warns first, and this is the backstop (docs/albatross-secure-store.md).
     const userMessages = redactUserMessages(body.messages);
-    // A form answer with "Save to my details" saves before the model reads it.
-    const answered = await applyFormAnswers(user, userMessages).catch(() => userMessages);
-    const prepared = prepareAgentMessages(
-      body.continuation === true ? answered.map(compactMessage) : answered,
-    );
-    const compactionNote =
-      prepared.omitted || prepared.compacted
-        ? `Conversation continuity note: ${prepared.omitted} older UI message(s) were omitted and ${prepared.compacted} older message(s) were compacted to text-only form to keep this long conversation stable. Treat the remaining recent transcript as authoritative.`
-        : '';
     const reference =
       body.briefResponse === undefined ? undefined : briefResponseRefSchema.safeParse(body.briefResponse);
     if (reference && !reference.success)
@@ -240,6 +231,18 @@ export async function POST(req: NextRequest) {
         (attachment): attachment is DocumentContextAttachment => attachment.kind === 'document',
       ) ?? null;
     const inbox = !briefContext && body.areaDiscovery?.mode === 'inbox' ? body.areaDiscovery : null;
+    // Validate mail before any form can persist personal details. Reuse the
+    // exact verified selection for this turn, including approval continuations.
+    const verifiedInbox = inbox ? await inboxContext(user.userId, inbox) : null;
+    // A form answer with "Save to my details" saves before the model reads it.
+    const answered = await applyFormAnswers(user, userMessages).catch(() => userMessages);
+    const prepared = prepareAgentMessages(
+      body.continuation === true ? answered.map(compactMessage) : answered,
+    );
+    const compactionNote =
+      prepared.omitted || prepared.compacted
+        ? `Conversation continuity note: ${prepared.omitted} older UI message(s) were omitted and ${prepared.compacted} older message(s) were compacted to text-only form to keep this long conversation stable. Treat the remaining recent transcript as authoritative.`
+        : '';
     const narrativeTopics = [
       ...(inbox ? [`area:${inbox.areaId}`] : []),
       ...contextAttachments.map((item) => `work:${item.id}`),
@@ -266,8 +269,8 @@ export async function POST(req: NextRequest) {
         return '';
       });
     const [areaContext, attachedContexts, modelMessages, recovery, priorRuns] = await Promise.all([
-      inbox
-        ? inboxContext(user.userId, inbox)
+      verifiedInbox
+        ? verifiedInbox
         : !briefContext && body.areaDiscovery
           ? readAreaDiscoveryContext({
               userId: user.userId,
