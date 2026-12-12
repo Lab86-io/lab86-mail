@@ -466,13 +466,13 @@ export const TOOL_SENTENCES: Record<string, SentenceBuilder> = {
   ),
 
   // --- Area inbox and follow-ups ---
-  area_inbox: fixed('Reading area mail', 'Read area mail', 'Could not read area mail'),
-  watch_mail_reply: fixed('Setting up a follow-up', 'Watching for a reply', 'Could not start the follow-up'),
-  mail_follow_ups: fixed('Checking follow-ups', 'Checked follow-ups', 'Could not check follow-ups'),
+  area_inbox: fixed('Reading area mail', 'Read area mail', 'Reading area mail failed'),
+  watch_mail_reply: fixed('Setting up a follow-up', 'Watching for a reply', 'Starting the follow-up failed'),
+  mail_follow_ups: fixed('Checking follow-ups', 'Checked follow-ups', 'Checking follow-ups failed'),
   stop_mail_follow_up: fixed(
     'Stopping the follow-up',
     'Stopped the follow-up',
-    'Could not stop the follow-up',
+    'Stopping the follow-up failed',
   ),
 
   // --- Mail reads ---
