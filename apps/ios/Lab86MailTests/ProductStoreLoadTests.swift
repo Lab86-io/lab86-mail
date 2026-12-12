@@ -165,6 +165,7 @@ struct ProductStoreLoadTests {
             switch name {
             case "list_accounts": return accountJSON
             case "tasks_get_board": return emptyBoard
+            case "area_list": return .object(["areas": .array([])])
             case "get_latest_daily_report": return report("rep-1", generatedAt: 1_000, status: "ready")
             default: return .object([:])
             }
@@ -398,6 +399,79 @@ struct ProductStoreLoadTests {
         #expect(saved.tasks == [task])
         #expect(saved.areas == [area])
         #expect(saved.areaDetails?[area.id] == detail)
+    }
+
+    @Test(arguments: [true, false])
+    func areasAndWorkRestoreIndependentlyDuringCacheLoad(executionOnly: Bool) async throws {
+        let cache = HeldCache()
+        let tools = ScriptedTools { name, _, call in
+            if executionOnly, name == "work_list" {
+                let fresh: JSONValue = .object(["_id": .string("fresh-work")])
+                return .object([
+                    "work": .array([fresh]),
+                    "execution": .object(["needsYou": .array([fresh])])
+                ])
+            }
+            if !executionOnly, name == "area_list", call == 1 {
+                // A successful empty list must beat cached Areas even if work_list fails.
+                return .object(["areas": .array([])])
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let store = makeStore(tools: tools, cache: cache)
+        let area = try #require(AreaSummary(json: .object([
+            "_id": .string("cached-area"), "name": .string("Studio")
+        ])))
+        let work = try #require(WorkListItem(json: .object(["_id": .string("cached-work")])))
+        let boot = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        if executionOnly { await store.refreshExecution() } else { await store.refreshWork() }
+        await cache.release(ProductSnapshot(
+            accounts: [], threads: [], events: [], tasks: [], areas: [area],
+            approvals: [], suggestions: [], dailyBrief: nil, allWork: [work], savedAt: .now
+        ))
+        await boot.value
+
+        #expect(await tools.count(of: "area_list") == (executionOnly ? 1 : 2))
+        #expect(store.workError != nil)
+        #expect(store.workDidLoad)
+        #expect(store.areas == (executionOnly ? [area] : []))
+        #expect(store.allWork.map(\.id) == (executionOnly ? ["fresh-work"] : ["cached-work"]))
+        #expect(store.workExecution.needsYou.map(\.id) == (executionOnly ? ["fresh-work"] : []))
+        let saved = try #require(await cache.saved)
+        #expect(saved.areas == store.areas)
+        #expect(saved.allWork == store.allWork)
+        #expect(saved.workExecution == store.workExecution)
+    }
+
+    @Test
+    func aMissingAreaListCannotClearTheLastGoodAreas() async throws {
+        let tools = ScriptedTools { _, _, _ in .object([:]) }
+        let store = makeStore(tools: tools)
+        let area = try #require(AreaSummary(json: .object([
+            "_id": .string("studio"), "name": .string("Studio")
+        ])))
+        store.areas = [area]
+        await store.refreshWork()
+        #expect(store.areas == [area])
+        #expect(store.workError != nil)
+    }
+
+    @Test
+    func anExecutionPollAloneCannotSuppressAnAreaPush() async {
+        let tools = Self.quietTools()
+        let store = makeStore(tools: tools)
+        let plan = RemoteRefreshPlan(domains: [.work])
+        await store.refreshExecution()
+        await store.refresh(for: plan, appIsActive: true)
+        #expect(await tools.count(of: "area_list") == 1)
+        await store.refresh(for: plan, appIsActive: true)
+        #expect(await tools.count(of: "area_list") == 1)
+
+        await store.clearForSignOut()
+        await store.refreshExecution()
+        await store.refresh(for: plan, appIsActive: true)
+        #expect(await tools.count(of: "area_list") == 2)
     }
 
     @Test

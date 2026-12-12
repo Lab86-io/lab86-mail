@@ -190,6 +190,8 @@ final class ProductStore {
     // domain it names, and skips it while the app is active and the read is
     // this fresh (K2).
     private(set) var domainRefreshedAt: [ProductDomain: Date] = [:]
+    // Today polls work_list without reading area_list. Either read can finish first.
+    private var areaListRefreshedAt: Date?
     /// How fresh a domain read must be for a push to skip it.
     var pushFreshnessWindow: TimeInterval = 60
     // Overlapping mail refreshes: only the newest one writes the list (K10).
@@ -312,8 +314,13 @@ final class ProductStore {
             await refreshIfStale(now: now)
             return
         }
+        // A Work push refreshes both lists. Skip it only when both are fresh.
+        var refreshedAt = domainRefreshedAt
+        if let projection = refreshedAt[.work] {
+            refreshedAt[.work] = areaListRefreshedAt.map { min($0, projection) }
+        }
         let due = plan.due(
-            refreshedAt: domainRefreshedAt,
+            refreshedAt: refreshedAt,
             appIsActive: appIsActive,
             now: now,
             window: pushFreshnessWindow
@@ -359,6 +366,7 @@ final class ProductStore {
         calendarDidLoad = false
         snoozedDidLoad = false
         domainRefreshedAt = [:]
+        areaListRefreshedAt = nil
     }
 
     func refreshMail() async {
@@ -1601,7 +1609,9 @@ final class ProductStore {
         do {
             let result = try await tools.invoke("area_list", arguments: ["status": .string("active")])
             guard sessionGeneration == accountSessionGeneration else { return }
-            areas = (result["areas"]?.arrayValue ?? []).compactMap(AreaSummary.init)
+            guard let rows = result["areas"]?.arrayValue else { throw BackendError.invalidResponse }
+            areas = rows.compactMap(AreaSummary.init)
+            areaListRefreshedAt = .now
             // The Albatrosses page lists work, not areas. A failure here keeps
             // the last-good list rather than blanking the page — but it must not
             // report an empty list as "you are carrying nothing", so with no
@@ -3920,12 +3930,12 @@ final class ProductStore {
             dailyReport = snapshot.dailyReport
             if dailyReport != nil || dailyBrief != nil { briefDidLoad = true }
         }
+        if areaListRefreshedAt == nil { areas = snapshot.areas }
         if domainRefreshedAt[.work] == nil {
-            areas = snapshot.areas
             allWork = snapshot.allWork ?? []
             laterWork = WorkGrouping.split(allWork, now: .now).later
             workExecution = snapshot.workExecution ?? WorkExecutionSnapshot(json: nil)
-            if !areas.isEmpty { workDidLoad = true }
+            if !areas.isEmpty || !allWork.isEmpty { workDidLoad = true }
         }
         // Refreshing the lists does not fetch the previously opened details.
         areaDetails = snapshot.areaDetails ?? [:]
