@@ -232,7 +232,7 @@ struct NotificationResponseRouterTests {
         navigation.consumePendingDeepLink(defaults: defaults)
 
         #expect(navigation.selectedTab == .mail)
-        #expect(navigation.threadRoute == ThreadRoute(accountID: "acct-1", threadID: "thread-1"))
+        #expect(navigation.threadRoute == ThreadRoute(accountID: "acct-1", threadID: "thread-1", messageID: "msg-1"))
         #expect(defaults.string(forKey: "pendingAlbatrossDeepLink") == nil)
     }
 

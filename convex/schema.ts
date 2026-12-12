@@ -1771,6 +1771,8 @@ export default defineSchema({
     // an expected mail confirmation. The watcher conductor polls these.
     mailWatchAt: v.optional(v.number()),
     mailWatchClaimedAt: v.optional(v.number()),
+    // One scheduled inbox check per follow-up, separate from the running lease.
+    replyCheckQueuedAt: v.optional(v.number()),
     // A goal Work's mail watch (docs/albatross-goal-runs.md): the newest mail
     // date of the last pass. The next pass judges only newer threads.
     goalWatchAfter: v.optional(v.number()),
@@ -1925,6 +1927,7 @@ export default defineSchema({
     .index('by_user_project', ['userId', 'primaryProjectId'])
     .index('by_pending_step_evidence', ['pendingStepEvidenceAt'])
     .index('by_mail_watch', ['mailWatchAt'])
+    .index('by_user_reply_thread', ['userId', 'replyWatch.accountId', 'replyWatch.threadId'])
     .index('by_user_reply_received', ['userId', 'replyReceivedAt'])
     .index('by_horizon_wake', ['horizonWakeAt'])
     .index('by_plan_retry', ['planRetryAt']),

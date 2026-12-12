@@ -1,13 +1,16 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { getFunctionName } from 'convex/server';
 import { convexTest } from 'convex-test';
 import { api, internal } from '../convex/_generated/api';
+import type { Id } from '../convex/_generated/dataModel';
 import schema from '../convex/schema';
 import { buildAlbatrossDailyReportContextFromLive } from '../lib/albatross/daily-report';
 import { checkWaitingReplies } from '../lib/albatross/reply-watch-runtime';
 
 const modules = {
   '../convex/_generated/api.js': () => import('../convex/_generated/api.js'),
+  '../convex/mailCorpus.ts': () => import('../convex/mailCorpus'),
+  '../convex/albatrossNotifications.ts': () => import('../convex/albatrossNotifications'),
   '../convex/albatrossReplies.ts': () => import('../convex/albatrossReplies'),
   '../convex/albatrossWorkV2.ts': () => import('../convex/albatrossWorkV2'),
   '../convex/albatrossWork.ts': () => import('../convex/albatrossWork'),
@@ -128,6 +131,7 @@ async function setup() {
         return user.mutation(fn, rest);
       }) as any,
       evidenceSatisfies: verdict,
+      notify: async (_owner: string, _notificationId: string) => {},
     };
   }
   return { t, user, workId, message, record, deps };
@@ -427,6 +431,260 @@ describe('waiting for an email reply', () => {
 
 describe('standalone mail follow-ups', () => {
   const request = { accountId: 'personal', threadId: 'llc', requirement: 'An answer to my LLC question' };
+  test('incremental mail coalesces matching deliveries, fences stale wakes and preserves a busy check', async () => {
+    const s = await setup();
+    const { workId: saved } = await s.user.mutation(api.albatrossReplies.followUp, request);
+    const workId = saved as Id<'albatrossIntents'>;
+    const previous = process.env.LAB86_CONVEX_INTERNAL_SECRET;
+    const secret = 'synthetic-mail-delivery';
+    process.env.LAB86_CONVEX_INTERNAL_SECRET = secret;
+    const incoming = {
+      providerMessageId: 'new',
+      providerThreadId: 'llc',
+      subject: 'Re: LLC',
+      from: sender,
+      to: ownEmail,
+      receivedAt: Date.now() + 500,
+      snippet: 'My advice',
+      searchText: 'advice',
+      labels: ['INBOX'],
+    };
+    const deliver = (messages: (typeof incoming)[], backfill = false) =>
+      s.t.mutation(api.mailCorpus.upsertCorpusBatch, {
+        internalSecret: secret,
+        userId,
+        accountId: 'personal',
+        grantId: 'grant',
+        provider: 'google',
+        threads: [],
+        messages,
+        ...(backfill ? { corpusReady: false } : {}),
+      });
+    const wakeups = () =>
+      s.t.run(async (ctx) =>
+        (await ctx.db.system.query('_scheduled_functions').collect()).filter((job) =>
+          job.name.includes('mailWatchTick'),
+        ),
+      );
+    try {
+      await deliver([{ ...incoming, providerMessageId: 'historical' }], true);
+      await deliver([
+        { ...incoming, providerMessageId: 'other', providerThreadId: 'other' },
+        { ...incoming, providerMessageId: 'auto', subject: 'Automatic reply' },
+        { ...incoming, providerMessageId: 'self', from: ownEmail },
+      ]);
+      expect(await wakeups()).toHaveLength(0);
+      await deliver([incoming, { ...incoming, providerMessageId: 'second' }]);
+      await deliver([incoming, { ...incoming, providerMessageId: 'third' }]);
+      const jobs = await wakeups();
+      expect(jobs).toHaveLength(1);
+      const queuedAt = (await s.t.run((ctx) => ctx.db.get(workId)))!.replyCheckQueuedAt!;
+      expect(jobs[0].args).toEqual([{ reply: { workId, queuedAt } }]);
+      const begin = internal.albatrossWorkV2.beginMailWatch;
+      expect(await s.t.mutation(begin, { workId, queuedAt: queuedAt - 1 })).toBeNull();
+      expect(await s.t.mutation(begin, { workId })).toEqual({ workId, userId });
+      expect(await s.t.mutation(begin, { workId, queuedAt })).toBeNull();
+      expect(await wakeups()).toHaveLength(2);
+      await s.t.mutation(internal.albatrossWorkV2.releaseMailWatch, { workId });
+      expect(await s.t.mutation(begin, { workId, queuedAt })).toEqual({ workId, userId });
+      expect(await s.t.mutation(begin, { workId, queuedAt })).toBeNull();
+      await deliver([{ ...incoming, subject: 'Updated advice' }]);
+      expect(await wakeups()).toHaveLength(3);
+      await s.user.mutation(api.albatrossReplies.stopFollowUp, { workId });
+      expect(await s.t.mutation(begin, { workId, queuedAt })).toBeNull();
+    } finally {
+      if (previous === undefined) delete process.env.LAB86_CONVEX_INTERNAL_SECRET;
+      else process.env.LAB86_CONVEX_INTERNAL_SECRET = previous;
+      for (const job of await wakeups()) await s.t.run((ctx) => ctx.scheduler.cancel(job._id));
+    }
+  });
+
+  test('an incoming-reply wake uses only its own lease, respects a late pause and releases on failure', async () => {
+    const s = await setup();
+    const { workId: saved } = await s.user.mutation(api.albatrossReplies.followUp, request);
+    const workId = saved as Id<'albatrossIntents'>;
+    const oldSecret = process.env.LAB86_CONVEX_INTERNAL_SECRET;
+    const oldURL = process.env.LAB86_MAIL_PUBLIC_URL;
+    process.env.LAB86_CONVEX_INTERNAL_SECRET = 'test-wake-secret';
+    process.env.LAB86_MAIL_PUBLIC_URL = 'https://example.invalid';
+    const post = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
+    const run = (queuedAt: number) =>
+      s.t.action(internal.albatrossWorkV2.mailWatchTick, { reply: { workId, queuedAt } });
+    try {
+      const pause = await s.t.run(async (ctx) => {
+        await ctx.db.patch(workId, { replyCheckQueuedAt: 10 });
+        return ctx.db.insert('userDocs', {
+          userId,
+          kind: 'standingOrders',
+          key: 'default',
+          doc: { paused: { watches: true } },
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      });
+      await run(10);
+      expect(post).not.toHaveBeenCalled();
+      expect((await s.t.run((ctx) => ctx.db.get(workId)))?.replyCheckQueuedAt).toBeUndefined();
+      await s.t.run(async (ctx) => {
+        await ctx.db.delete(pause);
+        await ctx.db.patch(workId, { replyCheckQueuedAt: 20 });
+      });
+      await run(10);
+      expect(post).not.toHaveBeenCalled();
+      await run(20);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0][0]).toBe('https://example.invalid/api/cron/step-watch');
+      expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toEqual({ workId, userId });
+      const after = await s.t.run((ctx) => ctx.db.get(workId));
+      expect(after?.mailWatchClaimedAt).toBeUndefined();
+      expect(after?.mailWatchAt).toBeDefined();
+      expect(after?.replyCheckQueuedAt).toBeUndefined();
+      expect(after?.workState).toBe('waiting');
+      post.mockResolvedValueOnce(new Response(null, { status: 200 }));
+      await s.t.run((ctx) => ctx.db.patch(workId, { replyCheckQueuedAt: 30 }));
+      await run(30);
+      expect(post).toHaveBeenCalledTimes(2);
+    } finally {
+      post.mockRestore();
+      if (oldURL === undefined) delete process.env.LAB86_MAIL_PUBLIC_URL;
+      else process.env.LAB86_MAIL_PUBLIC_URL = oldURL;
+      if (oldSecret === undefined) delete process.env.LAB86_CONVEX_INTERNAL_SECRET;
+      else process.env.LAB86_CONVEX_INTERNAL_SECRET = oldSecret;
+    }
+  });
+
+  test('answered follow-ups expose the exact message only to the owner and original Area on request', async () => {
+    const s = await setup();
+    const [studio, other] = await linkedAreas(s);
+    const { workId } = await s.user.mutation(api.albatrossReplies.followUp, { ...request, areaId: studio });
+    await s.message({ providerMessageId: 'matched', receivedAt: Date.now() + 500 });
+    expect((await checkWaitingReplies({ userId, workId }, s.deps())).resumed).toBe(1);
+    const list = api.albatrossReplies.followUps;
+    expect(await s.user.query(list, {})).toEqual({ items: [], paused: false });
+    const args = { includeReplies: true };
+    const answered = await s.user.query(list, { ...args, areaId: studio });
+    expect(answered.replies).toMatchObject([
+      {
+        workId,
+        accountId: 'personal',
+        threadId: 'llc',
+        messageId: 'matched',
+        from: sender,
+        reason: 'Jolie replied with the requested LLC advice.',
+      },
+    ]);
+    expect((await s.user.query(list, args)).replies).toEqual(answered.replies);
+    expect((await s.user.query(list, { ...args, areaId: other })).replies).toEqual([]);
+    expect((await s.t.withIdentity({ subject: 'elsewhere' }).query(list, args)).replies).toEqual([]);
+    await s.t.run((ctx) => ctx.db.patch(workId as Id<'albatrossIntents'>, { workState: 'archived' }));
+    expect((await s.user.query(list, args)).replies).toEqual([]);
+  });
+
+  test('the watch and the ordinary mail alert share one push in either arrival order', async () => {
+    const oldSecret = process.env.LAB86_CONVEX_INTERNAL_SECRET;
+    const internalSecret = 'synthetic-reply-notification';
+    process.env.LAB86_CONVEX_INTERNAL_SECRET = internalSecret;
+    try {
+      for (const first of ['ordinary', 'urgent', 'watch']) {
+        const s = await setup();
+        const { workId } = await s.user.mutation(api.albatrossReplies.followUp, request);
+        const args = {
+          internalSecret,
+          userId,
+          accountId: 'personal',
+          threadId: 'llc',
+          messageId: 'one',
+          sender,
+          subject: 'Advice',
+        };
+        const ordinary = () =>
+          s.t.mutation(api.albatrossNotifications.queueMailNotification, { ...args, snippet: 'Advice' });
+        await s.message({ providerMessageId: args.messageId, receivedAt: Date.now() + 1000 });
+        if (first === 'ordinary') expect((await ordinary()).created).toBe(true);
+        if (first === 'urgent')
+          await s.t.mutation(api.albatrossNotifications.queueUrgentMailNotification, {
+            ...args,
+            reason: 'Urgent',
+          });
+        const deps = s.deps();
+        const alerts: string[] = [];
+        deps.notify = async (_owner, id) => {
+          alerts.push(id);
+        };
+        expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(1);
+        const handoff = await s.t.run((ctx) =>
+          ctx.db
+            .query('albatrossNotifications')
+            .filter((q) => q.eq(q.field('type'), 'work_question'))
+            .unique(),
+        );
+        if (!handoff) throw new Error('Missing follow-up notice');
+        expect(handoff.title).toBe('A reply arrived');
+        expect(alerts).toEqual(first === 'watch' ? [handoff._id] : []);
+        if (first === 'watch') expect((await ordinary()).created).toBe(false);
+      }
+    } finally {
+      if (oldSecret === undefined) delete process.env.LAB86_CONVEX_INTERNAL_SECRET;
+      else process.env.LAB86_CONVEX_INTERNAL_SECRET = oldSecret;
+    }
+  });
+
+  test('quiet and priority matches enter the mail digest while VIPs can alert and muted mail stays silent', async () => {
+    const oldSecret = process.env.LAB86_CONVEX_INTERNAL_SECRET;
+    const internalSecret = 'synthetic-quiet-notification';
+    process.env.LAB86_CONVEX_INTERNAL_SECRET = internalSecret;
+    try {
+      for (const mode of ['quiet_hours', 'priority_only', 'vip', 'muted']) {
+        const s = await setup();
+        const { workId } = await s.user.mutation(api.albatrossReplies.followUp, request);
+        const hour = new Date().getUTCHours();
+        await s.t.mutation(api.albatrossNotifications.saveMailPushSettings, {
+          internalSecret,
+          userId,
+          timezone: 'UTC',
+          mode: 'priority',
+          quietHoursEnabled: mode !== 'priority_only',
+          quietHoursStart: (hour + 23) % 24,
+          quietHoursEnd: (hour + 2) % 24,
+          vipSenders: mode === 'vip' ? [sender] : [],
+        });
+        if (mode === 'muted')
+          await s.t.run(async (ctx) => {
+            const pref = await ctx.db.query('albatrossNotificationPreferences').unique();
+            await ctx.db.patch(pref!._id, { newMailPushEnabled: false });
+          });
+        await s.message({ providerMessageId: 'receipt', receivedAt: Date.now() + 1000 });
+        const deps = s.deps();
+        let pushes = 0;
+        deps.notify = async () => {
+          pushes++;
+        };
+        expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(1);
+        const notice = await s.t.run((ctx) => ctx.db.query('albatrossNotifications').unique());
+        expect(pushes).toBe(mode === 'vip' ? 1 : 0);
+        expect(notice?.deepLink).toBe('/mail/thread?account=personal&thread=llc&message=receipt');
+        if (mode === 'vip' || mode === 'muted') {
+          expect(notice?.pushHeldUntil).toBeUndefined();
+        } else {
+          expect(notice?.pushHold).toMatchObject({ reason: mode, messageId: 'receipt', sender });
+          expect(
+            await s.t.mutation(api.albatrossNotifications.claimMailDigest, {
+              internalSecret,
+              userId,
+              now: notice?.pushHeldUntil,
+            }),
+          ).toMatchObject({
+            kind: 'single',
+            notificationId: notice?._id,
+          });
+        }
+      }
+    } finally {
+      if (oldSecret === undefined) delete process.env.LAB86_CONVEX_INTERNAL_SECRET;
+      else process.env.LAB86_CONVEX_INTERNAL_SECRET = oldSecret;
+    }
+  });
+
   test('a retry reuses the sent message, then one matching reply produces one exact handoff', async () => {
     const s = await setup();
     const first = await s.user.mutation(api.albatrossReplies.followUp, request);
@@ -450,6 +708,11 @@ describe('standalone mail follow-ups', () => {
     });
     expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(0);
     expect(checked).toBe(0);
+    const attempts: [string, string][] = [];
+    deps.notify = async (owner, notificationId) => {
+      attempts.push([owner, notificationId]);
+      throw new Error('Push service offline');
+    };
     await s.message({ providerMessageId: 'reply & 1', receivedAt: Date.now() + 2000 });
     expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(1);
     expect((await checkWaitingReplies({ userId, workId }, deps)).resumed).toBe(0);
@@ -458,6 +721,7 @@ describe('standalone mail follow-ups', () => {
     expect(await s.t.run((ctx) => ctx.db.query('albatrossEvidence').collect())).toHaveLength(2);
     const notices = await s.t.run((ctx) => ctx.db.query('albatrossNotifications').collect());
     expect(notices).toHaveLength(1);
+    expect(attempts).toEqual([[userId, notices[0]._id]]);
     expect(notices[0]).toMatchObject({
       entityKind: 'thread',
       deepLink: '/mail/thread?account=personal&thread=llc&message=reply+%26+1',

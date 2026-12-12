@@ -80,6 +80,23 @@ const TABLE: Array<[string, unknown, unknown, ToolShapeKind]> = [
     { items: [{ workId: 'w1', title: 'Print proofs', requirement: 'Confirm proofs' }], paused: false },
     'works',
   ],
+  [
+    'mail_follow_ups',
+    { includeReplies: true },
+    {
+      items: [],
+      replies: [
+        {
+          accountId: 'acct_1',
+          threadId: 't1',
+          messageId: 'm',
+          subject: 'Re: Print proofs',
+          reason: 'Approved',
+        },
+      ],
+    },
+    'threads',
+  ],
   ['stop_mail_follow_up', { workId: 'w1' }, { stopped: true }, 'receipt'],
   ['search_threads', { account: 'acct_1', query: 'q' }, { items: [thread] }, 'threads'],
   ['list_smart_category', { account: 'acct_1', category: 'Codes' }, { items: [thread] }, 'threads'],

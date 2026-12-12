@@ -1352,14 +1352,32 @@ struct DailyReportModel: Hashable, Codable, Sendable {
     }
 }
 
-struct AreaFollowUps: Sendable {
+struct MailFollowUps: Sendable {
     struct Item: Identifiable, Sendable {
         let id: String
         let title: String
         let requirement: String
+        let route: ThreadRoute
+        let startedAt: Date?
+
+        var subject: String {
+            let prefix = "Waiting for a reply · "
+            return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
+        }
     }
+
+    struct Reply: Identifiable, Sendable {
+        let id: String
+        let sender: String
+        let subject: String
+        let reason: String
+        let route: ThreadRoute
+        let receivedAt: Date?
+    }
+
     let paused: Bool
-    let items: [Item]
+    var items: [Item]
+    let replies: [Reply]
 
     init(_ response: JSONValue) throws {
         guard let rows = response["items"]?.arrayValue, let paused = response["paused"]?.boolValue
@@ -1369,9 +1387,48 @@ struct AreaFollowUps: Sendable {
             guard let id = row["workId"]?.stringValue?.nilIfBlank,
                   let title = row["title"]?.stringValue,
                   let requirement = row["requirement"]?.stringValue else { throw BackendError.invalidResponse }
-            return Item(id: id, title: title, requirement: requirement)
+            return Item(id: id, title: title, requirement: requirement, route: try Self.thread(row),
+                        startedAt: CalendarDateParser.date(row["startedAt"]))
+        }
+        replies = try (response["replies"]?.arrayValue ?? []).map { row in
+            guard let id = row["workId"]?.stringValue?.nilIfBlank,
+                  let message = row["messageId"]?.stringValue?.nilIfBlank,
+                  let from = row["from"]?.stringValue,
+                  let reason = row["reason"]?.stringValue else { throw BackendError.invalidResponse }
+            return Reply(id: id, sender: EmailTextNormalizer.displayName(from: from) ?? from,
+                         subject: row["subject"]?.stringValue?.nilIfBlank ?? "No subject", reason: reason,
+                         route: try Self.thread(row, messageID: message),
+                         receivedAt: CalendarDateParser.date(row["receivedAt"]))
         }
     }
+
+    private static func thread(_ row: JSONValue, messageID: String? = nil) throws -> ThreadRoute {
+        guard let account = row["accountId"]?.stringValue?.nilIfBlank,
+              let thread = row["threadId"]?.stringValue?.nilIfBlank else { throw BackendError.invalidResponse }
+        return ThreadRoute(accountID: account, threadID: thread, messageID: messageID)
+    }
+}
+
+struct ReplyWatchTarget: Identifiable, Sendable {
+    let route: ThreadRoute
+    let subject: String
+    var areaID: String?
+    var id: String { route.id }
+
+    static let defaultRequirement = "A substantive reply to my latest sent message in this conversation."
+
+    static func requirement(_ input: String) -> String? {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf16.count <= 600 else { return nil }
+        return value.isEmpty ? defaultRequirement : value
+    }
+}
+
+struct ReplyWatchReceipt: Sendable {
+    let workID: String
+    let requirement: String
+    let created: Bool
+    let outsideArea: Bool
 }
 
 // One area's home surface, decoded from the read-only `area_home` server tool

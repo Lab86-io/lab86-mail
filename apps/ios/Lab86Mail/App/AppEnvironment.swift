@@ -319,7 +319,10 @@ final class AppEnvironment {
         let drained = await drainCommandOutbox(ownerID)
         // A drain settles mail list actions sent earlier, also before a
         // relaunch; the lists keep or roll back their changes (NAT-10).
-        await store.reconcileMailCommands(await mailCommands.listCommands(ownerID: ownerID))
+        guard sessionStore.ownerID == ownerID else { return false }
+        let commands = await mailCommands.listCommands(ownerID: ownerID)
+        guard sessionStore.ownerID == ownerID else { return false }
+        await store.reconcileMailCommands(commands)
         return drained
     }
 
@@ -327,8 +330,9 @@ final class AppEnvironment {
     /// item 19). A failed read keeps the widget's last good snapshot.
     func refreshTodayWidget() async {
         #if os(iOS)
-        guard sessionStore.ownerID != nil, let mobileClient else { return }
-        guard let snapshot = try? await mobileClient.fetchTodaySummary() else { return }
+        guard let owner = sessionStore.ownerID, let mobileClient else { return }
+        guard let snapshot = try? await mobileClient.fetchTodaySummary(),
+              !Task.isCancelled, sessionStore.ownerID == owner else { return }
         TodayWidgetBridge.publish(snapshot)
         #endif
     }

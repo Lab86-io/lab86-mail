@@ -295,14 +295,21 @@ final class ProductStore {
         startLiveMail()
     }
 
-    /// A return to the foreground reads again when the data is older than
-    /// `maxAge` or from another day (K3). The domains read at once. True
-    /// when a refresh ran.
+    /// A return to the foreground catches up mail after a minute away. All
+    /// domains refresh together after maxAge or a day change (K3).
     @discardableResult
     func refreshIfStale(maxAge: TimeInterval = RefreshStaleness.defaultMaxAge, now: Date = .now) async -> Bool {
         guard !isLoading else { return false }
-        guard RefreshStaleness.isStale(lastRefresh: lastRefresh, now: now, maxAge: maxAge) else { return false }
-        await refreshDomains(Set(ProductDomain.allCases))
+        if RefreshStaleness.isStale(lastRefresh: lastRefresh, now: now, maxAge: maxAge) {
+            await refreshDomains(Set(ProductDomain.allCases))
+        } else {
+            // Short trips away should catch up mail without rebuilding Today.
+            // A failed read must not inherit the successful bootstrap's age.
+            guard mailErrorMessage != nil || RefreshStaleness.isStale(
+                lastRefresh: domainRefreshedAt[.mail], now: now, maxAge: min(maxAge, 60)
+            ) else { return false }
+            await refreshMail()
+        }
         return true
     }
 
@@ -310,6 +317,7 @@ final class ProductStore {
     /// within `pushFreshnessWindow` while the app is active. A wake that
     /// names no domain refreshes only what is stale.
     func refresh(for plan: RemoteRefreshPlan, appIsActive: Bool, now: Date = .now) async {
+        if !plan.domains.isDisjoint(with: [.mail, .work]) { followUpRevision += 1 }
         if plan.isUnspecific {
             await refreshIfStale(now: now)
             return
@@ -2191,26 +2199,44 @@ final class ProductStore {
         return (AreaDetail.decodeMail(items), result["nextCursor"]?.stringValue)
     }
 
-    func areaFollowUps(_ areaID: String) async throws -> AreaFollowUps {
-        let response = try await tools.invoke("mail_follow_ups", arguments: ["areaId": .string(areaID)])
-        return try AreaFollowUps(response)
+    private(set) var followUpRevision = 0
+
+    func mailFollowUps(areaID: String? = nil, includeReplies: Bool = false) async throws -> MailFollowUps {
+        var arguments: [String: JSONValue] = [:]
+        if let areaID { arguments["areaId"] = .string(areaID) }
+        if includeReplies { arguments["includeReplies"] = .bool(true) }
+        let session = accountSessionGeneration
+        let response = try await tools.invoke("mail_follow_ups", arguments: arguments)
+        guard session == accountSessionGeneration else { throw CancellationError() }
+        return try MailFollowUps(response)
     }
 
-    /// Returns the existing Work to open when a watch belongs outside this Area.
-    func watchAreaReply(_ areaID: String, row: AreaDetail.MailRow) async throws -> String? {
-        let response = try await tools.invoke("watch_mail_reply", arguments: [
-            "areaId": .string(areaID), "accountId": .string(row.accountID), "threadId": .string(row.threadID),
-            "requirement": .string("A substantive reply to my latest sent message in this conversation.")
-        ])
-        guard let workID = response["workId"]?.stringValue?.nilIfBlank else { throw BackendError.invalidResponse }
-        return response["outsideArea"]?.boolValue == true ? workID : nil
+    func watchReply(_ target: ReplyWatchTarget, requirement: String) async throws -> ReplyWatchReceipt {
+        guard let requirement = ReplyWatchTarget.requirement(requirement) else { throw BackendError.invalidResponse }
+        var arguments: [String: JSONValue] = [
+            "accountId": .string(target.route.accountID), "threadId": .string(target.route.threadID),
+            "requirement": .string(requirement)
+        ]
+        if let areaID = target.areaID { arguments["areaId"] = .string(areaID) }
+        let session = accountSessionGeneration
+        let response = try await tools.invoke("watch_mail_reply", arguments: arguments)
+        guard session == accountSessionGeneration else { throw CancellationError() }
+        guard let workID = response["workId"]?.stringValue?.nilIfBlank,
+              let created = response["created"]?.boolValue,
+              let saved = response["requirement"]?.stringValue?.nilIfBlank else { throw BackendError.invalidResponse }
+        followUpRevision += 1
+        return ReplyWatchReceipt(workID: workID, requirement: saved, created: created,
+                                 outsideArea: response["outsideArea"]?.boolValue == true)
     }
 
-    func stopAreaFollowUp(_ areaID: String, workID: String) async throws {
-        let response = try await tools.invoke("stop_mail_follow_up", arguments: [
-            "areaId": .string(areaID), "workId": .string(workID)
-        ])
+    func stopMailFollowUp(workID: String, areaID: String? = nil) async throws {
+        var arguments: [String: JSONValue] = ["workId": .string(workID)]
+        if let areaID { arguments["areaId"] = .string(areaID) }
+        let session = accountSessionGeneration
+        let response = try await tools.invoke("stop_mail_follow_up", arguments: arguments)
+        guard session == accountSessionGeneration else { throw CancellationError() }
         guard response["stopped"]?.boolValue == true else { throw BackendError.invalidResponse }
+        followUpRevision += 1
     }
 
     // Authoritative single-area read via the read-only `area_home` tool. A missing

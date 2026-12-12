@@ -64,7 +64,15 @@ export async function dispatchNativeNotification(
     { userId, notificationId },
   );
   if (!context?.notification) return { sent: 0, failed: 0, skipped: 'not_found' as const };
-  const disabled = nativePushDisabledReason(context.notification.type, context.preference);
+  // Reply follow-ups are Work notices in the activity list. They still
+  // name a mail message and must respect the phone's mail alert switch.
+  const isReply =
+    context.notification.type === 'work_question' &&
+    context.notification.deepLink.startsWith('/mail/thread?');
+  const disabled = nativePushDisabledReason(
+    isReply ? 'mail_message' : context.notification.type,
+    context.preference,
+  );
   if (disabled) return { sent: 0, failed: 0, skipped: disabled };
   if (
     context.deliveries.some((delivery) => delivery.channel === 'native_push' && delivery.status === 'sent')
@@ -97,7 +105,7 @@ export async function dispatchNativeNotification(
     userId,
     type: context.notification.type,
     title: context.notification.title,
-    body: context.notification.body,
+    body: isReply ? 'Open the conversation to read the reply.' : context.notification.body,
     deepLink: context.notification.deepLink,
     ...(options.codeAvailable ? ({ codeAvailable: true } as const) : {}),
     ...(options.collapseId ? { collapseId: options.collapseId } : {}),

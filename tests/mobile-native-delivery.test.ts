@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { APNsDeliveryError } from '../lib/notifications/apns';
+import { APNsDeliveryError, buildAPNsPayload } from '../lib/notifications/apns';
 import { dispatchNativeNotification } from '../lib/notifications/native-delivery';
 
 const notification = {
@@ -41,6 +41,36 @@ function makeDependencies(overrides: Record<string, unknown> = {}) {
 }
 
 describe('dispatchNativeNotification', () => {
+  test('watched replies respect mail preferences and keep evidence out of the lock screen alert', async () => {
+    const reply = {
+      ...notification,
+      type: 'work_question',
+      title: 'A reply arrived',
+      body: 'Private reply details',
+      deepLink: '/mail/thread?account=a&thread=t&message=m%2B1',
+    };
+    const muted = makeDependencies({
+      query: async () => context({ notification: reply, preference: { newMailPushEnabled: false } }),
+    });
+    expect(await dispatchNativeNotification('user-1', reply._id, muted.deps)).toMatchObject({
+      skipped: 'new_mail_disabled',
+    });
+    expect(muted.sends).toEqual([]);
+    const alerts: ReturnType<typeof buildAPNsPayload>[] = [];
+    const { deps } = makeDependencies({
+      query: async () => context({ notification: reply }),
+      send: async (envelope: Parameters<typeof buildAPNsPayload>[0]) => {
+        alerts.push(buildAPNsPayload(envelope));
+        return { providerId: 'push-1' };
+      },
+    });
+    expect(await dispatchNativeNotification('user-1', reply._id, deps)).toMatchObject({ sent: 1 });
+    expect(alerts).toMatchObject([
+      { type: 'work_question', route: reply.deepLink, accountId: 'a', threadId: 't', messageId: 'm+1' },
+    ]);
+    expect(JSON.stringify(alerts)).not.toContain('Private reply details');
+  });
+
   test('skips silently when the notification no longer exists', async () => {
     const { deps, mutations } = makeDependencies({ query: async () => null });
 

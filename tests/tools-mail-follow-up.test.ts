@@ -83,7 +83,8 @@ test('the agent creates, lists and stops a follow-up using the verified Area and
   const mutation = spyOn(hosted, 'convexMutation')
     .mockResolvedValueOnce(saved)
     .mockResolvedValueOnce({ stopped: true });
-  const query = spyOn(hosted, 'convexQuery').mockResolvedValueOnce(waiting);
+  const matches = { ...waiting, replies: [{ workId: 'answered', accountId, threadId, messageId: 'exact' }] };
+  const query = spyOn(hosted, 'convexQuery').mockResolvedValueOnce(waiting).mockResolvedValueOnce(matches);
   try {
     const tools = liftToolsForAgent(undefined, undefined, undefined, {
       inboxFocus: { areaId, name: 'Studio', threads: [{ account: accountId, threadId }] },
@@ -98,6 +99,7 @@ test('the agent creates, lists and stops a follow-up using the verified Area and
       expect(watch).toEqual(saved);
       const list = await tools.mail_follow_ups.execute({});
       expect(list).toEqual(waiting);
+      expect(await tools.mail_follow_ups.execute({ includeReplies: true })).toEqual(matches);
       expect(await tools.stop_mail_follow_up.execute({ workId: list.items[0].workId })).toEqual({
         stopped: true,
       });
@@ -108,6 +110,7 @@ test('the agent creates, lists and stops a follow-up using the verified Area and
     ]);
     expect(query.mock.calls.map(([fn, input]) => [getFunctionName(fn), input])).toEqual([
       ['albatrossReplies:followUps', { userId, areaId }],
+      ['albatrossReplies:followUps', { userId, areaId, includeReplies: true }],
     ]);
   } finally {
     query.mockRestore();

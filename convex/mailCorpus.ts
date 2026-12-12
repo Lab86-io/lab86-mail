@@ -14,6 +14,7 @@ import { emailFromHeader } from '../lib/shared/format';
 import { truncateText } from '../lib/shared/text';
 import { internal } from './_generated/api';
 import { internalAction, internalQuery, mutation, query } from './_generated/server';
+import { queueIncomingReplies } from './albatrossReplies';
 import { recordInsertedMessages } from './correspondents';
 import { fanOutInternalPost, now, requireInternalSecret } from './lib';
 import { deleteMessageAttachmentData, enqueueMessageAttachments } from './mailAttachments';
@@ -248,6 +249,7 @@ export const upsertCorpusBatch = mutation({
     const ts = now();
     let insertedMessages = 0;
     const newMessages: Array<(typeof args.messages)[number]> = [];
+    const replyCandidates: CorpusMessageArg[] = [];
     const changedContentThreads = new Set<string>();
     // Threads with an inserted or changed message. The others keep their row.
     const touchedThreads = new Set<string>();
@@ -257,9 +259,13 @@ export const upsertCorpusBatch = mutation({
         insertedMessages += 1;
         newMessages.push(message);
       }
+      if (args.corpusReady === undefined && (result.inserted || result.contentChanged))
+        replyCandidates.push(message);
       if (result.wrote) touchedThreads.add(message.providerThreadId);
       if (result.contentChanged) changedContentThreads.add(message.providerThreadId);
     }
+    if (replyCandidates.length)
+      await queueIncomingReplies(ctx, args.userId, args.accountId, replyCandidates, ts);
     // Recipient search: each message counts once, when it is first stored.
     await recordInsertedMessages(ctx, args.userId, args.accountId, newMessages);
 

@@ -58,7 +58,9 @@ describe('step watch conductor route', () => {
     };
     const mutations: any[] = [];
     const completeWorkStep = mock(async () => ({ ok: true }));
+    const notify = mock(async () => ({ sent: 1 }));
     const post = createStepWatchPost({
+      notify,
       isInternalCronRequest: () => true,
       convexQuery: (async (fn: any) => {
         const { getFunctionName } = await import('convex/server');
@@ -85,7 +87,7 @@ describe('step watch conductor route', () => {
       }) as any,
       convexMutation: (async (_fn: any, args: any) => {
         mutations.push(args);
-        return { resumed: true };
+        return { resumed: true, notificationId: 'notice' };
       }) as any,
       evidenceSatisfies: async () => ({ satisfies: true, reason: 'Advice arrived' }),
       completeWorkStep: completeWorkStep as any,
@@ -93,6 +95,7 @@ describe('step watch conductor route', () => {
     const response = await post(watchRequest({ userId: 'user-1', workId: 'work-1' }));
     expect(await response.json()).toMatchObject({ ok: true, resumed: 1, completedSteps: 0 });
     expect(completeWorkStep).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('user-1', 'notice');
     expect(mutations.some((args) => args.watchId === 'watch-1' && args.messageId === 'message-1')).toBe(true);
   });
   test('rejects requests that are not internal cron calls', async () => {
