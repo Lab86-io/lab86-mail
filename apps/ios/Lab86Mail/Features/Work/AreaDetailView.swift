@@ -58,7 +58,9 @@ struct AreaDetailPage: View {
     @State private var pageError = false
     @State private var pageGeneration = 0
     @State private var hiddenMail: [String: Date] = [:]
-    @State private var followUps: AreaFollowUps?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var followUps: MailFollowUps?
+    @State private var watchTarget: ReplyWatchTarget?
     @State private var followUpGeneration = 0
     @State private var changingWatch = false
     @State private var followUpError: String?
@@ -100,7 +102,8 @@ struct AreaDetailPage: View {
                 route: route,
                 summary: environment.store.threads.first {
                     $0.id == route.threadID && $0.accountID == route.accountID
-                }
+                },
+                areaID: self.route.areaID
             )
         }
         .navigationTitle(detail?.identity.name ?? route.name ?? "Area")
@@ -130,6 +133,11 @@ struct AreaDetailPage: View {
         .task(id: isBriefGenerating) { await pollBriefWhileGenerating() }
         .onChange(of: environment.store.areaRefreshStates[route.areaID]?.phase) { _, phase in
             if phase == .done { Task { await load(initial: false) } }
+        }
+        .sheet(item: $watchTarget) { target in
+            ReplyWatchSheet(target: target) { saved in
+                outsideWatchID = saved.outsideArea ? saved.workID : nil
+            }
         }
         .sheet(isPresented: $showsManagement) {
             if let detail {
@@ -387,7 +395,7 @@ struct AreaDetailPage: View {
         followUpGeneration += 1
         let generation = followUpGeneration
         do {
-            let result = try await environment.store.areaFollowUps(route.areaID)
+            let result = try await environment.store.mailFollowUps(areaID: route.areaID)
             guard generation == followUpGeneration, !Task.isCancelled else { return }
             followUps = result
             followUpError = nil
@@ -436,7 +444,7 @@ struct AreaDetailPage: View {
                         Button("Stop watching") {
                             Task {
                                 await changeFollowUp {
-                                    try await environment.store.stopAreaFollowUp(route.areaID, workID: item.id)
+                                    try await environment.store.stopMailFollowUp(workID: item.id, areaID: route.areaID)
                                 }
                             }
                         }.buttonStyle(.borderless).disabled(changingWatch)
@@ -540,12 +548,10 @@ struct AreaDetailPage: View {
                         }
                         .contextMenu {
                             Button("Watch for reply", systemImage: "bell") {
-                                Task {
-                                    await changeFollowUp {
-                                        outsideWatchID = nil
-                                        outsideWatchID = try await environment.store.watchAreaReply(route.areaID, row: row)
-                                    }
-                                }
+                                watchTarget = ReplyWatchTarget(
+                                    route: ThreadRoute(accountID: row.accountID, threadID: row.threadID),
+                                    subject: row.subject, areaID: route.areaID
+                                )
                             }
                             .disabled(changingWatch)
                             inboxMoveMenu(rows: [row])
@@ -573,7 +579,12 @@ struct AreaDetailPage: View {
         // Clearance for the floating controls the hidden bar used to provide.
         .contentMargins(.top, 52, for: .scrollContent)
         #endif
-        .task { await refreshFollowUps() }
+        .task(id: scenePhase) {
+            if scenePhase == .active { await refreshFollowUps() }
+        }
+        .onChange(of: environment.store.followUpRevision) {
+            if scenePhase == .active && !changingWatch { Task { await refreshFollowUps() } }
+        }
         .refreshable {
             await load(initial: false)
             await refreshFollowUps()

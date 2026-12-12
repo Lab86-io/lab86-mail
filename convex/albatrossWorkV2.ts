@@ -40,6 +40,7 @@ import { api, internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import type { ActionCtx, MutationCtx, QueryCtx } from './_generated/server';
 import { internalAction, internalMutation, internalQuery, mutation, query } from './_generated/server';
+import { watchesPaused } from './albatrossReplies';
 import { closeHandoffsForStep, latestRunPerStep, stepRunView } from './albatrossStepRuns';
 import { completeCardForWork } from './boards';
 import { assertBriefJobOwner, briefJobFence } from './briefJobState';
@@ -2273,13 +2274,34 @@ export const sweepStaleConductorFlags = internalMutation({
 });
 
 export const beginMailWatch = internalMutation({
-  args: { workId: v.id('albatrossIntents') },
+  args: { workId: v.id('albatrossIntents'), queuedAt: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const ts = now();
     const work = await ctx.db.get(args.workId);
     if (!work?.mailWatchAt) return null;
     if (!['active', 'waiting', 'blocked'].includes(workLifecycle(work))) return null;
-    if (work.mailWatchClaimedAt && ts - work.mailWatchClaimedAt < MAIL_WATCH_LEASE_MS) return null;
+    const busy = work.mailWatchClaimedAt && ts - work.mailWatchClaimedAt < MAIL_WATCH_LEASE_MS;
+    if (args.queuedAt !== undefined) {
+      if (work.replyCheckQueuedAt !== args.queuedAt) return null;
+      if (
+        !work.replyWatch?.threadOnly ||
+        work.workState !== 'waiting' ||
+        (await watchesPaused(ctx, work.userId))
+      ) {
+        await ctx.db.patch(work._id, { replyCheckQueuedAt: undefined });
+        return null;
+      }
+      // Mail can land after the running pass read its last page. Let it finish,
+      // then read again. The periodic pass covers abandoned leases.
+      if (busy && ts - args.queuedAt < 100_000) {
+        await ctx.scheduler.runAfter(20_000, internal.albatrossWorkV2.mailWatchTick, {
+          reply: { workId: work._id, queuedAt: args.queuedAt },
+        });
+        return null;
+      }
+      await ctx.db.patch(work._id, { replyCheckQueuedAt: undefined });
+    }
+    if (busy) return null;
     await ctx.db.patch(args.workId, { mailWatchClaimedAt: ts });
     return { userId: work.userId, workId: String(args.workId) };
   },
@@ -2322,8 +2344,8 @@ export const releaseMailWatch = internalMutation({
 });
 
 export const mailWatchTick = internalAction({
-  args: {},
-  handler: async (ctx: ActionCtx) => {
+  args: { reply: v.optional(v.object({ workId: v.id('albatrossIntents'), queuedAt: v.number() })) },
+  handler: async (ctx: ActionCtx, { reply }): Promise<void> => {
     const secret = process.env.LAB86_CONVEX_INTERNAL_SECRET || '';
     if (!secret) {
       console.error('[mail watch cron] missing internal secret');
@@ -2335,12 +2357,12 @@ export const mailWatchTick = internalAction({
       return;
     }
     const refs = internal.albatrossWorkV2;
-    await ctx.runMutation(refs.sweepStaleConductorFlags, {});
-    const candidates = await ctx.runQuery(refs.mailWatchCandidates, {});
+    if (!reply) await ctx.runMutation(refs.sweepStaleConductorFlags, {});
+    const candidates = reply ? [reply] : await ctx.runQuery(refs.mailWatchCandidates, {});
     let completed = 0;
     for (const candidate of candidates) {
       const workId = candidate.workId as Id<'albatrossIntents'>;
-      const claim = await ctx.runMutation(refs.beginMailWatch, { workId });
+      const claim = await ctx.runMutation(refs.beginMailWatch, reply ?? { workId });
       if (!claim) continue;
       let ok = false;
       try {

@@ -3,7 +3,13 @@ import { matchReflectionCandidates } from '../lib/albatross/daily-intent';
 import { wakeLine } from '../lib/albatross/horizon';
 import { checkinRetryDelayMs } from '../lib/albatross/retry';
 import { briefReadyFallbackBody } from '../lib/notifications/brief-ready-copy';
-import { digestCopy, mailPushSettingsFromRow, normalizeVipSenders } from '../lib/notifications/mail-push';
+import {
+  decideMailPush,
+  digestCopy,
+  mailPushSettingsFromRow,
+  normalizeVipSenders,
+} from '../lib/notifications/mail-push';
+import { nativePushDisabledReason } from '../lib/notifications/mobile-preferences';
 import { truncateText } from '../lib/shared/text';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -745,6 +751,9 @@ export const queueSuggestionNotification = mutation({
   },
 });
 
+const mailMessageKey = (accountId: string, messageId: string) => `mail-message:${accountId}:${messageId}`;
+const urgentMailKey = (accountId: string, messageId: string) => `urgent-mail:${accountId}:${messageId}`;
+
 export const queueMailNotification = mutation({
   args: {
     internalSecret: v.optional(v.string()),
@@ -758,7 +767,7 @@ export const queueMailNotification = mutation({
   },
   handler: async (ctx, args) => {
     requireInternalSecret(args.internalSecret);
-    const dedupeKey = `mail-message:${args.accountId}:${args.messageId}`;
+    const dedupeKey = mailMessageKey(args.accountId, args.messageId);
     const existing = await ctx.db
       .query('albatrossNotifications')
       .withIndex('by_user_dedupe', (q) => q.eq('userId', args.userId).eq('dedupeKey', dedupeKey))
@@ -817,7 +826,7 @@ export const queueUrgentMailNotification = mutation({
   },
   handler: async (ctx, args) => {
     requireInternalSecret(args.internalSecret);
-    const dedupeKey = `urgent-mail:${args.accountId}:${args.messageId}`;
+    const dedupeKey = urgentMailKey(args.accountId, args.messageId);
     const existing = await ctx.db
       .query('albatrossNotifications')
       .withIndex('by_user_dedupe', (q) => q.eq('userId', args.userId).eq('dedupeKey', dedupeKey))
@@ -1486,7 +1495,8 @@ export async function enqueueWorkNotice(
       deepLink: args.reply
         ? `/mail/thread?${new URLSearchParams(args.reply).toString()}`
         : `/?view=albatrosses&work=${encodeURIComponent(args.workId)}`,
-      dedupeKey: args.dedupeKey.slice(0, 500),
+      // Store the exact indexed key that both ingest and the watch look up.
+      dedupeKey: args.dedupeKey,
       scheduledFor: ts,
     }),
   );
@@ -1497,6 +1507,60 @@ export async function enqueueWorkNotice(
     timestamp: ts,
   });
   return { created: true, notificationId };
+}
+
+// Keep the handoff in Activity even when ingest already alerted the phone.
+// When the watch wins the race it claims the ordinary mail key in this same
+// transaction. A later urgent notification can still take priority.
+export async function enqueueReplyNotice(
+  ctx: MutationCtx,
+  args: {
+    userId: string;
+    workId: string;
+    body: string;
+    dedupeKey: string;
+    sender: string;
+    reply: { account: string; thread: string; message: string };
+  },
+) {
+  const { userId, reply, sender, ...work } = args;
+  const mailKey = mailMessageKey(reply.account, reply.message);
+  const findNotice = (key: string) =>
+    ctx.db
+      .query('albatrossNotifications')
+      .withIndex('by_user_dedupe', (q) => q.eq('userId', userId).eq('dedupeKey', key))
+      .first();
+  const existing =
+    (await findNotice(mailKey)) ?? (await findNotice(urgentMailKey(reply.account, reply.message)));
+  const notice = await enqueueWorkNotice(ctx, {
+    userId,
+    reply,
+    ...work,
+    title: 'A reply arrived',
+    dedupeKey: existing ? work.dedupeKey : mailKey,
+  });
+  if (existing || !notice.created) return;
+  const preference = await preferenceRow(ctx, userId);
+  if (nativePushDisabledReason('mail_message', preference)) return;
+  const ts = now();
+  const decision = decideMailPush({
+    now: ts,
+    settings: mailPushSettingsFromRow(preference),
+    from: sender,
+    priority: false,
+  });
+  if (decision.action === 'push') return String(notice.notificationId);
+  await ctx.db.patch(notice.notificationId, {
+    pushHeldUntil: decision.until,
+    pushHold: {
+      reason: decision.reason,
+      accountId: reply.account,
+      threadId: reply.thread,
+      messageId: reply.message,
+      sender: truncateText(sender, 180),
+      heldAt: ts,
+    },
+  });
 }
 
 /** A dormant Work reached its wake date. One calm line, once per sleep date. */

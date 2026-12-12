@@ -26,12 +26,12 @@ struct AppShellView: View {
         // The wake nudge sits under the navigation bar, at the trailing edge.
         .shellWakeNudge(topInset: windowSafeAreaInsets.top + 52)
         .task {
-            BackgroundRefreshCoordinator.shared.install { wake in
-                await refresh(for: wake)
-            }
-            // Locals, not the view, cross into the child tasks.
             let environment = self.environment
             let ownerID = environment.sessionStore.ownerID
+            BackgroundRefreshCoordinator.shared.install { wake in
+                guard let ownerID, ownerID == environment.sessionStore.ownerID else { return false }
+                return await Self.refresh(for: wake, environment: environment, ownerID: ownerID)
+            }
             // The outbox drain and the account read run beside the
             // bootstrap, not ahead of it (K4). The bootstrap itself reads
             // its domains at once and paints the brief first.
@@ -60,17 +60,19 @@ struct AppShellView: View {
             // The thread list poll comes back with the app (K3).
             environment.threads.resumeFollowing(environment.backend)
             Task {
-                // Mail actions saved while offline go out on return (NAT-10).
-                _ = await environment.flushCommandOutbox(ownerID: environment.sessionStore.ownerID)
+                let environment = self.environment
+                guard let ownerID = environment.sessionStore.ownerID else { return }
+                // Start the inbox read alongside delivery and notification recovery.
+                async let refreshed = environment.store.refreshIfStale()
+                _ = await environment.flushCommandOutbox(ownerID: ownerID)
+                guard ownerID == environment.sessionStore.ownerID else { return }
                 await environment.notifications.retryPendingTextResponses()
                 await consumeMailNotificationAction()
                 await environment.pendingSends.reconcile(ownerID: environment.sessionStore.ownerID)
                 // Needs you reads again on return (phase 5).
                 await environment.needsYou.refreshOnForeground(environment.backend)
                 environment.navigation.needsYouEnabled = environment.needsYou.isEnabled
-                // Data older than five minutes, or from another day, reads
-                // again (K3). The domains read at once.
-                if await environment.store.refreshIfStale() {
+                if await refreshed, ownerID == environment.sessionStore.ownerID {
                     await environment.refreshTodayWidget()
                 }
             }
@@ -301,19 +303,23 @@ struct AppShellView: View {
     // `content-available`. A background refresh reads everything; a push
     // drains the outbox and refreshes only the domain it names, and skips a
     // domain the app read a moment ago while active (K2).
-    private func refresh(for wake: RemoteWake) async -> Bool {
-        let ownerID = environment.sessionStore.ownerID
-        let outboxSucceeded = await environment.flushCommandOutbox(ownerID: ownerID)
+    private static func refresh(for wake: RemoteWake, environment: AppEnvironment, ownerID: String) async -> Bool {
+        async let outbox = environment.flushCommandOutbox(ownerID: ownerID)
         switch wake {
         case .backgroundRefresh:
-            let accountsSucceeded = await Self.refreshAccounts(environment, ownerID: ownerID)
+            async let accounts = Self.refreshAccounts(environment, ownerID: ownerID)
             await environment.store.bootstrap(cacheOwner: ownerID)
+            let (drained, loaded) = await (outbox, accounts)
+            guard !Task.isCancelled, ownerID == environment.sessionStore.ownerID else { return false }
             await environment.refreshTodayWidget()
-            return outboxSucceeded && accountsSucceeded && environment.store.errorMessage == nil
+            return drained && loaded && environment.store.errorMessage == nil && environment.store.mailErrorMessage == nil
         case .push(let payload):
             let plan = RemoteRefreshPlan.make(payload)
             let appIsActive = UIApplication.shared.applicationState == .active
             await environment.store.refresh(for: plan, appIsActive: appIsActive)
+            let drained = await outbox
+            guard !Task.isCancelled, ownerID == environment.sessionStore.ownerID else { return false }
+            if !appIsActive { await environment.store.flushCacheWrite() }
             if plan.isUnspecific || !plan.domains.isDisjoint(with: [.mail, .brief, .tasks, .calendar]) {
                 await environment.refreshTodayWidget()
             }
@@ -323,7 +329,8 @@ struct AppShellView: View {
             // A Needs you push names its mail thread, as a mail push does;
             // the list reads again whenever the feature is on.
             await environment.needsYou.refreshAfterPush(environment.backend)
-            return outboxSucceeded && environment.store.errorMessage == nil
+            return drained && environment.store.errorMessage == nil &&
+                (!plan.domains.contains(.mail) || environment.store.mailErrorMessage == nil)
         }
     }
 }

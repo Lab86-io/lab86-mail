@@ -698,6 +698,28 @@ struct ProductStoreLoadTests {
     }
 
     @Test
+    func aShortReturnCatchesUpOnlyMailAndRetriesAFailedRead() async throws {
+        let tools = Self.quietTools()
+        let store = makeStore(tools: tools)
+        await store.bootstrap()
+        let last = try #require(store.lastRefresh)
+        let returnedAt = last.addingTimeInterval(70)
+        let boards = await tools.count(of: "tasks_get_board")
+        // Make the synthetic return independent of a real midnight crossing.
+        store.lastRefresh = returnedAt
+        #expect(await store.refreshIfStale(now: returnedAt))
+        #expect(await tools.count(of: "list_accounts") == 2)
+        #expect(await tools.count(of: "tasks_get_board") == boards)
+        #expect(store.lastRefresh == returnedAt)
+        store.lastRefresh = last
+        #expect(!(await store.refreshIfStale(now: last)))
+        store.mailErrorMessage = "Offline"
+        #expect(await store.refreshIfStale(now: last))
+        #expect(store.mailErrorMessage == nil)
+        #expect(await tools.count(of: "list_accounts") == 3)
+    }
+
+    @Test
     func aPushRefreshesOnlyItsDomainAndSkipsAFreshOneWhileActive() async {
         let tools = Self.quietTools()
         let store = makeStore(tools: tools)

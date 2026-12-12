@@ -100,9 +100,21 @@ struct NeedsYouRoutingTests {
         let navigation = NavigationModel()
         navigation.consumePendingDeepLink(defaults: defaults)
         #expect(navigation.selectedTab == .mail)
-        #expect(navigation.threadRoute == ThreadRoute(accountID: "acct-1", threadID: "thread-1"))
+        #expect(navigation.threadRoute == ThreadRoute(accountID: "acct-1", threadID: "thread-1", messageID: "msg-1"))
         #expect(navigation.pendingObligation == nil)
         #expect(defaults.string(forKey: ObligationNotificationTap.typeKey) == nil)
+    }
+
+    @Test func aWatchedReplyOpensTheMatchedMessageEvenWhenNeedsYouIsEnabled() throws {
+        let defaults = try makeDefaults()
+        let plan = NotificationResponseRouter.plan(for: mailTap(type: "work_question"))
+        #expect(plan.obligationTap == nil)
+        NotificationResponseApplier.apply(plan, defaults: defaults)
+        let navigation = NavigationModel()
+        navigation.needsYouEnabled = true
+        navigation.consumePendingDeepLink(defaults: defaults)
+        #expect(navigation.threadRoute == ThreadRoute(accountID: "acct-1", threadID: "thread-1", messageID: "msg-1"))
+        #expect(navigation.pendingObligation == nil)
     }
 
     @Test func aPushThatNamesTheObligationOpensNeedsYouEvenBeforeTheFlagIsKnown() throws {

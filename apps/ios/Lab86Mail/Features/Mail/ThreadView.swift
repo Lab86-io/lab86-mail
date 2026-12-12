@@ -7,6 +7,10 @@ struct ThreadView: View {
     @Environment(AppEnvironment.self) private var environment
     let route: ThreadRoute
     let summary: MailThreadSummary?
+    var areaID: String?
+
+    @State private var watchTarget: ReplyWatchTarget?
+    @State private var focusedReply: String?
 
     @State private var detail: MailThreadDetail?
     @State private var isLoading = true
@@ -34,46 +38,55 @@ struct ThreadView: View {
     var body: some View {
         Group {
             if let detail {
-                ScrollView {
-                    // Each message is its own section with a pinned sender
-                    // header: as the next message reaches the bar, its sender
-                    // pushes the previous one out — the inbox's dateline
-                    // behavior, applied to authors.
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        threadLead(detail)
-                        ForEach(Array(detail.messages.enumerated()), id: \.element.id) { index, message in
-                            Section {
-                                MessageView(
-                                    message: message,
-                                    accountID: route.accountID,
-                                    expandedMessageID: $expandedMessageID
-                                )
-                                if index < detail.messages.count - 1 {
-                                    Divider()
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 2)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        // Each message is its own section with a pinned sender
+                        // header: as the next message reaches the bar, its sender
+                        // pushes the previous one out — the inbox's dateline
+                        // behavior, applied to authors.
+                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            threadLead(detail)
+                            ForEach(Array(detail.messages.enumerated()), id: \.element.id) { index, message in
+                                Section {
+                                    MessageView(
+                                        message: message,
+                                        accountID: route.accountID,
+                                        expandedMessageID: $expandedMessageID
+                                    )
+                                    if index < detail.messages.count - 1 {
+                                        Divider()
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 2)
+                                    }
+                                } header: {
+                                    MessageSenderHeader(
+                                        message: message,
+                                        accountID: route.accountID,
+                                        expandedMessageID: $expandedMessageID
+                                    )
                                 }
-                            } header: {
-                                MessageSenderHeader(
-                                    message: message,
-                                    accountID: route.accountID,
-                                    expandedMessageID: $expandedMessageID
-                                )
+                                .id(message.id)
                             }
                         }
+                        .padding(.bottom, 24)
+                        // The reading column: 680 pt at most, centered on wide
+                        // screens (D23). Phones keep the full width.
+                        .frame(maxWidth: ThreadReaderMetrics.maxWidth)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.bottom, 24)
-                    // The reading column: 680 pt at most, centered on wide
-                    // screens (D23). Phones keep the full width.
-                    .frame(maxWidth: ThreadReaderMetrics.maxWidth)
-                    .frame(maxWidth: .infinity)
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        geometry.contentOffset.y + geometry.contentInsets.top > 64
+                    } action: { _, scrolledAway in
+                        headlineScrolledAway = scrolledAway
+                    }
+                    .background(environment.theme.paperColor)
+                    .onChange(of: route.matchedMessage(in: detail), initial: true) { _, messageID in
+                        guard let messageID, focusedReply != messageID else { return }
+                        focusedReply = messageID
+                        expandedMessageID = messageID
+                        proxy.scrollTo(messageID, anchor: .top)
+                    }
                 }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentOffset.y + geometry.contentInsets.top > 64
-                } action: { _, scrolledAway in
-                    headlineScrolledAway = scrolledAway
-                }
-                .background(environment.theme.paperColor)
             } else if isLoading {
                 ProgressView("Opening thread…")
             } else {
@@ -132,6 +145,12 @@ struct ThreadView: View {
                 .disabled(detail == nil)
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) {
+                Button("Watch for reply", systemImage: "bell") {
+                    watchTarget = ReplyWatchTarget(route: route, subject: pageTitle, areaID: areaID)
+                }
+                .disabled(detail == nil)
+            }
             if let summary {
                 ToolbarItem(placement: .bottomBar) {
                     Button("Archive", systemImage: "archivebox") {
@@ -148,6 +167,7 @@ struct ThreadView: View {
         }
         .task(id: route) { await load() }
         .task(id: "live:\(route.accountID):\(route.threadID)") { await followLiveThread() }
+        .sheet(item: $watchTarget) { target in ReplyWatchSheet(target: target) }
         .sheet(isPresented: $showsEventReview) {
             CommitmentReviewView(route: route, suggestedTitle: detail?.subject ?? summary?.subject ?? "New event")
         }
@@ -427,7 +447,7 @@ struct ThreadView: View {
         defer { isLoading = false }
         do {
             detail = try await environment.store.loadThread(route)
-            if expandedMessageID == nil { expandedMessageID = detail?.messages.last?.id }
+            if let detail, expandedMessageID == nil { expandedMessageID = route.matchedMessage(in: detail) ?? detail.messages.last?.id }
             if let summary, summary.unread { await environment.store.markRead(summary) }
             linkedTasks = await environment.store.tasksForThread(route.threadID)
             if let detail { await refreshProofCandidates(for: detail) }
@@ -465,7 +485,7 @@ struct ThreadView: View {
                     let updated = MailThreadDetail(payload: payload)
                     let previousLatest = detail?.messages.last
                     detail = updated
-                    if expandedMessageID == nil { expandedMessageID = updated.messages.last?.id }
+                    if expandedMessageID == nil { expandedMessageID = route.matchedMessage(in: updated) ?? updated.messages.last?.id }
                     let latest = updated.messages.last
                     if previousLatest?.id != latest?.id || previousLatest?.body != latest?.body {
                         proofCandidates = []

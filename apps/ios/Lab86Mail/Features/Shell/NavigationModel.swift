@@ -76,7 +76,13 @@ struct ThreadRoute: Identifiable, Hashable, Sendable {
 
     let accountID: String
     let threadID: String
+    var messageID: String?
     var id: String { "\(accountID):\(threadID)" }
+
+    func matchedMessage(in detail: MailThreadDetail) -> String? {
+        guard let messageID, detail.messages.contains(where: { $0.id == messageID }) else { return nil }
+        return messageID
+    }
 }
 
 struct EventRoute: Identifiable, Hashable, Sendable {
@@ -339,7 +345,7 @@ final class NavigationModel {
 
     // When opened from an Area, mail remains inside that Area's back stack.
     // Global notification/search routes use Mail as a hidden routable root.
-    func openThread(accountID: String, threadID: String, preservingCurrentRoot: Bool = false) {
+    func openThread(accountID: String, threadID: String, messageID: String? = nil, preservingCurrentRoot: Bool = false) {
         guard !accountID.isEmpty, !threadID.isEmpty else { return }
         if !preservingCurrentRoot {
             selectedTab = .mail
@@ -349,7 +355,7 @@ final class NavigationModel {
             projectRoute = nil
             documentRoute = nil
         }
-        threadRoute = ThreadRoute(accountID: accountID, threadID: threadID)
+        threadRoute = ThreadRoute(accountID: accountID, threadID: threadID, messageID: messageID?.nilIfBlank)
     }
 
     func openEvent(_ summary: CalendarEventSummary, preservingCurrentRoot: Bool = false) {
@@ -593,7 +599,11 @@ final class NavigationModel {
             return
         }
         guard url.scheme == "lab86" || Self.isAppHost(url.host) else { return }
-        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        // The server builds mail routes with URLSearchParams. "+" represents a space, "%2B" a literal plus.
+        if url.path == "/mail/thread", let encoded = components?.percentEncodedQuery {
+            components?.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%20")
+        }
         var query: [String: String] = [:]
         for item in components?.queryItems ?? [] {
             if let value = item.value { query[item.name] = value }
@@ -613,7 +623,7 @@ final class NavigationModel {
             openBriefEdition(id: editionID)
         } else if let account = query["account"] ?? query["accountId"],
                   let thread = query["thread"] ?? query["threadId"] ?? routedID("thread") {
-            openThread(accountID: account, threadID: thread)
+            openThread(accountID: account, threadID: thread, messageID: query["message"] ?? query["messageId"])
         } else if let account = query["account"] ?? query["accountId"],
                   let event = query["event"] ?? query["eventId"] ?? routedID("event") {
             openEvent(

@@ -80,6 +80,23 @@ const TABLE: Array<[string, unknown, unknown, ToolShapeKind]> = [
     { items: [{ workId: 'w1', title: 'Print proofs', requirement: 'Confirm proofs' }], paused: false },
     'works',
   ],
+  [
+    'mail_follow_ups',
+    { includeReplies: true },
+    {
+      items: [],
+      replies: [
+        {
+          accountId: 'acct_1',
+          threadId: 't1',
+          messageId: 'm',
+          subject: 'Re: Print proofs',
+          reason: 'Approved',
+        },
+      ],
+    },
+    'threads',
+  ],
   ['stop_mail_follow_up', { workId: 'w1' }, { stopped: true }, 'receipt'],
   ['search_threads', { account: 'acct_1', query: 'q' }, { items: [thread] }, 'threads'],
   ['list_smart_category', { account: 'acct_1', category: 'Codes' }, { items: [thread] }, 'threads'],
@@ -606,6 +623,26 @@ describe('tool shape table', () => {
       expect(() => JSON.stringify(shape)).not.toThrow();
     });
   }
+
+  test('no answered follow-ups stays separate from pending watches', () => {
+    const waiting = { workId: 'w1', title: 'Print proofs', requirement: 'Confirm proofs' };
+    for (const items of [[], [waiting]]) {
+      expect(
+        resolveToolShape('mail_follow_ups', { includeReplies: true }, { items, replies: [], paused: true }),
+      ).toMatchObject({
+        kind: 'threads',
+        title: 'Replies received',
+        summary: 'No matching replies yet.',
+        items: [],
+        total: 0,
+        actions: [],
+      });
+    }
+    expect(resolveToolShape('mail_follow_ups', {}, { items: [waiting], paused: false })).toMatchObject({
+      kind: 'works',
+      title: 'Waiting for replies',
+    });
+  });
 
   test('empty list outputs resolve to nothing instead of an empty card', () => {
     expect(resolveToolShape('search_threads', { query: 'q' }, { items: [] })).toBeNull();

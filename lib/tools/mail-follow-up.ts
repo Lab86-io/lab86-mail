@@ -99,13 +99,17 @@ export const watchMailReply = defineTool({
 export const mailFollowUps = defineTool({
   name: 'mail_follow_ups',
   description:
-    'List up to 200 recent active standalone mail follow-ups and whether checks are paused. Optionally restrict to an Area.',
+    'List up to 200 waiting mail follow-ups and whether checks are paused. Set includeReplies for the latest 30 answered follow-ups with their source messages. Optionally restrict to an Area.',
   category: 'mail',
   mutating: false,
-  input: z.object({ areaId: z.string().optional() }),
-  output: z.object({ paused: z.boolean(), items: z.array(z.unknown()) }),
+  input: z.object({ areaId: z.string().optional(), includeReplies: z.boolean().optional() }),
+  output: z.object({
+    paused: z.boolean(),
+    items: z.array(z.unknown()),
+    replies: z.array(z.unknown()).optional(),
+  }),
   async handler(args, ctx) {
-    return convexQuery<{ paused: boolean; items: unknown[] }>(
+    return convexQuery<{ paused: boolean; items: unknown[]; replies?: unknown[] }>(
       api.albatrossReplies.followUps,
       { ...args, userId: owner(ctx.userId) },
       ctx.abortSignal,

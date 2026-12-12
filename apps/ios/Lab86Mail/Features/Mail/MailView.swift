@@ -15,6 +15,9 @@ struct MailView: View {
     @State private var isBulkTriaging = false
     @State private var isSearchFocused = false
     @State private var showsScheduledSends = false
+    @State private var showsFollowUps = false
+    @State private var followUpThread: ThreadRoute?
+    @State private var watchTarget: ReplyWatchTarget?
     // The cursor token of an older-page load that ended without a result;
     // that row shows Load more instead of a spinner (M8).
     @State private var failedLoadMoreToken: String?
@@ -309,6 +312,16 @@ struct MailView: View {
             SenderCleanupView()
             #endif
         }
+        .sheet(item: $watchTarget) { target in ReplyWatchSheet(target: target) }
+        .sheet(isPresented: $showsFollowUps, onDismiss: {
+            if let thread = followUpThread {
+                followUpThread = nil
+                navigation.openThread(accountID: thread.accountID, threadID: thread.threadID, messageID: thread.messageID)
+            }
+        }) {
+            MailFollowUpsView { followUpThread = $0 }
+                .id(environment.sessionStore.ownerID)
+        }
         .sheet(isPresented: $showsScheduledSends) {
             ScheduledSendsView()
         }
@@ -498,6 +511,11 @@ struct MailView: View {
             Button("Why this category?", systemImage: "info.circle") {
                 categoryInfoThread = thread
             }
+            Button("Watch for reply", systemImage: "bell") {
+                watchTarget = ReplyWatchTarget(
+                    route: ThreadRoute(accountID: thread.accountID, threadID: thread.id), subject: thread.subject
+                )
+            }
             snoozeMenu(thread)
             Button("Move to Trash", systemImage: "trash", role: .destructive) {
                 Task { await environment.store.trash(thread) }
@@ -614,6 +632,13 @@ struct MailView: View {
                         selected: selected
                     ) {
                         selection = MailScopeSelection(category: category)
+                    }
+                    if category == .needsReply {
+                        Button { showsFollowUps = true } label: {
+                            pillLabel(title: "Follow-ups", count: nil, selected: false, trailingSymbol: "bell")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows waiting and answered follow-ups across mailboxes")
                     }
                 }
                 moreViewsMenu

@@ -1,4 +1,5 @@
 import { api, convexMutation, convexQuery } from '../hosted/convex';
+import { dispatchNativeNotification } from '../notifications/native-delivery';
 import { evidenceSatisfies } from './evidence-gate';
 import { isReplyCandidate, type ReplyMessage, type ReplyWatch } from './reply-watch';
 
@@ -6,13 +7,14 @@ interface Dependencies {
   convexQuery: typeof convexQuery;
   convexMutation: typeof convexMutation;
   evidenceSatisfies: typeof evidenceSatisfies;
+  notify: (userId: string, notificationId: string) => Promise<unknown>;
 }
 const MAX_REPLY_SCAN_PAGES = 10;
 
 /** Shared by scheduled watches and every brief, before the brief reads Work state. */
 export async function checkWaitingReplies(
   input: { userId: string; workId?: string },
-  deps: Dependencies = { convexQuery, convexMutation, evidenceSatisfies },
+  deps: Dependencies = { convexQuery, convexMutation, evidenceSatisfies, notify: dispatchNativeNotification },
 ) {
   const state = await deps.convexQuery<{
     selfEmails: string[];
@@ -68,14 +70,27 @@ export async function checkWaitingReplies(
           if (watch?.threadOnly) declined.add(version);
           continue;
         }
-        const saved = await deps.convexMutation<{ resumed: boolean }>(api.albatrossReplies.resume, {
-          userId: input.userId,
-          workId: row.workId,
-          watchId: row.watch.id,
-          messageId: message._id,
-          reason: verdict.reason,
-        });
-        if (saved.resumed) result.resumed += 1;
+        const saved = await deps.convexMutation<{ resumed: boolean; notificationId?: string }>(
+          api.albatrossReplies.resume,
+          {
+            userId: input.userId,
+            workId: row.workId,
+            watchId: row.watch.id,
+            messageId: message._id,
+            reason: verdict.reason,
+          },
+        );
+        if (saved.resumed) {
+          result.resumed += 1;
+          // Delivery failure must not undo the committed reply or strand other watches.
+          if (saved.notificationId) {
+            try {
+              await deps.notify(input.userId, saved.notificationId);
+            } catch {
+              console.warn('[mail follow-up] native delivery unavailable');
+            }
+          }
+        }
         pending.delete(row.workId);
       }
     }

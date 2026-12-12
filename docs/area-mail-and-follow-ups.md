@@ -17,18 +17,30 @@ The agent checks the selected pairs before reading or previewing a thread or cre
 
 ## Give Albatross a follow-up
 
-On the web, select one conversation and choose **Watch for reply**. On iPhone, touch and hold a conversation for the same action. For a more specific decision, ask “Let me know when they confirm the final quantity.” The agent can list watches and stop a named one. The inbox also lists active Area watches under **Waiting for replies**.
+On the web, select one conversation and choose **Watch for reply**. On iPhone, tap the bell in an open conversation or touch and hold a conversation in Mail or an Area. Leave the field blank for a substantive reply or enter a condition such as “They confirm the final quantity.” Tap **Watch**. When a watch already exists, the confirmation shows the original condition.
+
+On iPhone, open **Mail → Follow-ups** to see waiting conversations and matched replies across mailboxes. Tap a result to open the conversation at the message that matched, when it is available. The muted bell stops a watch after confirmation and leaves the email untouched. The view subscribes to changes while active, supports pull to refresh and keeps the last result if a refresh fails. Active Area watches also appear under **Waiting for replies** in that Area.
+
+Ask “Which follow-ups got replies?” to bring matching messages into a chat. The list includes up to 200 waiting conversations and, when requested, the newest 30 matched replies whose Work is still active. An Area request filters both lists to that Area.
 
 | Stage | Persistent state and checks |
 | --- | --- |
 | Start | Resolve the latest outgoing message among the last 100 messages of the connected account and thread. Derive external recipients from the sent copy. Check Area membership if provided. Store the requirement, sent evidence and waiting Work in one transaction. |
 | Retry | The sent message's database ID identifies an existing follow-up for that owner. Return its saved requirement on duplicate requests. If the watch belongs elsewhere, offer to open that Work without moving or duplicating it. A later outgoing message can have its own follow-up. |
-| Wait | The existing mail-watch scheduler claims the Work. A per-Work scan uses the account and thread index. A brief can also run a combined scan. Check messages newer than the watch start and the original sent message. Reject self mail, other threads, unexpected senders, list mail and automated responses. |
+| Wait | Incremental mail sync schedules a check for matching account and thread pairs. The periodic mail-watch scheduler covers missed events, large batches, backfills and retries. Both paths claim the same Work lease. A per-Work scan uses the account and thread index. A brief can also run a combined scan. Check messages newer than the watch start and the original sent message. Reject self mail, other threads, unexpected senders, list mail and automated responses. |
 | Evaluate | The configured evidence judge checks whether a candidate actually answers the requirement. A failed judge leaves the watch waiting. The per-Work checkpoint remembers up to 64 negative decisions by message version. Updated content can be checked again. |
 | Hand back | Recheck the watch ID, owner, connected account, pause switch and candidate. Save the evidence, reactivate the Work and enqueue one notification linked to the exact message in the same transaction. The next brief can surface the reply. The user decides what to do next. |
 | Stop | Clear the watch and archive its Work. A late scan cannot revive it. Starting again creates a new Work and preserves the old evidence. The conversation stays in the mailbox. |
 
-**Standing orders → Reply and step watches** suspends checks. The list shows the latest 200 standalone follow-ups matching the requested Area. A follow-up created outside an Area can be reviewed by asking the general assistant. Existing Work can still use its broader progress-based watch when a person answers in a different thread. Standalone watches are intentionally tied to one conversation. A watch cannot send, forward or delete mail.
+**Standing orders → Reply and step watches** suspends checks. A follow-up created outside an Area can be reviewed in Mail or by asking the general assistant. Existing Work can still use its broader progress-based watch when a person answers in a different thread. Standalone watches are intentionally tied to one conversation. A watch cannot send, forward or delete mail.
+
+## Background delivery
+
+The server checks for replies while the phone is asleep. When a newly stored or edited message is a plausible match, the ingest transaction queues one wake per watch after a four-second delay so short delivery bursts can share a scan. The wake carries only the Work ID and queue timestamp. The lookup considers eight recent watches per conversation and queues at most 16 checks per batch. A wake that finds a scan in progress retries after 20 seconds for up to about two minutes. The regular 15-minute pass remains available. These intervals describe scheduling. Actual delivery depends on provider sync, the evidence check and notification settings.
+
+The in-app match and its source survive a push failure. The phone uses the existing mail alert switches, quiet hours, VIP list and priority digest. An ordinary alert and a follow-up for the same message share one push. Urgent mail retains its separate escalation. The follow-up alert keeps the evidence off the lock screen and opens the matched message even with Needs You enabled.
+
+The phone starts refreshing alongside outbox recovery. On return it can fetch mail alone after a minute or retry a failed mail read sooner. The broader refresh still runs after five minutes or a day change. A background mail push flushes the cache before returning when the app is inactive.
 
 ## iPhone widget
 
@@ -40,4 +52,4 @@ The app writes at most three recent unread sender and subject summaries, timesta
 
 Keep each future assignment explicit about who requested it, its source references, what counts as evidence, when work stops, and what the user will receive. Reuse the Work lifecycle, lease, evidence gate, notification preferences and normal approval rules. A new trigger needs tests for duplicate starts, unavailable dependencies, stale results, cancellation and cross-account isolation.
 
-The integration tests use synthetic mail and an injected evidence judge. Run `bun test tests/mail-corpus-runtime.test.ts tests/area-inbox-context.test.ts tests/albatross-reply-watch-runtime.test.ts`. Native projection, routing and tool contracts are covered by `InboxWidgetTests` in the generated Xcode project.
+The integration tests use synthetic mail and an injected evidence judge. Run `bun test tests/mail-corpus-runtime.test.ts tests/area-inbox-context.test.ts tests/albatross-reply-watch-runtime.test.ts`. Native projection, routing and tool contracts are covered by `MailFollowUpsTests`, `ProductStoreLoadTests`, `DeepLinkRoutingTests` and `InboxWidgetTests` in the generated Xcode project.

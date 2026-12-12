@@ -182,9 +182,11 @@ struct InboxWidgetTests {
                     "accountId": .string("personal"), "threadId": .string("proofs"), "linkId": .string("link")
                 ])]), "nextCursor": .null])
             case "watch_mail_reply" where arguments["threadId"]?.stringValue == "proofs" && arguments["accountId"]?.stringValue == "personal":
-                return .object(["workId": .string("watch"), "outsideArea": .bool(outsideArea)])
+                return .object(["workId": .string("watch"), "outsideArea": .bool(outsideArea),
+                                "created": .bool(!outsideArea), "requirement": .string("Confirmation")])
             case "mail_follow_ups":
                 return .object(["paused": .bool(true), "items": .array([.object([
+                    "accountId": .string("personal"), "threadId": .string("proofs"),
                     "workId": .string("watch"), "title": .string("Proofs"), "requirement": .string("Confirmation")
                 ])])])
             case "stop_mail_follow_up" where arguments["workId"]?.stringValue == "watch":
@@ -200,14 +202,19 @@ struct InboxWidgetTests {
         let page = try await store.areaMailPage("studio", cursor: "next")
         #expect(page.next == nil)
         let row = try #require(page.rows.first)
-        #expect(try await store.watchAreaReply("studio", row: row) == nil)
+        let target = ReplyWatchTarget(route: ThreadRoute(accountID: row.accountID, threadID: row.threadID),
+                                      subject: row.subject, areaID: "studio")
+        let receipt = try await store.watchReply(target, requirement: "")
+        #expect(!receipt.outsideArea && receipt.created)
         let outside = ProductStore(tools: InboxTools(outsideArea: true), backend: BackendClient(baseURL: nil))
-        #expect(try await outside.watchAreaReply("studio", row: row) == "watch")
-        let followUps = try await store.areaFollowUps("studio")
+        let duplicate = try await outside.watchReply(target, requirement: "Different requirement")
+        #expect(duplicate.outsideArea && duplicate.workID == "watch" && !duplicate.created)
+        #expect(duplicate.requirement == "Confirmation")
+        let followUps = try await store.mailFollowUps(areaID: "studio")
         #expect(followUps.paused)
         let watch = try #require(followUps.items.first)
         #expect(watch.title == "Proofs")
-        try await store.stopAreaFollowUp("studio", workID: watch.id)
-        #expect(throws: BackendError.self) { try AreaFollowUps(.object([:])) }
+        try await store.stopMailFollowUp(workID: watch.id, areaID: "studio")
+        #expect(throws: BackendError.self) { try MailFollowUps(.object([:])) }
     }
 }

@@ -230,6 +230,8 @@ struct ObligationNotificationTap: Equatable, Sendable {
         let isObligation = input.type == "obligation" || obligationID?.isEmpty == false
         let hasThread = input.accountID?.isEmpty == false && input.threadID?.isEmpty == false
         guard isObligation || hasThread else { return nil }
+        // A watched reply targets its matched message, even with Needs You enabled.
+        if !isObligation && input.type == "work_question" && input.messageID?.isEmpty == false { return nil }
         return ObligationNotificationTap(
             obligationID: obligationID?.isEmpty == false ? obligationID : nil,
             accountID: hasThread ? input.accountID : nil,

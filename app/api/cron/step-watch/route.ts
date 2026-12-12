@@ -9,6 +9,7 @@ import { type StepVerification, stepNeedsCheck } from '@/lib/albatross/step-veri
 import { isInternalCronRequest } from '@/lib/cron-auth';
 import { api, convexMutation, convexQuery } from '@/lib/hosted/convex';
 import { isStandingOrderPaused } from '@/lib/hosted/standing-orders';
+import { dispatchNativeNotification } from '@/lib/notifications/native-delivery';
 import { truncateText } from '@/lib/shared/text';
 
 export const runtime = 'nodejs';
@@ -30,6 +31,7 @@ interface StepWatchDependencies {
   convexQuery: typeof convexQuery;
   completeWorkStep: typeof completeWorkStep;
   evidenceSatisfies: typeof evidenceSatisfies;
+  notify: (userId: string, notificationId: string) => Promise<unknown>;
   reportError: typeof console.error;
   watchesPaused: (userId: string) => Promise<boolean>;
 }
@@ -40,6 +42,7 @@ const defaults: StepWatchDependencies = {
   convexQuery,
   completeWorkStep,
   evidenceSatisfies,
+  notify: dispatchNativeNotification,
   reportError: console.error,
   watchesPaused: (userId) => isStandingOrderPaused(userId, 'watches'),
 };

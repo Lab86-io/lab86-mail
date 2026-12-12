@@ -1,12 +1,18 @@
 import { paginationOptsValidator } from 'convex/server';
 import { ConvexError, v } from 'convex/values';
-import { isReplyCandidate, mailAddresses, type ReplyWatch } from '../lib/albatross/reply-watch';
+import {
+  isReplyCandidate,
+  mailAddresses,
+  type ReplyMessage,
+  type ReplyWatch,
+} from '../lib/albatross/reply-watch';
 import { isTerminalWork, workLifecycle } from '../lib/albatross/work-lifecycle';
 import { storedBodyText } from '../lib/mail/corpus-body';
 import { truncateText } from '../lib/shared/text';
+import { internal } from './_generated/api';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import { mutation, query } from './_generated/server';
-import { enqueueWorkNotice } from './albatrossNotifications';
+import { enqueueReplyNotice } from './albatrossNotifications';
 import { now, requireInternalSecret } from './lib';
 import { scheduleNarrativeSource } from './narrative';
 
@@ -83,7 +89,7 @@ async function resolveWatchSource(
 
 const FOLLOW_UP_PREFIX = 'mail-follow-up:';
 
-async function watchesPaused(ctx: QueryCtx | MutationCtx, userId: string) {
+export async function watchesPaused(ctx: QueryCtx | MutationCtx, userId: string) {
   const settings = await ctx.db
     .query('userDocs')
     .withIndex('by_user_kind_key', (q) =>
@@ -91,6 +97,51 @@ async function watchesPaused(ctx: QueryCtx | MutationCtx, userId: string) {
     )
     .unique();
   return settings?.doc?.paused?.watches === true;
+}
+
+// Incremental imports can contain multiple messages for a thread, or several
+// deliveries of the same message. A single delayed wake reads committed mail.
+// The regular conductor covers backfill, overflow and unsuccessful wakes.
+export async function queueIncomingReplies(
+  ctx: MutationCtx,
+  userId: string,
+  accountId: string,
+  messages: Omit<ReplyMessage, 'accountId'>[],
+  ts: number,
+) {
+  const threads = new Map<string, ReplyMessage[]>();
+  for (const message of messages) {
+    const rows = threads.get(message.providerThreadId) ?? [];
+    rows.push({ ...message, accountId });
+    threads.set(message.providerThreadId, rows);
+  }
+  let queued = 0;
+  for (const [threadId, incoming] of threads) {
+    const works = await ctx.db
+      .query('albatrossIntents')
+      .withIndex('by_user_reply_thread', (q) =>
+        q.eq('userId', userId).eq('replyWatch.accountId', accountId).eq('replyWatch.threadId', threadId),
+      )
+      .order('desc')
+      .take(8);
+    for (const work of works) {
+      const watch = work.replyWatch;
+      if (
+        !watch?.threadOnly ||
+        !work.mailWatchAt ||
+        work.workState !== 'waiting' ||
+        (work.replyCheckQueuedAt !== undefined && ts - work.replyCheckQueuedAt < 120_000) ||
+        !incoming.some((message) => isReplyCandidate(watch, message, []))
+      )
+        continue;
+      if (!queued && (await watchesPaused(ctx, userId))) return;
+      await ctx.db.patch(work._id, { replyCheckQueuedAt: ts });
+      await ctx.scheduler.runAfter(4_000, internal.albatrossWorkV2.mailWatchTick, {
+        reply: { workId: work._id, queuedAt: ts },
+      });
+      if (++queued >= 16) return;
+    }
+  }
 }
 
 // A follow-up is a Work in its own right. Its stable identity comes from the
@@ -216,6 +267,7 @@ export const stopFollowUp = mutation({
       status: 'archived',
       workState: 'archived',
       replyWatch: undefined,
+      replyCheckQueuedAt: undefined,
       mailWatchAt: undefined,
       mailWatchClaimedAt: undefined,
       updatedAt: now(),
@@ -225,7 +277,7 @@ export const stopFollowUp = mutation({
 });
 
 export const followUps = query({
-  args: { ...callerArgs, areaId: v.optional(v.id('areas')) },
+  args: { ...callerArgs, areaId: v.optional(v.id('areas')), includeReplies: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const userId = await caller(ctx, args);
     const rows = await ctx.db
@@ -242,7 +294,38 @@ export const followUps = query({
         ),
       )
       .take(200);
+    const received = args.includeReplies
+      ? await ctx.db
+          .query('albatrossIntents')
+          .withIndex('by_user_reply_received', (q) => q.eq('userId', userId).gt('replyReceivedAt', 0))
+          .order('desc')
+          .filter((q) =>
+            q.and(
+              q.gte(q.field('externalId'), FOLLOW_UP_PREFIX),
+              q.lt(q.field('externalId'), `${FOLLOW_UP_PREFIX}\uffff`),
+              q.neq(q.field('replyArrived'), undefined),
+              q.eq(q.field('workState'), 'active'),
+              ...(args.areaId ? [q.eq(q.field('primaryAreaId'), args.areaId)] : []),
+            ),
+          )
+          .take(30)
+      : [];
     return {
+      ...(args.includeReplies
+        ? {
+            replies: received.flatMap((row) =>
+              row.replyArrived
+                ? [
+                    {
+                      workId: String(row._id),
+                      ...row.replyArrived,
+                      receivedAt: row.replyReceivedAt,
+                    },
+                  ]
+                : [],
+            ),
+          }
+        : {}),
       paused: await watchesPaused(ctx, userId),
       items: rows.flatMap((row) =>
         row.replyWatch
@@ -565,6 +648,7 @@ export const resume = mutation({
           }
         : {}),
       replyWatch: undefined,
+      replyCheckQueuedAt: undefined,
       workState: 'active',
       agentState: 'idle',
       planError: undefined,
@@ -584,10 +668,10 @@ export const resume = mutation({
     });
     await scheduleNarrativeSource(ctx, userId, 'albatrossIntents', String(work._id));
     if (standalone) {
-      await enqueueWorkNotice(ctx, {
+      const notificationId = await enqueueReplyNotice(ctx, {
         userId,
         workId: String(work._id),
-        title: 'A reply arrived',
+        sender: message.from,
         body: reason,
         reply: {
           account: message.accountId,
@@ -596,6 +680,7 @@ export const resume = mutation({
         },
         dedupeKey: `mail-follow-up:${work._id}:${message._id}`,
       });
+      if (notificationId) return { resumed: true, notificationId };
     }
     return { resumed: true };
   },
