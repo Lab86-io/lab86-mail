@@ -343,6 +343,46 @@ struct ProductStoreLoadTests {
         #expect(store.dailyBrief != "Previous owner's brief")
     }
 
+    @Test(arguments: [true, false])
+    func bootstrapKeepsTheNewestMailWhenAPushFinishesDuringCacheLoad(pushSucceeds: Bool) async throws {
+        let cache = HeldCache()
+        let tools = ScriptedTools { name, _, call in
+            if name == "list_accounts", call == 1, pushSucceeds { return Self.accountJSON }
+            // Bootstrap's own refresh fails, leaving the last successful read on screen.
+            throw URLError(.notConnectedToInternet)
+        }
+        var pushed = thread("pushed", epoch: 500)
+        pushed.unread = true
+        var cached = thread("cached", epoch: 300)
+        cached.unread = true
+        let store = makeStore(tools: tools, cache: cache, mailPages: PagedMail(pages: [page([pushed])]))
+        var published: [InboxWidgetSnapshot] = []
+        store.publishInbox = { _, snapshot in
+            if let snapshot { published.append(snapshot) }
+        }
+
+        let boot = Task { await store.bootstrap(cacheOwner: "user-1") }
+        await cache.waitUntilHeld()
+        await store.refresh(for: RemoteRefreshPlan(domains: [.mail]), appIsActive: false)
+        let pushTime = store.domainRefreshedAt[.mail]
+        let account = try #require(AccountSummary(json: .object([
+            "accountId": .string("acct-1"), "email": .string("cached@example.test")
+        ])))
+        await cache.release(ProductSnapshot(
+            accounts: [account], threads: [cached], events: [], tasks: [], areas: [],
+            approvals: [], suggestions: [], dailyBrief: "Cached brief", savedAt: .now
+        ))
+        await boot.value
+
+        #expect(await tools.count(of: "list_accounts") == 2)
+        #expect(await tools.count(of: "get_latest_daily_report") == 1)
+        #expect(store.mailErrorMessage != nil)
+        #expect(store.threads.map(\.id) == (pushSucceeds ? ["pushed"] : ["cached"]))
+        #expect(store.accounts.first?.email == (pushSucceeds ? "owner@example.com" : "cached@example.test"))
+        #expect(published.map { $0.rows.map(\.threadID) } == (pushSucceeds ? [["pushed"]] : []))
+        #expect(published.first?.fetchedAt == pushTime)
+    }
+
     @Test
     func cachedMailAndABriefCountAsLoadedWhenTheNetworkIsDown() async throws {
         let cache = ProductCache(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))

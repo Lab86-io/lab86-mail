@@ -269,11 +269,16 @@ final class ProductStore {
             }
             self.cacheOwner = cacheOwner
             let session = accountSessionGeneration
+            let mailRefreshedAt = domainRefreshedAt[.mail]
             let snapshot = try? await cache.load(owner: cacheOwner)
             // The read may outlive this session, even if the same owner signs
             // back in. Drop the entire stale bootstrap before it can publish or refresh.
             guard self.cacheOwner == cacheOwner, session == accountSessionGeneration else { return }
-            if let snapshot { restoreCache(snapshot) }
+            // A successful push during the read already supplied newer mail.
+            // Keep it and its widget timestamp, then run the normal startup refreshes.
+            if let snapshot, domainRefreshedAt[.mail] == mailRefreshedAt {
+                restoreCache(snapshot)
+            }
         }
         isLoading = true
         defer {
