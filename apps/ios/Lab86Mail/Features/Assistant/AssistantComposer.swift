@@ -102,7 +102,7 @@ struct AssistantComposer: View {
                         .fixedSize()
                     Spacer(minLength: 4)
                     if voice.input.isCapturing {
-                        Text(voice.input.isStarting ? "Starting…" : "Listening…")
+                        Text(voice.input.status)
                             .foregroundStyle(.secondary)
                     } else if !model.isStreaming, let last = model.messages.last, last.role == .assistant,
                               let words = last.text.nilIfBlank {
@@ -203,6 +203,11 @@ struct AssistantComposer: View {
                 rescan(next)
                 if !voice.input.isCapturing { model.updateDraft(routeText(next)) }
             }
+            .onChange(of: voice.input.isCapturing) { _, capturing in
+                // Classify the settled text, even if the final recognition
+                // matched the last partial word for word. Preserve manual routes.
+                if !capturing, !voice.input.transcript.isEmpty { model.updateDraft(routeText(draft)) }
+            }
             .onKeyPress(.tab) {
                 // Tab flips the route even before any text, so a person
                 // can choose Hold first and then write.
@@ -228,7 +233,6 @@ struct AssistantComposer: View {
                 DictationButton(voice: voice, draft: $draft) {
                     showVoice = true
                     focus.wrappedValue = false
-                    if !model.routePinned && model.route != .run { model.presetRoute(.ask) }
                 }
                 .disabled(model.isUploading)
                 sendButton
@@ -288,7 +292,7 @@ struct AssistantComposer: View {
 
     var canSend: Bool {
         (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingFiles.isEmpty)
-            && !model.isUploading
+            && !model.isUploading && !voice.input.isCapturing
     }
 
     // MARK: - The secret notice
@@ -318,6 +322,7 @@ struct AssistantComposer: View {
 
     /// "Send without it": each value becomes its marker, and the draft goes.
     private func sendWithoutSecrets() {
+        guard !sendDisabled, canSend else { return }
         let redacted = SecureDraftScan.redact(draft)
         draft = redacted.text
         secretHits = []

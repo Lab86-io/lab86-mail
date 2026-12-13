@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import { ConvexError } from 'convex/values';
 import { z } from 'zod';
+import { ToolFailedBeforeWrite, ToolRetrySafe } from '../ai/tool-errors';
 import { goalRunsEnabled } from '../albatross/goal-run-contract';
 import { StepExecutionError } from '../albatross/step-execution';
 import { stepRunsEnabled } from '../albatross/step-run-policy';
@@ -56,10 +58,11 @@ export const albatrossStartWork = defineTool({
   output: z.object({ workId: z.string(), title: z.string(), receipt: z.string() }),
   async handler({ instruction }, ctx) {
     const userId = userIdOf(ctx);
-    if (ctx.agent !== 'ai' || !ctx.toolCallId) throw new Error('Start work from an approved chat request.');
-    if (!stepRunsEnabled()) throw new Error('Background work is turned off.');
+    if (ctx.agent !== 'ai' || !ctx.toolCallId)
+      throw new ToolFailedBeforeWrite('Start work from an approved chat request.');
+    if (!stepRunsEnabled()) throw new ToolFailedBeforeWrite('Background work is turned off.');
     if (detectSecretShapes(instruction).length)
-      throw new Error('Remove sensitive numbers or keys before starting work.');
+      throw new ToolFailedBeforeWrite('Remove sensitive numbers or keys before starting work.');
     const requestId = createHash('sha256').update(ctx.toolCallId).digest('hex').slice(0, 36);
     const result = await convexMutation<{ workId: string; receipt: string }>(api.mailAgents.startWork, {
       userId,
@@ -67,6 +70,12 @@ export const albatrossStartWork = defineTool({
       text: instruction,
       op: 'work',
       goal: goalRunsEnabled(userId),
+    }).catch((error: unknown) => {
+      // Application rejections roll back the entire mutation. A transport
+      // failure can come after commit, so leave that checkpoint uncertain.
+      if (error instanceof ConvexError && typeof error.data === 'string')
+        throw new ToolRetrySafe(error.data, { cause: error, code: 'assignment_rejected' });
+      throw error;
     });
     return { ...result, title: truncateText(instruction, 140) };
   },

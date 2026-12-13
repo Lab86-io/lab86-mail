@@ -8,6 +8,8 @@ import { notificationAction } from '../components/notifications/model';
 import { api, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import schema from '../convex/schema';
+import { executeCheckpointedTool } from '../lib/ai/execution';
+import { ToolRetrySafe, ToolTimeoutError } from '../lib/ai/tool-errors';
 import { bindInboxTool } from '../lib/albatross/inbox-context';
 import { formatWorkChatContext } from '../lib/albatross/work-chat-context';
 import * as hosted from '../lib/hosted/convex';
@@ -20,6 +22,7 @@ import { mailAgentDesk, proposeMailAgent } from '../lib/tools/mail-follow-up';
 const modules = {
   '../convex/_generated/api.js': () => import('../convex/_generated/api.js'),
   '../convex/albatrossNotifications.ts': () => import('../convex/albatrossNotifications'),
+  '../convex/agentExecution.ts': () => import('../convex/agentExecution'),
   '../convex/albatrossStepRuns.ts': () => import('../convex/albatrossStepRuns'),
   '../convex/albatrossWorkV2.ts': () => import('../convex/albatrossWorkV2'),
   '../convex/mailAgents.ts': () => import('../convex/mailAgents'),
@@ -764,7 +767,7 @@ test('agent work uses the signed-in owner, refuses secrets or stale mail and hon
 });
 
 test('a full queue rolls back the investigation, source and approval together', async () => {
-  const { t, ready, desk } = await setup('research');
+  const { t, ready, desk, mutate } = await setup('research');
   const { itemId, version } = await ready();
   await t.run(async (ctx) => {
     for (let i = 0; i < 30; i++)
@@ -797,6 +800,47 @@ test('a full queue rolls back the investigation, source and approval together', 
   expect((await desk()).items[0].status).toBe('ready');
   expect(await t.run((ctx) => ctx.db.query('albatrossIntents').collect())).toHaveLength(0);
   expect(await t.run((ctx) => ctx.db.query('albatrossEvidence').collect())).toHaveLength(0);
+
+  const stub = spyOn(hosted, 'convexMutation').mockImplementation(mutate);
+  try {
+    const retry = () => checkpointedStart('full', mutate);
+    await expect(retry()).rejects.toBeInstanceOf(ToolRetrySafe);
+    const row = await t.run((ctx) => ctx.db.query('albatrossStepRuns').first());
+    await t.run((ctx) => ctx.db.delete(row!._id));
+    const result = await retry();
+    expect(result).toMatchObject({ receipt: 'Work started' });
+    expect(await retry()).toEqual(result);
+    expect(stub).toHaveBeenCalledTimes(2);
+    expect(stub.mock.calls[1][1]).toEqual(stub.mock.calls[0][1]);
+    expect(await t.run((ctx) => ctx.db.query('albatrossIntents').collect())).toHaveLength(1);
+  } finally {
+    stub.mockRestore();
+  }
+});
+
+function checkpointedStart(runId: string, mutate: typeof hosted.convexMutation) {
+  const args = { instruction: 'Compare the offers' };
+  return executeCheckpointedTool(
+    { userId, runId, name: albatrossStartWork.name, mutating: true, args },
+    () => albatrossStartWork.handler(args, { userId, agent: 'ai', toolCallId: `approved-${runId}` }),
+    { convexMutation: mutate },
+  );
+}
+
+test('lost acknowledgements and timeouts leave the assignment checkpoint uncertain', async () => {
+  const { mutate } = await setup();
+  const stub = spyOn(hosted, 'convexMutation');
+  try {
+    for (const failure of [new Error('connection lost'), new ToolTimeoutError('deadline')]) {
+      stub.mockRejectedValueOnce(failure);
+      const retry = () => checkpointedStart(failure.name, mutate);
+      await expect(retry()).rejects.toThrow(failure.message);
+      await expect(retry()).rejects.toThrow('may have committed');
+    }
+    expect(stub).toHaveBeenCalledTimes(2);
+  } finally {
+    stub.mockRestore();
+  }
 });
 
 test('the approved chat tool deduplicates the same call and rejects direct or sensitive requests', async () => {

@@ -34,6 +34,19 @@ describe('native copy rules', () => {
     expect(offenders(/"[^"\n]*\bAI\b[^"\n]*"/)).toEqual([]);
   });
 
+  test('speech permission distinguishes audio processing from sending the chat message', () => {
+    for (const root of ['apps/ios/Lab86Mail', ...macRoots]) {
+      const info = readFileSync(join(root, 'Resources/Info.plist'), 'utf8');
+      const prompt = info.match(
+        /<key>NSSpeechRecognitionUsageDescription<\/key>\s*<string>([^<]+)<\/string>/,
+      )?.[1];
+      expect(prompt).toContain('audio to Apple as you speak');
+      expect(prompt).toContain('even if you never send a message');
+      expect(prompt).toContain('text to Albatross after a pause');
+      expect(prompt).toContain('editable until you submit');
+    }
+  });
+
   test('no sparkles symbols', () => {
     expect(offenders(/sparkles/)).toEqual([]);
   });

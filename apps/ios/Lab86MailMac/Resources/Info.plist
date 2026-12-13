@@ -52,7 +52,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Albatross uses the microphone when you start a voice conversation, dictate a message or record a Work capture.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Speech recognition turns your words into text. Hands-free chat sends it after a pause. You can edit dictated messages and Work captures first.</string>
+	<string>Speech recognition may send audio to Apple as you speak, even if you never send a message. Hands-free chat submits the resulting text to Albatross after a pause. Other dictation stays editable until you submit it.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Albatross uses approximate location only when you explicitly add it to a capture or enable local weather for your Daily Brief.</string>
 </dict>

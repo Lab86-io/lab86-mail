@@ -379,6 +379,7 @@ private struct AgentReview: View {
     let model: MailAgentModel
     let item: MailAgentDesk.Item
     @State private var text: String
+    @State private var isVisible = false
 
     init(model: MailAgentModel, item: MailAgentDesk.Item) {
         self.model = model
@@ -418,7 +419,16 @@ private struct AgentReview: View {
                 } else { Text("This decision is no longer available.") }
             }
             .navigationTitle("Review")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .onAppear { isVisible = true }
+            .onDisappear { isVisible = false }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        isVisible = false
+                        dismiss()
+                    }
+                }
+            }
         }
         #if os(macOS)
         .frame(minWidth: 470, minHeight: 540)
@@ -463,11 +473,11 @@ private struct AgentReview: View {
 
     private func submit(_ op: String) {
         Task {
-            if await model.submit(item.command(op, text: text), environment: environment) {
-                dismiss()
-                if let id = model.startedWorkID, op == "delegate" {
-                    environment.navigation.openWork(id: id, title: text)
-                }
+            guard await model.submit(item.command(op, text: text), environment: environment),
+                  isVisible else { return }
+            dismiss()
+            if let id = model.startedWorkID, op == "delegate" {
+                environment.navigation.openWork(id: id, title: text)
             }
         }
     }
@@ -625,7 +635,7 @@ private struct AgentRequestField: View {
                 }
                 if let error = voice.input.errorMessage { Text(error).font(.footnote).foregroundStyle(.secondary) }
                 if voice.input.isCapturing {
-                    Text(voice.input.isStarting ? "Starting microphone…" : "Listening…")
+                    Text(voice.input.status)
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if text.utf16.count > 2000 {

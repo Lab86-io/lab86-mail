@@ -7,6 +7,7 @@ import SwiftUI
 struct AssistantView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     @State private var text = ""
     @State private var isCapturing = false
     @State private var didCapture = false
@@ -41,6 +42,7 @@ struct AssistantView: View {
                         .lineLimit(6...)
                         .tint(environment.theme.accentColor)
                         .focused($editorFocused)
+                        .disabled(voice.isCapturing)
                         .accessibilityLabel("Tell Albatross what is on your mind")
                     }
 
@@ -88,6 +90,7 @@ struct AssistantView: View {
                     .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                     .joined(separator: voiceStartText.isEmpty ? "" : "\n\n")
             }
+            .onChange(of: phase, initial: true) { _, next in voice.sceneChanged(next) }
             .onDisappear { voice.stop() }
             .confirmationDialog(
                 "Discard this capture?",
@@ -132,14 +135,15 @@ struct AssistantView: View {
             if !didCapture {
                 HStack(spacing: 10) {
                     Button {
-                        if !voice.isRecording { voiceStartText = text }
+                        if !voice.isCapturing { voiceStartText = text }
                         Task { await voice.toggle() }
                     } label: {
                         Label(
-                            voice.isRecording ? "Stop recording" : "Record",
-                            systemImage: voice.isRecording ? "stop.circle.fill" : "mic.circle"
+                            voice.isFinishing ? "Finishing…" : voice.isCapturing ? "Stop recording" : "Record",
+                            systemImage: voice.isCapturing ? "stop.circle.fill" : "mic.circle"
                         )
                     }
+                    .disabled(voice.isFinishing || phase != .active)
                     .tint(voice.isRecording ? .red : environment.theme.accentColor)
                     .accessibilityHint("Permission is requested only after you choose Record.")
 
@@ -214,7 +218,7 @@ struct AssistantView: View {
     }
 
     private var canCapture: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isCapturing
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isCapturing && !voice.isCapturing
     }
 
     private var isDirty: Bool {
