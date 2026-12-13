@@ -3,10 +3,19 @@
  * the things being carried, then the systems those things run on. The board
  * and Files are optional; each shows only when Settings, Advanced turns it on.
  */
-export type RailSurfaceView = 'today' | 'albatrosses' | 'chat' | 'mail' | 'calendar' | 'files' | 'tasks';
+export type RailSurfaceView =
+  | 'today'
+  | 'agents'
+  | 'albatrosses'
+  | 'chat'
+  | 'mail'
+  | 'calendar'
+  | 'files'
+  | 'tasks';
 
 const BASE: Array<{ view: RailSurfaceView; label: string }> = [
   { view: 'today', label: 'Today' },
+  { view: 'agents', label: 'Agents' },
   { view: 'albatrosses', label: 'Albatrosses' },
   { view: 'chat', label: 'Chat' },
   { view: 'mail', label: 'Mail' },

@@ -634,6 +634,11 @@ struct MailView: View {
                         selection = MailScopeSelection(category: category)
                     }
                     if category == .needsReply {
+                        Button { environment.navigation.selectPrimary(.agents) } label: {
+                            pillLabel(title: "Agents", count: nil, selected: false, trailingSymbol: PrimaryTab.agents.symbol)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Review proposed replies and tasks")
                         Button { showsFollowUps = true } label: {
                             pillLabel(title: "Follow-ups", count: nil, selected: false, trailingSymbol: "bell")
                         }

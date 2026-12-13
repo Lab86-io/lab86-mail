@@ -352,6 +352,8 @@ export const ACCOUNT_STATE_TABLES = [
 // to 500 and strand orphan rows). Disconnect and the dead-account purge
 // (convex/deadAccounts.ts) both read this list through purgeAccountPass.
 export const ACCOUNT_BULK_TABLES = [
+  'mailAgents',
+  'mailAgentItems',
   'mailCorpusThreads',
   'mailCorpusMessages',
   // Mail bodies (IO-1). A body document can hold ~230 kB, so a pass takes few.
@@ -452,6 +454,8 @@ export const CONTENT_ITEM_BYTES = 384 * KiB;
  */
 export const PURGE_ROW_BYTES: Record<string, number> = {
   // Short provider fields and verdict objects. Production max 5.9 kB.
+  mailAgents: 8 * KiB,
+  mailAgentItems: 48 * KiB,
   mailCorpusThreads: 64 * KiB,
   // A split row (a 1,500-character header line and a body excerpt) is at most
   // 9.1 kB in production. A row from before the body split (IO-1) still holds

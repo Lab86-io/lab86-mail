@@ -69,8 +69,9 @@ export async function dispatchNativeNotification(
   const isReply =
     context.notification.type === 'work_question' &&
     context.notification.deepLink.startsWith('/mail/thread?');
+  const isDecision = context.notification.deepLink === '/?view=agents';
   const disabled = nativePushDisabledReason(
-    isReply ? 'mail_message' : context.notification.type,
+    isReply || isDecision ? 'mail_message' : context.notification.type,
     context.preference,
   );
   if (disabled) return { sent: 0, failed: 0, skipped: disabled };

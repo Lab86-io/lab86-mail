@@ -288,12 +288,13 @@ function threadsShape(
   output: Rec,
   rows: Rec[],
   title: string,
+  actions: ShapeAction[] = [],
 ): ToolShape | null {
   const items = rows
     .map((row) => threadRow(row, str(input.account) || undefined))
     .filter((row): row is ThreadRow => Boolean(row))
     .slice(0, SHAPE_LIST_LIMIT);
-  if (!items.length) return null;
+  if (!items.length && !actions.length) return null;
   const total = rows.length;
   return {
     kind: 'threads',
@@ -301,7 +302,7 @@ function threadsShape(
     account: str(input.account) || undefined,
     items,
     total,
-    actions: [],
+    actions,
   };
 }
 
@@ -691,8 +692,16 @@ function needsYouRow(row: Rec): SourceRow {
 const needsYouReceipt: Mapper = (input, output, tool) =>
   receipt(tool, input, output, 'albatross', [], { obligationId: str(output.id) });
 
+const openAgents: ShapeAction = { kind: 'open_url', url: '/?view=agents', label: 'Open Agents' };
+
 const MAPPERS: Record<string, Mapper> = {
   // --- Mail reads ---
+  propose_mail_agent: (input, output, tool) =>
+    receipt(tool, input, output, 'mail', [openAgents], {
+      name: str(output.name),
+    }),
+  mail_agent_desk: (input, output, tool) =>
+    threadsShape(tool, input, output, asArray(output.items), 'Agents', [openAgents]),
   area_inbox: (input, output, tool) => threadsShape(tool, input, output, asArray(output.items), 'Area inbox'),
   mail_follow_ups: (input, output, tool) => {
     if (Array.isArray(output.replies)) {

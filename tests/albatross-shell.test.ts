@@ -18,6 +18,7 @@ describe('the Albatross surfaces', () => {
   test('are the ones the rail offers, plus the optional board', () => {
     expect([...PRIMARY_VIEWS]).toEqual([
       'today',
+      'agents',
       'albatrosses',
       'mail',
       'calendar',

@@ -685,6 +685,7 @@ private struct SourceList: View {
                     restingWeight: selected ? .semibold : .regular
                 )
                 Spacer(minLength: 0)
+                if destination == .agents { MailAgentBadge().id(environment.sessionStore.ownerID) }
                 if destination == .needsYou, needsYouNowCount > 0 {
                     Text("\(needsYouNowCount) now")
                         .font(.caption)

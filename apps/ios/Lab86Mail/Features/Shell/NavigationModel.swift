@@ -3,6 +3,7 @@ import Observation
 
 enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
     case today
+    case agents
     // What needs the user (docs/needs-you.md, phase 5). In the sidebar only
     // while the snapshot says the feature is on for this user.
     case needsYou
@@ -20,6 +21,7 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .today: "Today"
+        case .agents: "Agents"
         case .needsYou: "Needs you"
         case .mail: "Mail"
         case .calendar: "Calendar"
@@ -33,6 +35,7 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .today: "sun.horizon"
+        case .agents: "gauge.with.dots.needle.50percent"
         case .needsYou: "bell"
         case .mail: "envelope"
         case .calendar: "calendar"
@@ -46,7 +49,7 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
     // Today is the execution surface; Mail is one ordinary source; durable
     // outcomes live under Albatrosses. Tasks remains routable for old links but
     // is no longer a competing primary board.
-    static let sourceList: [PrimaryTab] = [.today, .mail, .work, .calendar, .files]
+    static let sourceList: [PrimaryTab] = [.today, .agents, .mail, .work, .calendar, .files]
 
     /// The sidebar rows. Files shows only when Settings, Advanced turns it on
     /// (round 2, FEATURES item 17); a link to a document still opens it.
@@ -476,6 +479,7 @@ final class NavigationModel {
             return
         }
         switch normalized {
+        case "agents": selectPrimary(.agents)
         case "mail", "inbox": selectPrimary(.mail)
         case "calendar", "events": selectPrimary(.calendar)
         case "tasks", "board": selectPrimary(.tasks)

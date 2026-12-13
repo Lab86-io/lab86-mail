@@ -127,7 +127,14 @@ import {
   searchThreads,
 } from './mail';
 import { mailAttachmentSave } from './mail-attachments';
-import { areaInbox, mailFollowUps, stopMailFollowUp, watchMailReply } from './mail-follow-up';
+import {
+  areaInbox,
+  mailAgentDesk,
+  mailFollowUps,
+  proposeMailAgent,
+  stopMailFollowUp,
+  watchMailReply,
+} from './mail-follow-up';
 import {
   addLabel,
   applySmartLabels,
@@ -402,6 +409,8 @@ const allTools: AnyTool[] = [
   areaList,
   areaHome,
   areaInbox,
+  proposeMailAgent,
+  mailAgentDesk,
   mailFollowUps,
   stopMailFollowUp,
   watchMailReply,

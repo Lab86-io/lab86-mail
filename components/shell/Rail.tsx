@@ -63,6 +63,7 @@ import { useApplyThemeExtras } from './ThemePanel';
 // the optional board live in lib/shell/rail-surfaces.
 const SURFACE_ICONS: Record<RailSurfaceView, any> = {
   today: rowIcon(RAIL_SURFACE_ICONS.today),
+  agents: rowIcon(RAIL_SURFACE_ICONS.agents),
   albatrosses: rowIcon(RAIL_SURFACE_ICONS.albatrosses),
   chat: rowIcon(RAIL_SURFACE_ICONS.chat),
   mail: rowIcon(RAIL_SURFACE_ICONS.mail),
@@ -243,6 +244,7 @@ export function Rail({
     query: api.albatrossWorkV2.railNeedsYouCount,
     args: convexAuthed ? {} : 'skip',
   });
+  const agentCount = useConvexQuery({ query: api.mailAgents.count, args: convexAuthed ? {} : 'skip' });
   const workBadge = workResult.status === 'success' ? needsYouBadge(workResult.data?.needsYou ?? 0) : null;
 
   const openArea = (areaId: string | null) => {
@@ -351,6 +353,11 @@ export function Rail({
                     >
                       <Icon />
                       <span>{label}</span>
+                      {view === 'agents' && agentCount.status === 'success' && agentCount.data > 0 ? (
+                        <span className="ml-auto text-[11px] font-medium text-[var(--color-accent)] group-data-[collapsible=icon]:hidden">
+                          {agentCount.data === 100 ? '99+' : agentCount.data} to review
+                        </span>
+                      ) : null}
                       {/* Words, never a count. A number here would be a tally of
                         everything the user is still carrying. */}
                       {view === 'albatrosses' && workBadge ? (

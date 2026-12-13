@@ -28,7 +28,7 @@ async function settingsFor(userId: string, deps: MailDigestDependencies): Promis
   return settings?.quietHours ? settings : mailPushSettingsFromRow(null);
 }
 
-/** Sends one digest (or the single held push) for each user with a due hold. */
+/** Release Mail and Agents separately so each push opens the right destination. */
 export async function releaseDueMailDigests(deps: MailDigestDependencies = defaultDependencies) {
   const now = (deps.clock ?? Date.now)();
   const { userIds } = await deps.query<{ userIds: string[] }>(notificationsApi.dueMailDigestUsers, {
@@ -43,14 +43,18 @@ export async function releaseDueMailDigests(deps: MailDigestDependencies = defau
         outcome.quiet += 1;
         continue;
       }
-      const claim = await deps.mutate<{ kind: 'none' | 'single' | 'digest'; notificationId?: string }>(
-        notificationsApi.claimMailDigest,
-        { userId, now },
-      );
-      if (claim.kind === 'none' || !claim.notificationId) continue;
-      if (claim.kind === 'digest') outcome.digests += 1;
-      else outcome.singles += 1;
-      await deps.dispatch(userId, claim.notificationId).catch(() => undefined);
+      for (let group = 0; group < 2; group++) {
+        const claim = await deps.mutate<{
+          kind: 'none' | 'single' | 'digest';
+          notificationId?: string;
+          anotherDue?: boolean;
+        }>(notificationsApi.claimMailDigest, { userId, now });
+        if (claim.kind === 'none' || !claim.notificationId) break;
+        if (claim.kind === 'digest') outcome.digests += 1;
+        else outcome.singles += 1;
+        await deps.dispatch(userId, claim.notificationId).catch(() => undefined);
+        if (!claim.anotherDue) break;
+      }
     } catch {
       outcome.failed += 1;
     }

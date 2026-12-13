@@ -73,8 +73,16 @@ export const TOOL_GROUPS = {
     ],
   },
   mail_follow_up: {
-    label: 'Read an Area inbox and start, inspect or stop background reply watches on sent email',
-    tools: ['area_inbox', 'watch_mail_reply', 'mail_follow_ups', 'stop_mail_follow_up'],
+    label:
+      'Read an Area inbox and manage background reply watches or propose recurring inbox agents and trackers',
+    tools: [
+      'propose_mail_agent',
+      'mail_agent_desk',
+      'area_inbox',
+      'watch_mail_reply',
+      'mail_follow_ups',
+      'stop_mail_follow_up',
+    ],
   },
   areas: {
     label: 'Area identity, facts, artifact status, and discovery',

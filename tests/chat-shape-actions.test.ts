@@ -77,6 +77,14 @@ describe('actionable chat results', () => {
       if (action.kind === 'remember_sender') expect(h.calls[0].args.mode).toBe('replace');
     });
   }
+  test('an inbox agent proposal opens Agents within the app and leaves other relative links blocked', async () => {
+    const h = harness();
+    expect(await executeShapeAction({ kind: 'open_url', url: '/?view=agents' }, h.deps)).toEqual({
+      kind: 'navigated',
+    });
+    expect((await executeShapeAction({ kind: 'open_url', url: '//example.com' }, h.deps)).kind).toBe('error');
+    expect(h.navigation).toEqual([['setPrimaryView', 'agents']]);
+  });
   const navigationActions: ShapeAction[] = [
     { kind: 'open_thread', account: 'account-1', threadId: 'thread-1' },
     { kind: 'reply_thread', account: 'account-1', threadId: 'thread-1' },

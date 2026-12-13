@@ -28,6 +28,7 @@ describe('Files behind Settings, Advanced', () => {
   test('the rail hides Files when the switch is off', () => {
     expect(railSurfaces({ boardEnabled: false, filesEnabled: false }).map((s) => s.view)).toEqual([
       'today',
+      'agents',
       'albatrosses',
       'chat',
       'mail',

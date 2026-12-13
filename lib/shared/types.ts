@@ -192,6 +192,7 @@ export type TriageAction = 'reply' | 'read' | 'archive' | 'delegate' | 'wait';
 // the surfaces above it.
 export const PRIMARY_VIEWS = [
   'today',
+  'agents',
   'albatrosses',
   'mail',
   'calendar',

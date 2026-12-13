@@ -223,6 +223,8 @@ export const AGENT_TOOL_NAMES = new Set([
   'area_home',
   'area_inbox',
   'watch_mail_reply',
+  'propose_mail_agent',
+  'mail_agent_desk',
   'mail_follow_ups',
   'stop_mail_follow_up',
   'area_create',
