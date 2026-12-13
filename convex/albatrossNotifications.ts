@@ -2372,10 +2372,11 @@ export const claimMailDigest = mutation({
         scheduledFor: ts,
       }),
     );
+    const preference = await preferenceRow(ctx, args.userId);
     await ensureInAppDelivery(ctx, {
       userId: args.userId,
       notificationId: digestId,
-      enabled: true,
+      enabled: preference?.inAppEnabled !== false,
       timestamp: ts,
     });
     for (const row of held) {

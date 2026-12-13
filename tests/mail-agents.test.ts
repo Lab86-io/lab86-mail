@@ -513,7 +513,7 @@ test('the minute worker only forwards durable IDs, and quiet-hours notices retir
 });
 
 test('held decisions open Agents and ordinary mail gets a separate push in the same release', async () => {
-  const { t, deliver, claim, query, mutate } = await setup();
+  const { t, me, deliver, claim, query, mutate } = await setup();
   const hour = new Date().getUTCHours();
   const notifications = api.albatrossNotifications;
   await t.mutation(notifications.saveMailPushSettings, {
@@ -548,6 +548,17 @@ test('held decisions open Agents and ordinary mail gets a separate push in the s
     reason: 'quiet_hours',
     until: until - 1,
   });
+  // A change during quiet hours applies to the digest at release time.
+  await me.mutation(notifications.savePreferences, {
+    timezone: 'UTC',
+    eveningCheckinEnabled: true,
+    eveningCheckinLocalTime: '19:00',
+    inAppEnabled: false,
+    nativePushEnabled: true,
+    webPushEnabled: false,
+    emailFallbackEnabled: false,
+    emailFallbackDelayMinutes: 90,
+  });
   const dispatched: string[] = [];
   const release = () =>
     releaseDueMailDigests({
@@ -568,6 +579,11 @@ test('held decisions open Agents and ordinary mail gets a separate push in the s
     deepLink: '/?view=agents',
   });
   expect(notificationAction(digest!)).toEqual({ kind: 'view', view: 'agents' });
+  const context = await t.query(notifications.nativeDeliveryContext, {
+    ...auth,
+    notificationId: digest!._id,
+  });
+  expect(context?.deliveries).toEqual([]);
   for (const row of decisions) {
     const released = await t.run((ctx) => ctx.db.get(row._id));
     expect(released?.pushHeldUntil).toBeUndefined();
