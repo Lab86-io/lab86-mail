@@ -6,6 +6,9 @@ import SwiftUI
 // the draft, the pending files, the file importer, and what a submit does.
 struct AssistantComposer: View {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.scenePhase) private var phase
+    @State private var voice = ConversationVoice()
+    @State private var showVoice = false
     @Bindable var model: AssistantChatModel
     @Binding var draft: String
     @Binding var pendingFiles: [ComposeAttachment]
@@ -38,6 +41,7 @@ struct AssistantComposer: View {
     var body: some View {
         VStack(spacing: 4) {
             notices
+            if showVoice { voiceStrip }
             if !hidesContextChip, let scope = ComposerCopy.scopeLine(model.scope) {
                 scopeLine(scope)
             }
@@ -55,6 +59,23 @@ struct AssistantComposer: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .onChange(of: model.presentsVoice) { _, presenting in
+            if presenting { endVoice() }
+        }
+        .onChange(of: model.sessionID) { _, _ in endVoice() }
+        .onChange(of: phase) { _, next in
+            if next == .background { endVoice() }
+        }
+        .onDisappear { endVoice() }
+        .onChange(of: model.isStreaming) { _, streaming in
+            if streaming {
+                voice.input.stop()
+                voice.silence()
+            } else if phase == .active, model.errorMessage == nil, !model.canContinue,
+                      let words = voice.reply(in: model.sessionID, last: model.messages.last) {
+                voice.speak(words)
+            }
+        }
         // The notice runs only when Passwords and IDs is on for the user.
         .task { await environment.secureDetails.load(environment.backend, ownerID: environment.sessionStore.ownerID) }
         .sheet(item: $secretEditing) { target in
@@ -63,6 +84,40 @@ struct AssistantComposer: View {
             .macFormSheet()
             #endif
         }
+    }
+
+    private func endVoice() {
+        voice.reset()
+        showVoice = false
+    }
+
+    private var voiceStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if voice.isSpeaking {
+                    Button("Stop speaking", systemImage: "stop.fill") { voice.silence() }
+                } else {
+                    Toggle("Speak replies", isOn: $voice.readsReplies)
+                        .toggleStyle(.switch)
+                        .fixedSize()
+                    Spacer(minLength: 4)
+                    if voice.input.isCapturing {
+                        Text(voice.input.isStarting ? "Starting…" : "Listening…")
+                            .foregroundStyle(.secondary)
+                    } else if !model.isStreaming, let last = model.messages.last, last.role == .assistant,
+                              let words = last.text.nilIfBlank {
+                        Button("Read aloud", systemImage: "speaker.wave.2") { voice.speak(words) }
+                            .labelStyle(.iconOnly)
+                    }
+                }
+                Spacer(minLength: 4)
+                Button("Close voice", systemImage: "xmark", action: endVoice).labelStyle(.iconOnly)
+            }
+            if let error = voice.input.errorMessage { Text(error).foregroundStyle(.secondary) }
+        }
+        .font(.footnote)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
     }
 
     // MARK: - The rows
@@ -140,12 +195,13 @@ struct AssistantComposer: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 4)
+            .disabled(voice.input.isCapturing)
             .onSubmit(submit)
             .onChange(of: draft) { _, next in
                 // The notice first; the route classifier never reads a
                 // secret-shaped value. The draft stays as typed.
                 rescan(next)
-                model.updateDraft(routeText(next))
+                if !voice.input.isCapturing { model.updateDraft(routeText(next)) }
             }
             .onKeyPress(.tab) {
                 // Tab flips the route even before any text, so a person
@@ -169,6 +225,12 @@ struct AssistantComposer: View {
             if model.isStreaming {
                 stopButton
             } else {
+                DictationButton(voice: voice, draft: $draft) {
+                    showVoice = true
+                    focus.wrappedValue = false
+                    if !model.routePinned && model.route != .run { model.presetRoute(.ask) }
+                }
+                .disabled(model.isUploading)
                 sendButton
             }
         }
@@ -234,8 +296,9 @@ struct AssistantComposer: View {
     /// Return and the send control: the draft as it is, or without its
     /// secret-shaped values while the notice shows (decision 14).
     private func submit() {
-        guard !sendDisabled else { return }
+        guard !sendDisabled, canSend else { return }
         if secretHits.isEmpty {
+            voice.prepareReply(in: model.sessionID, lastID: model.messages.last?.id)
             onSubmit()
         } else {
             sendWithoutSecrets()
@@ -258,6 +321,7 @@ struct AssistantComposer: View {
         let redacted = SecureDraftScan.redact(draft)
         draft = redacted.text
         secretHits = []
+        voice.prepareReply(in: model.sessionID, lastID: model.messages.last?.id)
         onSubmit()
     }
 

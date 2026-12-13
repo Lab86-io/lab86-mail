@@ -158,6 +158,11 @@ function harness(
       return behaviour(opts);
     }) as any,
     liftTools: (() => ({
+      read_thread: {
+        description: 'Read the source',
+        inputSchema: z.object({}),
+        execute: async () => ({ ok: true }),
+      },
       save_draft: {
         description: 'Save a draft',
         inputSchema: z.object({}).passthrough(),
@@ -268,6 +273,41 @@ describe('runStepRun', () => {
     });
     await runStepRun('user-1', 'run-1', done.deps);
     expect(done.settled()).toMatchObject({ outcome: 'done', summary: 'The step was already done.' });
+  });
+
+  test('mail investigations can read sources and hand off, even on resume, without write tools', async () => {
+    for (const goal of [false, true]) {
+      const h = harness(
+        async (opts) => {
+          expect(opts.system).toContain('Read-only mail investigation');
+          expect(opts.tools.read_thread).toBeDefined();
+          expect(opts.tools.step_handoff).toBeDefined();
+          for (const key of [
+            'browser_open',
+            'secure_fetch',
+            'save_draft',
+            'calendar_create_event',
+            'document_create',
+            'goal_update',
+          ]) {
+            expect(opts.tools[key]).toBeUndefined();
+          }
+          await opts.tools.step_handoff.execute({
+            outcome: 'your_turn',
+            summary: 'Two options',
+            next: { kind: 'review', label: 'Review', detail: 'Choose between them.' },
+          });
+          return { text: '', usage, totalUsage: usage };
+        },
+        {
+          detail: { ...detail, work: { ...detail.work, agentAssignment: { mode: 'research' } } },
+          run: claimedRun(goal ? { goal: true, stepKey: 'goal', trigger: 'resume' } : {}),
+          browser: true,
+        },
+      );
+      expect(await runStepRun('user-1', 'run-1', h.deps)).toEqual({ state: 'handed_off' });
+      expect(h.settled().summary).toBe('Two options');
+    }
   });
 
   test('a draft becomes a ready-for-you handoff that opens the draft', async () => {

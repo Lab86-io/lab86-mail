@@ -296,6 +296,12 @@ const TABLE: Array<[string, unknown, unknown, ToolShapeKind]> = [
     'work',
   ],
   [
+    'albatross_start_work',
+    { instruction: 'Compare offers' },
+    { workId: 'w1', title: 'Compare offers', receipt: 'Work started' },
+    'work',
+  ],
+  [
     'albatross_capture_work',
     { text: 'x' },
     { ok: true, work: [{ id: 'w1', title: 'One', horizon: { kind: 'week' } }] },

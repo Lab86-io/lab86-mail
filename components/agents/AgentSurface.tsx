@@ -48,12 +48,31 @@ const templates: Omit<AgentDefinition, 'accountId'>[] = [
     action: 'track',
     fields: ['Vendor', 'Total', 'Due date'],
   },
+  {
+    name: 'Meeting prep',
+    sender: '',
+    subject: 'agenda',
+    instruction:
+      'Identify the decision for this meeting. Propose checking my calendar, related mail and project files for commitments, conflicts and open questions.',
+    action: 'research',
+    fields: ['Decision', 'When', 'Who'],
+  },
   { name: '', sender: '', subject: '', instruction: '', action: 'track', fields: [] },
 ];
-const actions = { reply: 'Prepare a reply', task: 'Propose a task', track: 'Track only' };
+const actions = {
+  reply: 'Prepare a reply',
+  task: 'Propose a task',
+  research: 'Propose research',
+  track: 'Track only',
+};
 const modes = ['Review', 'Table', 'Board'] as const;
 type Mode = (typeof modes)[number];
 type Run = (cmd: AgentCommand) => Promise<boolean>;
+function openAgentWork(id: string) {
+  const state = useClientStore.getState();
+  state.setPrimaryView('albatrosses');
+  state.setSelectedWorkId(id);
+}
 function ask(agent?: MailAgent) {
   const store = useClientStore.getState();
   store.setChatScope({ kind: 'global' });
@@ -151,7 +170,9 @@ function Setup({
                 ? 'Added to your tracker'
                 : rule.action === 'task'
                   ? 'Task waits for approval'
-                  : 'Reply waits for approval'}
+                  : rule.action === 'research'
+                    ? 'Investigation waits for approval'
+                    : 'Reply waits for approval'}
             </small>
           </div>
         )}
@@ -254,7 +275,9 @@ function Setup({
               </button>
             ))}
           </div>
-          <p>Matching new messages go to the model provider. You approve each reply or task.</p>
+          <p>
+            Matching new messages go to the model provider. You approve each reply, task or investigation.
+          </p>
           {error && <p role="alert">{error}</p>}
           <button className={styles.primary} disabled={busy} type="submit">
             Start agent
@@ -287,6 +310,7 @@ function Decision({
   const [text, edit] = useState(item.text ?? '');
   const target = { itemId: item._id, version: item.updatedAt };
   const reply = agent.action === 'reply';
+  const research = agent.action === 'research';
   const ready = item.status === 'ready';
   return (
     <article className={styles.detail}>
@@ -321,25 +345,39 @@ function Decision({
       {ready ? (
         <div className={styles.editor}>
           <label>
-            {reply ? `Reply to ${item.sender}` : 'New task on your default board'}
+            {research
+              ? 'What should I investigate?'
+              : reply
+                ? `Reply to ${item.sender}`
+                : 'New task on your default board'}
             {reply && <small>From {account ?? 'disconnected mailbox'}</small>}
             <textarea
-              rows={reply ? 4 : 2}
+              rows={reply || research ? 4 : 2}
               value={text}
-              maxLength={reply ? 4000 : 240}
+              maxLength={research ? 2000 : reply ? 4000 : 240}
               onChange={(e) => edit(e.target.value)}
               disabled={busy}
             />
           </label>
+          {research && (
+            <small>
+              Reads this thread and connected sources in the background. Open Work to follow progress, ask
+              questions and see the findings.
+            </small>
+          )}
           {paused && <p>Resume this agent and background checks to approve.</p>}
           <div className={styles.strip}>
             <button
               type="button"
               className={styles.primary}
               disabled={busy || paused || !account || !text.trim()}
-              onClick={() => void run({ op: 'approve', ...target, text })}
+              onClick={() =>
+                void run(
+                  research ? { op: 'delegate', decision: target, text } : { op: 'approve', ...target, text },
+                )
+              }
             >
-              {reply ? 'Approve & send' : 'Approve & create task'}
+              {research ? 'Approve & investigate' : reply ? 'Approve & send' : 'Approve & create task'}
             </button>
             <button type="button" disabled={busy} onClick={() => void run({ op: 'dismiss', ...target })}>
               Dismiss
@@ -350,6 +388,11 @@ function Decision({
         <>
           {item.text && <p className={styles.summary}>{item.text}</p>}
           {item.receipt && <strong>{item.receipt}</strong>}
+          {item.workId && (
+            <button type="button" onClick={() => openAgentWork(item.workId!)}>
+              Open investigation <ArrowUpRight size={13} />
+            </button>
+          )}
           {item.status === 'failed' && (
             <button
               type="button"
@@ -478,7 +521,7 @@ export async function sendAgentCommand(command: AgentCommand) {
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Request failed.');
-  return result as { agentId?: string; queued?: number; receipt?: string };
+  return result as { agentId?: string; queued?: number; receipt?: string; workId?: string };
 }
 
 export function AgentWorkspace({
@@ -546,6 +589,7 @@ export function AgentWorkspace({
         view(cmd.rule.action === 'track' ? 'Table' : 'Review');
       }
       if (cmd.op === 'remove') switchAgent('');
+      if (result.workId) openAgentWork(result.workId);
       tell(
         result.queued !== undefined
           ? `${result.queued} new matches queued from the last 20 messages.`
@@ -587,6 +631,18 @@ export function AgentWorkspace({
           </button>
         )}
       </header>
+      {!filter && !setup && !!all.recentWork?.length && (
+        <section className={styles.recent} aria-label="Recent work">
+          <h3>Recent work</h3>
+          {all.recentWork.map((work) => (
+            <button type="button" key={work.workId} onClick={() => openAgentWork(work.workId)}>
+              <small>{work.status}</small>
+              <span>{work.title}</span>
+              <ArrowUpRight size={14} />
+            </button>
+          ))}
+        </section>
+      )}
       {data.paused && <p role="status">Background checks are paused in Settings.</p>}
       {error && <p role="alert">{error}</p>}
       {info && <p role="status">{info}</p>}
@@ -670,8 +726,8 @@ export function AgentWorkspace({
               </small>
               {agent.status === 'proposed' && (
                 <p>
-                  Starting sends matching new mail to the model provider. Each reply or task needs your
-                  approval.
+                  Starting sends matching new mail to the model provider. Each reply, task or investigation
+                  needs your approval.
                 </p>
               )}
               {removing && (

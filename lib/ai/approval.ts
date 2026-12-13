@@ -19,13 +19,24 @@ type Rec = Record<string, unknown>;
  * - `read`: nothing changes.
  * - `write_self`: the user's own data changes, and Activity shows it with Undo.
  * - `reach_person`: another person sees the result (mail, invitations, answers).
+ * - `delegate`: a background worker can keep using connected tools after chat closes.
  * - `destructive`: the change cannot be undone.
  */
-export type ToolRisk = 'read' | 'write_self' | 'reach_person' | 'destructive';
-export const TOOL_RISKS: readonly ToolRisk[] = ['read', 'write_self', 'reach_person', 'destructive'];
+export type ToolRisk = 'read' | 'write_self' | 'reach_person' | 'destructive' | 'delegate';
+export const TOOL_RISKS: readonly ToolRisk[] = [
+  'read',
+  'write_self',
+  'reach_person',
+  'destructive',
+  'delegate',
+];
 
 /** Risk classes whose agent calls always wait for the user's answer. */
-export const APPROVAL_RISKS: ReadonlySet<ToolRisk> = new Set<ToolRisk>(['reach_person', 'destructive']);
+export const APPROVAL_RISKS: ReadonlySet<ToolRisk> = new Set<ToolRisk>([
+  'reach_person',
+  'destructive',
+  'delegate',
+]);
 
 export interface ApprovalSummary {
   title: string;
@@ -42,6 +53,7 @@ export interface ApprovalSummary {
  * declared risk and this list disagree.
  */
 export const APPROVAL_GATED_TOOLS: ReadonlySet<string> = new Set([
+  'albatross_start_work',
   // reach_person
   'schedule_send',
   'calendar_create_event',
@@ -187,6 +199,20 @@ export function approvalSummary(
   const args = rec(input);
   const attendees = attendeeList(args.attendees);
   switch (toolName) {
+    case 'albatross_start_work':
+      return {
+        title: 'Start background work?',
+        description: text(args.instruction),
+        metadata: [
+          {
+            label: 'Access',
+            value: 'Connected tools and private workspace changes. Invitations still need approval.',
+          },
+        ],
+        confirmLabel: 'Start work',
+        denyLabel: 'Cancel',
+        intent: 'default',
+      };
     case 'schedule_send': {
       const to = text(args.to);
       const when = whenText(args.scheduledFor, timeZone);

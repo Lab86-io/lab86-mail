@@ -141,7 +141,7 @@ export const proposeMailAgent = defineTool({
   risk: 'write_self',
   mutating: true,
   description:
-    'Only on request, save a proposed recurring inbox agent. Use a connected accountId, one exact sender address or domain and/or a literal subject substring. Use empty strings for unused filters. Choose reply to prepare editable replies, task to propose board cards, or track to extract rows only. Provide up to four named columns. The owner must activate this proposal in Agents. This never sends, approves or starts anything.',
+    'Only on request, save a proposed recurring inbox agent. Use a connected accountId, one exact sender address or domain and/or a literal subject substring. Use empty strings for unused filters. Choose reply to prepare editable replies, task to propose board cards, research to suggest a background investigation across mail, calendar, files or web for approval, or track to extract rows only. Provide up to four named columns. The owner must activate this proposal in Agents. This never sends, approves or starts anything.',
   input: agentDefinition,
   output: z.object({ agentId: z.string(), name: z.string(), status: z.literal('proposed') }),
   async handler(rule, ctx) {

@@ -14,7 +14,13 @@ final class CaptureVoiceCoordinator: NSObject {
 
     /// True between the Record tap and the engine's start, so a second tap in
     /// that window does not start the engine twice.
-    private var isStarting = false
+    private(set) var isStarting = false
+    private var generation = 0
+    private var hasTap = false
+    #if os(iOS)
+    private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+    #endif
+    var isCapturing: Bool { isStarting || isRecording }
 
     private(set) var isRecording = false
     private(set) var transcript = ""
@@ -23,9 +29,9 @@ final class CaptureVoiceCoordinator: NSObject {
     static let unusableInputText = "The microphone gave no usable audio format. You can keep typing."
 
     func toggle() async {
-        if isRecording {
+        if isCapturing {
             stop()
-        } else if !isStarting {
+        } else {
             await start()
         }
     }
@@ -34,13 +40,26 @@ final class CaptureVoiceCoordinator: NSObject {
     /// not the engine ran, so a start that failed leaves nothing for the
     /// next Record to trip on.
     func stop() {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        generation += 1
+        isStarting = false
+        if engine.isRunning { engine.stop() }
+        if hasTap {
+            engine.inputNode.removeTap(onBus: 0)
+            hasTap = false
+        }
         request?.endAudio()
         request = nil
-        task?.finish()
+        task?.cancel()
         task = nil
         isRecording = false
+        #if os(iOS)
+        if let previousAudio {
+            self.previousAudio = nil
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            try? session.setCategory(previousAudio.0, mode: previousAudio.1, options: previousAudio.2)
+        }
+        #endif
     }
 
     /// A format the tap can take: a 0 Hz or 0-channel format raises inside
@@ -69,10 +88,15 @@ final class CaptureVoiceCoordinator: NSObject {
     }
 
     private func start() async {
+        guard !Task.isCancelled else { return }
+        generation += 1
+        let turn = generation
         isStarting = true
-        defer { isStarting = false }
+        transcript = ""
+        defer { if generation == turn { isStarting = false } }
         errorMessage = nil
         let speech = await Self.requestSpeechAuthorization()
+        guard generation == turn, !Task.isCancelled else { return }
         guard speech == .authorized else {
             errorMessage = "Speech recognition permission was not granted. You can keep typing."
             return
@@ -82,6 +106,11 @@ final class CaptureVoiceCoordinator: NSObject {
         #else
         let microphone = await AVCaptureDevice.requestAccess(for: .audio)
         #endif
+        guard generation == turn, !Task.isCancelled else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            errorMessage = "Speech recognition is unavailable. You can keep typing."
+            return
+        }
         guard microphone else {
             errorMessage = "Microphone permission was not granted. You can keep typing."
             return
@@ -91,16 +120,15 @@ final class CaptureVoiceCoordinator: NSObject {
             // AVAudioSession is an iOS concept; the Mac's audio engine taps the
             // default input without a session category.
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            previousAudio = (session.category, session.mode, session.categoryOptions)
+            try session.setCategory(.record, mode: .measurement)
+            try session.setActive(true)
             #endif
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
             self.request = request
             let input = engine.inputNode
-            // A tap from a start that failed before this one.
-            input.removeTap(onBus: 0)
             let format = input.outputFormat(forBus: 0)
             guard Self.inputFormatIsUsable(sampleRate: format.sampleRate, channelCount: format.channelCount) else {
                 errorMessage = Self.unusableInputText
@@ -108,19 +136,19 @@ final class CaptureVoiceCoordinator: NSObject {
                 return
             }
             Self.installTap(on: input, format: format, request: request)
+            hasTap = true
             engine.prepare()
             try engine.start()
             isRecording = true
-            task = recognizer?.recognitionTask(with: request) { [weak self] result, error in
+            task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                let words = result?.bestTranscription.formattedString
+                let final = result?.isFinal == true
+                let failure = error?.localizedDescription
                 Task { @MainActor in
-                    if let result {
-                        self?.transcript = result.bestTranscription.formattedString
-                        if result.isFinal { self?.stop() }
-                    }
-                    if let error {
-                        self?.errorMessage = error.localizedDescription
-                        self?.stop()
-                    }
+                    guard let self, self.generation == turn else { return }
+                    if let words { self.transcript = words }
+                    if let failure, !final { self.errorMessage = failure }
+                    if final || failure != nil { self.stop() }
                 }
             }
         } catch {

@@ -18,6 +18,7 @@ export interface ToolContext {
   chatId?: string;
   runId?: string;
   toolExecutionKey?: string;
+  toolCallId?: string;
   abortSignal?: AbortSignal;
   // IANA timezone for interpreting naive wall-clock timestamps in tool args.
   userTimezone?: string;
@@ -47,9 +48,9 @@ export interface ToolDefinition<
   mutating: boolean;
   /**
    * What a call can touch: `read` (nothing), `write_self` (the user's own data,
-   * shown in Activity with Undo), `reach_person` (another person sees it), or
+   * shown in Activity with Undo), `reach_person` (another person sees it), `delegate` (continues in the background), or
    * `destructive` (it cannot be undone). Every mutating tool declares one; the
-   * agent loop asks the user first for `reach_person` and `destructive`.
+   * agent loop asks the user first for `reach_person`, `delegate` and `destructive`.
    */
   risk?: ToolRisk;
   input: TArgs;

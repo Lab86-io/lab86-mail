@@ -386,6 +386,7 @@ extension AssistantToolGrammar {
         "tasks_delete_card": fixed("Deleting the task", "Deleted the task", "Deleting the task failed"),
 
         // The Albatross thread (docs/albatross-thread.md)
+        "albatross_start_work": fixed("Starting background work", "Started background work", "Starting background work failed"),
         "albatross_handle_step": { _, out in
             switch out["action"]?.stringValue {
             case "resumed":

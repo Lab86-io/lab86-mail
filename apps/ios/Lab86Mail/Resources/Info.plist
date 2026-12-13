@@ -52,9 +52,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Albatross opens the camera only when you choose Camera to attach a photo to a chat.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Albatross records only when you tap Record, so it can transcribe a Work capture.</string>
+	<string>Albatross uses the microphone when you start a voice conversation, dictate a message or record a Work capture.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Albatross transcribes voice captures into editable text you review before saving.</string>
+	<string>Speech recognition turns your words into text. Hands-free chat sends it after a pause. You can edit dictated messages and Work captures first.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Albatross uses approximate location only when you explicitly add it to a capture or enable local weather for your Daily Brief.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

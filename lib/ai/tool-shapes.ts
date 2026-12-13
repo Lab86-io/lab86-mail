@@ -1081,6 +1081,11 @@ const MAPPERS: Record<string, Mapper> = {
       actions: [],
     };
   },
+  albatross_start_work: (input, output, tool) => {
+    const item = workRow(output);
+    if (!item) return null;
+    return { kind: 'work', ...base(tool, input, output, item.title, str(output.receipt)), item, actions: [] };
+  },
   albatross_capture_work: (input, output, tool) => {
     const rows = asArray(output.work)
       .map((row) => workRow(row))

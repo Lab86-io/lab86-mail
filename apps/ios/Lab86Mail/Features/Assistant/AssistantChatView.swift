@@ -31,12 +31,16 @@ struct AssistantChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarItems }
             .onAppear {
-                if !model.hasStarted { composerFocused = true }
+                if !model.hasStarted && !model.presentsVoice { composerFocused = true }
             }
             .onChange(of: model.sessionID) { _, _ in
                 // Another conversation took the page: its bar starts empty.
                 draft = ""
                 pendingFiles = []
+            }
+            .sheet(isPresented: $model.presentsVoice) {
+                VoiceConversationView(model: model)
+                    .id(model.sessionID)
             }
             .sheet(isPresented: $showsHistory) {
                 AssistantHistorySheet(model: model) { session in
@@ -74,6 +78,13 @@ struct AssistantChatView: View {
                 .frame(maxWidth: 240)
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                composerFocused = false
+                model.presentsVoice = true
+            } label: {
+                Label("Talk to Albatross", systemImage: "waveform")
+            }
+            .disabled(model.isStreaming || model.isUploading || model.isHolding || !draft.isEmpty || !pendingFiles.isEmpty)
             Button {
                 environment.startAssistantChat()
             } label: {

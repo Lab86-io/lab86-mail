@@ -12,6 +12,7 @@ struct MailAgentDesk: Decodable {
             switch action {
             case "reply": "Prepare a reply"
             case "task": "Propose a task"
+            case "research": "Propose research"
             default: "Track only"
             }
         }
@@ -20,7 +21,7 @@ struct MailAgentDesk: Decodable {
     struct Item: Decodable, Identifiable {
         let _id, accountId, agentId, threadId, messageId, sender, subject, status: String
         let updatedAt, receivedAt: Double
-        let excerpt, summary, text, receipt: String?
+        let excerpt, summary, text, receipt, workId: String?
         let values: [String]?
         var id: String { _id }
         var needsReview: Bool { ["ready", "failed", "uncertain"].contains(status) }
@@ -42,12 +43,26 @@ struct MailAgentDesk: Decodable {
             }
         }
 
+        var reference: JSONValue {
+            .object(["itemId": .string(id), "version": .number(updatedAt)])
+        }
+
         func command(_ op: String, text: String? = nil) -> JSONValue {
+            if op == "delegate" {
+                return .object(["op": .string(op), "decision": reference, "text": .string(text ?? "")])
+            }
             var body: [String: JSONValue] = ["op": .string(op), "itemId": .string(id), "version": .number(updatedAt)]
             if op == "approve", let text { body["text"] = .string(text) }
             return .object(body)
         }
     }
+    struct Assignment: Decodable, Identifiable {
+        let workId, title, status: String
+        let summary: String?
+        var id: String { workId }
+    }
+
+    let recentWork: [Assignment]?
     let accounts: [Mailbox]
     let agents: [Agent]
     let items: [Item]
@@ -72,6 +87,8 @@ final class MailAgentModel {
     var failure: String?
     var receipt: String?
     var busy = false
+    private(set) var startedWorkID: String?
+    private(set) var actionError: String?
     private var generation = 0
     private let path = "/api/mail-agents"
     private var loadedAgentID = ""
@@ -79,6 +96,7 @@ final class MailAgentModel {
         didSet {
             guard agentID != oldValue else { return }
             generation += 1
+            actionError = nil
             failure = nil
             receipt = nil
         }
@@ -139,6 +157,8 @@ final class MailAgentModel {
     func submit(_ body: JSONValue, environment: AppEnvironment) async -> Bool {
         guard let owner = environment.sessionStore.ownerID, !busy else { return false }
         busy = true
+        actionError = nil
+        startedWorkID = nil
         defer { busy = false }
         receipt = nil
         do {
@@ -148,6 +168,10 @@ final class MailAgentModel {
                body.objectValue?["agentId"]?.stringValue == agentID {
                 agentID = ""
             }
+            if let id = value["workId"]?.stringValue?.nilIfBlank {
+                startedWorkID = id
+                return true
+            }
             receipt = value.objectValue?["receipt"]?.stringValue
             if let queued = value.objectValue?["queued"]?.doubleValue {
                 receipt = "\(Int(queued)) new matches queued from the last 20 messages."
@@ -156,7 +180,7 @@ final class MailAgentModel {
             return true
         } catch {
             guard owner == environment.sessionStore.ownerID else { return false }
-            failure = error.localizedDescription
+            actionError = error.localizedDescription
             return false
         }
     }
@@ -203,18 +227,48 @@ struct MailAgentsView: View {
 
     var body: some View {
         List {
+            AgentRequestField(model: model)
+            if let chat = environment.assistantChat, chat.hasStarted {
+                Button {
+                    Task { await environment.revealAssistantChat(sessionID: chat.sessionID) }
+                } label: {
+                    Label("Resume chat", systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+            if let error = model.actionError { Text(error).foregroundStyle(.red) }
             if let failure = model.failure {
                 Label(failure, systemImage: "exclamationmark.circle")
                 Button("Try again") { Task { await model.refresh(environment) } }
             }
             if let receipt = model.receipt { Text(receipt).foregroundStyle(.secondary) }
             if let desk = model.desk {
+                if model.agentID.isEmpty, let recent = desk.recentWork, !recent.isEmpty {
+                    Section("Recent work") {
+                        ForEach(recent) { work in
+                            Button {
+                                environment.navigation.openWork(id: work.id, title: work.title)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(work.status).font(.caption).foregroundStyle(.tint)
+                                        Text(work.title).font(.headline).lineLimit(2)
+                                        if let summary = work.summary {
+                                            Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                        }
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
                 if desk.paused { Text("Background checks are paused in Standing orders.") }
                 if desk.agents.isEmpty {
                     ContentUnavailableView {
                         Label("What should I watch?", systemImage: PrimaryTab.agents.symbol)
                     } description: {
-                        Text("Track incoming mail and review each proposed reply or task.")
+                        Text("Set up a recurring check for new mail. Review replies, tasks or research before it starts.")
                     } actions: {
                         Button("New agent") { creating = true }
                     }
@@ -264,7 +318,7 @@ struct MailAgentsView: View {
                     Button("Check last 20") { control("scan", agent) }.disabled(desk.paused)
                     Button("Pause") { control("pause", agent) }
                 } else {
-                    Text("Matching mail goes to the model provider. You approve each reply or task.").font(.footnote)
+                    Text("Matching mail goes to the model provider. You approve each reply, task or investigation.").font(.footnote)
                     Button(agent.status == "paused" ? "Resume" : "Start agent") { control("activate", agent) }
                     Button("Remove agent", role: .destructive) { removing = true }
                         .confirmationDialog("Remove this agent and its history?", isPresented: $removing) {
@@ -335,7 +389,7 @@ private struct AgentReview: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let error = model.failure { Text(error).foregroundStyle(.red) }
+                if let error = model.actionError ?? model.failure { Text(error).foregroundStyle(.red) }
                 if let desk = model.desk,
                    let current = desk.items.first(where: { $0.id == item.id }),
                    let agent = desk.agents.first(where: { $0.id == item.agentId }) {
@@ -353,6 +407,10 @@ private struct AgentReview: View {
                         }
                     }
                     if current.updatedAt == item.updatedAt {
+                        if ["ready", "tracked"].contains(current.status), agent.action != "research" {
+                            AgentRequestField(model: model, item: current) { dismiss() }
+                                .disabled(desk.paused || agent.status != "active")
+                        }
                         actions(current, desk: desk, agent: agent)
                     } else {
                         Text("This decision changed. Reopen it to review the latest version.")
@@ -370,15 +428,27 @@ private struct AgentReview: View {
     @ViewBuilder private func actions(_ row: MailAgentDesk.Item, desk: MailAgentDesk, agent: MailAgentDesk.Agent) -> some View {
         let paused = desk.paused || agent.status != "active"
         let reply = agent.action == "reply"
+        let research = agent.action == "research"
         Section {
+            if let workID = row.workId {
+                Button("Open investigation", systemImage: "arrow.up.right") {
+                    dismiss()
+                    environment.navigation.openWork(id: workID, title: row.text)
+                }
+            }
             if row.status == "ready" {
                 let account = desk.accounts.first { $0.accountId == row.accountId }
-                Text(reply ? "Reply to \(row.sender)" : "New task on your default board")
+                Text(research ? "What should I investigate?" : reply ? "Reply to \(row.sender)" : "New task on your default board")
                 if reply { Text("From \(account?.email ?? "disconnected mailbox")").font(.caption) }
-                TextField(reply ? "Reply" : "Title", text: $text, axis: .vertical).lineLimit(2...12)
+                if research {
+                    Text("Reads this thread and connected sources in the background. Follow progress and ask questions in Work.").font(.footnote)
+                }
+                TextField(research ? "Investigation" : reply ? "Reply" : "Title", text: $text, axis: .vertical).lineLimit(2...12)
                 if paused { Text("Resume checks to approve.").foregroundStyle(.secondary) }
-                Button(reply ? "Approve & send" : "Approve & create task") { submit("approve") }
-                    .disabled(paused || account == nil || text.nilIfBlank == nil || text.utf16.count > (reply ? 4000 : 240))
+                Button(research ? "Approve & investigate" : reply ? "Approve & send" : "Approve & create task") {
+                    submit(research ? "delegate" : "approve")
+                }
+                    .disabled(paused || account == nil || text.nilIfBlank == nil || text.utf16.count > (research ? 2000 : reply ? 4000 : 240))
             } else if row.status == "failed" {
                 Button("Retry analysis") { submit("retry") }.disabled(paused)
             } else if row.status == "uncertain" {
@@ -393,7 +463,12 @@ private struct AgentReview: View {
 
     private func submit(_ op: String) {
         Task {
-            if await model.submit(item.command(op, text: text), environment: environment) { dismiss() }
+            if await model.submit(item.command(op, text: text), environment: environment) {
+                dismiss()
+                if let id = model.startedWorkID, op == "delegate" {
+                    environment.navigation.openWork(id: id, title: text)
+                }
+            }
         }
     }
 }
@@ -413,7 +488,7 @@ private struct AgentSetup: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let failure = model.failure { Text(failure).foregroundStyle(.red) }
+                if let failure = model.actionError ?? model.failure { Text(failure).foregroundStyle(.red) }
                 if let accounts = model.desk?.accounts, !accounts.isEmpty {
                     Section("Agent") {
                         Menu("Use a template") {
@@ -438,6 +513,13 @@ private struct AgentSetup: View {
                                 fields = "Vendor, Total, Due date"
                                 action = "track"
                             }
+                            Button("Meeting prep") {
+                                name = "Meeting prep"
+                                subject = "agenda"
+                                instruction = "Identify the decision for this meeting. Propose checking my calendar, related mail and project files for commitments, conflicts and open questions."
+                                fields = "Decision, When, Who"
+                                action = "research"
+                            }
                             Button("Start from scratch") {
                                 name = ""
                                 subject = ""
@@ -461,6 +543,7 @@ private struct AgentSetup: View {
                         Picker("Action", selection: $action) {
                             Text("Prepare a reply").tag("reply")
                             Text("Propose a task").tag("task")
+                            Text("Propose research").tag("research")
                             Text("Track only").tag("track")
                         }
                     }
@@ -468,7 +551,7 @@ private struct AgentSetup: View {
                         Button("Start agent") { start() }
                             .disabled(model.busy || name.nilIfBlank == nil || instruction.nilIfBlank == nil || accountID.isEmpty ||
                                       (sender.nilIfBlank == nil && subject.nilIfBlank == nil) || columns.count > 4)
-                    } footer: { Text("Choose up to four columns. Matching new messages go to the model provider. You approve each reply or task.") }
+                    } footer: { Text("Choose up to four columns. Matching new messages go to the model provider. You approve each reply, task or investigation.") }
                 } else { Text("Connect a mailbox in Settings to start an agent.") }
             }
             .navigationTitle("New agent")
@@ -489,6 +572,145 @@ private struct AgentSetup: View {
         ])
         Task {
             if await model.submit(.object(["op": .string("create"), "rule": rule]), environment: environment) { dismiss() }
+        }
+    }
+}
+
+// Keep a stable key across retries, including a response lost after enqueue.
+struct AgentWorkRequest {
+    private var key = UUID()
+    private var lastText: String?
+
+    mutating func command(text: String, item: MailAgentDesk.Item?) -> JSONValue {
+        if lastText != text { key = UUID() }
+        lastText = text
+        var body: [String: JSONValue] = [
+            "op": .string("work"), "requestId": .string(key.uuidString), "text": .string(text)
+        ]
+        if let item { body["decision"] = item.reference }
+        return .object(body)
+    }
+}
+
+private struct AgentRequestField: View {
+    @Environment(AppEnvironment.self) private var environment
+    let model: MailAgentModel
+    var item: MailAgentDesk.Item? = nil
+    var onOpen: () -> Void = {}
+    @State private var voice = ConversationVoice()
+    @State private var draft = ""
+    @State private var request = AgentWorkRequest()
+    @State private var confirming = false
+    @State private var isVisible = false
+    @FocusState private var focused: Bool
+
+    private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var chatBusy: Bool {
+        guard let chat = environment.assistantChat else { return false }
+        return chat.isStreaming || chat.isUploading || chat.isHolding
+    }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    TextField(item == nil ? "Ask Albatross anything…" : "Ask about this email…",
+                              text: $draft, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(2...6)
+                        .focused($focused)
+                        .disabled(voice.input.isCapturing || model.busy)
+                    DictationButton(voice: voice, draft: $draft) { focused = false }
+                        .disabled(model.busy)
+                }
+                if let error = voice.input.errorMessage { Text(error).font(.footnote).foregroundStyle(.secondary) }
+                if voice.input.isCapturing {
+                    Text(voice.input.isStarting ? "Starting microphone…" : "Listening…")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if text.utf16.count > 2000 {
+                    Text("Use up to 2,000 characters for background work.").font(.footnote)
+                }
+                HStack {
+                    Menu {
+                        if item == nil {
+                            Button("Prepare for tomorrow") {
+                                draft = "Check tomorrow’s calendar, my mail and meeting notes. Prepare a briefing for each meeting with decisions I owe and links to the sources."
+                            }
+                            Button("Find loose ends") {
+                                draft = "Which requests in this week’s mail are still waiting on me? Check my sent mail and rank them by urgency."
+                            }
+                            Button("Watch the inbox") {
+                                draft = "Help me set up a recurring agent that checks vendor quotes and proposes research comparing prices and delivery dates."
+                            }
+                        } else {
+                            Button("Compare past messages") {
+                                draft = "What changed since the previous conversation with this sender? Cite the messages and recommend my next move."
+                            }
+                            Button("Check availability") {
+                                draft = "Check the proposed dates against my calendar and suggest three times that work."
+                            }
+                        }
+                    } label: { Label("Ideas", systemImage: "lightbulb").labelStyle(.iconOnly) }
+                    .buttonStyle(.borderless)
+                    .disabled(voice.input.isCapturing || model.busy)
+                    Spacer()
+                    if item == nil {
+                        Button(text.isEmpty ? "Talk" : "Ask now") { ask() }
+                            .buttonStyle(.bordered)
+                            .disabled(model.busy || chatBusy || voice.input.isCapturing)
+                    }
+                    Button(item == nil ? "Work on it" : "Investigate") {
+                        if item == nil { confirming = true } else { start() }
+                    }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.busy || text.isEmpty || text.utf16.count > 2000 || voice.input.isCapturing)
+                        .confirmationDialog("Start background work?", isPresented: $confirming, titleVisibility: .visible) {
+                            Button("Start work") { start() }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Albatross can use connected tools and make private workspace changes. Invitations still need approval.")
+                        }
+                }
+            }
+            .padding(.vertical, 5)
+        } footer: {
+            if item != nil {
+                Text("Checks this email and connected sources in Work. Your original decision stays open.")
+            } else if chatBusy {
+                Text("Your chat is busy. You can still start separate work.")
+            } else {
+                Text(text.isEmpty
+                     ? "Talk hands-free or type a request. Background work continues after you close the app."
+                     : "Ask now starts a chat. Work on it continues in the background.")
+            }
+        }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false; voice.reset() }
+    }
+
+    private func ask() {
+        let question = text
+        guard !chatBusy else { return }
+        environment.startAssistantChat()
+        if question.isEmpty {
+            environment.assistantChat?.presentsVoice = true
+        } else {
+            environment.assistantChat?.send(question)
+        }
+        draft = ""
+    }
+
+    private func start() {
+        let instruction = text
+        let body = request.command(text: instruction, item: item)
+        Task {
+            guard await model.submit(body, environment: environment), isVisible,
+                  let id = model.startedWorkID else { return }
+            draft = ""
+            request = AgentWorkRequest()
+            onOpen()
+            environment.navigation.openWork(id: id, title: String(instruction.prefix(140)))
         }
     }
 }

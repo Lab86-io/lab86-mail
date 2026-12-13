@@ -1,4 +1,4 @@
-import { v } from 'convex/values';
+import { type ObjectType, v } from 'convex/values';
 import { conductorMayMove } from '../lib/albatross/conductor-quiet';
 import {
   appendRunMessage,
@@ -310,85 +310,87 @@ function unreadNotes(
  * conductor) runs a step at most once: after any earlier run of the same step,
  * only the user starts it again.
  */
-export const enqueue = mutation({
-  args: {
-    ...callerArgs,
-    workId: v.string(),
-    stepKey: v.string(),
-    stepIdentity: v.string(),
-    stepTitle: v.string(),
-    trigger: triggerValidator,
-    parentRunId: v.optional(v.id('albatrossStepRuns')),
-    resumeNote: v.optional(v.string()),
-    browserSessionId: v.optional(v.string()),
-    // A goal run (docs/albatross-goal-runs.md) and the checklist it starts with.
-    goal: v.optional(v.boolean()),
-    checklist: v.optional(v.array(checklistItemValidator)),
-  },
-  handler: async (ctx, args) => {
-    // Only the server queues runs: the app route checks the switches, the
-    // standing order, and the step mode before it calls this.
-    if (!args.internalSecret) throw new Error('Only the server queues a step run.');
-    const userId = await resolveUserId(ctx, args);
-    const work = await workRow(ctx, userId, args.workId);
-    if (!work) throw new Error('Work not found.');
-    if (isTerminalWork(work)) return { runId: null, created: false, reason: 'closed' as const };
-    const open = await activeRuns(ctx, userId);
-    const sameWork = open.find((row) => row.workId === args.workId);
-    if (sameWork) return { runId: String(sameWork._id), created: false, reason: 'active' as const };
-    const automatic = args.trigger === 'brief' || args.trigger === 'conductor';
-    // Past the running cap a user run waits ("Starts soon"); only the guard refuses.
-    if (open.length >= USER_OPEN_MAX) return { runId: null, created: false, reason: 'busy' as const };
-    if (
-      automatic &&
-      open.filter((row) => row.trigger === 'brief' || row.trigger === 'conductor').length >= AUTO_ACTIVE_MAX
-    )
-      return { runId: null, created: false, reason: 'busy' as const };
-    if (automatic) {
-      const earlier = await ctx.db
-        .query('albatrossStepRuns')
-        .withIndex('by_user_step', (q) =>
-          q.eq('userId', userId).eq('workId', args.workId).eq('stepIdentity', args.stepIdentity),
-        )
-        .first();
-      if (earlier) return { runId: String(earlier._id), created: false, reason: 'already_ran' as const };
-    }
-    let carried: ReturnType<typeof unreadNotes> = [];
-    if (args.parentRunId) {
-      const parent = await ctx.db.get(args.parentRunId);
-      if (!parent || parent.userId !== userId || parent.workId !== args.workId)
-        throw new Error('Run not found.');
-      // A note the earlier run did not read is never lost (T9).
-      carried = unreadNotes(parent);
-    }
-    const ts = now();
-    const checklist = args.goal ? cleanChecklist(args.checklist) : [];
-    const runId = await ctx.db.insert('albatrossStepRuns', {
-      userId,
-      workId: args.workId,
-      stepKey: truncateText(args.stepKey, 300),
-      stepIdentity: truncateText(args.stepIdentity, 500),
-      stepTitle: truncateText(args.stepTitle, 200),
-      trigger: args.trigger,
-      state: 'queued',
-      active: true,
-      availableAt: ts,
-      attempts: 0,
-      ...(args.parentRunId ? { parentRunId: args.parentRunId } : {}),
-      ...(args.resumeNote?.trim() ? { resumeNote: truncateText(args.resumeNote.trim(), 2_000) } : {}),
-      ...(args.browserSessionId ? { browserSessionId: args.browserSessionId } : {}),
-      ...(carried.length ? { steer: carried.slice(-STEER_MAX) } : {}),
-      ...(args.goal ? { goal: true } : {}),
-      ...(checklist.length ? { checklist } : {}),
-      log: [],
-      artifacts: [],
-      createdAt: ts,
-      updatedAt: ts,
-    });
-    await ctx.scheduler.runAfter(0, internal.albatrossStepRuns.deliver, { ids: [runId] });
-    return { runId: String(runId), created: true, reason: null };
-  },
-});
+const enqueueArgs = {
+  ...callerArgs,
+  workId: v.string(),
+  stepKey: v.string(),
+  stepIdentity: v.string(),
+  stepTitle: v.string(),
+  trigger: triggerValidator,
+  parentRunId: v.optional(v.id('albatrossStepRuns')),
+  resumeNote: v.optional(v.string()),
+  browserSessionId: v.optional(v.string()),
+  // A goal run (docs/albatross-goal-runs.md) and the checklist it starts with.
+  goal: v.optional(v.boolean()),
+  checklist: v.optional(v.array(checklistItemValidator)),
+};
+export const enqueue = mutation({ args: enqueueArgs, handler: enqueueStepRun });
+
+// Also used when an explicit handoff creates the Work and queues its first run
+// in one transaction. A full queue must roll back both the Work and approval.
+export async function enqueueStepRun(ctx: MutationCtx, args: ObjectType<typeof enqueueArgs>) {
+  // Only the server queues runs: the app route checks the switches, the
+  // standing order, and the step mode before it calls this.
+  if (!args.internalSecret) throw new Error('Only the server queues a step run.');
+  const userId = await resolveUserId(ctx, args);
+  const work = await workRow(ctx, userId, args.workId);
+  if (!work) throw new Error('Work not found.');
+  if (isTerminalWork(work)) return { runId: null, created: false, reason: 'closed' as const };
+  const open = await activeRuns(ctx, userId);
+  const sameWork = open.find((row) => row.workId === args.workId);
+  if (sameWork) return { runId: String(sameWork._id), created: false, reason: 'active' as const };
+  const automatic = args.trigger === 'brief' || args.trigger === 'conductor';
+  // Past the running cap a user run waits ("Starts soon"); only the guard refuses.
+  if (open.length >= USER_OPEN_MAX) return { runId: null, created: false, reason: 'busy' as const };
+  if (
+    automatic &&
+    open.filter((row) => row.trigger === 'brief' || row.trigger === 'conductor').length >= AUTO_ACTIVE_MAX
+  )
+    return { runId: null, created: false, reason: 'busy' as const };
+  if (automatic) {
+    const earlier = await ctx.db
+      .query('albatrossStepRuns')
+      .withIndex('by_user_step', (q) =>
+        q.eq('userId', userId).eq('workId', args.workId).eq('stepIdentity', args.stepIdentity),
+      )
+      .first();
+    if (earlier) return { runId: String(earlier._id), created: false, reason: 'already_ran' as const };
+  }
+  let carried: ReturnType<typeof unreadNotes> = [];
+  if (args.parentRunId) {
+    const parent = await ctx.db.get(args.parentRunId);
+    if (!parent || parent.userId !== userId || parent.workId !== args.workId)
+      throw new Error('Run not found.');
+    // A note the earlier run did not read is never lost (T9).
+    carried = unreadNotes(parent);
+  }
+  const ts = now();
+  const checklist = args.goal ? cleanChecklist(args.checklist) : [];
+  const runId = await ctx.db.insert('albatrossStepRuns', {
+    userId,
+    workId: args.workId,
+    stepKey: truncateText(args.stepKey, 300),
+    stepIdentity: truncateText(args.stepIdentity, 500),
+    stepTitle: truncateText(args.stepTitle, 200),
+    trigger: args.trigger,
+    state: 'queued',
+    active: true,
+    availableAt: ts,
+    attempts: 0,
+    ...(args.parentRunId ? { parentRunId: args.parentRunId } : {}),
+    ...(args.resumeNote?.trim() ? { resumeNote: truncateText(args.resumeNote.trim(), 2_000) } : {}),
+    ...(args.browserSessionId ? { browserSessionId: args.browserSessionId } : {}),
+    ...(carried.length ? { steer: carried.slice(-STEER_MAX) } : {}),
+    ...(args.goal ? { goal: true } : {}),
+    ...(checklist.length ? { checklist } : {}),
+    log: [],
+    artifacts: [],
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await ctx.scheduler.runAfter(0, internal.albatrossStepRuns.deliver, { ids: [runId] });
+  return { runId: String(runId), created: true, reason: null };
+}
 
 const fenceArgs = {
   internalSecret: v.string(),
