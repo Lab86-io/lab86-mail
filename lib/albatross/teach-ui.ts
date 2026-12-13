@@ -653,6 +653,11 @@ export const TOOL_SENTENCES: Record<string, SentenceBuilder> = {
   },
   forget: fixed('Forgetting that note', 'Forgot that note', 'Forgetting the note failed'),
   list_memories: fixed('Listing saved notes', 'Listed the saved notes', 'Listing notes failed'),
+  albatross_start_work: fixed(
+    'Starting background work',
+    'Started background work',
+    'Starting background work failed',
+  ),
   albatross_handle_step: (_args, out) => ({
     running: 'Passing this to the step',
     done:

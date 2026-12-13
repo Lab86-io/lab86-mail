@@ -1,5 +1,7 @@
 import { ConvexError, v } from 'convex/values';
+import { GOAL_STEP_KEY, goalStepIdentity } from '../lib/albatross/goal-run-contract';
 import { mailAddresses, type ReplyMessage } from '../lib/albatross/reply-watch';
+import { planStepsForProgress } from '../lib/albatross/step-progress';
 import {
   type AgentDesk,
   type AgentJob,
@@ -10,6 +12,7 @@ import {
   needsReview,
 } from '../lib/mail/agents';
 import { bodyPartHash, storedBodyText } from '../lib/mail/corpus-body';
+import { detectSecretShapes } from '../lib/secure/redact';
 import { truncateText } from '../lib/shared/text';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -24,6 +27,7 @@ import {
 } from './_generated/server';
 import { enqueueWorkNotice, scheduleMailNotice } from './albatrossNotifications';
 import { watchesPaused } from './albatrossReplies';
+import { enqueueStepRun } from './albatrossStepRuns';
 import { fanOutInternalPost, requireInternalSecret } from './lib';
 
 const auth = { internalSecret: v.optional(v.string()), userId: v.string() };
@@ -50,6 +54,42 @@ async function owned(ctx: QueryCtx, userId: string, id: Id<'mailAgents'>) {
   if (!agent || agent.userId !== userId) throw new ConvexError('Agent unavailable.');
   return agent;
 }
+const runLabels = {
+  queued: 'Queued',
+  running: 'Working',
+  done: 'Finished',
+  failed: 'Needs retry',
+  handed_off: 'Ready for you',
+  closed: 'Closed',
+  cancelled: 'Stopped',
+};
+
+async function recentWork(ctx: QueryCtx, userId: string) {
+  const works = await ctx.db
+    .query('albatrossIntents')
+    .withIndex('by_user_assignment', (q) => q.eq('userId', userId).gt('agentAssignment.startedAt', 0))
+    .order('desc')
+    .take(8);
+  return Promise.all(
+    works
+      .filter((w) => w.workState !== 'archived' && w.workState !== 'released')
+      .slice(0, 4)
+      .map(async (work) => {
+        const run = await ctx.db
+          .query('albatrossStepRuns')
+          .withIndex('by_user', (q) => q.eq('userId', userId).eq('workId', work._id))
+          .order('desc')
+          .first();
+        return {
+          workId: work._id,
+          title: work.title || truncateText(work.rawText, 140),
+          status: run ? runLabels[run.state] : 'Open',
+          summary: run?.summary,
+        };
+      }),
+  );
+}
+
 export const desk = query({
   args: {
     internalSecret: auth.internalSecret,
@@ -78,6 +118,7 @@ export const desk = query({
         .take(101);
     const [review, recent] = await Promise.all([rows(true), rows(false)]);
     return {
+      recentWork: agentId ? [] : await recentWork(ctx, userId),
       paused: await watchesPaused(ctx, userId),
       accounts: (await accounts(ctx, userId))
         .filter((a) => a.status === 'connected')
@@ -390,7 +431,9 @@ export const finish = mutation({
         (!decision.summary.trim() ||
           decision.values.length !== agent.fields.length ||
           (agent.action !== 'track' &&
-            (!decision.text.trim() || decision.text.length > (agent.action === 'task' ? 240 : 4000)))))
+            (!decision.text.trim() ||
+              decision.text.length >
+                (agent.action === 'task' ? 240 : agent.action === 'research' ? 2000 : 4000)))))
     ) {
       return item.attempts >= 3
         ? change(ctx, item, 'failed')
@@ -409,7 +452,12 @@ export const finish = mutation({
       workId: id,
       agentDecision: true,
       title: 'An agent needs your review',
-      body: agent.action === 'reply' ? 'A reply is ready to review.' : 'A task is ready to review.',
+      body:
+        agent.action === 'research'
+          ? 'An investigation is ready to review.'
+          : agent.action === 'reply'
+            ? 'A reply is ready to review.'
+            : 'A task is ready to review.',
       dedupeKey: `agent-decision:${id}`,
     });
     if (notice.created)
@@ -418,6 +466,146 @@ export const finish = mutation({
         thread: item.threadId,
         message: item.messageId,
       });
+  },
+});
+
+// The assistant may propose an investigation, but only a signed-in client can
+// start one. Checking the source, consuming approval and queueing the first run
+// share a transaction. A lost response reopens the original conversation.
+export const startWork = mutation({
+  args: {
+    ...auth,
+    op: v.union(v.literal('delegate'), v.literal('work')),
+    requestId: v.optional(v.string()),
+    decision: v.optional(v.object({ itemId: v.id('mailAgentItems'), version: v.number() })),
+    text: v.string(),
+    goal: v.boolean(),
+  },
+  handler: async (ctx, { internalSecret, userId, decision, requestId, text, op, goal }) => {
+    requireInternalSecret(internalSecret);
+    const research = op === 'delegate';
+    const request = text.trim();
+    if (
+      !request ||
+      request.length > 2000 ||
+      detectSecretShapes(request).length ||
+      (research ? !decision : !requestId || !/^[a-f0-9-]{36}$/i.test(requestId))
+    )
+      throw new ConvexError('Check the request before starting work.');
+    const ref = decision ? `${decision.itemId}:${decision.version}` : 'global';
+    const externalId = decision
+      ? `agent-research:${ref}${research ? '' : `:${requestId}`}`
+      : `agent-work:${requestId}`;
+    const prior = await ctx.db
+      .query('albatrossIntents')
+      .withIndex('by_user_external', (q) => q.eq('userId', userId).eq('externalId', externalId))
+      .unique();
+    if (prior) {
+      if (prior.rawText !== request)
+        throw new ConvexError('That request already started. Open the original work.');
+      return { workId: prior._id, receipt: 'Work already started' };
+    }
+    let item: Item | null = null;
+    if (decision) {
+      item = await ctx.db.get(decision.itemId);
+      if (
+        !item ||
+        item.userId !== userId ||
+        item.updatedAt !== decision.version ||
+        !['ready', 'tracked'].includes(item.status)
+      )
+        throw new ConvexError('This decision changed. Refresh before starting work.');
+      const agent = await owned(ctx, userId, item.agentId);
+      if (research && (agent.action !== 'research' || item.status !== 'ready'))
+        throw new ConvexError('Check the proposed investigation before approving.');
+      if (agent.status !== 'active' || (await watchesPaused(ctx, userId)))
+        throw new ConvexError('Resume checks before starting work.');
+      if (!(await source(ctx, agent, item))) {
+        await change(ctx, item, 'outdated');
+        return { outdated: true as const };
+      }
+    }
+
+    const ts = Date.now();
+    const title = truncateText(request.replace(/\s+/g, ' '), 140);
+    const workId = await ctx.db.insert('albatrossIntents', {
+      userId,
+      externalId,
+      title,
+      rawText: request,
+      agentAssignment: {
+        mode: item ? 'research' : 'work',
+        startedAt: ts,
+        mail: item
+          ? { account: item.accountId, threadId: item.threadId, messageId: item.messageId }
+          : undefined,
+      },
+      source: 'chat',
+      status: 'ready',
+      shape: 'quick',
+      workState: 'active',
+      agentState: 'idle',
+      lastUserTouchAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    const action = {
+      key: item ? 'investigate' : 'assignment',
+      kind: item ? 'research' : 'task',
+      title,
+      stepMode: 'agent_does',
+      doneWhen: 'Bring back the requested result with sources and flag what is still uncertain.',
+    };
+    const plan = { digitalActions: [action], physicalActions: [] };
+    const latestPlanId = await ctx.db.insert('albatrossIntentPlans', {
+      ...plan,
+      userId,
+      intentId: workId,
+      status: 'ready',
+      outcome: title,
+      assumptions: [],
+      sourceRefs: item ? [{ kind: 'mail_thread', accountId: item.accountId, id: item.threadId }] : [],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.db.patch(workId, { latestPlanId, conversationId: `work_${workId}` });
+    if (item) {
+      await ctx.db.insert('albatrossEvidence', {
+        userId,
+        targetKind: 'work',
+        targetId: workId,
+        sourceKind: 'mail_thread',
+        sourceId: item.threadId,
+        accountId: item.accountId,
+        title: item.subject || 'Linked email',
+        claim: `Linked email from ${item.sender}`,
+        limits: 'Source for this investigation. Check the thread for later replies.',
+        trust: 'observed',
+        weight: 1,
+        confidence: 1,
+        occurredAt: item.receivedAt,
+        dedupeKey: `agent-source:${workId}`,
+        searchText: title,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+      if (research)
+        await change(ctx, item, 'done', { text: request, workId, receipt: 'Investigation started' });
+    }
+    const [step] = planStepsForProgress(plan);
+    const result = await enqueueStepRun(ctx, {
+      internalSecret,
+      userId,
+      workId,
+      stepTitle: title,
+      trigger: 'user',
+      goal,
+      stepKey: goal ? GOAL_STEP_KEY : step.key,
+      stepIdentity: goal ? goalStepIdentity(workId) : step.identity,
+      resumeNote: request,
+    });
+    if (!result.created) throw new ConvexError('Too much work is open. Try again when a run finishes.');
+    return { workId, receipt: research ? 'Investigation started' : 'Work started' };
   },
 });
 
@@ -443,7 +631,7 @@ export const decide = mutation({
     if (
       op !== 'approve' ||
       item.status !== 'ready' ||
-      agent.action === 'track' ||
+      (agent.action !== 'reply' && agent.action !== 'task') ||
       !text?.trim() ||
       text.length > (agent.action === 'task' ? 240 : 4000)
     )

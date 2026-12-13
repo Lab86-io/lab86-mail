@@ -3,50 +3,163 @@ import CoreLocation
 import MapKit
 import Observation
 @preconcurrency import Speech
+import SwiftUI
+
+@MainActor protocol SpeechInput: AnyObject {
+    func speechPermission() async -> Bool
+    func microphonePermission() async -> Bool
+    func begin(_ update: @escaping @MainActor @Sendable (String?, Bool, String?) -> Void) throws
+    func finish()
+    func cancel()
+}
 
 @MainActor
 @Observable
-final class CaptureVoiceCoordinator: NSObject {
+final class CaptureVoiceCoordinator {
+    private let input: any SpeechInput
+    private var generation = 0
+    private var phase: ScenePhase = .inactive
+    private var activation: CheckedContinuation<Void, Never>?
+    private var finishTimeout: Task<Void, Never>?
+
+    private(set) var isStarting = false
+    private(set) var isRecording = false
+    private(set) var isFinishing = false
+    private(set) var transcript = ""
+    var errorMessage: String?
+    var isCapturing: Bool { isStarting || isRecording || isFinishing }
+    var status: String { isStarting ? "Starting microphone…" : isFinishing ? "Finishing…" : "Listening…" }
+
+    init(input: any SpeechInput = AppleSpeechInput()) {
+        self.input = input
+    }
+
+    static let unusableInputText = "The microphone gave no usable audio format. You can keep typing."
+
+    nonisolated static func inputFormatIsUsable(sampleRate: Double, channelCount: UInt32) -> Bool {
+        sampleRate > 0 && channelCount > 0
+    }
+
+    // A permission prompt can temporarily make the scene inactive. Wait for
+    // this scene to return before opening the mic, even if permission is granted.
+    func sceneChanged(_ next: ScenePhase) {
+        phase = next
+        if next == .active {
+            activation?.resume()
+            activation = nil
+        } else if next == .background || !isStarting {
+            stop()
+        }
+    }
+
+    func toggle() async {
+        if isCapturing { finish(); return }
+        guard phase == .active, !Task.isCancelled else { return }
+        generation += 1
+        let turn = generation
+        isStarting = true
+        transcript = ""
+        errorMessage = nil
+        defer { if generation == turn { isStarting = false } }
+
+        let speech = await input.speechPermission()
+        guard generation == turn, !Task.isCancelled else { return }
+        guard speech else {
+            errorMessage = "Speech recognition permission was not granted. You can keep typing."
+            return
+        }
+        let microphone = await input.microphonePermission()
+        guard generation == turn, !Task.isCancelled else { return }
+        guard microphone else {
+            errorMessage = "Microphone permission was not granted. You can keep typing."
+            return
+        }
+        if phase == .inactive {
+            await withCheckedContinuation { activation = $0 }
+        }
+        guard generation == turn, phase == .active, !Task.isCancelled else { return }
+        do {
+            try input.begin { [weak self] words, final, failure in
+                guard let self, self.generation == turn else { return }
+                if let words { self.transcript = words }
+                if let failure, !final { self.errorMessage = failure }
+                if final || failure != nil { self.stop() }
+            }
+            isRecording = true
+        } catch {
+            errorMessage = error.localizedDescription
+            stop()
+        }
+    }
+
+    // A deliberate Stop accepts the recognizer's last words for this capture.
+    // Bound the wait in case the speech service goes away without a callback.
+    func finish() {
+        guard !isFinishing else { return }
+        guard isRecording else { stop(); return }
+        let turn = generation
+        isRecording = false
+        isFinishing = true
+        finishTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, self.generation == turn, self.isFinishing else { return }
+            self.errorMessage = "Speech recognition timed out. Check the last words before sending."
+            self.stop()
+        }
+        input.finish()
+    }
+
+    // Dismissal, replacement and scene changes discard all late callbacks.
+    func stop() {
+        generation += 1
+        activation?.resume()
+        activation = nil
+        finishTimeout?.cancel()
+        finishTimeout = nil
+        isStarting = false
+        isRecording = false
+        isFinishing = false
+        input.cancel()
+    }
+}
+
+@MainActor private final class AppleSpeechInput: SpeechInput {
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
 
-    /// True between the Record tap and the engine's start, so a second tap in
-    /// that window does not start the engine twice.
-    private var isStarting = false
-
-    private(set) var isRecording = false
-    private(set) var transcript = ""
-    var errorMessage: String?
-
-    static let unusableInputText = "The microphone gave no usable audio format. You can keep typing."
-
-    func toggle() async {
-        if isRecording {
-            stop()
-        } else if !isStarting {
-            await start()
-        }
+    private var hasTap = false
+    #if os(iOS)
+    private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+    #endif
+    func finish() {
+        stopMicrophone()
+        task?.finish()
     }
 
-    /// Safe in every state: the tap, the request, and the task go whether or
-    /// not the engine ran, so a start that failed leaves nothing for the
-    /// next Record to trip on.
-    func stop() {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+    func cancel() {
+        stopMicrophone()
+        task?.cancel()
+        task = nil
+    }
+
+    private func stopMicrophone() {
+        if engine.isRunning { engine.stop() }
+        if hasTap {
+            engine.inputNode.removeTap(onBus: 0)
+            hasTap = false
+        }
         request?.endAudio()
         request = nil
-        task?.finish()
-        task = nil
-        isRecording = false
-    }
-
-    /// A format the tap can take: a 0 Hz or 0-channel format raises inside
-    /// `installTap`.
-    nonisolated static func inputFormatIsUsable(sampleRate: Double, channelCount: UInt32) -> Bool {
-        sampleRate > 0 && channelCount > 0
+        #if os(iOS)
+        if let previousAudio {
+            self.previousAudio = nil
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            try? session.setCategory(previousAudio.0, mode: previousAudio.1, options: previousAudio.2)
+        }
+        #endif
     }
 
     // The system calls these two closures off the main thread. A closure
@@ -68,65 +181,54 @@ final class CaptureVoiceCoordinator: NSObject {
         }
     }
 
-    private func start() async {
-        isStarting = true
-        defer { isStarting = false }
-        errorMessage = nil
-        let speech = await Self.requestSpeechAuthorization()
-        guard speech == .authorized else {
-            errorMessage = "Speech recognition permission was not granted. You can keep typing."
-            return
+    func speechPermission() async -> Bool {
+        await Self.requestSpeechAuthorization() == .authorized
+    }
+
+    func microphonePermission() async -> Bool {
+        #if os(iOS)
+        await AVAudioApplication.requestRecordPermission()
+        #else
+        await AVCaptureDevice.requestAccess(for: .audio)
+        #endif
+    }
+
+    func begin(_ update: @escaping @MainActor @Sendable (String?, Bool, String?) -> Void) throws {
+        guard let recognizer, recognizer.isAvailable else {
+            throw RecordingError(message: "Speech recognition is unavailable. You can keep typing.")
         }
         #if os(iOS)
-        let microphone = await AVAudioApplication.requestRecordPermission()
-        #else
-        let microphone = await AVCaptureDevice.requestAccess(for: .audio)
+        // AVAudioSession is an iOS concept; the Mac's audio engine taps the
+        // default input without a session category.
+        let session = AVAudioSession.sharedInstance()
+        previousAudio = (session.category, session.mode, session.categoryOptions)
+        try session.setCategory(.record, mode: .measurement)
+        try session.setActive(true)
         #endif
-        guard microphone else {
-            errorMessage = "Microphone permission was not granted. You can keep typing."
-            return
-        }
-        do {
-            #if os(iOS)
-            // AVAudioSession is an iOS concept; the Mac's audio engine taps the
-            // default input without a session category.
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-            #endif
 
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.shouldReportPartialResults = true
-            self.request = request
-            let input = engine.inputNode
-            // A tap from a start that failed before this one.
-            input.removeTap(onBus: 0)
-            let format = input.outputFormat(forBus: 0)
-            guard Self.inputFormatIsUsable(sampleRate: format.sampleRate, channelCount: format.channelCount) else {
-                errorMessage = Self.unusableInputText
-                stop()
-                return
-            }
-            Self.installTap(on: input, format: format, request: request)
-            engine.prepare()
-            try engine.start()
-            isRecording = true
-            task = recognizer?.recognitionTask(with: request) { [weak self] result, error in
-                Task { @MainActor in
-                    if let result {
-                        self?.transcript = result.bestTranscription.formattedString
-                        if result.isFinal { self?.stop() }
-                    }
-                    if let error {
-                        self?.errorMessage = error.localizedDescription
-                        self?.stop()
-                    }
-                }
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-            stop()
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        self.request = request
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard CaptureVoiceCoordinator.inputFormatIsUsable(sampleRate: format.sampleRate, channelCount: format.channelCount) else {
+            throw RecordingError(message: CaptureVoiceCoordinator.unusableInputText)
         }
+        Self.installTap(on: input, format: format, request: request)
+        hasTap = true
+        engine.prepare()
+        try engine.start()
+        task = recognizer.recognitionTask(with: request) { result, error in
+            let words = result?.bestTranscription.formattedString
+            let final = result?.isFinal == true
+            let failure = error?.localizedDescription
+            Task { @MainActor in update(words, final, failure) }
+        }
+    }
+
+    private struct RecordingError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 }
 

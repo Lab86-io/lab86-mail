@@ -51,7 +51,7 @@ afterEach(async () => {
   await act(async () => tree?.unmount());
   globals.IS_REACT_ACT_ENVIRONMENT = was;
 });
-async function render(desk: AgentDesk = data, scoped?: UseQueryResult<AgentDesk>) {
+async function render(desk: AgentDesk = data, scoped?: UseQueryResult<AgentDesk>, filter = 'a') {
   const sent: AgentCommand[] = [];
   const opened: AgentItem[] = [];
   const filters: string[] = [];
@@ -59,7 +59,7 @@ async function render(desk: AgentDesk = data, scoped?: UseQueryResult<AgentDesk>
   await act(async () => {
     tree = create(
       <AgentWorkspace
-        filter="a"
+        filter={filter}
         onFilter={(id) => filters.push(id)}
         open={(row) => opened.push(row)}
         data={desk}
@@ -173,4 +173,34 @@ test('desk cards link to Agents even with no rows and retain all source actions'
     expect(html).toContain('>Open<');
     expect(html).toContain('Archive');
   }
+});
+
+test('research requires its own approval with the reviewed version and edited instruction', async () => {
+  const { sent, click, button } = await render({ ...data, agents: [{ ...agent, action: 'research' }] });
+  await click('Offer');
+  expect(button('Approve & create task')).toBeUndefined();
+  expect(sent).toHaveLength(0);
+  await act(async () =>
+    tree.root.findByType('textarea').props.onChange({ target: { value: 'Compare dates' } }),
+  );
+  await click('Approve & investigate');
+  expect(sent).toEqual([{ op: 'delegate', decision: { itemId: 'row', version: 12 }, text: 'Compare dates' }]);
+});
+
+test('meeting prep configures recurring research without starting a run', async () => {
+  const { sent, click } = await render({ ...data, agents: [], items: [] });
+  await click('Meeting prep');
+  expect(sent).toHaveLength(0);
+  await act(async () => tree.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  expect(sent[0]).toMatchObject({ op: 'create', rule: { subject: 'agenda', action: 'research' } });
+});
+
+test('recent work is available without recurring agents and hidden in a filtered desk', async () => {
+  const recentWork = [{ workId: 'w', title: 'Compare calendar and mail', status: 'Working' }];
+  const { button } = await render({ ...data, agents: [], items: [], recentWork }, undefined, '');
+  expect(button('Compare calendar and mail')).toBeDefined();
+  expect(words(tree.root)).toContain('Working');
+  await act(async () => tree.unmount());
+  await render({ ...data, recentWork });
+  expect(words(tree.root)).not.toContain('Compare calendar and mail');
 });

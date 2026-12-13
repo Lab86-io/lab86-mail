@@ -120,7 +120,7 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
         "calendar_delete_event", "calendar_delete_recurring_series", "calendar_rsvp_event",
         "cancel_scheduled", "delete_draft", "delete_smart_label", "forget",
         "calendar_unsubscribe_calendar", "tasks_delete_board", "tasks_delete_column",
-        "unsubscribe_sender",
+        "unsubscribe_sender", "albatross_start_work",
     ]
 
     /// The gated tools whose action cannot be undone: the confirm reads red
@@ -155,6 +155,8 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
             ?? "this event"
         let name = (input["name"] ?? input["label"] ?? input["title"])?.stringValue?.nilIfBlank
         switch toolName {
+        case "albatross_start_work":
+            return input["instruction"]?.stringValue?.nilIfBlank ?? "Start background work?"
         case "schedule_send":
             return "Schedule this email to \(input["to"]?.stringValue?.nilIfBlank ?? "the recipient")"
         case "calendar_create_event":
@@ -295,6 +297,7 @@ final class AssistantChatModel {
     private(set) var scope: AssistantChatScope
     private(set) var messages: [AssistantChatMessage] = []
     private(set) var isStreaming = false
+    var presentsVoice = false
     /// The document open in a Work thread's document mode, sent with every
     /// turn while it is open (docs/albatross-document-handoff.md, D5).
     var documentAttachment: DocumentContextAttachment?

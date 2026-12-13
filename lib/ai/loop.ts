@@ -219,6 +219,7 @@ export const AGENT_TOOL_NAMES = new Set([
   'albatross_list_add',
   'albatross_metric_log',
   'albatross_capture_work',
+  'albatross_start_work',
   'area_list',
   'area_home',
   'area_inbox',
@@ -415,7 +416,8 @@ export function liftToolsForAgent(
     if (!AGENT_TOOL_NAMES.has(name)) continue;
     if (clientPlatform !== 'web' && isWebOnlyTool(name)) continue;
     const risk = toolRisk(t);
-    const paused = options.pausedRisks?.has(risk) ?? false;
+    const paused =
+      options.pausedRisks?.has(risk) || (risk === 'delegate' && options.pausedRisks?.has('write_self'));
     lifted[name] = aiTool({
       description: t.description,
       // Calls that reach another person or cannot be undone wait for the
@@ -435,7 +437,7 @@ export function liftToolsForAgent(
       // It offers the one deck brief that this user's renderer takes.
       inputSchema: modelInputSchema(name === 'document_create' ? documentCreateModelInput(deckV2) : t.input),
       toModelOutput: ({ output }: { output: unknown }) => toolModelOutput(name, output),
-      execute: async (args: unknown, options?: { abortSignal?: AbortSignal }) => {
+      execute: async (args: unknown, options?: { abortSignal?: AbortSignal; toolCallId?: string }) => {
         if (paused) return pausedToolResult(name, risk);
         // A stored call skips the SDK parse on resume. Repair here too, so the
         // checkpoint and the timeout below cover it.
@@ -517,6 +519,7 @@ export function liftToolsForAgent(
             presentationChoicesDelegated: presentationSession?.delegate,
             runId: context.runId,
             toolExecutionKey: key,
+            toolCallId: options?.toolCallId,
             abortSignal,
           });
         };

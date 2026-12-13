@@ -7,7 +7,7 @@ export const agentDefinition = z.object({
   sender: z.string().trim().max(254).toLowerCase(),
   subject: z.string().trim().max(120),
   instruction: z.string().trim().min(1).max(800),
-  action: z.enum(['reply', 'task', 'track']),
+  action: z.enum(['reply', 'task', 'track', 'research']),
   fields: z.array(z.string().trim().min(1).max(36)).max(4),
 });
 export type AgentDefinition = z.infer<typeof agentDefinition>;
@@ -66,8 +66,10 @@ export type AgentItem = {
   text?: string;
   values?: string[];
   receipt?: string;
+  workId?: string;
 };
 export type AgentDesk = {
+  recentWork?: { workId: string; title: string; status: string; summary?: string }[];
   accounts: { accountId: string; email: string }[];
   agents: MailAgent[];
   items: AgentItem[];
@@ -85,7 +87,16 @@ export const decisionSchema = z.object({
 });
 export type AgentDecision = z.infer<typeof decisionSchema>;
 export type AgentJob = { agent: MailAgent; item: AgentItem; userId: string; lease: number; body: string };
+const workInstruction = z.string().trim().min(1).max(2000);
+const decisionRef = z.object({ itemId: z.string().min(1).max(80), version: z.number() });
 export const agentCommand = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('delegate'), decision: decisionRef, text: workInstruction }),
+  z.object({
+    op: z.literal('work'),
+    requestId: z.string().uuid(),
+    decision: decisionRef.optional(),
+    text: workInstruction,
+  }),
   z.object({ op: z.literal('create'), rule: agentDefinition }),
   z.object({ op: z.enum(['activate', 'pause', 'scan', 'remove']), agentId: z.string().min(1) }),
   z.object({ op: z.enum(['dismiss', 'retry', 'close']), itemId: z.string().min(1), version: z.number() }),

@@ -1,9 +1,12 @@
 import { ConvexError } from 'convex/values';
+import { goalRunsEnabled } from '@/lib/albatross/goal-run-contract';
+import { stepRunsEnabled } from '@/lib/albatross/step-run-policy';
 import { AuthRequiredError, requireCurrentUser } from '@/lib/auth/current-user';
 import { api, convexMutation, convexQuery } from '@/lib/hosted/convex';
 import { approveAgentItem } from '@/lib/mail/agent-runtime';
 import { agentCommand, definitionProblem } from '@/lib/mail/agents';
 import { enforceUserRateLimit, RateLimitError, rateLimitJson } from '@/lib/rate-limit';
+import { detectSecretShapes } from '@/lib/secure/redact';
 
 export const runtime = 'nodejs';
 function problem(error: string, status = 400) {
@@ -42,6 +45,18 @@ export function createAgentRoute(
         if (error) return problem(error);
         const agentId = await deps.mutate(api.mailAgents.create, { userId, proposed: false, rule: cmd.rule });
         return Response.json({ agentId });
+      }
+      if (cmd.op === 'work' || cmd.op === 'delegate') {
+        if (!stepRunsEnabled()) return problem('Background work is turned off.', 403);
+        if (detectSecretShapes(cmd.text).length)
+          return problem('Remove sensitive numbers or keys before starting work.');
+        const result = await deps.mutate<{ outdated?: boolean }>(api.mailAgents.startWork, {
+          ...cmd,
+          userId,
+          goal: goalRunsEnabled(userId),
+        });
+        if (result.outdated) return problem('The email changed. Review the latest message.', 409);
+        return Response.json(result);
       }
       if (cmd.op === 'approve') {
         const result = await deps.approve(user, cmd);

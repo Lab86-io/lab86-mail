@@ -33,7 +33,7 @@ import {
   albatrossSplitWork,
   albatrossUpdateProject,
 } from './albatross';
-import { albatrossHandleStep } from './albatross-runs';
+import { albatrossHandleStep, albatrossStartWork } from './albatross-runs';
 import {
   areaAddFact,
   areaArchive,
@@ -351,6 +351,7 @@ const allTools: AnyTool[] = [
   personalDetailsSave,
   secureDetailsList,
   albatrossHandleStep,
+  albatrossStartWork,
   forget,
   listMemories,
   calendarFreeBusy,

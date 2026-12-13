@@ -8,16 +8,23 @@ import { notificationAction } from '../components/notifications/model';
 import { api, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import schema from '../convex/schema';
+import { executeCheckpointedTool } from '../lib/ai/execution';
+import { ToolRetrySafe, ToolTimeoutError } from '../lib/ai/tool-errors';
 import { bindInboxTool } from '../lib/albatross/inbox-context';
+import { formatWorkChatContext } from '../lib/albatross/work-chat-context';
 import * as hosted from '../lib/hosted/convex';
 import { approveAgentItem, processAgentItem } from '../lib/mail/agent-runtime';
 import { type AgentDefinition, definitionProblem, matchingSender } from '../lib/mail/agents';
 import { releaseDueMailDigests } from '../lib/notifications/mail-digest';
+import { albatrossStartWork } from '../lib/tools/albatross-runs';
 import { mailAgentDesk, proposeMailAgent } from '../lib/tools/mail-follow-up';
 
 const modules = {
   '../convex/_generated/api.js': () => import('../convex/_generated/api.js'),
   '../convex/albatrossNotifications.ts': () => import('../convex/albatrossNotifications'),
+  '../convex/agentExecution.ts': () => import('../convex/agentExecution'),
+  '../convex/albatrossStepRuns.ts': () => import('../convex/albatrossStepRuns'),
+  '../convex/albatrossWorkV2.ts': () => import('../convex/albatrossWorkV2'),
   '../convex/mailAgents.ts': () => import('../convex/mailAgents'),
   '../convex/mailCorpus.ts': () => import('../convex/mailCorpus'),
 };
@@ -374,7 +381,7 @@ test('assistant can only propose scoped rules and inspect bounded rows outside a
     expect(response.items).toHaveLength(30);
     expect(JSON.stringify(response)).not.toContain('private content');
     expect(response.more).toBe(true);
-    for (const name of ['propose_mail_agent', 'mail_agent_desk'])
+    for (const name of ['propose_mail_agent', 'mail_agent_desk', 'albatross_start_work'])
       expect(bindInboxTool(focus, name, {}).ok).toBe(false);
   } finally {
     mutation.mockRestore();
@@ -616,4 +623,247 @@ test('a task approval creates one linked card using the owner’s edited title',
     ],
   ]);
   expect((await desk()).items[0].status).toBe('done');
+});
+
+test('research approval queues a real run against verified mail, exactly once across retries', async () => {
+  const { t, desk, ready } = await setup('research');
+  const { itemId, version } = await ready();
+  const input = {
+    ...auth,
+    op: 'delegate' as const,
+    text: 'Compare this quote with last month.',
+    decision: { itemId, version },
+    goal: false,
+  };
+  await expect(
+    t.mutation(api.mailAgents.decide, { ...auth, op: 'approve', text: 'Task?', itemId, version }),
+  ).rejects.toThrow('proposed action');
+  await expect(t.mutation(api.mailAgents.startWork, { ...input, userId: 'other' })).rejects.toThrow(
+    'decision changed',
+  );
+  await expect(
+    t.mutation(api.mailAgents.startWork, { ...input, decision: { itemId, version: version - 1 } }),
+  ).rejects.toThrow('decision changed');
+  const result = await t.mutation(api.mailAgents.startWork, input);
+  if (!result.workId) throw new Error('Expected a work thread');
+  const workId = result.workId;
+  expect((await desk()).items[0]).toMatchObject({ status: 'done', receipt: 'Investigation started', workId });
+  expect(await t.mutation(api.mailAgents.startWork, input)).toMatchObject({ workId });
+  await expect(t.mutation(api.mailAgents.startWork, { ...input, text: 'Another request' })).rejects.toThrow(
+    'already started',
+  );
+  const runs = await t.run((ctx) => ctx.db.query('albatrossStepRuns').collect());
+  expect(runs).toHaveLength(1);
+  const detail = await t.query(api.albatrossWorkV2.workDetail, { ...auth, workId });
+  expect(detail.work).toMatchObject({ userId, rawText: input.text, conversationId: `work_${workId}` });
+  expect(detail.work.agentAssignment?.mode).toBe('research');
+  expect((await desk()).recentWork).toEqual([]);
+  const global = () => t.query(api.mailAgents.desk, auth);
+  expect((await global()).recentWork).toMatchObject([{ workId, title: input.text, status: 'Queued' }]);
+  expect((await t.query(api.mailAgents.desk, { ...auth, userId: 'other' })).recentWork).toEqual([]);
+  await t.run((ctx) =>
+    ctx.db.patch(runs[0]._id, { state: 'handed_off', active: false, summary: 'Checked both offers.' }),
+  );
+  expect((await global()).recentWork).toMatchObject([
+    { workId, status: 'Ready for you', summary: 'Checked both offers.' },
+  ]);
+  await t.run((ctx) => ctx.db.patch(workId, { workState: 'archived' }));
+  expect((await global()).recentWork).toEqual([]);
+  expect(detail.evidence[0].claim).toBe('Linked email from june@example.com');
+  for (const audience of ['chat', 'runner'] as const) {
+    const context = formatWorkChatContext({ work: detail.work, evidence: [] }, { audience });
+    expect(context).toContain('"account":"work","threadId":"thread"');
+    expect(context).toContain('Selected message id: one');
+  }
+  expect(detail.execution.currentStep?.stepMode).toBe('agent_does');
+  expect(runs[0]).toMatchObject({
+    workId,
+    state: 'queued',
+    trigger: 'user',
+    stepKey: detail.execution.currentStep?.key,
+    stepIdentity: detail.execution.currentStep?.identity,
+  });
+});
+
+test('custom questions preserve a pending approval and cannot turn it into a research approval', async () => {
+  const { t, desk, ready, control } = await setup();
+  const { itemId, version } = await ready();
+  const command = {
+    ...auth,
+    text: 'Check availability',
+    op: 'work' as const,
+    requestId: crypto.randomUUID(),
+    decision: { itemId, version },
+    goal: true,
+  };
+  await expect(t.mutation(api.mailAgents.startWork, { ...command, op: 'delegate' })).rejects.toThrow(
+    'proposed investigation',
+  );
+  await control('pause');
+  await expect(t.mutation(api.mailAgents.startWork, command)).rejects.toThrow('Resume');
+  await control('activate');
+  const result = await t.mutation(api.mailAgents.startWork, command);
+  expect((await desk()).items[0]).toMatchObject({ status: 'ready', updatedAt: version });
+  expect(await t.run((ctx) => ctx.db.query('albatrossStepRuns').first())).toMatchObject({
+    workId: result.workId,
+    goal: true,
+    stepKey: 'goal',
+  });
+});
+
+test('agent work uses the signed-in owner, refuses secrets or stale mail and honors the off switch', async () => {
+  const { t, query, mutate, ready, deliver, desk } = await setup('research');
+  const route = createAgentRoute({
+    user: async () => user,
+    limit: async () => undefined,
+    query,
+    mutate,
+    approve: approveAgentItem,
+  });
+  const post = (body: unknown) =>
+    route(
+      new Request('https://example.invalid/api/mail-agents', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    );
+  const command = {
+    op: 'work',
+    requestId: crypto.randomUUID(),
+    text: 'Prepare for my meetings',
+    userId: 'spoof',
+  };
+  const old = process.env.LAB86_STEP_RUNS;
+  try {
+    process.env.LAB86_STEP_RUNS = 'off';
+    expect((await post(command)).status).toBe(403);
+    process.env.LAB86_STEP_RUNS = 'on';
+    expect((await post({ ...command, text: 'My SSN is 123-45-6789' })).status).toBe(400);
+    expect((await post({ ...command, decision: { itemId: 'x' } })).status).toBe(400);
+    const first = await (await post(command)).json();
+    expect(first.workId).toBeTruthy();
+    expect((await (await post(command)).json()).workId).toBe(first.workId);
+    expect(await t.run((ctx) => ctx.db.query('albatrossIntents').collect())).toMatchObject([
+      { userId, rawText: command.text },
+    ]);
+    const { itemId, version } = await ready();
+    await deliver([
+      {
+        ...incoming,
+        providerMessageId: 'later',
+        subject: 'Different',
+        receivedAt: incoming.receivedAt + 4000,
+      },
+    ]);
+    const stale = await post({ op: 'delegate', text: 'Compare', decision: { itemId, version } });
+    expect(stale.status).toBe(409);
+    expect((await desk()).items[0].status).toBe('outdated');
+    expect(await t.run((ctx) => ctx.db.query('albatrossStepRuns').collect())).toHaveLength(1);
+  } finally {
+    if (old === undefined) delete process.env.LAB86_STEP_RUNS;
+    else process.env.LAB86_STEP_RUNS = old;
+  }
+});
+
+test('a full queue rolls back the investigation, source and approval together', async () => {
+  const { t, ready, desk, mutate } = await setup('research');
+  const { itemId, version } = await ready();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 30; i++)
+      await ctx.db.insert('albatrossStepRuns', {
+        userId,
+        workId: String(i),
+        stepKey: 'one',
+        stepIdentity: 'one',
+        stepTitle: 'One',
+        trigger: 'user',
+        state: 'queued',
+        active: true,
+        availableAt: 1,
+        attempts: 0,
+        log: [],
+        artifacts: [],
+        createdAt: 1,
+        updatedAt: 1,
+      });
+  });
+  await expect(
+    t.mutation(api.mailAgents.startWork, {
+      ...auth,
+      op: 'delegate',
+      text: 'Compare',
+      decision: { itemId, version },
+      goal: false,
+    }),
+  ).rejects.toThrow('Too much work');
+  expect((await desk()).items[0].status).toBe('ready');
+  expect(await t.run((ctx) => ctx.db.query('albatrossIntents').collect())).toHaveLength(0);
+  expect(await t.run((ctx) => ctx.db.query('albatrossEvidence').collect())).toHaveLength(0);
+
+  const stub = spyOn(hosted, 'convexMutation').mockImplementation(mutate);
+  try {
+    const retry = () => checkpointedStart('full', mutate);
+    await expect(retry()).rejects.toBeInstanceOf(ToolRetrySafe);
+    const row = await t.run((ctx) => ctx.db.query('albatrossStepRuns').first());
+    await t.run((ctx) => ctx.db.delete(row!._id));
+    const result = await retry();
+    expect(result).toMatchObject({ receipt: 'Work started' });
+    expect(await retry()).toEqual(result);
+    expect(stub).toHaveBeenCalledTimes(2);
+    expect(stub.mock.calls[1][1]).toEqual(stub.mock.calls[0][1]);
+    expect(await t.run((ctx) => ctx.db.query('albatrossIntents').collect())).toHaveLength(1);
+  } finally {
+    stub.mockRestore();
+  }
+});
+
+function checkpointedStart(runId: string, mutate: typeof hosted.convexMutation) {
+  const args = { instruction: 'Compare the offers' };
+  return executeCheckpointedTool(
+    { userId, runId, name: albatrossStartWork.name, mutating: true, args },
+    () => albatrossStartWork.handler(args, { userId, agent: 'ai', toolCallId: `approved-${runId}` }),
+    { convexMutation: mutate },
+  );
+}
+
+test('lost acknowledgements and timeouts leave the assignment checkpoint uncertain', async () => {
+  const { mutate } = await setup();
+  const stub = spyOn(hosted, 'convexMutation');
+  try {
+    for (const failure of [new Error('connection lost'), new ToolTimeoutError('deadline')]) {
+      stub.mockRejectedValueOnce(failure);
+      const retry = () => checkpointedStart(failure.name, mutate);
+      await expect(retry()).rejects.toThrow(failure.message);
+      await expect(retry()).rejects.toThrow('may have committed');
+    }
+    expect(stub).toHaveBeenCalledTimes(2);
+  } finally {
+    stub.mockRestore();
+  }
+});
+
+test('the approved chat tool deduplicates the same call and rejects direct or sensitive requests', async () => {
+  const { t, mutate } = await setup();
+  const stub = spyOn(hosted, 'convexMutation').mockImplementation(mutate);
+  const ctx = { userId, agent: 'ai' as const, toolCallId: 'xyz' };
+  const input = { instruction: 'Compare with the last offer' };
+  const before = process.env.LAB86_STEP_RUNS;
+  try {
+    await expect(albatrossStartWork.handler(input, { ...ctx, agent: 'user' })).rejects.toThrow('approved');
+    process.env.LAB86_STEP_RUNS = 'off';
+    await expect(albatrossStartWork.handler(input, ctx)).rejects.toThrow('turned off');
+    process.env.LAB86_STEP_RUNS = 'on';
+    await expect(albatrossStartWork.handler({ instruction: '123-45-6789' }, ctx)).rejects.toThrow(
+      'sensitive',
+    );
+    const first = await albatrossStartWork.handler(input, ctx);
+    expect(first.title).toBe(input.instruction);
+    expect((await albatrossStartWork.handler(input, ctx)).workId).toBe(first.workId);
+    expect(await t.run((ctx) => ctx.db.query('albatrossStepRuns').collect())).toHaveLength(1);
+  } finally {
+    stub.mockRestore();
+    if (before === undefined) delete process.env.LAB86_STEP_RUNS;
+    else process.env.LAB86_STEP_RUNS = before;
+  }
 });

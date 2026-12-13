@@ -22,7 +22,140 @@ import Testing
             "op": .string("approve"), "itemId": .string("one"), "version": .number(200), "text": .string("Changed")
         ]))
         #expect(desk.items[0].command("dismiss", text: "draft").objectValue?["text"] == nil)
+        let ref: JSONValue = .object(["itemId": .string("one"), "version": .number(200)])
+        #expect(desk.items[0].command("delegate", text: "Compare rates") == .object([
+            "op": .string("delegate"), "decision": ref, "text": .string("Compare rates")
+        ]))
+        var work = AgentWorkRequest()
+        let first = work.command(text: "Any conflicts?", item: desk.items[0])
+        #expect(first["decision"] == ref)
+        #expect(first["op"] == .string("work"))
+        #expect(work.command(text: "Any conflicts?", item: desk.items[0]) == first)
+        let changed = work.command(text: "Review my calendar", item: nil)
+        #expect(changed["requestId"] != first["requestId"])
+        #expect(changed["decision"] == nil)
         #expect(throws: (any Error).self) { try MailAgentDesk.decode(.object([:])) }
+    }
+
+    @Test func recentWorkHasItsOwnConversationAndStatus() throws {
+        let data = """
+        {"agents":[],"accounts":[],"items":[],"more":false,"paused":false,"recentWork":[
+        {"workId":"work-a","title":"Compare rates","status":"Working"},
+        {"workId":"work-b","title":"Find a slot","status":"Ready for you","summary":"Two openings"}
+        ]}
+        """
+        let desk = try JSONDecoder().decode(MailAgentDesk.self, from: Data(data.utf8))
+        #expect(desk.recentWork?.first?.id == "work-a")
+        #expect(desk.recentWork?.last?.summary == "Two openings")
+        #expect(desk.recentWork?.last?.status == "Ready for you")
+    }
+
+    @Test func handsFreePausesForSecretsAndDecisions() {
+        let input = AssistantInlineApproval(id: "approval", toolCallID: "tool", toolName: "albatross_start_work",
+                                            input: .object([:]), usesApprovalResponse: true, title: "Start work?",
+                                            metadata: [], confirmLabel: "Start", denyLabel: "Cancel", destructive: false)
+        let pending = AssistantChatMessage(id: "a", role: .assistant, parts: [.approval(input)])
+        let question = AssistantQuestionPart(id: "q", toolCallID: "tool", kind: .form, input: .object([:]))
+        let form = AssistantChatMessage(id: "b", role: .assistant, parts: [.question(question)])
+        let later = AssistantChatMessage(id: "later", role: .assistant, text: "Done")
+        #expect(VoiceTurn.needsReview([form, later]))
+        #expect(VoiceTurn.needsReview([pending, later]))
+        #expect(!VoiceTurn.listening.canSubmit("yes", active: true, streaming: false, messages: [pending, later]))
+        #expect(!VoiceTurn.listening.canSubmit("yes", active: true, streaming: false, messages: [form, later]))
+
+        var declined = input
+        declined.decision = false
+        var answered = question
+        answered.answer = .string("yes")
+        let reviewed = AssistantChatMessage(id: "c", role: .assistant, parts: [.approval(declined), .question(answered)])
+        #expect(!VoiceTurn.needsReview([reviewed, later]))
+        #expect(VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: false, messages: [reviewed, later]))
+        #expect(!VoiceTurn.listening.canSubmit("123-45-6789", active: true, streaming: false, messages: []))
+        #expect(!VoiceTurn.listening.canSubmit(" ", active: true, streaming: false, messages: []))
+        #expect(!VoiceTurn.listening.canSubmit("Check mail", active: false, streaming: false, messages: []))
+        #expect(!VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: true, messages: []))
+        #expect(VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: false, messages: []))
+        for turn in [VoiceTurn.ready, .waiting, .paused, .speaking, .review] {
+            #expect(!turn.canSubmit("Check mail", active: true, streaming: false, messages: []))
+        }
+    }
+
+    @Test func stoppingDictationReceivesTheLastWordButCancellationDiscardsLateResults() async {
+        let source = FakeSpeechInput()
+        let input = CaptureVoiceCoordinator(input: source)
+        input.sceneChanged(.active)
+        await input.toggle()
+        let first = source.event
+        first?("last", false, nil)
+        input.finish()
+        #expect(!input.isRecording && input.isFinishing && input.isCapturing)
+        #expect(source.finishes == 1 && source.cancels == 0)
+        first?("last word", true, nil)
+        #expect(input.transcript == "last word" && !input.isCapturing)
+        await input.toggle()
+        let cancelled = source.event
+        input.finish()
+        input.stop()
+        await input.toggle()
+        source.event?("fresh", false, nil)
+        cancelled?("old", true, nil)
+        first?("older", true, nil)
+        #expect(input.transcript == "fresh" && input.isRecording)
+        input.sceneChanged(.inactive)
+        #expect(!input.isCapturing)
+    }
+
+    @Test func microphoneWaitsForActivationAndCannotRestartAfterBackgrounding() async {
+        let source = FakeSpeechInput()
+        let input = CaptureVoiceCoordinator(input: source)
+        input.sceneChanged(.active)
+        source.onPermission = { [weak input, weak source] in
+            input?.sceneChanged(.inactive)
+            Task { @MainActor in
+                #expect(source?.starts == 0)
+                input?.sceneChanged(.active)
+            }
+        }
+        await input.toggle()
+        #expect(input.isRecording && source.starts == 1)
+        input.stop()
+        source.onPermission = { [weak input] in
+            input?.sceneChanged(.inactive)
+            Task { @MainActor in input?.sceneChanged(.background) }
+        }
+        await input.toggle()
+        input.sceneChanged(.active)
+        #expect(!input.isCapturing && source.starts == 1)
+        source.onPermission = nil
+        source.allowMic = false
+        await input.toggle()
+        #expect(!input.isCapturing && source.starts == 1)
+        #expect(input.transcript.isEmpty && input.errorMessage != nil)
+    }
+
+    @Test func voiceReadsOnlyAnOptedInCompletedReplyFromThisConversation() {
+        let voice = ConversationVoice()
+        let answer = AssistantChatMessage(id: "a", role: .assistant, text: "Two conflicts.")
+        #expect(ConversationVoice.joined("Any", "conflicts") == "Any conflicts")
+        #expect(ConversationVoice.joined("Any ", "conflicts") == "Any conflicts")
+        #expect(ConversationVoice.joined("Any", "") == "Any")
+        voice.prepareReply(in: "one", lastID: nil)
+        #expect(voice.reply(in: "one", last: answer) == nil)
+        voice.readsReplies = true
+        voice.prepareReply(in: "one", lastID: nil)
+        #expect(voice.reply(in: "two", last: answer) == nil)
+        voice.prepareReply(in: "one", lastID: "a")
+        #expect(voice.reply(in: "one", last: answer) == nil)
+        voice.prepareReply(in: "one", lastID: nil)
+        #expect(voice.reply(in: "one", last: .init(id: "u", role: .user, text: "Private question")) == nil)
+        voice.prepareReply(in: "one", lastID: nil)
+        #expect(voice.reply(in: "one", last: answer) == "Two conflicts.")
+        #expect(voice.reply(in: "one", last: answer) == nil)
+        voice.prepareReply(in: "one", lastID: nil)
+        voice.reset()
+        #expect(voice.reply(in: "one", last: answer) == nil)
+        #expect(!voice.readsReplies)
+        #expect(!voice.input.isCapturing)
     }
 
     @Test func refreshFollowsTheSelectedAgentAndHidesThePreviousSlice() {
@@ -46,4 +179,25 @@ import Testing
         #expect(navigation.threadRoute == nil)
         #expect(PrimaryTab.agents.title == "Agents")
     }
+}
+
+@MainActor private final class FakeSpeechInput: SpeechInput {
+    var allowMic = true
+    var onPermission: (() -> Void)?
+    var starts = 0
+    var finishes = 0
+    var cancels = 0
+    var event: (@MainActor @Sendable (String?, Bool, String?) -> Void)?
+
+    func speechPermission() async -> Bool { true }
+    func microphonePermission() async -> Bool {
+        onPermission?()
+        return allowMic
+    }
+    func begin(_ update: @escaping @MainActor @Sendable (String?, Bool, String?) -> Void) throws {
+        starts += 1
+        event = update
+    }
+    func finish() { finishes += 1 }
+    func cancel() { cancels += 1 }
 }

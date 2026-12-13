@@ -99,6 +99,52 @@ function handlerSpy(name: string) {
 }
 
 describe('server-enforced approval for tools that reach another person', () => {
+  test('a spoken background request waits for the exact instruction, then runs once with the same call id', async () => {
+    const toolName = 'albatross_start_work';
+    const handler = handlerSpy(toolName);
+    const input = {
+      instruction: 'Compare the three vendor quotes against my meeting notes and report the tradeoffs.',
+    };
+    const toolCallId = 'background-123';
+    const { events } = await run(
+      [
+        model([
+          { type: 'tool-call', toolCallId, toolName, input: JSON.stringify(input) },
+          finish('tool-calls'),
+        ]),
+      ],
+      [{ role: 'user', content: 'Keep working on that.' }],
+      { clientPlatform: 'ios' },
+    );
+    expect(handler).not.toHaveBeenCalled();
+    expect(events.find((e) => e.type === 'data-tool-approval')?.data).toMatchObject({
+      title: 'Start background work?',
+      description: input.instruction,
+      confirmLabel: 'Start work',
+    });
+    for (const approved of [false, true]) {
+      await run(
+        [model([...text('OK'), finish()])],
+        sanitizeToolPairs([
+          { role: 'user', content: 'Keep working on that.' },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'tool-call', toolCallId, toolName, input },
+              { type: 'tool-approval-request', approvalId: 'confirm', toolCallId },
+            ],
+          },
+          { role: 'tool', content: [{ type: 'tool-approval-response', approvalId: 'confirm', approved }] },
+        ]),
+        { userId: null, clientPlatform: 'ios' },
+      );
+      expect(handler).toHaveBeenCalledTimes(approved ? 1 : 0);
+    }
+    expect(handler.mock.calls[0][1]).toMatchObject({ agent: 'ai', toolCallId });
+    const paused = liftToolsForAgent('batch', 'UTC', undefined, { pausedRisks: new Set(['write_self']) });
+    expect((await paused[toolName].execute(input)).ok).toBe(false);
+  });
+
   test('schedule_send stops at an approval request and never runs without an answer', async () => {
     const handler = handlerSpy('schedule_send');
     const { events } = await run(

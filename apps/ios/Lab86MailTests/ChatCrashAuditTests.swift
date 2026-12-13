@@ -88,7 +88,7 @@ struct ChatCrashAuditTests {
             "schedule_send", "calendar_create_event", "calendar_update_event", "calendar_delete_event",
             "calendar_delete_recurring_series", "calendar_rsvp_event", "cancel_scheduled", "delete_draft",
             "delete_smart_label", "forget", "calendar_unsubscribe_calendar", "tasks_delete_board",
-            "tasks_delete_column", "unsubscribe_sender",
+            "tasks_delete_column", "unsubscribe_sender", "albatross_start_work",
         ]
         #expect(AssistantInlineApproval.gatedTools == server)
         #expect(AssistantInlineApproval.destructiveGatedTools.isSubset(of: server))

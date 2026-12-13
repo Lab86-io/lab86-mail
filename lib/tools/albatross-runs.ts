@@ -1,6 +1,14 @@
+import { createHash } from 'node:crypto';
+import { ConvexError } from 'convex/values';
 import { z } from 'zod';
+import { ToolFailedBeforeWrite, ToolRetrySafe } from '../ai/tool-errors';
+import { goalRunsEnabled } from '../albatross/goal-run-contract';
 import { StepExecutionError } from '../albatross/step-execution';
+import { stepRunsEnabled } from '../albatross/step-run-policy';
 import { handleStepFromThread, StepRunStartError, stopStepFromThread } from '../albatross/step-run-start';
+import { api, convexMutation } from '../hosted/convex';
+import { detectSecretShapes } from '../secure/redact';
+import { truncateText } from '../shared/text';
 import { defineTool, type ToolContext } from './registry';
 
 // The thread's control of step runs (docs/albatross-thread.md, "One voice,
@@ -36,6 +44,42 @@ function checkedMessage(check: {
   if (check.nextRunId) return 'Checked the step off. Albatross started on the next step.';
   return 'Checked the step off. The next step is with the user.';
 }
+
+// One explicit assignment from a chat. The SDK's call id survives an approval
+// replay. A tool argument cannot choose or replace that identity.
+export const albatrossStartWork = defineTool({
+  name: 'albatross_start_work',
+  category: 'ai',
+  risk: 'delegate',
+  mutating: true,
+  description:
+    'Only when asked to keep working in the background on a NEW assignment. Show the exact self-contained instruction for approval. After approval a live Work thread starts. For an existing Work use albatross_handle_step.',
+  input: z.object({ instruction: z.string().trim().min(1).max(2000) }),
+  output: z.object({ workId: z.string(), title: z.string(), receipt: z.string() }),
+  async handler({ instruction }, ctx) {
+    const userId = userIdOf(ctx);
+    if (ctx.agent !== 'ai' || !ctx.toolCallId)
+      throw new ToolFailedBeforeWrite('Start work from an approved chat request.');
+    if (!stepRunsEnabled()) throw new ToolFailedBeforeWrite('Background work is turned off.');
+    if (detectSecretShapes(instruction).length)
+      throw new ToolFailedBeforeWrite('Remove sensitive numbers or keys before starting work.');
+    const requestId = createHash('sha256').update(ctx.toolCallId).digest('hex').slice(0, 36);
+    const result = await convexMutation<{ workId: string; receipt: string }>(api.mailAgents.startWork, {
+      userId,
+      requestId,
+      text: instruction,
+      op: 'work',
+      goal: goalRunsEnabled(userId),
+    }).catch((error: unknown) => {
+      // Application rejections roll back the entire mutation. A transport
+      // failure can come after commit, so leave that checkpoint uncertain.
+      if (error instanceof ConvexError && typeof error.data === 'string')
+        throw new ToolRetrySafe(error.data, { cause: error, code: 'assignment_rejected' });
+      throw error;
+    });
+    return { ...result, title: truncateText(instruction, 140) };
+  },
+});
 
 export const albatrossHandleStep = defineTool({
   name: 'albatross_handle_step',

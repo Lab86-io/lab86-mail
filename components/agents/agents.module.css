@@ -456,3 +456,27 @@
     font-size: 28px;
   }
 }
+
+.recent {
+  border-block: var(--line);
+  padding-block: 10px;
+  margin-bottom: 16px;
+}
+.desk .recent button {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr) auto;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  align-items: center;
+}
+.recent span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.desk .recent button:hover {
+  background: var(--soft);
+}

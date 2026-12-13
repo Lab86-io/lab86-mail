@@ -535,7 +535,7 @@ export default defineSchema({
     subject: v.string(),
     instruction: v.string(),
     fields: v.array(v.string()),
-    action: v.union(v.literal('reply'), v.literal('task'), v.literal('track')),
+    action: v.union(v.literal('reply'), v.literal('task'), v.literal('track'), v.literal('research')),
     status: v.union(v.literal('proposed'), v.literal('active'), v.literal('paused')),
     enabledAt: v.number(),
     updatedAt: v.number(),
@@ -574,6 +574,7 @@ export default defineSchema({
     text: v.optional(v.string()),
     values: v.optional(v.array(v.string())),
     receipt: v.optional(v.string()),
+    workId: v.optional(v.id('albatrossIntents')),
   })
     .index('by_user', ['userId'])
     .index('by_user_account', ['userId', 'accountId'])
@@ -1744,6 +1745,14 @@ export default defineSchema({
   // preserved verbatim; parse/plan output layers on top without replacing it.
   albatrossIntents: defineTable({
     userId: v.string(),
+    // The capability boundary belongs to the Work, including later runs.
+    agentAssignment: v.optional(
+      v.object({
+        mode: v.union(v.literal('research'), v.literal('work')),
+        startedAt: v.number(),
+        mail: v.optional(v.object({ account: v.string(), threadId: v.string(), messageId: v.string() })),
+      }),
+    ),
     externalId: v.optional(v.string()),
     rawText: v.string(),
     transcript: v.optional(v.string()),
@@ -1972,6 +1981,7 @@ export default defineSchema({
     .index('by_user', ['userId'])
     .index('by_user_status', ['userId', 'status'])
     .index('by_user_external', ['userId', 'externalId'])
+    .index('by_user_assignment', ['userId', 'agentAssignment.startedAt'])
     .index('by_updatedAt', ['updatedAt'])
     .index('by_user_updatedAt', ['userId', 'updatedAt'])
     .index('by_user_primary_area', ['userId', 'primaryAreaId'])

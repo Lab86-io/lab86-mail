@@ -53,7 +53,13 @@ export function bindInboxTool(focus: InboxFocus, name: string, input: unknown) {
             row.threadId === args.threadId &&
             row.account === (name === 'watch_mail_reply' ? args.accountId : args.account),
         )));
-  if (outsideArea || outsideSelection || name === 'propose_mail_agent' || name === 'mail_agent_desk') {
+  if (
+    outsideArea ||
+    outsideSelection ||
+    name === 'albatross_start_work' ||
+    name === 'propose_mail_agent' ||
+    name === 'mail_agent_desk'
+  ) {
     return {
       ok: false as const,
       status: 'outside_inbox',
