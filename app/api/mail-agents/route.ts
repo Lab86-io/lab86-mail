@@ -23,10 +23,15 @@ export function createAgentRoute(
       const user = await deps.user();
       const { userId } = user;
       await deps.limit({ userId, key: 'mail-agents', limit: 60, windowMs: 60000 });
-      if (request.method === 'GET')
-        return Response.json(await deps.query(api.mailAgents.desk, { userId }), {
-          headers: { 'Cache-Control': 'private, no-store' },
-        });
+      if (request.method === 'GET') {
+        const agentId = new URL(request.url).searchParams.get('agentId');
+        return Response.json(
+          await deps.query(api.mailAgents.desk, agentId ? { userId, agentId } : { userId }),
+          {
+            headers: { 'Cache-Control': 'private, no-store' },
+          },
+        );
+      }
       if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))
         return problem('Expected JSON.', 415);
       const parsed = agentCommand.safeParse(await request.json().catch(() => null));

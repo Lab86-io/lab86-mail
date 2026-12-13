@@ -18,6 +18,7 @@ import { internalAction, internalMutation, internalQuery, mutation, query } from
 import { fanOutInternalPost, now, requireInternalSecret } from './lib';
 import { completeWorkInMutation } from './workCompletion';
 
+const AGENT_REVIEW_LINK = '/?view=agents';
 const DEFAULT_TZ = 'UTC';
 const DEFAULT_CHECKIN_TIME = '19:00';
 const DEFAULT_EMAIL_DELAY = 90;
@@ -1494,7 +1495,7 @@ export async function enqueueWorkNotice(
       entityKind: args.agentDecision ? undefined : args.reply ? 'thread' : 'work',
       entityId: args.agentDecision ? undefined : (args.reply?.thread ?? args.workId),
       deepLink: args.agentDecision
-        ? '/?view=agents'
+        ? AGENT_REVIEW_LINK
         : args.reply
           ? `/mail/thread?${new URLSearchParams(args.reply).toString()}`
           : `/?view=albatrosses&work=${encodeURIComponent(args.workId)}`,
@@ -2326,16 +2327,24 @@ export const hasDueMailDigests = internalQuery({
 });
 
 /**
- * Sends the held mail of one user as one push. A single held message pushes
- * as itself; two or more become one digest notification. Every hold clears.
+ * Claim one destination at a time. Keep the other group's holds intact until
+ * its own push is claimed, including during a rolling app deployment.
  */
 export const claimMailDigest = mutation({
   args: { internalSecret: v.optional(v.string()), userId: v.string(), now: v.optional(v.number()) },
   handler: async (ctx, args) => {
     requireInternalSecret(args.internalSecret);
     const ts = args.now ?? now();
-    const held = await heldRows(ctx, args.userId);
-    if (!held.some((row) => (row.pushHeldUntil ?? 0) <= ts)) return { kind: 'none' as const, count: 0 };
+    const rows = await heldRows(ctx, args.userId);
+    // The index puts the earliest release first. Once due, batch that
+    // destination's holds together for the hourly priority digest.
+    if (!rows.length || (rows[0].pushHeldUntil ?? 0) > ts) return { kind: 'none' as const, count: 0 };
+    const agents = rows[0].deepLink === AGENT_REVIEW_LINK;
+    const held = rows.filter((row) => (row.deepLink === AGENT_REVIEW_LINK) === agents);
+    const anotherDue = rows.some(
+      (row) => (row.deepLink === AGENT_REVIEW_LINK) !== agents && (row.pushHeldUntil ?? 0) <= ts,
+    );
+    const next = anotherDue ? { anotherDue: true } : {};
     if (held.length === 1) {
       const [row] = held;
       await ctx.db.patch(row._id, {
@@ -2343,21 +2352,23 @@ export const claimMailDigest = mutation({
         pushHold: row.pushHold ? { ...row.pushHold, releasedAt: ts } : undefined,
         updatedAt: ts,
       });
-      return { kind: 'single' as const, count: 1, notificationId: String(row._id) };
+      return { kind: 'single' as const, count: 1, notificationId: String(row._id), ...next };
     }
-    const copy = digestCopy(
-      held.map((row) => row.pushHold?.sender || row.title),
-      held.length,
-    );
+    const copy = agents
+      ? { title: `${held.length} decisions to review`, body: 'Open Agents to review the proposed actions.' }
+      : digestCopy(
+          held.map((row) => row.pushHold?.sender || row.title),
+          held.length,
+        );
     const digestId = await ctx.db.insert(
       'albatrossNotifications',
       notificationPayload({
         userId: args.userId,
-        type: 'mail_message',
+        type: agents ? 'work_question' : 'mail_message',
         title: copy.title,
         body: copy.body,
-        deepLink: '/mail',
-        dedupeKey: `mail-digest:${args.userId}:${ts}`,
+        deepLink: agents ? AGENT_REVIEW_LINK : '/mail',
+        dedupeKey: `${agents ? 'agent' : 'mail'}-digest:${args.userId}:${ts}`,
         scheduledFor: ts,
       }),
     );
@@ -2374,7 +2385,7 @@ export const claimMailDigest = mutation({
         updatedAt: ts,
       });
     }
-    return { kind: 'digest' as const, count: held.length, notificationId: String(digestId) };
+    return { kind: 'digest' as const, count: held.length, notificationId: String(digestId), ...next };
   },
 });
 

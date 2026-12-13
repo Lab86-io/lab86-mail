@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
+import type { UseQueryResult } from 'convex/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { AgentWorkspace } from '../components/agents/AgentSurface';
+import { ThreadsCard } from '../components/ai-elements/shapes/ThreadsCard';
+import { resolveToolShape } from '../lib/ai/tool-shapes';
 import type { AgentCommand, AgentDesk, AgentItem, MailAgent } from '../lib/mail/agents';
 
 const agent: MailAgent = {
@@ -47,7 +51,7 @@ afterEach(async () => {
   await act(async () => tree?.unmount());
   globals.IS_REACT_ACT_ENVIRONMENT = was;
 });
-async function render(desk: AgentDesk = data) {
+async function render(desk: AgentDesk = data, scoped?: UseQueryResult<AgentDesk>) {
   const sent: AgentCommand[] = [];
   const opened: AgentItem[] = [];
   const filters: string[] = [];
@@ -59,6 +63,7 @@ async function render(desk: AgentDesk = data) {
         onFilter={(id) => filters.push(id)}
         open={(row) => opened.push(row)}
         data={desk}
+        scoped={scoped}
         send={async (command) => {
           sent.push(command);
           return { agentId: 'saved' };
@@ -115,4 +120,57 @@ test('template setup submits custom columns and mailbox only after review', asyn
     rule: { accountId: 'account', action: 'track', fields: ['Store', 'Due'], subject: 'invoice' },
   });
   expect(filters).toEqual(['saved']);
+});
+
+test('a pending scoped read never shows an incomplete review or count', async () => {
+  await render({ ...data, more: true }, { status: 'pending' });
+  expect(words(tree.root)).toContain('Loading decisions');
+  expect(words(tree.root)).not.toContain('Offer');
+  expect(words(tree.root)).not.toContain('to review');
+});
+
+test('a failed scoped read offers a way back instead of a false empty state', async () => {
+  const { click, filters } = await render(
+    { ...data, more: true, items: [] },
+    {
+      status: 'error',
+      error: new Error('unavailable'),
+    },
+  );
+  expect(words(tree.root.findByProps({ role: 'alert' }))).toContain('Could not load');
+  expect(words(tree.root)).not.toContain('No decisions waiting');
+  await click('Open all agents');
+  expect(filters).toEqual(['']);
+});
+
+test('a scoped result restores reviews missing from the global page', async () => {
+  await render({ ...data, more: true, items: [] }, { status: 'success', data });
+  expect(words(tree.root)).toContain('Offer');
+  expect(words(tree.root)).toContain('1 to review');
+});
+
+test('the agent desk scrolls inside the shell’s fixed-height block', async () => {
+  const css = await Bun.file(new URL('../components/agents/agents.module.css', import.meta.url)).text();
+  const desk = css.match(/\.desk\s*\{([^}]+)\}/)?.[1];
+  expect(desk).toContain('height: 100%');
+  expect(desk).toContain('box-sizing: border-box');
+  expect(desk).toContain('overflow: auto');
+});
+
+test('desk cards link to Agents even with no rows and retain all source actions', () => {
+  for (const items of [[], [{ accountId: 'work', threadId: 'mail', subject: 'Quote' }]]) {
+    const card = resolveToolShape('mail_agent_desk', {}, { items });
+    if (card?.kind !== 'threads') throw Error('Missing desk card');
+    expect(card.actions).toEqual([{ kind: 'open_url', url: '/?view=agents', label: 'Open Agents' }]);
+    const html = renderToStaticMarkup(<ThreadsCard shape={card} />);
+    expect(html).toContain('Open Agents');
+    if (!items.length) continue;
+    expect(card.items[0].actions.map((a) => a.kind)).toEqual([
+      'open_thread',
+      'archive_thread',
+      'snooze_thread',
+    ]);
+    expect(html).toContain('>Open<');
+    expect(html).toContain('Archive');
+  }
 });

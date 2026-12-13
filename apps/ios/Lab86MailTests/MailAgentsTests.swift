@@ -25,6 +25,19 @@ import Testing
         #expect(throws: (any Error).self) { try MailAgentDesk.decode(.object([:])) }
     }
 
+    @Test func refreshFollowsTheSelectedAgentAndHidesThePreviousSlice() {
+        let model = MailAgentModel()
+        #expect(model.refreshPath == "/api/mail-agents")
+        model.agentID = "quotes"
+        #expect(model.refreshPath == "/api/mail-agents?agentId=quotes")
+        #expect(!model.showingSelection)
+        model.agentID = "sales&other"
+        #expect(model.refreshPath == "/api/mail-agents?agentId=sales%26other")
+        model.agentID = ""
+        #expect(model.refreshPath == "/api/mail-agents")
+        #expect(model.showingSelection)
+    }
+
     @Test func reviewAlertOpensAgentsFromMail() {
         let navigation = NavigationModel()
         navigation.openThread(accountID: "a", threadID: "t")

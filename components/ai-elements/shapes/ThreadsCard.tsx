@@ -3,7 +3,7 @@
 import type { ToolShape } from '@/lib/ai/tool-shapes';
 import { formatShortDate } from '@/lib/chat/shape-format';
 import { decodeMailText, shortFrom } from '@/lib/shared/format';
-import { ShapeList, ShapeMore, ShapeRow, ShapeShell } from './shape-shell';
+import { ActionBar, ShapeList, ShapeMore, ShapeRow, ShapeShell } from './shape-shell';
 
 export function ThreadsCard({ shape }: { shape: Extract<ToolShape, { kind: 'threads' }> }) {
   const more = (shape.total ?? shape.items.length) - shape.items.length;
@@ -36,6 +36,11 @@ export function ThreadsCard({ shape }: { shape: Extract<ToolShape, { kind: 'thre
         ))}
       </ShapeList>
       <ShapeMore count={more} noun={more === 1 ? 'thread' : 'threads'} />
+      {shape.actions.length ? (
+        <div className="border-t border-[var(--color-list-divider)] px-3 py-2">
+          <ActionBar rowKey="threads" actions={shape.actions} />
+        </div>
+      ) : null}
     </ShapeShell>
   );
 }

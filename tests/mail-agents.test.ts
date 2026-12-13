@@ -12,6 +12,7 @@ import { bindInboxTool } from '../lib/albatross/inbox-context';
 import * as hosted from '../lib/hosted/convex';
 import { approveAgentItem, processAgentItem } from '../lib/mail/agent-runtime';
 import { type AgentDefinition, definitionProblem, matchingSender } from '../lib/mail/agents';
+import { releaseDueMailDigests } from '../lib/notifications/mail-digest';
 import { mailAgentDesk, proposeMailAgent } from '../lib/tools/mail-follow-up';
 
 const modules = {
@@ -102,9 +103,11 @@ async function setup(action: AgentDefinition['action'] = 'reply', proposed = fal
     return { itemId: ref.id, version: (await desk()).items[0].updatedAt, text: 'Edited' };
   };
   const forceDue = (itemId: Id<'mailAgentItems'>) => t.run((ctx) => ctx.db.patch(itemId, { runAt: 1 }));
+  const query = ((fn: FunctionReference<'query'>, args: Record<string, unknown>) =>
+    t.query(fn, { ...args, internalSecret })) as typeof hosted.convexQuery;
   const mutate = ((fn: FunctionReference<'mutation'>, args: Record<string, unknown>) =>
     t.mutation(fn, { ...args, internalSecret })) as typeof hosted.convexMutation;
-  return { t, me, account, create, agentId, deliver, desk, control, claim, ready, forceDue, mutate };
+  return { t, me, account, create, agentId, deliver, desk, control, claim, ready, forceDue, query, mutate };
 }
 
 test('bounded filters require an exact address or domain, reject bulk, ambiguous, self and code mail', () => {
@@ -378,6 +381,39 @@ test('assistant can only propose scoped rules and inspect bounded rows outside a
     query.mockRestore();
   }
 });
+test('refresh after an action retains the agent’s reviews outside the global page', async () => {
+  const { t, agentId, ready, create, query, mutate, control } = await setup();
+  const { itemId } = await ready();
+  const other = await create({ name: 'Other' });
+  await t.run(async (ctx) => {
+    const { _id, _creationTime, ...row } = (await ctx.db.get(itemId))!;
+    for (let i = 1; i <= 100; i++) {
+      await ctx.db.insert('mailAgentItems', {
+        ...row,
+        agentId: other,
+        messageId: String(i),
+        threadId: String(i),
+        updatedAt: row.updatedAt + i,
+      });
+    }
+  });
+  await control('pause');
+  const get = createAgentRoute({
+    user: async () => user,
+    limit: async () => undefined,
+    query,
+    mutate,
+    approve: approveAgentItem,
+  });
+  const url = 'https://example.invalid/api/mail-agents';
+  const global = await (await get(new Request(url))).json();
+  expect(global.more).toBe(true);
+  expect(global.items).toHaveLength(100);
+  expect(global.items).not.toContainEqual(expect.objectContaining({ _id: itemId }));
+  const selected = await get(new Request(`${url}?agentId=${agentId}&userId=other`));
+  expect(await selected.json()).toMatchObject({ more: false, items: [{ _id: itemId, status: 'ready' }] });
+});
+
 test('signed-in routes ignore spoofed users, operations and recipients and workers require the secret', async () => {
   const requests: unknown[] = [];
   const route = createAgentRoute({
@@ -474,6 +510,71 @@ test('the minute worker only forwards durable IDs, and quiet-hours notices retir
     if (url === undefined) delete process.env.LAB86_MAIL_PUBLIC_URL;
     else process.env.LAB86_MAIL_PUBLIC_URL = url;
   }
+});
+
+test('held decisions open Agents and ordinary mail gets a separate push in the same release', async () => {
+  const { t, deliver, claim, query, mutate } = await setup();
+  const hour = new Date().getUTCHours();
+  const notifications = api.albatrossNotifications;
+  await t.mutation(notifications.saveMailPushSettings, {
+    ...auth,
+    timezone: 'UTC',
+    mode: 'all',
+    quietHoursEnabled: true,
+    quietHoursStart: (hour + 23) % 24,
+    quietHoursEnd: (hour + 2) % 24,
+  });
+  await deliver([incoming, { ...incoming, providerThreadId: 'second', providerMessageId: 'two' }]);
+  for (let i = 0; i < 2; i++) {
+    await t.mutation(api.mailAgents.finish, { ...(await claim()), decision });
+  }
+  const decisions = await t.run((ctx) => ctx.db.query('albatrossNotifications').collect());
+  expect(decisions).toHaveLength(2);
+  const until = decisions[0].pushHeldUntil!;
+  const { notificationId } = await t.mutation(notifications.queueMailNotification, {
+    ...auth,
+    accountId,
+    threadId: 'other',
+    messageId: 'mail',
+    sender: 'Sender',
+    subject: 'Other',
+    snippet: '',
+  });
+  await t.mutation(notifications.holdMailPush, {
+    ...auth,
+    accountId,
+    threadId: 'other',
+    notificationId,
+    reason: 'quiet_hours',
+    until: until - 1,
+  });
+  const dispatched: string[] = [];
+  const release = () =>
+    releaseDueMailDigests({
+      query,
+      mutate,
+      dispatch: async (_, id) => {
+        dispatched.push(id);
+        return { sent: 1, failed: 0 };
+      },
+      clock: () => until + 60000,
+    });
+  expect(await release()).toMatchObject({ users: 1, singles: 1, digests: 1, failed: 0 });
+  expect(dispatched[0]).toBe(notificationId);
+  const digest = await t.run((ctx) => ctx.db.get(dispatched[1] as Id<'albatrossNotifications'>));
+  expect(digest).toMatchObject({
+    type: 'work_question',
+    title: '2 decisions to review',
+    deepLink: '/?view=agents',
+  });
+  expect(notificationAction(digest!)).toEqual({ kind: 'view', view: 'agents' });
+  for (const row of decisions) {
+    const released = await t.run((ctx) => ctx.db.get(row._id));
+    expect(released?.pushHeldUntil).toBeUndefined();
+    expect(released?.pushHold?.digestId).toBe(digest?._id);
+  }
+  expect(await release()).toMatchObject({ users: 0 });
+  expect(dispatched).toHaveLength(2);
 });
 
 test('a task approval creates one linked card using the owner’s edited title', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useConvexAuth, useQuery_experimental as useQuery } from 'convex/react';
+import { type UseQueryResult, useConvexAuth, useQuery_experimental as useQuery } from 'convex/react';
 import { ArrowUpRight, Check, ChevronRight, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/convex/_generated/api';
@@ -482,13 +482,15 @@ export async function sendAgentCommand(command: AgentCommand) {
 }
 
 export function AgentWorkspace({
-  data,
+  data: all,
+  scoped,
   send = sendAgentCommand,
   open,
   onFilter,
   filter,
 }: {
   data: AgentDesk;
+  scoped?: UseQueryResult<AgentDesk>;
   send?: typeof sendAgentCommand;
   open: (item: AgentItem) => void;
   filter: string;
@@ -502,13 +504,17 @@ export function AgentWorkspace({
   const [info, tell] = useState('');
   const [error, warn] = useState('');
   const [removing, confirm] = useState(false);
+  // The global result is capped. It can supply the picker while the selected
+  // agent loads, but it cannot establish the review count or an empty state.
+  const data = scoped?.status === 'success' ? scoped.data : all;
+  const waiting = scoped && scoped.status !== 'success';
   const { agents, accounts, items } = data;
   const agent = agents.find((a) => a._id === filter);
   const byId = (id: string) => agents.find((a) => a._id === id);
   const email = (a: MailAgent) => accounts.find((c) => c.accountId === a.accountId)?.email;
   const creating = !!setup || !agents.length;
   const activeCount = data.paused ? 0 : agents.filter((a) => a.status === 'active').length;
-  const visible = items.filter(
+  const visible = (waiting ? [] : items).filter(
     (i) =>
       (!agent || i.agentId === agent._id) &&
       [i.subject, i.sender, i.summary, ...(i.values ?? [])]
@@ -561,7 +567,9 @@ export function AgentWorkspace({
           <p>
             {creating
               ? 'Turn incoming mail into decisions and live trackers.'
-              : `${review.length} to review · ${activeCount} active ${activeCount === 1 ? 'agent' : 'agents'}`}
+              : waiting
+                ? 'Review and track incoming mail.'
+                : `${review.length} to review · ${activeCount} active ${activeCount === 1 ? 'agent' : 'agents'}`}
           </p>
         </div>
         {!!agents.length && (
@@ -712,13 +720,23 @@ export function AgentWorkspace({
               />
             </label>
           </div>
-          {data.more && (
+          {!waiting && data.more && (
             <small>
               Showing up to 100 recent reviews and 100 other updates. Select an agent to narrow results.
             </small>
           )}
           <div className={styles.work} data-detail={!!detail}>
-            {rows.length ? (
+            {scoped?.status === 'error' ? (
+              <div className={styles.empty} role="alert">
+                <h2>Could not load this agent’s decisions</h2>
+                <p>Open all agents and select this agent again to retry.</p>
+                <button type="button" onClick={() => switchAgent('')}>
+                  Open all agents
+                </button>
+              </div>
+            ) : scoped?.status === 'pending' ? (
+              <p role="status">Loading decisions…</p>
+            ) : rows.length ? (
               <Tracker {...{ rows, agent, agents, select, mode, selected }} />
             ) : (
               <div className={styles.empty}>
@@ -767,24 +785,23 @@ export function AgentSurface() {
     query: api.mailAgents.desk,
     args: isAuthenticated ? {} : 'skip',
   });
+  const needsScope =
+    isAuthenticated &&
+    filter &&
+    result.status === 'success' &&
+    result.data.more &&
+    result.data.agents.some((a) => a._id === filter);
   const filtered = useQuery({
     query: api.mailAgents.desk,
-    args:
-      isAuthenticated &&
-      filter &&
-      result.status === 'success' &&
-      result.data.more &&
-      result.data.agents.some((a) => a._id === filter)
-        ? { agentId: filter as Id<'mailAgents'> }
-        : 'skip',
+    args: needsScope ? { agentId: filter as Id<'mailAgents'> } : 'skip',
   });
   useSurfaceReady('agents', result.status === 'success');
   if (result.status === 'error')
     return (
-      <div className="p-6">
+      <div className="p-6" role="alert">
         Could not load agents.{' '}
-        <button type="button" onClick={() => setFilter('')}>
-          Open all agents
+        <button type="button" onClick={() => window.location.reload()}>
+          Reload
         </button>
       </div>
     );
@@ -794,7 +811,8 @@ export function AgentSurface() {
     );
   return (
     <AgentWorkspace
-      data={filtered.status === 'success' ? filtered.data : result.data}
+      data={result.data}
+      scoped={needsScope ? filtered : undefined}
       filter={filter}
       onFilter={setFilter}
       open={(item) => {

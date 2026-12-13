@@ -74,38 +74,60 @@ final class MailAgentModel {
     var busy = false
     private var generation = 0
     private let path = "/api/mail-agents"
+    private var loadedAgentID = ""
+    var agentID = "" {
+        didSet {
+            guard agentID != oldValue else { return }
+            generation += 1
+            failure = nil
+            receipt = nil
+        }
+    }
+    var showingSelection: Bool { loadedAgentID == agentID }
+    var refreshPath: String {
+        guard !agentID.isEmpty else { return path }
+        var url = URLComponents()
+        url.path = path
+        url.queryItems = [URLQueryItem(name: "agentId", value: agentID)]
+        return url.string ?? path
+    }
 
     func refresh(_ environment: AppEnvironment) async {
         guard let owner = environment.sessionStore.ownerID else { return }
         generation += 1
         let version = generation
         do {
-            let value = try await environment.backend.get(path: path)
+            let value = try await environment.backend.get(path: refreshPath)
             guard !Task.isCancelled, environment.sessionStore.ownerID == owner, generation == version else { return }
             desk = try MailAgentDesk.decode(value)
+            loadedAgentID = agentID
             failure = nil
         } catch {
-            if generation == version && !Task.isCancelled { failure = "Couldn’t refresh agents. Pull to retry." }
+            if generation == version, environment.sessionStore.ownerID == owner, !Task.isCancelled {
+                failure = "Couldn’t refresh agents. Pull to retry."
+            }
         }
     }
 
-    func follow(_ environment: AppEnvironment, agentID: String) async {
+    func follow(_ environment: AppEnvironment) async {
+        let agentID = self.agentID
         guard let owner = environment.sessionStore.ownerID else { return }
         var delay = 2
-        while !Task.isCancelled && environment.sessionStore.ownerID == owner {
+        while !Task.isCancelled && environment.sessionStore.ownerID == owner && self.agentID == agentID {
             if agentID.isEmpty || environment.convex == nil { await refresh(environment) }
             if let convex = environment.convex {
                 do {
                     let stream = convex.subscribe(to: "mailAgents:desk", with: agentID.isEmpty ? [:] : ["agentId": agentID], yielding: JSONValue.self)
                     for try await value in stream.values {
-                        guard !Task.isCancelled, environment.sessionStore.ownerID == owner else { return }
+                        guard !Task.isCancelled, environment.sessionStore.ownerID == owner, self.agentID == agentID else { return }
                         generation += 1
                         desk = try MailAgentDesk.decode(value)
+                        loadedAgentID = agentID
                         delay = 2
                         failure = nil
                     }
                 } catch {
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, environment.sessionStore.ownerID == owner, self.agentID == agentID else { return }
                     await refresh(environment)
                 }
             } else { delay = 30 }
@@ -122,6 +144,10 @@ final class MailAgentModel {
         do {
             let value = try await environment.backend.post(path: path, body: body)
             guard owner == environment.sessionStore.ownerID else { return false }
+            if body.objectValue?["op"]?.stringValue == "remove",
+               body.objectValue?["agentId"]?.stringValue == agentID {
+                agentID = ""
+            }
             receipt = value.objectValue?["receipt"]?.stringValue
             if let queued = value.objectValue?["queued"]?.doubleValue {
                 receipt = "\(Int(queued)) new matches queued from the last 20 messages."
@@ -169,7 +195,6 @@ struct MailAgentsView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var phase
     @State private var model = MailAgentModel()
-    @State private var agentID = ""
     @State private var selected: MailAgentDesk.Item?
     @State private var creating = false
     @State private var removing = false
@@ -208,8 +233,8 @@ struct MailAgentsView: View {
                     .disabled(model.desk == nil)
             }
         }
-        .task(id: "\(phase)-\(agentID)") {
-            if phase == .active { await model.follow(environment, agentID: agentID) }
+        .task(id: "\(phase)-\(model.agentID)") {
+            if phase == .active { await model.follow(environment) }
         }
         .refreshable { await model.refresh(environment) }
         .sheet(isPresented: $creating) {
@@ -221,14 +246,14 @@ struct MailAgentsView: View {
     }
 
     @ViewBuilder private func workspace(_ desk: MailAgentDesk) -> some View {
-        Picker("Agent", selection: $agentID) {
+        Picker("Agent", selection: $model.agentID) {
             Text("All agents").tag("")
             ForEach(desk.agents) { agent in
                 Text(agent.name + (agent.status == "active" ? "" : " · \(agent.status.capitalized)")).tag(agent.id)
             }
         }
         .pickerStyle(.menu)
-        if let agent = desk.agents.first(where: { $0.id == agentID }) {
+        if let agent = desk.agents.first(where: { $0.id == model.agentID }) {
             Section(agent.actionLabel) {
                 Text(agent.instruction)
                 Text([desk.accounts.first(where: { $0.accountId == agent.accountId })?.email ?? "Disconnected",
@@ -251,8 +276,10 @@ struct MailAgentsView: View {
         Picker("View", selection: $mode) {
             ForEach(["Review", "Table", "Board"], id: \.self) { Text($0) }
         }.pickerStyle(.segmented)
-        let rows = desk.rows(agentID: agentID, search: search, review: mode == "Review")
-        if rows.isEmpty {
+        let rows = desk.rows(agentID: model.agentID, search: search, review: mode == "Review")
+        if !model.showingSelection {
+            if model.failure == nil { ProgressView("Loading decisions…") }
+        } else if rows.isEmpty {
             Text(search.isEmpty ? (mode == "Review" ? "No decisions waiting" : "No tracker rows yet") : "No results")
                 .foregroundStyle(.secondary)
         } else if mode == "Board" {
@@ -262,13 +289,12 @@ struct MailAgentsView: View {
         } else {
             ForEach(rows) { row($0, desk) }
         }
-        if desk.more { Text("Showing up to 100 recent reviews and 100 other updates.").font(.footnote) }
+        if model.showingSelection && desk.more { Text("Showing up to 100 recent reviews and 100 other updates.").font(.footnote) }
     }
 
     private func control(_ op: String, _ agent: MailAgentDesk.Agent) {
         Task {
-            let ok = await model.submit(.object(["op": .string(op), "agentId": .string(agent.id)]), environment: environment)
-            if ok && op == "remove" { agentID = "" }
+            _ = await model.submit(.object(["op": .string(op), "agentId": .string(agent.id)]), environment: environment)
         }
     }
 
