@@ -101,7 +101,7 @@ function ask(agent?: MailAgent) {
   store.setAssistantPresentation('split');
   store.askAssistant(
     agent
-      ? `What needs my attention in the “${agent.name}” tracker and why? Cite the emails. Do not take any action.`
+      ? `What needs my attention in the “${agent.name}” tracker and why? Use mail_agent_desk with agentId ${JSON.stringify(agent._id)}. Cite the emails. Do not take any action.`
       : 'Help me set up an inbox agent. Ask what mail to watch, what to track and what to prepare for my approval.',
   );
 }
@@ -349,19 +349,17 @@ export function Decision({
         {item.sender} · {new Date(item.receivedAt).toLocaleString()}
       </p>
       {item.summary && <div className={styles.summary}>{item.summary}</div>}
-      {item.values && (
+      {(item.values || item.previous) && (
         <dl>
           {agent.fields.map((label, i) => (
             <div key={label}>
               <dt>{label}</dt>
               <dd>
-                {item.previous?.values[i] &&
-                  item.values?.[i] &&
-                  item.previous.values[i] !== item.values[i] && (
-                    <>
-                      <s>{item.previous.values[i]}</s> →{' '}
-                    </>
-                  )}
+                {item.previous && (item.previous.values[i] ?? '') !== (item.values?.[i] ?? '') && (
+                  <>
+                    <s>{item.previous.values[i] || '—'}</s> →{' '}
+                  </>
+                )}
                 {item.values?.[i] || '—'}
               </dd>
             </div>

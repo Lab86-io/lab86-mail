@@ -1,6 +1,6 @@
 // Check the saved revision under the same access rules as the writer. Never
 // issue another write to "verify" the first one, even on an ambiguous result.
-import type { AlbatrossDocumentModel } from '../documents/model';
+import { type AlbatrossDocumentModel, sheetGridModel } from '../documents/model';
 import { reviewSpreadsheet } from '../documents/spreadsheet-server';
 
 type Saved = {
@@ -19,6 +19,7 @@ type Written = {
   visualReview?: { status: string };
   notes?: string[];
   publishError?: string;
+  syncedRevision?: number;
 };
 const writes = new Set([
   'document_create',
@@ -38,8 +39,13 @@ async function problem(word: boolean, result: Written, saved: Saved) {
     return 'The latest slides still need a visual check. Review this revision before sharing.';
   if (word && saved.blanks?.some((b) => !b.filled)) return 'This document has unfilled fields.';
   const text = (word ? saved.paragraphs?.map((p) => p.text).join('\n') : saved.text)?.trim();
+  const grid = saved.document?.model && sheetGridModel(saved.document.model);
   if (
     !text ||
+    (grid &&
+      !grid.sheets.some((sheet) =>
+        Object.values(sheet.cells).some((cell) => cell.formula?.trim() || String(cell.value ?? '').trim()),
+      )) ||
     /\b(?:lorem ipsum|TBD|TK_PLACEHOLDER)\b|\[(?:insert|replace|your name|fill in)\b|\{\{[^}]+\}\}/i.test(
       text,
     )
@@ -55,7 +61,6 @@ async function problem(word: boolean, result: Written, saved: Saved) {
     if (errors.length)
       return `Calculation errors in ${errors.join(', ')}. Check these cells before using the totals.`;
   }
-  if (result.publishError) return 'The private file was saved. Publishing did not finish.';
   // A successful slide composition also sends its normal summary in notes.
   if (
     result.notes?.some(
@@ -66,20 +71,33 @@ async function problem(word: boolean, result: Written, saved: Saved) {
 }
 
 export function deliverableReview() {
-  const files = new Map<string, { revision: number; warning?: string }>();
+  type Entry = { revision: number; warning?: string; unpublished: boolean };
+  const files = new Map<string, Entry>();
+  const warning = (entry: Entry) =>
+    entry.warning ??
+    (entry.unpublished ? 'The private file was saved. Publishing did not finish.' : undefined);
   return {
-    pending: () => Array.from(files, ([id, entry]) => ({ id, ...entry })).filter((e) => e.warning),
+    pending: () =>
+      Array.from(files, ([id, entry]) => ({ id, revision: entry.revision, warning: warning(entry) })).filter(
+        (e) => e.warning,
+      ),
     async check(name: string, result: Written, read: (tool: string, id: string) => Promise<Saved>) {
       const id = result?.documentId;
       const revision = result?.revision;
-      if (!writes.has(name) || !result?.ok || result.status === 'proposed' || !id || revision === undefined)
-        return;
-      const word = name.startsWith('word_');
+      if (!result?.ok || result.status === 'proposed' || !id) return;
       const current = files.get(id);
-      if (current && current.revision > revision) return;
-      const entry = {
+      // A visual check can update the draft. Only a confirmed sync of that
+      // revision can discharge a previous failed publish.
+      if (name === 'document_publish_google') {
+        if (current && result.syncedRevision === current.revision) current.unpublished = false;
+        return;
+      }
+      if (!writes.has(name) || revision === undefined || (current && current.revision > revision)) return;
+      const word = name.startsWith('word_');
+      const entry: Entry = {
         revision,
-        warning: 'Could not verify the saved revision. Open it before using it.' as string | undefined,
+        unpublished: !!result.publishError || !!current?.unpublished,
+        warning: 'Could not verify the saved revision. Open it before using it.',
       };
       files.set(id, entry);
       try {
@@ -88,7 +106,7 @@ export function deliverableReview() {
       } catch {
         // Losing read access is a review condition. The write already succeeded.
       }
-      return entry.warning;
+      return warning(entry);
     },
   };
 }

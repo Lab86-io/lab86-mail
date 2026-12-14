@@ -803,11 +803,14 @@ export async function runStepRun(
       'cloud_file_search',
     ]);
     const verifySelection = () =>
-      deps.convexQuery<{ account: string; threadId: string }[] | null>(api.mailAgents.selectionForRun, {
-        userId,
-        workId: run.workId,
-      });
-    const threads = selection ? await verifySelection() : null;
+      deps.convexQuery<{ threads: { account: string; threadId: string }[]; monitoring: boolean } | null>(
+        api.mailAgents.selectionForRun,
+        {
+          userId,
+          workId: run.workId,
+        },
+      );
+    const threads = selection ? (await verifySelection())?.threads : null;
     if (selection && !threads?.length)
       return await settle({
         error: 'The selected mail changed or is no longer available. Select the conversations again.',
@@ -913,6 +916,7 @@ export async function runStepRun(
     };
 
     const tools = buildRunnerTools(lifted, {
+      selectedMail: !!reader,
       browserAvailable,
       secure,
       timezone,
@@ -1029,7 +1033,7 @@ export async function runStepRun(
                 reader &&
                 (toolName === 'read_thread' || relatedTools.has(toolName) || newFileTools.has(toolName))
               ) {
-                if (!(await verifySelection())?.length)
+                if (!(await verifySelection())?.threads.length)
                   return { ok: false, message: 'The selected conversations changed.' };
                 if (toolName === 'read_thread' && reader.allows(args))
                   return reader.enrich(await execute(args, options));
@@ -1051,12 +1055,11 @@ export async function runStepRun(
                   delete privateArgs.googleConnectionId;
                   delete privateArgs.imageUploadIds;
                   delete privateArgs.publishToGoogle;
-                  if (toolName === 'document_create')
-                    privateArgs.sourceRefs = threads!.map(({ account, threadId }) => ({
-                      kind: 'mail',
-                      accountId: account,
-                      id: threadId,
-                    }));
+                  privateArgs.sourceRefs = threads!.map(({ account, threadId }) => ({
+                    kind: 'mail',
+                    accountId: account,
+                    id: threadId,
+                  }));
                   return await execute(privateArgs, options);
                 }
                 if (!selection.related || !reader.complete())
@@ -1068,7 +1071,7 @@ export async function runStepRun(
               }
               if (reader && toolName === 'step_handoff') {
                 if (!(await verifySelection())) throw new Error('The selected conversations changed.');
-                if (!reader.complete() && args?.outcome !== 'blocked' && args?.outcome !== 'your_turn')
+                if (!reader.complete() && args?.outcome !== 'your_turn')
                   return {
                     ok: false,
                     message:
@@ -1308,19 +1311,21 @@ export async function runStepRun(
         )
       : fallbackHandoff(result.text || '', artifacts, { goal });
     if (reader) {
-      if (!(await verifySelection())?.length)
+      const current = await verifySelection();
+      if (!current?.threads.length)
         return await settle({
           error: 'The selected mail is no longer available. Select the conversations again.',
         });
       if (!reader.complete()) {
         const gap = 'Some selected messages or attachments could not be fully checked.';
+        const partial = finalHandoff?.outcome === 'your_turn';
         settled = {
           outcome: 'your_turn',
-          summary: gap,
-          next: { kind: 'review', label: 'Check the sources', detail: gap },
-          unsure: [gap],
+          summary: partial ? settled.summary : gap,
+          next: partial ? settled.next : { kind: 'review', label: 'Check the sources', detail: gap },
+          unsure: cleanUnsure([gap, ...(partial ? (finalHandoff.unsure ?? []) : [])]),
         };
-      } else if (detail.work.nextSelectionCheck && settled.outcome === 'done') {
+      } else if (current.monitoring && settled.outcome === 'done') {
         settled = {
           ...settled,
           outcome: 'ready_for_you',
@@ -1417,7 +1422,8 @@ export async function runStepRun(
       settled.summary === 'No material change.' &&
       !settled.unsure?.length &&
       !settled.items?.length &&
-      settled.outcome !== 'needs_answer';
+      !!finalHandoff &&
+      (settled.outcome === 'done' || settled.outcome === 'ready_for_you' || settled.outcome === 'your_turn');
     if (outcome?.state && ownership && !quiet)
       await notifyHandoff(deps, userId, run, settled, deps.now() - startedAt);
     return outcome;

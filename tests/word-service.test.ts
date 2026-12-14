@@ -83,10 +83,16 @@ test('Word services create and read binary files and preserve the original when 
     revision: 1,
     paragraphs: [{ index: 0 }, { text: 'Original text' }],
   });
-  const created = await f.service.create('owner', {
-    title: 'New report',
-    edits: [{ op: 'insert_paragraph', text: 'Actual content' }],
-  });
+  const sourceRefs = [{ kind: 'mail', accountId: 'work', id: 'thread' }];
+  const created = await f.service.create(
+    'owner',
+    wordDocumentCreate.input.parse({
+      title: 'New report',
+      sourceRefs,
+      edits: [{ op: 'insert_paragraph', text: 'Actual content' }],
+    }),
+  );
+  expect(f.calls[0].create.sourceRefs).toEqual(sourceRefs);
   expect(created.openPath).toBe('/?view=files&office=word-1');
   expect((await readWordPackage(f.uploaded()!)).paragraphs[1].text).toBe('Actual content');
   expect(f.calls[0].create.title).toBe('New report.docx');

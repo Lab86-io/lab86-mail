@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sourceRefSchema } from '@/lib/documents/model';
 import { DOCUMENT_TEMPLATES, templateDataInputSchema, templateDataIssues } from '@/lib/documents/templates';
 import { wordEditsSchema } from '@/lib/documents/word-package';
 import { wordDocuments } from '@/lib/documents/word-service';
@@ -24,6 +25,7 @@ export const wordDocumentCreate = defineTool({
         .describe('invoice, letter, memo, or report. Use one whenever the document is one of these.'),
       data: templateDataInputSchema.optional(),
       edits: wordEditsSchema.optional(),
+      sourceRefs: z.array(sourceRefSchema).max(100).optional(),
       sourceDocumentId: z.string().min(1).optional(),
       expectedRevision: z.number().int().min(1).optional(),
     })

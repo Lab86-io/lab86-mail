@@ -280,6 +280,8 @@ export const goalHandoffInputSchema = handoffInputSchema.extend({
 });
 
 export interface RunnerToolHost {
+  /** Selected mail may have gaps even when a step has no deliverables. */
+  selectedMail?: boolean;
   /** One line of the live log. */
   log(line: string): Promise<void>;
   artifact(artifact: RunArtifact): Promise<void>;
@@ -725,7 +727,11 @@ export function buildRunnerTools(lifted: Record<string, any>, host: RunnerToolHo
     description: goal
       ? 'End the run. Call it exactly once, as your last call, with the outcome, what you did, every thing you made or changed (items), what the user must check (unsure), and the one main next action.'
       : 'End the run. Call it exactly once, as your last call, with the outcome, what you did, and the one next action for the user.',
-    inputSchema: goal ? goalHandoffInputSchema : stepHandoffInputSchema,
+    inputSchema: goal
+      ? goalHandoffInputSchema
+      : host.selectedMail
+        ? handoffInputSchema.omit({ items: true })
+        : stepHandoffInputSchema,
     execute: async (input: HandoffInput) => {
       if (finished) return { ok: false, message: 'The run already ended.' };
       if (input.outcome !== 'done' && !input.next)

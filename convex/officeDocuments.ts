@@ -4,6 +4,7 @@ import type { MutationCtx, QueryCtx } from './_generated/server';
 import { mutation, query } from './_generated/server';
 import { recordDocumentEffect } from './agentExecution';
 import { now, requireInternalSecret } from './lib';
+import { albatrossSourceRef } from './schema';
 
 const owner = { internalSecret: v.optional(v.string()), userId: v.string() };
 const executionValidator = v.optional(v.object({ runId: v.string(), key: v.string() }));
@@ -42,6 +43,7 @@ export const create = mutation({
         syncedRevision: v.number(),
       }),
     ),
+    sourceRefs: v.optional(v.array(albatrossSourceRef)),
     template: templateValidator,
     execution: executionValidator,
   },
@@ -68,6 +70,7 @@ export const create = mutation({
       createdAt: timestamp,
       updatedAt: timestamp,
       ...(args.google ? { google: args.google } : {}),
+      ...(args.sourceRefs?.length ? { sourceRefs: args.sourceRefs } : {}),
       ...(args.template ? { template: args.template } : {}),
     };
     await ctx.db.insert('officeDocuments', document);

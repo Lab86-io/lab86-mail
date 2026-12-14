@@ -224,7 +224,7 @@ struct WorkThreadView: View {
             .environment(\.workThread, model)
             .toolbar { toolbar(model) }
             .sheet(isPresented: $talksAboutWork, onDismiss: { model.chat.presentsVoice = false }) {
-                VoiceConversationView(model: model.chat)
+                VoiceConversationView(model: model.chat, work: model)
             }
             .sheet(isPresented: $showsPlan) {
                 if model.isGoalWork {

@@ -10,17 +10,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { sendAgentCommand } from '@/lib/mail/agent-client';
+import type { createSelectionStarter } from '@/lib/mail/agent-client';
 
 type Row = { linkId: string; subject: string };
 export function SelectionAssignment({
   areaId,
   rows,
+  startWork,
   onStarted,
   disabled,
 }: {
   areaId: string;
   rows: Row[];
+  startWork: ReturnType<typeof createSelectionStarter>;
   onStarted: (id: string) => void;
   disabled: boolean;
 }) {
@@ -32,7 +34,6 @@ export function SelectionAssignment({
   const [prepare, setPrepare] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const last = useRef<{ key: string; id: string } | null>(null);
   const opening = useRef(0);
   useEffect(
     () => () => {
@@ -44,19 +45,10 @@ export function SelectionAssignment({
     if (!editing || busy || !text.trim()) return;
     const token = opening.current;
     const selection = { areaId, linkIds: editing.map((row) => row.linkId), limit, budget, related, prepare };
-    const key = JSON.stringify([selection, text.trim()]);
-    if (last.current?.key !== key) last.current = { key, id: crypto.randomUUID() };
     setBusy(true);
     setError('');
     try {
-      const result = await sendAgentCommand({
-        op: 'work',
-        requestId: last.current.id,
-        text: text.trim(),
-        selection,
-      });
-      if (!result.workId) throw Error('Check Work before retrying.');
-      last.current = null;
+      const workId = await startWork(text.trim(), selection);
       if (opening.current === token) {
         setEditing(null);
         setText('');
@@ -64,7 +56,7 @@ export function SelectionAssignment({
         setBudget(1);
         setRelated(false);
         setPrepare(false);
-        onStarted(result.workId);
+        onStarted(workId);
       }
     } catch (e) {
       if (opening.current === token) setError(e instanceof Error ? e.message : 'Check Work before retrying.');

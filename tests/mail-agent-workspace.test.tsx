@@ -6,6 +6,7 @@ import { HomeDecisions } from '../components/agents/AgentReviewLink';
 import { AgentWorkspace } from '../components/agents/AgentSurface';
 import { ThreadsCard } from '../components/ai-elements/shapes/ThreadsCard';
 import { resolveToolShape } from '../lib/ai/tool-shapes';
+import { useClientStore } from '../lib/client-state';
 import type { AgentCommand, AgentDesk, AgentItem, MailAgent } from '../lib/mail/agents';
 
 const agent: MailAgent = {
@@ -238,4 +239,31 @@ test('an active watch appears once and stops by work id even without a recurring
   expect(tree.root.findAllByType('form')).toHaveLength(0);
   await click('Stop watching');
   expect(sent).toEqual([{ op: 'stopMonitoring', workId: 'abc' }]);
+});
+
+test('Ask identifies the selected tracker even if another tracker has the same name', async () => {
+  const before = useClientStore.getState();
+  try {
+    const { click } = await render({ ...data, agents: [{ ...agent, _id: 'duplicate' }, agent] });
+    await click('Ask');
+    expect(useClientStore.getState().assistantPrompt).toContain('mail_agent_desk with agentId "a"');
+  } finally {
+    useClientStore.setState(before, true);
+  }
+});
+
+test('tracker reviews distinguish missing, newly filled and unchanged fields', async () => {
+  const { click } = await render({
+    ...data,
+    agents: [{ ...agent, fields: ['Price', 'Deadline', 'Notes', 'Terms'] }],
+    items: [
+      {
+        ...item,
+        values: ['', 'Friday', '', 'Net 30'],
+        previous: { messageId: 'prev', values: ['$500', '', '', 'Net 30'] },
+      },
+    ],
+  });
+  await click('Offer');
+  expect(tree.root.findAllByType('dd').map(words)).toEqual(['$500 → —', '— → Friday', '—', 'Net 30']);
 });

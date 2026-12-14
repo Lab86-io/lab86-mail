@@ -5,7 +5,7 @@ import { goalRunFields, runArtifactKindValidator } from './goalRunSchema';
 import { googlePushTables } from './googlePushSchema';
 import { narrativeTables } from './narrativeSchema';
 
-const albatrossSourceRef = v.object({
+export const albatrossSourceRef = v.object({
   kind: v.string(),
   id: v.string(),
   label: v.optional(v.string()),
@@ -2824,6 +2824,7 @@ export default defineSchema({
   // optimized for open/list reads; immutable revisions preserve every user,
   // AI, restore, import, and provider-sync transition.
   officeDocuments: defineTable({
+    sourceRefs: v.optional(v.array(albatrossSourceRef)),
     userId: v.string(),
     documentId: v.string(),
     title: v.string(),

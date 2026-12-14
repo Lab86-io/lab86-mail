@@ -99,24 +99,35 @@ async function recentWork(ctx: QueryCtx, userId: string) {
   );
 }
 
+function liveWatch(work: Doc<'albatrossIntents'>) {
+  const watch = work.agentAssignment?.selection;
+  if (
+    !work.nextSelectionCheck ||
+    !watch?.watchUntil ||
+    watch.watchUntil <= Date.now() ||
+    !watch.remaining ||
+    isTerminalWork(work)
+  )
+    return null;
+  return {
+    workId: work._id,
+    title: work.title || 'Selected mail',
+    until: watch.watchUntil,
+    remaining: watch.remaining,
+  };
+}
+
 async function monitors(ctx: QueryCtx, userId: string) {
-  const rows = await ctx.db
+  const scheduled = ctx.db
     .query('albatrossIntents')
-    .withIndex('by_owner_selection_check', (q) => q.eq('userId', userId).gt('nextSelectionCheck', 0))
-    .take(21);
-  return rows.flatMap((w) => {
-    const watch = w.agentAssignment?.selection;
-    return watch?.watchUntil && watch.watchUntil > Date.now() && !isTerminalWork(w)
-      ? [
-          {
-            workId: w._id,
-            title: w.title || 'Selected mail',
-            until: watch.watchUntil,
-            remaining: watch.remaining,
-          },
-        ]
-      : [];
-  });
+    .withIndex('by_owner_selection_check', (q) => q.eq('userId', userId).gt('nextSelectionCheck', 0));
+  const active = [];
+  for await (const work of scheduled) {
+    const watch = liveWatch(work);
+    if (watch) active.push(watch);
+    if (active.length === 20) break;
+  }
+  return active;
 }
 
 export const desk = query({
@@ -957,7 +968,11 @@ export const selectionForRun = query({
     const ref = work?.agentAssignment?.selection;
     if (!ref || !work || work.userId !== userId || isTerminalWork(work)) return null;
     const selected = await selectedSources(ctx, userId, ref, ref);
-    return selected?.threads.map(({ account, threadId }) => ({ account, threadId })) ?? null;
+    if (!selected) return null;
+    return {
+      threads: selected.threads.map(({ account, threadId }) => ({ account, threadId })),
+      monitoring: !!liveWatch(work),
+    };
   },
 });
 

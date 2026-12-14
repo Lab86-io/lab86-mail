@@ -47,6 +47,15 @@ struct MailAgentDesk: Decodable {
             }
         }
 
+        func field(at index: Int) -> (current: String, previous: String?)? {
+            let current = values.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+            let prior = previous?.values
+            let old = prior.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+            guard current != nil || old != nil else { return nil }
+            let changed = prior != nil && (current ?? "") != (old ?? "")
+            return (current?.nilIfBlank ?? "—", changed ? (old?.nilIfBlank ?? "—") : nil)
+        }
+
         var reference: JSONValue {
             .object(["itemId": .string(id), "version": .number(updatedAt)])
         }
@@ -95,7 +104,28 @@ struct MailAgentDesk: Decodable {
 
 @MainActor @Observable
 final class MailAgentModel {
-    var desk: MailAgentDesk?
+    private(set) var desk: MailAgentDesk?
+    private(set) var ownerID: String?
+
+    func desk(for owner: String?) -> MailAgentDesk? {
+        guard let owner, owner == ownerID else { return nil }
+        return desk
+    }
+
+    func activate(owner: String?) {
+        guard owner != ownerID else { return }
+        reset()
+        ownerID = owner
+    }
+
+    func receive(_ value: JSONValue, owner: String) throws {
+        guard owner == ownerID else { return }
+        let updated = try MailAgentDesk.decode(value)
+        loadedAgentID = agentID
+        failure = nil
+        desk = updated
+    }
+
     var failure: String?
     var receipt: String?
     var busy = false
@@ -109,6 +139,7 @@ final class MailAgentModel {
     func reset() {
         generation += 1
         desk = nil
+        ownerID = nil
         failure = nil
         receipt = nil
         startedWorkID = nil
@@ -135,15 +166,14 @@ final class MailAgentModel {
     }
 
     func refresh(_ environment: AppEnvironment) async {
-        guard let owner = environment.sessionStore.ownerID else { return }
+        guard !Task.isCancelled, let owner = environment.sessionStore.ownerID else { return }
+        activate(owner: owner)
         generation += 1
         let version = generation
         do {
             let value = try await environment.backend.get(path: refreshPath)
             guard !Task.isCancelled, environment.sessionStore.ownerID == owner, generation == version else { return }
-            desk = try MailAgentDesk.decode(value)
-            loadedAgentID = agentID
-            failure = nil
+            try receive(value, owner: owner)
             #if os(iOS)
             if attentionOnly, let desk { await WorkWidgetBridge.update(desk) }
             #endif
@@ -156,7 +186,8 @@ final class MailAgentModel {
 
     func follow(_ environment: AppEnvironment) async {
         let agentID = self.agentID
-        guard let owner = environment.sessionStore.ownerID else { return }
+        guard !Task.isCancelled, let owner = environment.sessionStore.ownerID else { return }
+        activate(owner: owner)
         var delay = 2
         while !Task.isCancelled && environment.sessionStore.ownerID == owner && self.agentID == agentID {
             if (agentID.isEmpty && !attentionOnly) || environment.convex == nil { await refresh(environment) }
@@ -166,13 +197,11 @@ final class MailAgentModel {
                     for try await value in stream.values {
                         guard !Task.isCancelled, environment.sessionStore.ownerID == owner, self.agentID == agentID else { return }
                         generation += 1
-                        desk = try MailAgentDesk.decode(value)
+                        try receive(value, owner: owner)
+                        delay = 2
                         #if os(iOS)
                         if attentionOnly, let desk { await WorkWidgetBridge.update(desk) }
                         #endif
-                        loadedAgentID = agentID
-                        delay = 2
-                        failure = nil
                     }
                 } catch {
                     guard !Task.isCancelled, environment.sessionStore.ownerID == owner, self.agentID == agentID else { return }
@@ -186,6 +215,7 @@ final class MailAgentModel {
 
     func submit(_ body: JSONValue, environment: AppEnvironment) async -> Bool {
         guard let owner = environment.sessionStore.ownerID, !busy else { return false }
+        activate(owner: owner)
         busy = true
         actionError = nil
         startedWorkID = nil
@@ -260,7 +290,7 @@ struct MailAgentsView: View {
         List {
             AgentRequestField(model: model)
             #if os(iOS)
-            if let desk = model.desk, model.agentID.isEmpty, desk.pulse.isWorking {
+            if let desk = model.desk(for: environment.sessionStore.ownerID), model.agentID.isEmpty, desk.pulse.isWorking {
                 Button("Follow on Lock Screen", systemImage: "waveform.path") {
                     do { try WorkWidgetBridge.start(desk.pulse) }
                     catch { activityFailure = "Live Activities are unavailable. Check your device settings." }
@@ -281,7 +311,7 @@ struct MailAgentsView: View {
                 Button("Try again") { Task { await model.refresh(environment) } }
             }
             if let receipt = model.receipt { Text(receipt).foregroundStyle(.secondary) }
-            if let desk = model.desk {
+            if let desk = model.desk(for: environment.sessionStore.ownerID) {
                 let recent = (desk.recentWork ?? []).filter { work in
                     !(desk.monitors ?? []).contains { $0.id == work.id }
                 }
@@ -344,10 +374,10 @@ struct MailAgentsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("New agent", systemImage: "plus") { creating = true }
-                    .disabled(model.desk == nil)
+                    .disabled(model.desk(for: environment.sessionStore.ownerID) == nil)
             }
         }
-        .task(id: "\(phase)-\(model.agentID)") {
+        .task(id: "\(phase)-\(environment.sessionStore.ownerID ?? "")-\(model.agentID)") {
             if phase == .active { await model.follow(environment) }
         }
         .refreshable { await model.refresh(environment) }
@@ -451,7 +481,7 @@ private struct AgentReview: View {
         NavigationStack {
             Form {
                 if let error = model.actionError ?? model.failure { Text(error).foregroundStyle(.red) }
-                if let desk = model.desk,
+                if let desk = model.desk(for: environment.sessionStore.ownerID),
                    let current = desk.items.first(where: { $0.id == item.id }),
                    let agent = desk.agents.first(where: { $0.id == item.agentId }) {
                     Section(current.label) {
@@ -459,14 +489,13 @@ private struct AgentReview: View {
                         Text(item.sender).foregroundStyle(.secondary)
                         if let summary = item.summary { Text(summary) }
                         ForEach(Array(agent.fields.enumerated()), id: \.offset) { index, name in
-                            if let values = item.values, values.indices.contains(index) {
+                            if let field = item.field(at: index) {
                                 LabeledContent(name) {
                                     VStack(alignment: .trailing) {
-                                        if let old = item.previous?.values, old.indices.contains(index),
-                                           !old[index].isEmpty, !values[index].isEmpty, old[index] != values[index] {
-                                            Text(old[index]).strikethrough().foregroundStyle(.secondary)
+                                        if let previous = field.previous {
+                                            Text(previous).strikethrough().foregroundStyle(.secondary)
                                         }
-                                        Text(values[index].nilIfBlank ?? "—")
+                                        Text(field.current)
                                     }
                                 }
                             }
@@ -578,7 +607,7 @@ private struct AgentSetup: View {
         NavigationStack {
             Form {
                 if let failure = model.actionError ?? model.failure { Text(failure).foregroundStyle(.red) }
-                if let accounts = model.desk?.accounts, !accounts.isEmpty {
+                if let accounts = model.desk(for: environment.sessionStore.ownerID)?.accounts, !accounts.isEmpty {
                     Section("Agent") {
                         Menu("Use a template") {
                             Button("Vendor quotes") {
@@ -681,20 +710,24 @@ private struct AgentSetup: View {
 
 // Keep a stable key across retries, including a response lost after enqueue.
 struct AgentWorkRequest {
-    private var key = UUID()
-    private var lastText: String?
-    private var lastSelection: JSONValue?
+    // Retries can arrive out of order after a lost response or a dismissed sheet.
+    private var pending: [JSONValue: String] = [:]
 
     mutating func command(text: String, item: MailAgentDesk.Item?, selection: JSONValue? = nil) -> JSONValue {
-        if lastText != text || selection != lastSelection { key = UUID() }
-        lastSelection = selection
-        lastText = text
-        var body: [String: JSONValue] = [
-            "op": .string("work"), "requestId": .string(key.uuidString), "text": .string(text)
-        ]
+        var body: [String: JSONValue] = ["op": .string("work"), "text": .string(text)]
         if let selection { body["selection"] = selection }
         if let item { body["decision"] = item.reference }
+        let payload = JSONValue.object(body)
+        let key = pending[payload] ?? UUID().uuidString
+        pending[payload] = key
+        body["requestId"] = .string(key)
         return .object(body)
+    }
+
+    mutating func acknowledge(_ command: JSONValue) {
+        guard var body = command.objectValue, let id = body.removeValue(forKey: "requestId")?.stringValue,
+              pending[.object(body)] == id else { return }
+        pending.removeValue(forKey: .object(body))
     }
 }
 
@@ -811,10 +844,10 @@ private struct AgentRequestField: View {
         let instruction = text
         let body = request.command(text: instruction, item: item)
         Task {
-            guard await model.submit(body, environment: environment), isVisible,
-                  let id = model.startedWorkID else { return }
+            guard await model.submit(body, environment: environment), let id = model.startedWorkID else { return }
+            request.acknowledge(body)
+            guard isVisible else { return }
             draft = ""
-            request = AgentWorkRequest()
             onOpen()
             environment.navigation.openWork(id: id, title: String(instruction.prefix(140)))
         }
@@ -835,7 +868,7 @@ struct HomeMailDecisions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let item = model.desk?.items.first(where: { $0.needsReview }) {
+            if let item = model.desk(for: environment.sessionStore.ownerID)?.items.first(where: { $0.needsReview }) {
                 HStack(spacing: 12) {
                     Button { selected = item } label: {
                         VStack(alignment: .leading, spacing: 3) {

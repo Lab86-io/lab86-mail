@@ -95,6 +95,7 @@ import { isBriefArtifactReadyMessage } from '@/lib/albatross/artifact-ready';
 import { WORK_STATE_HINT, WORK_STATE_LABEL } from '@/lib/albatross/work-state';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { createSelectionStarter } from '@/lib/mail/agent-client';
 import { areaChooserSentence, obligationNeedsYouRows, owedByWork } from '@/lib/obligations/surfaces';
 import { withFrameNonce } from '@/lib/security/frame-nonce';
 import type { BriefDocumentV2 } from '@/lib/shared/brief-document';
@@ -1000,6 +1001,7 @@ function AreaInbox({
   };
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [lastSelectionKey, setLastSelectionKey] = useState<string | null>(null);
+  const [startWork] = useState(createSelectionStarter);
   const pendingKeysRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
   const [hiddenVersions, setHiddenVersions] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -1282,6 +1284,7 @@ function AreaInbox({
             </Button>
             {selectedRows.length <= AREA_MAIL_SELECTION_LIMIT && (
               <SelectionAssignment
+                startWork={startWork}
                 disabled={selectionHasPending}
                 areaId={area._id}
                 rows={selectedRows}

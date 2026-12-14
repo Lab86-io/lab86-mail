@@ -37,6 +37,21 @@ import Testing
         #expect(throws: (any Error).self) { try MailAgentDesk.decode(.object([:])) }
     }
 
+    @Test func reviewsShowNewAndRemovedValuesButDoNotStrikeUnchangedOnes() throws {
+        let data = """
+        {"_id":"one","agentId":"price","accountId":"a","threadId":"t","messageId":"m","subject":"Quote",
+         "sender":"supplier","receivedAt":1,"updatedAt":2,"status":"ready","values":["","Friday","Paid"],
+         "previous":{"messageId":"before","values":["$500","","Paid","Delivery"]}}
+        """
+        let item = try JSONDecoder().decode(MailAgentDesk.Item.self, from: Data(data.utf8))
+        #expect(item.field(at: 0)?.previous == "$500")
+        #expect(item.field(at: 0)?.current == "—")
+        #expect(item.field(at: 1)?.previous == "—")
+        #expect(item.field(at: 2)?.previous == nil)
+        #expect(item.field(at: 3)?.previous == "Delivery")
+        #expect(item.field(at: 3)?.current == "—")
+    }
+
     @Test func recentWorkHasItsOwnConversationAndStatus() throws {
         let data = """
         {"agents":[],"accounts":[],"items":[],"more":false,"paused":false,"recentWork":[
@@ -57,6 +72,13 @@ import Testing
         let next = request.command(text: "Compare", item: nil, selection: .object(["limit": .number(3)]))
         #expect(next["requestId"] != first["requestId"])
         #expect(next["selection"] != first["selection"])
+        #expect(request.command(text: "Compare", item: nil, selection: first["selection"]) == first)
+        request.acknowledge(first)
+        let restarted = request.command(text: "Compare", item: nil, selection: first["selection"])
+        #expect(restarted["requestId"] != first["requestId"])
+        request.acknowledge(first)
+        #expect(request.command(text: "Compare", item: nil, selection: first["selection"]) == restarted)
+        #expect(request.command(text: "Compare", item: nil, selection: next["selection"]) == next)
     }
 
     @Test func speechReadsCompleteSentencesOnlyOnce() {
@@ -67,6 +89,11 @@ import Testing
         #expect(queue.take("The total is $99.95. Due Friday", final: true) == "Due Friday")
         #expect(queue.take("The total is $99.95. Due Friday", final: true) == nil)
         #expect(queue.take("Another answer.", final: true) == nil)
+        var cjk = VoiceSentences()
+        #expect(cjk.take("確認しました。次に進みます", final: false) == "確認しました。")
+        #expect(cjk.take("確認しました。次に進みます！", final: false) == "次に進みます！")
+        #expect(cjk.take("確認しました。次に進みます！可以嗎？好", final: false) == "可以嗎？")
+        #expect(cjk.take("確認しました。次に進みます！可以嗎？好", final: true) == "好")
     }
 
     @Test func voiceLeavesRoomForPausesAndUnfinishedThoughts() {
@@ -101,6 +128,7 @@ import Testing
         #expect(!VoiceTurn.listening.canSubmit(" ", active: true, streaming: false, messages: []))
         #expect(!VoiceTurn.listening.canSubmit("Check mail", active: false, streaming: false, messages: []))
         #expect(!VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: true, messages: []))
+        #expect(!VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: false, held: true, messages: []))
         #expect(VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: false, messages: []))
         for turn in [VoiceTurn.ready, .waiting, .paused, .speaking, .review] {
             #expect(!turn.canSubmit("Check mail", active: true, streaming: false, messages: []))
@@ -208,7 +236,18 @@ import Testing
          "recentWork":[{"workId":"private-id","title":"Confidential title","status":"Working"}]}
         """
         let desk = try JSONDecoder().decode(MailAgentDesk.self, from: Data(fixture.utf8))
-        model.desk = desk
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(fixture.utf8))
+        model.activate(owner: "a")
+        try model.receive(value, owner: "a")
+        #expect(model.desk(for: "a")?.recentWork?.first?.id == "private-id")
+        #expect(model.desk(for: "b") == nil)
+        #expect(model.desk(for: nil) == nil)
+        model.activate(owner: "b")
+        try model.receive(value, owner: "a")
+        #expect(model.desk == nil)
+        try model.receive(value, owner: "b")
+        model.activate(owner: "b")
+        #expect(model.desk(for: "b") != nil)
         model.reset()
         #expect(model.desk == nil)
         #if os(iOS)

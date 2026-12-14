@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 // Only completed sentences of visible assistant text go to the synthesizer.
-// Wait for whitespace after punctuation so decimal amounts and URLs are not split.
+// ASCII punctuation may be inside a price or URL. CJK sentences need no space.
 struct VoiceSentences {
     private var spoken = ""
     mutating func take(_ text: String, final: Bool) -> String? {
@@ -14,8 +14,9 @@ struct VoiceSentences {
             end = text.endIndex
         } else {
             guard let boundary = pending.indices.last(where: { i in
+                if "。！？".contains(text[i]) { return true }
                 let next = text.index(after: i)
-                return ".!?。！？".contains(text[i]) && next < text.endIndex && text[next].isWhitespace
+                return ".!?".contains(text[i]) && next < text.endIndex && text[next].isWhitespace
             }) else { return nil }
             end = text.index(after: boundary)
         }
@@ -206,8 +207,8 @@ enum VoiceTurn: Equatable {
     }
 
     // Private values and answers to cards always stay out of the voice loop.
-    func canSubmit(_ words: String, active: Bool, streaming: Bool, messages: [AssistantChatMessage]) -> Bool {
-        self == .listening && active && !streaming && words.nilIfBlank != nil
+    func canSubmit(_ words: String, active: Bool, streaming: Bool, held: Bool = false, messages: [AssistantChatMessage]) -> Bool {
+        self == .listening && active && !streaming && !held && words.nilIfBlank != nil
             && !Self.needsReview(messages) && SecureDraftScan.detect(words).isEmpty
     }
 }
@@ -219,6 +220,8 @@ struct VoiceConversationView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(AppEnvironment.self) private var environment
     let model: AssistantChatModel
+    var work: WorkThreadModel? = nil
+    private var sendsAreHeld: Bool { work?.sendsAreHeld == true }
     @State private var voice = ConversationVoice()
     @State private var turn: VoiceTurn = .ready
     @State private var note: String?
@@ -246,6 +249,9 @@ struct VoiceConversationView: View {
                         if turn == .ready {
                             if model.voiceBriefing {
                                 Text("Listen to today’s priorities, then ask a question or change the plan. You can interrupt at any time.")
+                            } else if let route = work?.runRouteLine {
+                                Text(route)
+                                Text("After a pause, your words go to this run as a note.")
                             } else {
                                 Text("Speak naturally. After a pause, your words go to this chat. Albatross reads the answer aloud and listens again.")
                             }
@@ -321,6 +327,12 @@ struct VoiceConversationView: View {
             if turn == .waiting && !voice.interrupted { return }
             if voice.interrupted { pause("Audio was interrupted.") } else { listen() }
         }
+        .onChange(of: work?.runRouteLine) { _, _ in
+            if turn == .listening { pause("The run changed. Check the conversation before continuing.") }
+        }
+        .onChange(of: sendsAreHeld) { _, held in
+            if held && turn == .listening { pause(RunBlockCopy.replyInProgress) }
+        }
         .onChange(of: needsReview) { _, pending in
             if pending { pauseForReview() }
         }
@@ -342,7 +354,7 @@ struct VoiceConversationView: View {
                     startTurn("Brief me for today, aloud in a few sentences. Check current mail, decisions, follow-ups, work and upcoming calendar events. Lead with the choice that needs me most and cite the sender or meeting. Tell me what changed and what can wait. Skip empty categories. Ask before taking any action.")
                 } else { listen() }
             }
-                .disabled(model.isStreaming || model.isUploading || model.isHolding || phase != .active)
+                .disabled(sendsAreHeld || model.isStreaming || model.isUploading || model.isHolding || phase != .active)
         case .review:
             Button("Review in chat", systemImage: "bubble.left") { close() }
         case .listening, .waiting, .speaking:
@@ -366,6 +378,7 @@ struct VoiceConversationView: View {
     }
 
     private func listen() {
+        guard !sendsAreHeld else { pause(RunBlockCopy.replyInProgress); return }
         guard !needsReview else { pauseForReview(); return }
         guard phase == .active, !model.isStreaming, !model.isUploading, !model.isHolding else { return }
         note = nil
@@ -377,8 +390,8 @@ struct VoiceConversationView: View {
     private func submit(_ heard: String) {
         guard let owner, environment.sessionStore.ownerID == owner else { close(); return }
         if needsReview { pauseForReview(); return }
-        guard !model.isUploading, !model.isHolding, turn.canSubmit(heard, active: phase == .active, streaming: model.isStreaming, messages: model.messages) else {
-            pause("Voice stopped. Check for sensitive information and continue in chat.")
+        guard !model.isUploading, !model.isHolding, turn.canSubmit(heard, active: phase == .active, streaming: model.isStreaming, held: sendsAreHeld, messages: model.messages) else {
+            pause(sendsAreHeld ? RunBlockCopy.replyInProgress : "Voice stopped. Check for sensitive information and continue in chat.")
             return
         }
         startTurn(heard)
@@ -386,7 +399,22 @@ struct VoiceConversationView: View {
 
     private func startTurn(_ heard: String) {
         guard phase == .active, let owner, owner == environment.sessionStore.ownerID,
-              !needsReview, !model.isStreaming, !model.isUploading, !model.isHolding else { return }
+              !needsReview, !sendsAreHeld, !model.isStreaming, !model.isUploading, !model.isHolding else { return }
+        if let work, work.redirectArmed != nil || model.route == .run {
+            let redirect = work.redirectArmed?.id
+            let run = work.openRun?.id
+            let session = environment.sessionStore
+            close()
+            Task {
+                guard session.ownerID == owner, !work.sendsAreHeld else { return }
+                if let redirect, work.redirectArmed?.id == redirect {
+                    _ = await work.sendRedirect(heard)
+                } else if redirect == nil, work.redirectArmed == nil, let run, work.openRun?.id == run {
+                    await work.steer(heard)
+                }
+            }
+            return
+        }
         turn = .waiting
         voice.readsReplies = true
         voice.prepareReply(in: model.sessionID, lastID: last?.id)

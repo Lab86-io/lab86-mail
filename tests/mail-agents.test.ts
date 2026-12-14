@@ -939,7 +939,7 @@ test('a selected investigation retains its sources, coalesces changed mail, and 
   } finally {
     stub.mockRestore();
   }
-  expect(await read()).toEqual([{ account: accountId, threadId: 'thread' }]);
+  expect(await read()).toEqual({ threads: [{ account: accountId, threadId: 'thread' }], monitoring: true });
   await expect(t.mutation(api.mailAgents.startWork, { ...request, selection: undefined })).rejects.toThrow(
     'already started',
   );
@@ -970,11 +970,42 @@ test('a selected investigation retains its sources, coalesces changed mail, and 
   ).rejects.toThrow();
   await t.mutation(api.mailAgents.stopMonitoring, { ...auth, workId });
   expect((await t.run((ctx) => ctx.db.get(workId)))?.nextSelectionCheck).toBeUndefined();
+  expect(await read()).toEqual({ threads: [{ account: accountId, threadId: 'thread' }], monitoring: false });
+  // Periodic cleanup has not removed older expired, exhausted and closed watches.
+  await t.run(async (ctx) => {
+    const work = await ctx.db.get(workId);
+    if (!work?.agentAssignment?.selection) throw Error('missing work');
+    const { _id, _creationTime, externalId, ...base } = work;
+    const watch = work.agentAssignment.selection;
+    for (let i = 0; i < 23; i++) {
+      await ctx.db.insert('albatrossIntents', {
+        ...base,
+        nextSelectionCheck: 1 + i,
+        title: `Watch ${i}`,
+        workState: i === 1 ? 'done' : 'active',
+        agentAssignment: {
+          ...work.agentAssignment,
+          selection: { ...watch, watchUntil: i === 0 ? 1 : watch.watchUntil, remaining: i === 2 ? 0 : 1 },
+        },
+      });
+    }
+  });
+  const active = (await t.query(api.mailAgents.desk, auth)).monitors;
+  expect(active).toHaveLength(20);
+  expect(active?.[0]?.title).toBe('Watch 3');
+  expect(active?.at(-1)?.title).toBe('Watch 22');
+  await expect(
+    t.mutation(api.mailAgents.startWork, { ...request, requestId: crypto.randomUUID() }),
+  ).rejects.toThrow('Stop a watch');
   await t.run((ctx) => ctx.db.patch(account, { grantId: 'replacement' }));
   expect(await read()).toBeNull();
   await t.run((ctx) => ctx.db.patch(linkId, { status: 'rejected' }));
   await expect(
-    t.mutation(api.mailAgents.startWork, { ...request, requestId: crypto.randomUUID() }),
+    t.mutation(api.mailAgents.startWork, {
+      ...request,
+      selection: { ...selection, limit: 0 },
+      requestId: crypto.randomUUID(),
+    }),
   ).rejects.toThrow('changed');
 });
 

@@ -23,6 +23,8 @@ test('a deliverable needs a matching revision, real content and a visual review 
   expect(await create({ visualReview: { status: 'passed' }, publishError: 'offline' })).toContain(
     'Publishing',
   );
+  await check.check('document_publish_google', { ok: true, documentId: 'doc', syncedRevision: 1 }, read);
+  expect(check.pending()).toHaveLength(0);
   expect(await create()).toContain('visual check');
   expect(await create({ visualReview: { status: 'needs_review' } })).toContain('visual check');
   expect(check.pending()).toHaveLength(1);
@@ -84,4 +86,52 @@ test('recalculates saved formulas in the spreadsheet engine and points to broken
   Reflect.deleteProperty(model.sheets[0].cells, 'B2');
   expect(await reviewSpreadsheet(model)).toEqual({ checked: 1, errors: [] });
   await expect(reviewSpreadsheet(createDefaultDocumentModel('doc', 'Other'))).rejects.toThrow('Expected');
+}, 15000);
+
+test('reviewing updated slides never implies they were published', async () => {
+  const audit = deliverableReview();
+  const file = { ok: true, documentId: 'deck' };
+  const saved = (currentRevision: number) => async () => ({
+    document: { documentId: 'deck', kind: 'deck', currentRevision },
+    text: 'Q3 results',
+  });
+  expect(
+    await audit.check(
+      'document_create',
+      { ...file, revision: 1, publishError: 'Review before publishing' },
+      saved(1),
+    ),
+  ).toContain('visual check');
+  expect(
+    await audit.check(
+      'document_review_slides',
+      { ...file, revision: 2, visualReview: { status: 'passed' } },
+      saved(2),
+    ),
+  ).toContain('Publishing');
+  await audit.check('document_publish_google', { ...file, syncedRevision: 1 }, saved(2));
+  expect(audit.pending()[0]?.warning).toContain('Publishing');
+  await audit.check('document_publish_google', { ...file, syncedRevision: 2 }, saved(2));
+  expect(audit.pending()).toHaveLength(0);
+});
+
+test('a spreadsheet needs actual cell content beyond tab names and formatting', async () => {
+  const model = createDefaultDocumentModel('sheet', 'Empty');
+  if (model.kind !== 'sheet' || model.version !== 1) throw Error('grid');
+  const check = () =>
+    deliverableReview().check(
+      'document_create',
+      { ok: true, documentId: 'sheet', revision: 1 },
+      async () => ({
+        document: { documentId: 'sheet', currentRevision: 1, kind: 'sheet', model },
+        text: 'Sheet 1',
+      }),
+    );
+  expect(await check()).toContain('empty content');
+  model.sheets[0].cells = { A1: { value: '   ' }, A2: { format: 'currency' } };
+  expect(await check()).toContain('empty content');
+  model.sheets[0].cells = { A1: { value: 0 } };
+  expect(await check()).toBeUndefined();
+  model.sheets[0].cells = { A1: { value: false } };
+  expect(await check()).toBeUndefined();
 }, 15000);

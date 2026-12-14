@@ -342,6 +342,7 @@ const ReadThreadMessage = z.object({
   to: z.string().optional(),
   date: z.number().optional(),
   body: z.string(),
+  bodyTruncated: z.boolean().optional(),
   attachments: z.array(ReadThreadAttachment).optional(),
 });
 
@@ -376,6 +377,7 @@ export function readThreadOutput(
       from: message.from || '',
       to: message.to || undefined,
       date: message.date,
+      ...(text.length > options.maxCharsPerMessage ? { bodyTruncated: true } : {}),
       body:
         text.length > options.maxCharsPerMessage
           ? `${truncateText(text, options.maxCharsPerMessage)}…`

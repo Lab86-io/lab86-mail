@@ -69,6 +69,7 @@ struct AreaDetailPage: View {
     @State private var imageURLDraft = ""
     @State private var showsManagement = false
     @State private var investigation: SelectedMailRequest?
+    @State private var investigationAttempts = AgentWorkRequest()
     @State private var inboxSelection: Set<String> = []
     @State private var inboxEditMode: EditMode = .inactive
     @State private var artifactReview: ArtifactReviewRequest?
@@ -136,7 +137,7 @@ struct AreaDetailPage: View {
             if phase == .done { Task { await load(initial: false) } }
         }
         .sheet(item: $investigation) { request in
-            SelectedMailInvestigation(request: request)
+            SelectedMailInvestigation(request: request, attempt: $investigationAttempts)
         }
         .sheet(item: $watchTarget) { target in
             ReplyWatchSheet(target: target) { saved in
@@ -1363,7 +1364,7 @@ private struct SelectedMailInvestigation: View {
     @Environment(\.dismiss) private var dismiss
     let request: SelectedMailRequest
     @State private var model = MailAgentModel()
-    @State private var attempt = AgentWorkRequest()
+    @Binding var attempt: AgentWorkRequest
     @State private var text = ""
     @State private var limit = 0
     @State private var related = false
@@ -1433,7 +1434,9 @@ private struct SelectedMailInvestigation: View {
             "areaId": .string(request.areaID), "linkIds": .array(links.map(JSONValue.string)), "limit": .number(Double(limit))
         ]))
         Task {
-            guard await model.submit(body, environment: environment), visible, let id = model.startedWorkID else { return }
+            guard await model.submit(body, environment: environment), let id = model.startedWorkID else { return }
+            attempt.acknowledge(body)
+            guard visible else { return }
             dismiss()
             environment.navigation.openWork(id: id, title: String(instruction.prefix(140)))
         }

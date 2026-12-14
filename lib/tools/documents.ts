@@ -23,6 +23,7 @@ import {
   type DocumentKind,
   documentModelText,
   MAX_DOC_LIST_LEVEL,
+  sourceRefSchema,
 } from '@/lib/documents/model';
 import {
   OfficeBlanksError,
@@ -54,14 +55,6 @@ function requireUserId(userId: string | null | undefined) {
   if (!userId) throw new Error('Not authenticated.');
   return userId;
 }
-
-const sourceRefSchema = z.object({
-  kind: z.string().min(1).max(80),
-  id: z.string().min(1).max(500),
-  label: z.string().max(500).optional(),
-  accountId: z.string().max(500).optional(),
-  url: z.string().max(2_000).optional(),
-});
 
 const defaultDependencies = {
   applySpreadsheetChanges,
@@ -664,6 +657,7 @@ export const documentPublishGoogle = defineTool({
   }),
   output: z.object({
     ok: z.boolean(),
+    documentId: z.string(),
     fileId: z.string(),
     webUrl: z.string().optional(),
     syncedRevision: z.number(),
@@ -677,7 +671,13 @@ export const documentPublishGoogle = defineTool({
       document,
       connectionId: args.connectionId,
     });
-    return { ok: true, fileId: google.fileId, webUrl: google.webUrl, syncedRevision: google.syncedRevision };
+    return {
+      ok: true,
+      documentId: args.documentId,
+      fileId: google.fileId,
+      webUrl: google.webUrl,
+      syncedRevision: google.syncedRevision,
+    };
   },
 });
 

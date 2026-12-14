@@ -52,8 +52,7 @@ export function selectionReader(userId: string, sources: Pair[], fetchFile = fet
     enrich: async (thread: Thread) => {
       if (!thread || !allowed.has(identity(thread)) || !thread.messages?.length)
         return { ok: false, message: 'Selected conversation unavailable.' };
-      let incomplete =
-        thread.truncated || thread.messages.some((m) => !m.body?.trim() || m.body.endsWith('…'));
+      let incomplete = thread.truncated || thread.messages.some((m) => !m.body?.trim() || m.bodyTruncated);
       partial.add(identity(thread));
       const files = [];
       for (const message of thread.messages) {

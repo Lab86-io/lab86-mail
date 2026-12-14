@@ -3,7 +3,7 @@ import { approvalSummary } from '../lib/ai/approval';
 import { selectionReader } from '../lib/albatross/selected-mail';
 import { BriefEditionMeter } from '../lib/brief/budget';
 import { MAX_DOWNLOAD_BYTES } from '../lib/content/extract';
-import { sendAgentCommand } from '../lib/mail/agent-client';
+import { createSelectionStarter, sendAgentCommand } from '../lib/mail/agent-client';
 import { readThreadOutput } from '../lib/tools/mail';
 
 const pair = { account: 'A', threadId: '1' };
@@ -94,4 +94,50 @@ test('the approval names the monitoring interval and cost meters can only be tig
   expect(meter.costBudgetUsd).toBe(4);
   meter.restrictCost(1);
   expect(meter.exhausted).toBe('cost');
+});
+
+test('a lost investigation response survives other starts until that exact request is acknowledged', async () => {
+  const start = createSelectionStarter();
+  const original = globalThis.fetch;
+  const ids: string[] = [];
+  try {
+    globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+      ids.push(JSON.parse(String(init.body)).requestId);
+      if (ids.length === 1) throw Error('Lost response');
+      return Response.json(ids.length === 2 ? {} : { workId: 'started' });
+    }) as unknown as typeof fetch;
+    const selection = { areaId: 'area', linkIds: ['one'], limit: 1 };
+    await expect(start('Compare', selection)).rejects.toThrow('Lost response');
+    await expect(start('Other', selection)).rejects.toThrow('Check Work');
+    await start('Compare', { ...selection, limit: 3 });
+    await start('Compare', selection);
+    await start('Compare', selection);
+    await start('Other', selection);
+    expect(new Set(ids.slice(0, 3)).size).toBe(3);
+    expect(ids[3]).toBe(ids[0]);
+    expect(ids[4]).not.toBe(ids[0]);
+    expect(ids[5]).toBe(ids[1]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('punctuation at the end of a complete message is distinct from a clipped body', async () => {
+  const r = selectionReader('owner', [pair]);
+  const output = (body: string) =>
+    readThreadOutput(
+      { messages: [{ id: 'm', textBody: body }] },
+      { ...pair, maxMessages: 1, maxCharsPerMessage: 12 },
+    );
+  const clipped = output('Please check the price.');
+  expect(clipped.messages[0]?.bodyTruncated).toBe(true);
+  await r.enrich(clipped);
+  expect(r.complete()).toBe(false);
+  const full = readThreadOutput(
+    { messages: [{ id: 'm', textBody: 'Please check…' }] },
+    { ...pair, maxMessages: 1, maxCharsPerMessage: 13 },
+  );
+  expect(full.messages[0]?.body).toBe(clipped.messages[0]?.body);
+  await r.enrich(full);
+  expect(r.complete()).toBe(true);
 });

@@ -204,7 +204,8 @@ final class AppEnvironment {
         store.publishInbox = { owner, snapshot in
             guard owner == nil || owner == sessionStore.ownerID else { return }
             InboxWidgetBridge.update(snapshot)
-            if owner == nil {
+            // A late mail bootstrap can clear its cache after the new desk has arrived.
+            if owner == nil, sessionStore.ownerID == nil || decisions.ownerID != sessionStore.ownerID {
                 decisions.reset()
                 WorkWidgetBridge.clear()
             }
