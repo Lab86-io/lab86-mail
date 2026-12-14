@@ -28,6 +28,7 @@ struct WorkThreadView: View {
     @State private var pendingFiles: [ComposeAttachment] = []
     @State private var attachRequest: ComposerAttachSource?
     @State private var showsPlan = false
+    @State private var talksAboutWork = false
     @State private var showsDetails = false
     @State private var showsHorizonSheet = false
     @State private var showsArchiveConfirmation = false
@@ -47,6 +48,9 @@ struct WorkThreadView: View {
     // thread-list hooks (docs/albatross-threads.md) and the file importer.
     var body: some View {
         refreshed
+            .onChange(of: environment.composerDrafts.draft(for: route.workID)) { old, next in
+                draft = ComposerDraftStore.recoveredText(next, replacing: old, in: draft)
+            }
             .onChange(of: draft) { _, next in
                 environment.composerDrafts.set(next, files: pendingFiles, for: route.workID)
             }
@@ -222,6 +226,9 @@ struct WorkThreadView: View {
             }
             .environment(\.workThread, model)
             .toolbar { toolbar(model) }
+            .sheet(isPresented: $talksAboutWork, onDismiss: { model.chat.presentsVoice = false }) {
+                VoiceConversationView(model: model.chat, work: model)
+            }
             .sheet(isPresented: $showsPlan) {
                 if model.isGoalWork {
                     // A goal Work keeps a checklist, not a plan (docs/albatross-goal-runs.md, G1).
@@ -446,6 +453,10 @@ struct WorkThreadView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
+                Button("Talk about this work", systemImage: "waveform") {
+                    model.chat.presentsVoice = true
+                    talksAboutWork = true
+                }.disabled(model.sendsAreHeld || model.chat.isUploading || model.redirectArmed != nil)
                 Button("Details") { showsDetails = true }
                 Button("Split…") {
                     draft = Self.splitPrompt

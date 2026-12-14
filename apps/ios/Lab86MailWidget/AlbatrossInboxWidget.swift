@@ -1,3 +1,4 @@
+import ActivityKit
 import SwiftUI
 import WidgetKit
 
@@ -6,6 +7,8 @@ struct AlbatrossWidgets: WidgetBundle {
     var body: some Widget {
         AlbatrossTodayWidget()
         AlbatrossInboxWidget()
+        DecisionWidget()
+        WorkLiveActivity()
     }
 }
 
@@ -108,5 +111,68 @@ private struct InboxWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetURL(family == .systemMedium ? InboxWidgetSnapshot.mailLink : first?.link ?? InboxWidgetSnapshot.mailLink)
         .containerBackground(.fill.tertiary, for: .widget)
+    }
+}
+
+
+private struct DecisionEntry: TimelineEntry {
+    let date: Date
+    let state: WorkPulse?
+}
+
+private struct DecisionProvider: TimelineProvider {
+    func placeholder(in context: Context) -> DecisionEntry {
+        DecisionEntry(date: .now, state: WorkPulse(needsReview: true, isWorking: false, hasResult: false))
+    }
+    func getSnapshot(in context: Context, completion: @escaping (DecisionEntry) -> Void) {
+        completion(DecisionEntry(date: .now, state: TimedWorkPulse.read()?.state))
+    }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<DecisionEntry>) -> Void) {
+        let entry = TimedWorkPulse.read()
+        var entries = [DecisionEntry(date: .now, state: entry?.state)]
+        if let entry { entries.append(DecisionEntry(date: entry.expires, state: nil)) }
+        completion(Timeline(entries: entries, policy: .atEnd))
+    }
+}
+
+private struct DecisionWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WorkPulse.kind, provider: DecisionProvider()) { entry in
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Albatross", systemImage: "tray").font(.caption)
+                Text(entry.state?.label ?? "Check decisions").font(.headline).privacySensitive()
+            }
+            .widgetURL(WorkPulse.agents)
+            .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("Decisions")
+        .description("See when your work needs a decision without showing mail on the Lock Screen.")
+        .supportedFamilies([.systemSmall, .accessoryRectangular])
+    }
+}
+
+private struct WorkLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: WorkActivity.self) { context in
+            HStack {
+                Label("Albatross", systemImage: "tray")
+                Spacer()
+                Text(context.isStale ? "Check status" : context.state.label).fontWeight(.medium)
+            }.padding().widgetURL(WorkPulse.agents)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) { Text("Albatross") }
+                DynamicIslandExpandedRegion(.bottom) {
+                    Text(context.isStale ? "Check status" : context.state.label)
+                }
+            } compactLeading: {
+                Image(systemName: "tray")
+            } compactTrailing: {
+                Text(context.isStale ? "Open" : context.state.needsReview ? "Review" : context.state.isWorking ? "Active" : "Open")
+            } minimal: {
+                Image(systemName: context.state.needsReview && !context.isStale ? "tray.full" : "tray")
+            }
+            .widgetURL(WorkPulse.agents)
+        }
     }
 }

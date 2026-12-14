@@ -130,8 +130,8 @@ describe('the product names itself', () => {
     // can join it; the rail renders that list.
     expect(read('components/shell/Rail.tsx')).toContain('railSurfaces({ boardEnabled, filesEnabled })');
     const surfaces = read('lib/shell/rail-surfaces.ts');
-    expect(surfaces).toContain("view: 'today', label: 'Today'");
-    expect(surfaces).toContain("view: 'albatrosses', label: 'Albatrosses'");
+    expect(surfaces).toContain("view: 'today', label: 'Home'");
+    expect(surfaces).toContain("view: 'albatrosses', label: 'Work'");
   });
 
   test('the rail badge is words, never a number', () => {

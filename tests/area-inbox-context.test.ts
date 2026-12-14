@@ -73,3 +73,17 @@ test('system guidance routes a selection directly to the allowed thread tool', (
   expect(prompt).toContain('For selected mail, use read_thread directly');
   expect(prompt).toContain('For a whole Area inbox, use area_inbox');
 });
+
+test('a background approval for one selection cannot run under another', async () => {
+  const resolve = (link: string) =>
+    inboxContext('owner', { mode: 'inbox', areaId: 'one', linkIds: [link] }, (async () => ({
+      areaId: 'one',
+      name: 'Test',
+      threads: [{ account: 'a', threadId: link }],
+    })) as typeof convexQuery);
+  const { focus } = await resolve('first');
+  const input = { instruction: 'Check terms', selectionKey: focus.selection?.key };
+  expect(bindInboxTool(focus, 'albatross_start_work', input).ok).toBe(true);
+  expect(bindInboxTool((await resolve('second')).focus, 'albatross_start_work', input).ok).toBe(false);
+  expect(bindInboxTool(focus, 'albatross_start_work', {}).ok).toBe(false);
+});

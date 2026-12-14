@@ -28,6 +28,7 @@ import { ConvexError } from 'convex/values';
 import { ArrowRight, ChevronDown, Inbox, MoreHorizontal, RefreshCw, Search, X } from 'lucide-react';
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { SelectionAssignment } from '@/components/agents/SelectionAssignment';
 import { groupWork, type WorkListItem } from '@/components/albatross/AlbatrossesSurface';
 import { AlbatrossList, AlbatrossRow } from '@/components/albatross/primitives';
 import { InboxThreadRow, type ThreadRow } from '@/components/inbox/Inbox';
@@ -94,6 +95,7 @@ import { isBriefArtifactReadyMessage } from '@/lib/albatross/artifact-ready';
 import { WORK_STATE_HINT, WORK_STATE_LABEL } from '@/lib/albatross/work-state';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { createSelectionStarter } from '@/lib/mail/agent-client';
 import { areaChooserSentence, obligationNeedsYouRows, owedByWork } from '@/lib/obligations/surfaces';
 import { withFrameNonce } from '@/lib/security/frame-nonce';
 import type { BriefDocumentV2 } from '@/lib/shared/brief-document';
@@ -999,6 +1001,7 @@ function AreaInbox({
   };
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [lastSelectionKey, setLastSelectionKey] = useState<string | null>(null);
+  const [startWork] = useState(createSelectionStarter);
   const pendingKeysRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
   const [hiddenVersions, setHiddenVersions] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -1279,6 +1282,15 @@ function AreaInbox({
             >
               {selectedRows.length > AREA_MAIL_SELECTION_LIMIT ? 'Ask about up to 12' : 'Ask about selection'}
             </Button>
+            {selectedRows.length <= AREA_MAIL_SELECTION_LIMIT && (
+              <SelectionAssignment
+                startWork={startWork}
+                disabled={selectionHasPending}
+                areaId={area._id}
+                rows={selectedRows}
+                onStarted={(id) => setSelectedWorkId(id)}
+              />
+            )}
             {selectedRows.length === 1 ? (
               <Button
                 size="sm"

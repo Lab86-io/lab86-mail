@@ -26,6 +26,9 @@ struct RootDestinationView: View {
         switch environment.navigation.selectedTab {
         case .today:
             TodayView()
+                .toolbar { ToolbarItem(placement: .secondaryAction) {
+                    Button("Agents and decisions") { environment.navigation.selectPrimary(.agents) }
+                } }
         case .agents:
             MailAgentsView().id(environment.sessionStore.ownerID)
         case .needsYou:
@@ -43,6 +46,9 @@ struct RootDestinationView: View {
                 AreaDetailView(route: route)
             } else {
                 WorkView()
+                    .toolbar { ToolbarItem(placement: .primaryAction) {
+                        Button("Agents", systemImage: "gauge.with.dots.needle.50percent") { environment.navigation.selectPrimary(.agents) }
+                    } }
             }
         case .files:
             if let route = environment.navigation.documentRoute {

@@ -54,9 +54,28 @@ export const albatrossStartWork = defineTool({
   mutating: true,
   description:
     'Only when asked to keep working in the background on a NEW assignment. Show the exact self-contained instruction for approval. After approval a live Work thread starts. For an existing Work use albatross_handle_step.',
-  input: z.object({ instruction: z.string().trim().min(1).max(2000) }),
+  input: z.object({
+    instruction: z.string().trim().min(1).max(2000),
+    checks: z
+      .number()
+      .int()
+      .min(1)
+      .max(5)
+      .optional()
+      .describe(
+        'Only if explicitly asked to monitor selected conversations. Maximum additional checks on changes over 7 days.',
+      ),
+    selectionKey: z
+      .string()
+      .regex(/^[0-9a-f]{24}$/)
+      .optional()
+      .describe('Only for attached Area conversations. Copy the exact server selection key.'),
+  }),
   output: z.object({ workId: z.string(), title: z.string(), receipt: z.string() }),
-  async handler({ instruction }, ctx) {
+  async handler({ instruction, selectionKey, checks }, ctx) {
+    const selection = ctx.inboxSelection;
+    if ((checks && !selection) || selectionKey !== selection?.key)
+      throw new ToolFailedBeforeWrite('The selected conversations changed. Select them again.');
     const userId = userIdOf(ctx);
     if (ctx.agent !== 'ai' || !ctx.toolCallId)
       throw new ToolFailedBeforeWrite('Start work from an approved chat request.');
@@ -67,6 +86,16 @@ export const albatrossStartWork = defineTool({
     const result = await convexMutation<{ workId: string; receipt: string }>(api.mailAgents.startWork, {
       userId,
       requestId,
+      ...(selection
+        ? {
+            selection: {
+              areaId: selection.areaId,
+              linkIds: selection.linkIds,
+              limit: checks ?? 0,
+              budget: 1,
+            },
+          }
+        : {}),
       text: instruction,
       op: 'work',
       goal: goalRunsEnabled(userId),

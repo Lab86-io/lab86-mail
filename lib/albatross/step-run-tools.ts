@@ -90,6 +90,7 @@ export const RUNNER_REGISTRY_TOOLS = [
   'document_list',
   'document_get',
   'document_edit',
+  'document_review_slides',
   'document_apply_instruction',
   'document_export',
   'document_publish_google',
@@ -115,7 +116,6 @@ export const RUNNER_REGISTRY_TOOLS = [
   // Goal runs only (GOAL_RUN_ONLY_TOOLS). A name that the registry does not
   // have yet is skipped, so these can ship before their tools do.
   'presentation_plan',
-  'document_review_slides',
   'web_research',
   'web_file_save',
   'mail_attachment_save',
@@ -126,7 +126,6 @@ export const RUNNER_REGISTRY_TOOLS = [
 /** Registry tools that only a goal run gets (docs/albatross-goal-runs.md). A step run keeps its old set. */
 export const GOAL_RUN_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'presentation_plan',
-  'document_review_slides',
   'web_research',
   'web_file_save',
   'mail_attachment_save',
@@ -281,6 +280,8 @@ export const goalHandoffInputSchema = handoffInputSchema.extend({
 });
 
 export interface RunnerToolHost {
+  /** Selected mail may have gaps even when a step has no deliverables. */
+  selectedMail?: boolean;
   /** One line of the live log. */
   log(line: string): Promise<void>;
   artifact(artifact: RunArtifact): Promise<void>;
@@ -726,7 +727,11 @@ export function buildRunnerTools(lifted: Record<string, any>, host: RunnerToolHo
     description: goal
       ? 'End the run. Call it exactly once, as your last call, with the outcome, what you did, every thing you made or changed (items), what the user must check (unsure), and the one main next action.'
       : 'End the run. Call it exactly once, as your last call, with the outcome, what you did, and the one next action for the user.',
-    inputSchema: goal ? goalHandoffInputSchema : stepHandoffInputSchema,
+    inputSchema: goal
+      ? goalHandoffInputSchema
+      : host.selectedMail
+        ? handoffInputSchema.omit({ items: true })
+        : stepHandoffInputSchema,
     execute: async (input: HandoffInput) => {
       if (finished) return { ok: false, message: 'The run already ended.' };
       if (input.outcome !== 'done' && !input.next)

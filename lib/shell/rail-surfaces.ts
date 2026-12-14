@@ -14,11 +14,9 @@ export type RailSurfaceView =
   | 'tasks';
 
 const BASE: Array<{ view: RailSurfaceView; label: string }> = [
-  { view: 'today', label: 'Today' },
-  { view: 'agents', label: 'Agents' },
-  { view: 'albatrosses', label: 'Albatrosses' },
-  { view: 'chat', label: 'Chat' },
-  { view: 'mail', label: 'Mail' },
+  { view: 'today', label: 'Home' },
+  { view: 'mail', label: 'Inbox' },
+  { view: 'albatrosses', label: 'Work' },
   { view: 'calendar', label: 'Calendar' },
   { view: 'files', label: 'Files' },
 ];

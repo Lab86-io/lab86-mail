@@ -1548,38 +1548,59 @@ export const areaInboxFocus = query({
   args: { ...callerArgs, areaId: v.string(), linkIds: v.array(v.string()) },
   handler: async (ctx, args) => {
     const userId = await resolveUserId(ctx, args);
-    const areaId = ctx.db.normalizeId('areas', args.areaId);
-    const area = areaId && (await ctx.db.get(areaId));
-    if (
-      !area ||
-      area.userId !== userId ||
-      area.status !== 'active' ||
-      args.linkIds.length > AREA_MAIL_SELECTION_LIMIT ||
-      new Set(args.linkIds).size !== args.linkIds.length
-    )
-      return null;
-    const threads = await Promise.all(
-      args.linkIds.map(async (rawId) => {
-        const id = ctx.db.normalizeId('areaArtifactLinks', rawId);
-        const link = id && (await ctx.db.get(id));
-        if (
-          !link ||
-          link.userId !== userId ||
-          link.areaId !== area._id ||
-          link.status === 'rejected' ||
-          link.artifactKind !== 'mailThread' ||
-          !link.accountId
-        )
-          return null;
-        const row = await resolveMailLink(ctx, userId, link);
-        if (!row) return null;
-        return { account: row.accountId, threadId: row.providerThreadId };
-      }),
+    const result = await resolveAreaSelection(ctx, userId, args);
+    return (
+      result && {
+        areaId: result.area._id,
+        name: result.area.name,
+        threads: result.rows.map((row) => ({ account: row.accountId, threadId: row.providerThreadId })),
+      }
     );
-    if (threads.includes(null)) return null;
-    return { areaId: area._id, name: area.name, threads };
   },
 });
+
+export async function resolveAreaSelection(
+  ctx: QueryCtx,
+  userId: string,
+  args: { areaId: string; linkIds: string[] },
+) {
+  const areaId = ctx.db.normalizeId('areas', args.areaId);
+  const area = areaId && (await ctx.db.get(areaId));
+  if (
+    !area ||
+    area.userId !== userId ||
+    area.status !== 'active' ||
+    args.linkIds.length > AREA_MAIL_SELECTION_LIMIT ||
+    new Set(args.linkIds).size !== args.linkIds.length
+  )
+    return null;
+  const threads = await Promise.all(
+    args.linkIds.map(async (rawId) => {
+      const id = ctx.db.normalizeId('areaArtifactLinks', rawId);
+      const link = id && (await ctx.db.get(id));
+      if (
+        !link ||
+        link.userId !== userId ||
+        link.areaId !== area._id ||
+        link.status === 'rejected' ||
+        link.artifactKind !== 'mailThread' ||
+        !link.accountId
+      )
+        return null;
+      const row = await resolveMailLink(ctx, userId, link);
+      if (!row) return null;
+      return row;
+    }),
+  );
+
+  const rows = threads.filter((row) => row !== null);
+  if (
+    rows.length !== args.linkIds.length ||
+    new Set(rows.map((row) => JSON.stringify([row.accountId, row.providerThreadId]))).size !== rows.length
+  )
+    return null;
+  return { area, rows };
+}
 
 function uniqueAreaMailLinks(links: any[]) {
   const byThread = new Map<string, any>();

@@ -1,11 +1,11 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { contentTables } from './contentSchema';
-import { goalRunFields, runArtifactKindValidator } from './goalRunSchema';
+import { goalRunFields, runArtifactKindValidator, runFileReviewsValidator } from './goalRunSchema';
 import { googlePushTables } from './googlePushSchema';
 import { narrativeTables } from './narrativeSchema';
 
-const albatrossSourceRef = v.object({
+export const albatrossSourceRef = v.object({
   kind: v.string(),
   id: v.string(),
   label: v.optional(v.string()),
@@ -570,6 +570,23 @@ export default defineSchema({
     attention: v.boolean(),
     excerpt: v.optional(v.string()),
     sourceHash: v.optional(v.string()),
+    facts: v.optional(
+      v.array(
+        v.object({
+          kind: v.union(
+            v.literal('commitment'),
+            v.literal('deadline'),
+            v.literal('role'),
+            v.literal('preference'),
+            v.literal('change'),
+            v.literal('meeting'),
+          ),
+          quote: v.string(),
+        }),
+      ),
+    ),
+    previous: v.optional(v.object({ messageId: v.string(), values: v.array(v.string()) })),
+    resultId: v.optional(v.string()),
     summary: v.optional(v.string()),
     text: v.optional(v.string()),
     values: v.optional(v.array(v.string())),
@@ -578,6 +595,8 @@ export default defineSchema({
   })
     .index('by_user', ['userId'])
     .index('by_user_account', ['userId', 'accountId'])
+    .index('by_agent_sender', ['agentId', 'sender', 'receivedAt'])
+    .index('by_agent_thread', ['agentId', 'threadId', 'receivedAt'])
     .index('by_agent_message', ['agentId', 'messageId'])
     .index('by_run', ['runAt'])
     .index('by_user_attention', ['userId', 'attention', 'updatedAt'])
@@ -625,6 +644,7 @@ export default defineSchema({
     .index('by_account_thread', ['accountId', 'providerThreadId'])
     .index('by_user_account_thread_received', ['userId', 'accountId', 'providerThreadId', 'receivedAt'])
     .index('by_account_message', ['accountId', 'providerMessageId'])
+    .index('by_user_account_message', ['userId', 'accountId', 'providerMessageId'])
     .index('by_user_account_received', ['userId', 'accountId', 'receivedAt'])
     .searchIndex('by_search_text', {
       searchField: 'searchText',
@@ -1229,6 +1249,7 @@ export default defineSchema({
         ),
       }),
     ),
+    fileReviews: runFileReviewsValidator,
     artifacts: v.array(
       v.object({
         kind: runArtifactKindValidator,
@@ -1745,11 +1766,32 @@ export default defineSchema({
   // preserved verbatim; parse/plan output layers on top without replacing it.
   albatrossIntents: defineTable({
     userId: v.string(),
+    nextSelectionCheck: v.optional(v.number()),
     // The capability boundary belongs to the Work, including later runs.
     agentAssignment: v.optional(
       v.object({
         mode: v.union(v.literal('research'), v.literal('work')),
         startedAt: v.number(),
+        selection: v.optional(
+          v.object({
+            areaId: v.string(),
+            linkIds: v.array(v.string()),
+            threads: v.array(
+              v.object({
+                account: v.string(),
+                threadId: v.string(),
+                grantId: v.string(),
+                revision: v.string(),
+              }),
+            ),
+            watchUntil: v.optional(v.number()),
+            remaining: v.number(),
+            limit: v.number(),
+            related: v.optional(v.boolean()),
+            prepare: v.optional(v.boolean()),
+            budget: v.optional(v.number()),
+          }),
+        ),
         mail: v.optional(v.object({ account: v.string(), threadId: v.string(), messageId: v.string() })),
       }),
     ),
@@ -1981,6 +2023,8 @@ export default defineSchema({
     .index('by_user', ['userId'])
     .index('by_user_status', ['userId', 'status'])
     .index('by_user_external', ['userId', 'externalId'])
+    .index('by_owner_selection_check', ['userId', 'nextSelectionCheck'])
+    .index('by_selection_check', ['nextSelectionCheck'])
     .index('by_user_assignment', ['userId', 'agentAssignment.startedAt'])
     .index('by_updatedAt', ['updatedAt'])
     .index('by_user_updatedAt', ['userId', 'updatedAt'])
@@ -2781,6 +2825,7 @@ export default defineSchema({
   // optimized for open/list reads; immutable revisions preserve every user,
   // AI, restore, import, and provider-sync transition.
   officeDocuments: defineTable({
+    sourceRefs: v.optional(v.array(albatrossSourceRef)),
     userId: v.string(),
     documentId: v.string(),
     title: v.string(),

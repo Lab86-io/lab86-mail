@@ -27,7 +27,7 @@ export const MAX_SHEET_ROWS = 10_000;
 export const MAX_SHEET_COLUMNS = 500;
 export const MAX_SHEET_CELLS = 50_000;
 
-const sourceRefSchema = z.object({
+export const sourceRefSchema = z.object({
   kind: z.string().min(1).max(80),
   id: z.string().min(1).max(500),
   label: z.string().max(500).optional(),

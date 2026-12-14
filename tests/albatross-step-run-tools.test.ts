@@ -704,7 +704,6 @@ describe('buildRunnerTools', () => {
 
 const GOAL_ONLY = [
   'presentation_plan',
-  'document_review_slides',
   'web_research',
   'web_file_save',
   'mail_attachment_save',
@@ -751,7 +750,12 @@ describe('goal run tools', () => {
       ]),
     );
     const step = buildRunnerTools(lifted, makeHost().host);
-    expect(Object.keys(step).sort()).toEqual(['save_draft', 'step_handoff', 'step_note']);
+    expect(Object.keys(step).sort()).toEqual([
+      'document_review_slides',
+      'save_draft',
+      'step_handoff',
+      'step_note',
+    ]);
     // A goal tool that the registry does not have yet is skipped without an error.
     const goal = buildRunnerTools(lifted, goalHost().host);
     expect(Object.keys(goal).sort()).toEqual([

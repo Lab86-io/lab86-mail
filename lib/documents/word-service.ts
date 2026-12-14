@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { getSavedFileRow, readSavedFileBytes } from '@/lib/files/saved-files';
 import { api, convexMutation } from '@/lib/hosted/convex';
 import { exportDocument } from './export';
+import type { DocumentSourceRef } from './model';
 import { OfficeError, readOfficeResponse, validateOfficeArchive } from './office-security';
 import {
   createOfficeFile,
@@ -84,6 +85,7 @@ export function createWordService(overrides: Partial<typeof defaults> = {}) {
       input: {
         title: string;
         edits?: WordEdit[];
+        sourceRefs?: DocumentSourceRef[];
         sourceDocumentId?: string;
         expectedRevision?: number;
         template?: DocumentTemplate;
@@ -135,6 +137,7 @@ export function createWordService(overrides: Partial<typeof defaults> = {}) {
         storageId,
         size: bytes.length,
         sha256,
+        ...(input.sourceRefs?.length ? { sourceRefs: input.sourceRefs } : {}),
         ...(data
           ? { template: { kind: 'invoice' as const, dataJson: JSON.stringify(data), renderedSha256: sha256 } }
           : {}),

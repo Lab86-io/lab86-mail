@@ -7,6 +7,7 @@ import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { useClientStore } from '@/lib/client-state';
+import { sendAgentCommand } from '@/lib/mail/agent-client';
 import {
   type AgentCommand,
   type AgentDefinition,
@@ -18,6 +19,9 @@ import {
   type MailAgent,
   needsReview,
 } from '@/lib/mail/agents';
+
+export { sendAgentCommand } from '@/lib/mail/agent-client';
+
 import styles from './agents.module.css';
 
 const templates: Omit<AgentDefinition, 'accountId'>[] = [
@@ -57,6 +61,24 @@ const templates: Omit<AgentDefinition, 'accountId'>[] = [
     action: 'research',
     fields: ['Decision', 'When', 'Who'],
   },
+  {
+    name: 'Promises and changes',
+    sender: '',
+    subject: '',
+    instruction:
+      'Track explicit promises and deadlines from this sender. Quote the commitment and flag changes to earlier dates or terms. Leave unconfirmed details blank.',
+    action: 'track',
+    fields: ['Owner', 'Commitment', 'Due date'],
+  },
+  {
+    name: 'Meeting follow-through',
+    sender: '',
+    subject: 'recap',
+    instruction:
+      'Identify decisions and named owners in the recap. Propose checking the meeting, previous promises and current tasks for changes, missing owners and unresolved next steps.',
+    action: 'research',
+    fields: ['Decision', 'Owner', 'Deadline'],
+  },
   { name: '', sender: '', subject: '', instruction: '', action: 'track', fields: [] },
 ];
 const actions = {
@@ -68,7 +90,7 @@ const actions = {
 const modes = ['Review', 'Table', 'Board'] as const;
 type Mode = (typeof modes)[number];
 type Run = (cmd: AgentCommand) => Promise<boolean>;
-function openAgentWork(id: string) {
+export function openAgentWork(id: string) {
   const state = useClientStore.getState();
   state.setPrimaryView('albatrosses');
   state.setSelectedWorkId(id);
@@ -79,7 +101,7 @@ function ask(agent?: MailAgent) {
   store.setAssistantPresentation('split');
   store.askAssistant(
     agent
-      ? `Read mail_agent_desk for agentId ${agent._id}. What needs my attention and why? Cite the emails. Do not take any action.`
+      ? `What needs my attention in the “${agent.name}” tracker and why? Use mail_agent_desk with agentId ${JSON.stringify(agent._id)}. Cite the emails. Do not take any action.`
       : 'Help me set up an inbox agent. Ask what mail to watch, what to track and what to prepare for my approval.',
   );
 }
@@ -288,7 +310,7 @@ function Setup({
   );
 }
 
-function Decision({
+export function Decision({
   item,
   agent,
   account,
@@ -327,17 +349,30 @@ function Decision({
         {item.sender} · {new Date(item.receivedAt).toLocaleString()}
       </p>
       {item.summary && <div className={styles.summary}>{item.summary}</div>}
-      {item.values && (
+      {(item.values || item.previous) && (
         <dl>
           {agent.fields.map((label, i) => (
             <div key={label}>
               <dt>{label}</dt>
-              <dd>{item.values?.[i] || '—'}</dd>
+              <dd>
+                {item.previous && (item.previous.values[i] ?? '') !== (item.values?.[i] ?? '') && (
+                  <>
+                    <s>{item.previous.values[i] || '—'}</s> →{' '}
+                  </>
+                )}
+                {item.values?.[i] || '—'}
+              </dd>
             </div>
           ))}
         </dl>
       )}
-      {item.excerpt && <blockquote>{item.excerpt}</blockquote>}
+      {item.facts?.length
+        ? item.facts.map((fact) => (
+            <blockquote key={fact.quote}>
+              <strong className="capitalize">{fact.kind}</strong> “{fact.quote}”
+            </blockquote>
+          ))
+        : item.excerpt && <blockquote>{item.excerpt}</blockquote>}
       <button type="button" onClick={open}>
         Open email
         <ArrowUpRight size={13} />
@@ -513,17 +548,6 @@ function Tracker({
     );
   return <div className={styles.list}>{rows.map(card)}</div>;
 }
-export async function sendAgentCommand(command: AgentCommand) {
-  const response = await fetch('/api/mail-agents', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(command),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Request failed.');
-  return result as { agentId?: string; queued?: number; receipt?: string; workId?: string };
-}
-
 export function AgentWorkspace({
   data: all,
   scoped,
@@ -555,12 +579,15 @@ export function AgentWorkspace({
   const agent = agents.find((a) => a._id === filter);
   const byId = (id: string) => agents.find((a) => a._id === id);
   const email = (a: MailAgent) => accounts.find((c) => c.accountId === a.accountId)?.email;
-  const creating = !!setup || !agents.length;
+  const watched = new Set(all.monitors?.map((m) => m.workId));
+  const recent = (all.recentWork ?? []).filter((w) => !watched.has(w.workId));
+  const hasWork = !!(recent.length || watched.size);
+  const creating = !!setup || (!agents.length && !hasWork);
   const activeCount = data.paused ? 0 : agents.filter((a) => a.status === 'active').length;
   const visible = (waiting ? [] : items).filter(
     (i) =>
       (!agent || i.agentId === agent._id) &&
-      [i.subject, i.sender, i.summary, ...(i.values ?? [])]
+      [i.subject, i.sender, i.summary, ...(i.values ?? []), ...(i.facts ?? []).map((f) => f.quote)]
         .join(' ')
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
@@ -611,12 +638,14 @@ export function AgentWorkspace({
           <p>
             {creating
               ? 'Turn incoming mail into decisions and live trackers.'
-              : waiting
-                ? 'Review and track incoming mail.'
-                : `${review.length} to review · ${activeCount} active ${activeCount === 1 ? 'agent' : 'agents'}`}
+              : !agents.length
+                ? null
+                : waiting
+                  ? 'Review and track incoming mail.'
+                  : `${review.length} to review · ${activeCount} active ${activeCount === 1 ? 'agent' : 'agents'}`}
           </p>
         </div>
-        {!!agents.length && (
+        {(!!agents.length || hasWork) && (
           <button
             type="button"
             className={styles.primary}
@@ -631,15 +660,39 @@ export function AgentWorkspace({
           </button>
         )}
       </header>
-      {!filter && !setup && !!all.recentWork?.length && (
+      {!agent && !setup && !!recent.length && (
         <section className={styles.recent} aria-label="Recent work">
           <h3>Recent work</h3>
-          {all.recentWork.map((work) => (
+          {recent.map((work) => (
             <button type="button" key={work.workId} onClick={() => openAgentWork(work.workId)}>
               <small>{work.status}</small>
               <span>{work.title}</span>
               <ArrowUpRight size={14} />
             </button>
+          ))}
+        </section>
+      )}
+      {!agent && !setup && !!all.monitors?.length && (
+        <section className={styles.recent} aria-label="Watching for changes">
+          <h3>Watching for changes</h3>
+          {all.monitors.map((m) => (
+            <div key={m.workId} className={styles.watch}>
+              <button type="button" onClick={() => openAgentWork(m.workId)}>
+                <small>
+                  {all.recentWork?.find((w) => w.workId === m.workId)?.status ?? 'Watching'} · {m.remaining}{' '}
+                  left · until {new Date(m.until).toLocaleDateString()}
+                </small>
+                <span>{m.title}</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`Stop watching ${m.title}`}
+                onClick={() => void run({ op: 'stopMonitoring', workId: m.workId })}
+              >
+                Stop watching
+              </button>
+            </div>
           ))}
         </section>
       )}
@@ -653,7 +706,7 @@ export function AgentWorkspace({
           run={run}
           initial={setup && setup !== true ? setup : undefined}
         />
-      ) : (
+      ) : !agents.length ? null : (
         <>
           <nav className={styles.agents} aria-label="Inbox agents">
             <button type="button" aria-pressed={!agent} onClick={() => switchAgent('')}>
@@ -836,17 +889,18 @@ export function AgentWorkspace({
 }
 export function AgentSurface() {
   const { isAuthenticated, isLoading } = useConvexAuth();
-  const [filter, setFilter] = useState('');
+  const [requestedAgent, setFilter] = useState('');
   const result = useQuery({
     query: api.mailAgents.desk,
     args: isAuthenticated ? {} : 'skip',
   });
-  const needsScope =
-    isAuthenticated &&
-    filter &&
-    result.status === 'success' &&
-    result.data.more &&
-    result.data.agents.some((a) => a._id === filter);
+  // A newly created agent may arrive after the mutation responds. Only scope
+  // to IDs in the live desk, so a removed agent immediately falls back to all.
+  const filter =
+    result.status === 'success' && result.data.agents.some((a) => a._id === requestedAgent)
+      ? requestedAgent
+      : '';
+  const needsScope = isAuthenticated && filter && result.status === 'success' && result.data.more;
   const filtered = useQuery({
     query: api.mailAgents.desk,
     args: needsScope ? { agentId: filter as Id<'mailAgents'> } : 'skip',

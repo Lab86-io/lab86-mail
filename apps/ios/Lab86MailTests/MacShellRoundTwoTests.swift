@@ -9,7 +9,7 @@ import Testing
 struct MacShellRoundTwoTests {
     @Test
     func theFilesRowFollowsTheSwitchAndItsListGivesWayToToday() {
-        #expect(PrimaryTab.sourceList(showsFiles: false) == [.today, .agents, .mail, .work, .calendar])
+        #expect(PrimaryTab.sourceList(showsFiles: false) == [.today, .mail, .work, .calendar])
         #expect(PrimaryTab.sourceList(showsFiles: true).contains(.files))
 
         #expect(MacSourceSelection.destination(afterFilesShown: false, selectedTab: .files, documentOpen: false) == .today)

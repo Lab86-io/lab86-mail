@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { api, convexMutation, convexQuery } from '@/lib/hosted/convex';
+import type { DocumentSourceRef } from './model';
 import {
   OFFICE_MIME,
   OfficeError,
@@ -29,6 +30,7 @@ export interface OfficeFile {
   title: string;
   extension: OfficeExtension;
   currentRevision: number;
+  sourceRefs?: DocumentSourceRef[];
   createdAt: number;
   updatedAt: number;
   google?: {
@@ -113,6 +115,7 @@ export const createOfficeFile = (input: {
   storageId: string;
   size: number;
   sha256: string;
+  sourceRefs?: DocumentSourceRef[];
   google?: OfficeFile['google'];
   template?: OfficeTemplateRecord;
   /** The agent run and tool call that make this file: the effect commits with the file. */

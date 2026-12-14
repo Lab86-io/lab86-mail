@@ -31,7 +31,7 @@ export async function readChatUpload(userId: string, uploadId: string, signal?: 
   return { file, bytes };
 }
 
-async function attachmentText(bytes: Uint8Array, name: string, type: string, signal?: AbortSignal) {
+export async function attachmentText(bytes: Uint8Array, name: string, type: string, signal?: AbortSignal) {
   if (type.startsWith('text/') || type === 'application/json')
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const extension = name.split('.').pop()?.toLowerCase() as OfficeExtension;

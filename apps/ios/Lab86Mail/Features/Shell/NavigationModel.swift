@@ -20,13 +20,13 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .today: "Today"
+        case .today: "Home"
         case .agents: "Agents"
         case .needsYou: "Needs you"
-        case .mail: "Mail"
+        case .mail: "Inbox"
         case .calendar: "Calendar"
         case .tasks: "Tasks"
-        case .work: "Albatrosses"
+        case .work: "Work"
         case .files: "Files"
         case .chat: "Chat"
         }
@@ -46,10 +46,8 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    // Today is the execution surface; Mail is one ordinary source; durable
-    // outcomes live under Albatrosses. Tasks remains routable for old links but
-    // is no longer a competing primary board.
-    static let sourceList: [PrimaryTab] = [.today, .agents, .mail, .work, .calendar, .files]
+    // The Home and Work menus keep secondary routes accessible on all platforms.
+    static let sourceList: [PrimaryTab] = [.today, .mail, .work, .calendar, .files]
 
     /// The sidebar rows. Files shows only when Settings, Advanced turns it on
     /// (round 2, FEATURES item 17); a link to a document still opens it.

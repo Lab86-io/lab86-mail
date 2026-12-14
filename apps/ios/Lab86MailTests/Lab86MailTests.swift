@@ -936,11 +936,11 @@ struct Lab86MailTests {
 
     @Test @MainActor
     func typedRoutesRespectTheVisibleHierarchyAndPreserveAreaContext() {
-        #expect(PrimaryTab.sourceList == [.today, .agents, .mail, .work, .calendar, .files])
+        #expect(PrimaryTab.sourceList == [.today, .mail, .work, .calendar, .files])
         #expect(PrimaryTab.sourceList.contains(.mail))
         #expect(!PrimaryTab.sourceList.contains(.tasks))
-        #expect(PrimaryTab.today.title == "Today")
-        #expect(PrimaryTab.work.title == "Albatrosses")
+        #expect(PrimaryTab.today.title == "Home")
+        #expect(PrimaryTab.work.title == "Work")
         #expect(PrimaryTab.files.title == "Files")
 
         let legacyTasks = NavigationModel()

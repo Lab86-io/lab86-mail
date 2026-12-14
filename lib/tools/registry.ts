@@ -19,6 +19,7 @@ export interface ToolContext {
   runId?: string;
   toolExecutionKey?: string;
   toolCallId?: string;
+  inboxSelection?: { areaId: string; linkIds: string[]; key: string };
   abortSignal?: AbortSignal;
   // IANA timezone for interpreting naive wall-clock timestamps in tool args.
   userTimezone?: string;

@@ -22,6 +22,10 @@ struct MailAgentDesk: Decodable {
         let _id, accountId, agentId, threadId, messageId, sender, subject, status: String
         let updatedAt, receivedAt: Double
         let excerpt, summary, text, receipt, workId: String?
+        struct Fact: Decodable { let kind, quote: String }
+        struct Previous: Decodable { let messageId: String; let values: [String] }
+        let facts: [Fact]?
+        let previous: Previous?
         let values: [String]?
         var id: String { _id }
         var needsReview: Bool { ["ready", "failed", "uncertain"].contains(status) }
@@ -43,6 +47,15 @@ struct MailAgentDesk: Decodable {
             }
         }
 
+        func field(at index: Int) -> (current: String, previous: String?)? {
+            let current = values.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+            let prior = previous?.values
+            let old = prior.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+            guard current != nil || old != nil else { return nil }
+            let changed = prior != nil && (current ?? "") != (old ?? "")
+            return (current?.nilIfBlank ?? "—", changed ? (old?.nilIfBlank ?? "—") : nil)
+        }
+
         var reference: JSONValue {
             .object(["itemId": .string(id), "version": .number(updatedAt)])
         }
@@ -62,6 +75,13 @@ struct MailAgentDesk: Decodable {
         var id: String { workId }
     }
 
+    struct Monitor: Decodable, Identifiable {
+        let workId, title: String
+        let remaining: Int
+        let until: Double
+        var id: String { workId }
+    }
+    let monitors: [Monitor]?
     let recentWork: [Assignment]?
     let accounts: [Mailbox]
     let agents: [Agent]
@@ -75,7 +95,8 @@ struct MailAgentDesk: Decodable {
     func rows(agentID: String, search: String, review: Bool) -> [Item] {
         items.filter { item in
             guard (agentID.isEmpty || item.agentId == agentID), !review || item.needsReview else { return false }
-            let fields = [item.subject, item.sender, item.summary ?? ""] + (item.values ?? [])
+            var fields = [item.subject, item.sender, item.summary ?? ""] + (item.values ?? [])
+            fields.append(contentsOf: (item.facts ?? []).map(\.quote))
             return search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) }
         }
     }
@@ -83,7 +104,43 @@ struct MailAgentDesk: Decodable {
 
 @MainActor @Observable
 final class MailAgentModel {
-    var desk: MailAgentDesk?
+    private(set) var desk: MailAgentDesk?
+    private(set) var ownerID: String?
+
+    func desk(for owner: String?) -> MailAgentDesk? {
+        guard let owner, owner == ownerID else { return nil }
+        return desk
+    }
+
+    // A nil owner during session restoration is provisional. A confirmed
+    // sign-out also clears the previous launch's widget and Live Activities.
+    func sessionChanged(_ state: SessionStore.State, clearWidget: @MainActor () -> Void) {
+        switch state {
+        case .loading, .activating, .validating:
+            return
+        case .signedOut, .failed:
+            reset()
+            clearWidget()
+        case .ready(let owner):
+            if let ownerID, ownerID != owner { clearWidget() }
+            activate(owner: owner)
+        }
+    }
+
+    func activate(owner: String?) {
+        guard owner != ownerID else { return }
+        reset()
+        ownerID = owner
+    }
+
+    func receive(_ value: JSONValue, owner: String) throws {
+        guard owner == ownerID else { return }
+        let updated = try MailAgentDesk.decode(value)
+        loadedAgentID = agentID
+        failure = nil
+        desk = updated
+    }
+
     var failure: String?
     var receipt: String?
     var busy = false
@@ -91,6 +148,18 @@ final class MailAgentModel {
     private(set) var actionError: String?
     private var generation = 0
     private let path = "/api/mail-agents"
+    private let attentionOnly: Bool
+    init(attentionOnly: Bool = false) { self.attentionOnly = attentionOnly }
+
+    func reset() {
+        generation += 1
+        desk = nil
+        ownerID = nil
+        failure = nil
+        receipt = nil
+        startedWorkID = nil
+        actionError = nil
+    }
     private var loadedAgentID = ""
     var agentID = "" {
         didSet {
@@ -103,6 +172,7 @@ final class MailAgentModel {
     }
     var showingSelection: Bool { loadedAgentID == agentID }
     var refreshPath: String {
+        if attentionOnly { return path + "?attention=1" }
         guard !agentID.isEmpty else { return path }
         var url = URLComponents()
         url.path = path
@@ -111,15 +181,17 @@ final class MailAgentModel {
     }
 
     func refresh(_ environment: AppEnvironment) async {
-        guard let owner = environment.sessionStore.ownerID else { return }
+        guard !Task.isCancelled, let owner = environment.sessionStore.ownerID else { return }
+        activate(owner: owner)
         generation += 1
         let version = generation
         do {
             let value = try await environment.backend.get(path: refreshPath)
             guard !Task.isCancelled, environment.sessionStore.ownerID == owner, generation == version else { return }
-            desk = try MailAgentDesk.decode(value)
-            loadedAgentID = agentID
-            failure = nil
+            try receive(value, owner: owner)
+            #if os(iOS)
+            if attentionOnly, let desk { await WorkWidgetBridge.update(desk) }
+            #endif
         } catch {
             if generation == version, environment.sessionStore.ownerID == owner, !Task.isCancelled {
                 failure = "Couldn’t refresh agents. Pull to retry."
@@ -129,20 +201,22 @@ final class MailAgentModel {
 
     func follow(_ environment: AppEnvironment) async {
         let agentID = self.agentID
-        guard let owner = environment.sessionStore.ownerID else { return }
+        guard !Task.isCancelled, let owner = environment.sessionStore.ownerID else { return }
+        activate(owner: owner)
         var delay = 2
         while !Task.isCancelled && environment.sessionStore.ownerID == owner && self.agentID == agentID {
-            if agentID.isEmpty || environment.convex == nil { await refresh(environment) }
+            if (agentID.isEmpty && !attentionOnly) || environment.convex == nil { await refresh(environment) }
             if let convex = environment.convex {
                 do {
-                    let stream = convex.subscribe(to: "mailAgents:desk", with: agentID.isEmpty ? [:] : ["agentId": agentID], yielding: JSONValue.self)
+                    let stream = convex.subscribe(to: attentionOnly ? "mailAgents:attention" : "mailAgents:desk", with: agentID.isEmpty ? [:] : ["agentId": agentID], yielding: JSONValue.self)
                     for try await value in stream.values {
                         guard !Task.isCancelled, environment.sessionStore.ownerID == owner, self.agentID == agentID else { return }
                         generation += 1
-                        desk = try MailAgentDesk.decode(value)
-                        loadedAgentID = agentID
+                        try receive(value, owner: owner)
                         delay = 2
-                        failure = nil
+                        #if os(iOS)
+                        if attentionOnly, let desk { await WorkWidgetBridge.update(desk) }
+                        #endif
                     }
                 } catch {
                     guard !Task.isCancelled, environment.sessionStore.ownerID == owner, self.agentID == agentID else { return }
@@ -156,6 +230,7 @@ final class MailAgentModel {
 
     func submit(_ body: JSONValue, environment: AppEnvironment) async -> Bool {
         guard let owner = environment.sessionStore.ownerID, !busy else { return false }
+        activate(owner: owner)
         busy = true
         actionError = nil
         startedWorkID = nil
@@ -216,6 +291,7 @@ struct MailAgentBadge: View {
 }
 
 struct MailAgentsView: View {
+    @State private var activityFailure: String?
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var phase
     @State private var model = MailAgentModel()
@@ -228,6 +304,15 @@ struct MailAgentsView: View {
     var body: some View {
         List {
             AgentRequestField(model: model)
+            #if os(iOS)
+            if let desk = model.desk(for: environment.sessionStore.ownerID), model.agentID.isEmpty, desk.pulse.isWorking {
+                Button("Follow on Lock Screen", systemImage: "waveform.path") {
+                    do { try WorkWidgetBridge.start(desk.pulse) }
+                    catch { activityFailure = "Live Activities are unavailable. Check your device settings." }
+                }
+                if let activityFailure { Text(activityFailure).font(.footnote) }
+            }
+            #endif
             if let chat = environment.assistantChat, chat.hasStarted {
                 Button {
                     Task { await environment.revealAssistantChat(sessionID: chat.sessionID) }
@@ -241,8 +326,11 @@ struct MailAgentsView: View {
                 Button("Try again") { Task { await model.refresh(environment) } }
             }
             if let receipt = model.receipt { Text(receipt).foregroundStyle(.secondary) }
-            if let desk = model.desk {
-                if model.agentID.isEmpty, let recent = desk.recentWork, !recent.isEmpty {
+            if let desk = model.desk(for: environment.sessionStore.ownerID) {
+                let recent = (desk.recentWork ?? []).filter { work in
+                    !(desk.monitors ?? []).contains { $0.id == work.id }
+                }
+                if model.agentID.isEmpty, !recent.isEmpty {
                     Section("Recent work") {
                         ForEach(recent) { work in
                             Button {
@@ -263,8 +351,25 @@ struct MailAgentsView: View {
                         }
                     }
                 }
+                if let watches = desk.monitors, !watches.isEmpty {
+                    Section("Watching for changes") {
+                        ForEach(watches) { watch in
+                            VStack(alignment: .leading, spacing: 6) {
+                                if let latest = desk.recentWork?.first(where: { $0.id == watch.id }) {
+                                    Text(latest.status).font(.caption).foregroundStyle(.tint)
+                                }
+                                Button(watch.title) { environment.navigation.openWork(id: watch.id, title: watch.title) }
+                                Text("\(watch.remaining) left until \(Date(timeIntervalSince1970: watch.until / 1000), style: .date)")
+                                    .foregroundStyle(.secondary).font(.caption)
+                                Button("Stop watching") {
+                                    Task { _ = await model.submit(.object(["op": .string("stopMonitoring"), "workId": .string(watch.id)]), environment: environment) }
+                                }.disabled(model.busy)
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                }
                 if desk.paused { Text("Background checks are paused in Standing orders.") }
-                if desk.agents.isEmpty {
+                if desk.agents.isEmpty && recent.isEmpty && (desk.monitors ?? []).isEmpty {
                     ContentUnavailableView {
                         Label("What should I watch?", systemImage: PrimaryTab.agents.symbol)
                     } description: {
@@ -272,7 +377,7 @@ struct MailAgentsView: View {
                     } actions: {
                         Button("New agent") { creating = true }
                     }
-                } else {
+                } else if !desk.agents.isEmpty {
                     workspace(desk)
                 }
             } else if model.failure == nil {
@@ -284,10 +389,10 @@ struct MailAgentsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("New agent", systemImage: "plus") { creating = true }
-                    .disabled(model.desk == nil)
+                    .disabled(model.desk(for: environment.sessionStore.ownerID) == nil)
             }
         }
-        .task(id: "\(phase)-\(model.agentID)") {
+        .task(id: "\(phase)-\(environment.sessionStore.ownerID ?? "")-\(model.agentID)") {
             if phase == .active { await model.follow(environment) }
         }
         .refreshable { await model.refresh(environment) }
@@ -391,17 +496,35 @@ private struct AgentReview: View {
         NavigationStack {
             Form {
                 if let error = model.actionError ?? model.failure { Text(error).foregroundStyle(.red) }
-                if let desk = model.desk,
+                if let desk = model.desk(for: environment.sessionStore.ownerID),
                    let current = desk.items.first(where: { $0.id == item.id }),
                    let agent = desk.agents.first(where: { $0.id == item.agentId }) {
                     Section(current.label) {
                         Text(item.subject.nilIfBlank ?? "No subject").font(.headline)
                         Text(item.sender).foregroundStyle(.secondary)
                         if let summary = item.summary { Text(summary) }
-                        ForEach(Array(zip(agent.fields, item.values ?? [])), id: \.0) { name, value in
-                            LabeledContent(name, value: value.nilIfBlank ?? "—")
+                        ForEach(Array(agent.fields.enumerated()), id: \.offset) { index, name in
+                            if let field = item.field(at: index) {
+                                LabeledContent(name) {
+                                    VStack(alignment: .trailing) {
+                                        if let previous = field.previous {
+                                            Text(previous).strikethrough().foregroundStyle(.secondary)
+                                        }
+                                        Text(field.current)
+                                    }
+                                }
+                            }
                         }
-                        if let excerpt = item.excerpt { Text(excerpt).foregroundStyle(.secondary).lineLimit(8) }
+                        if let facts = item.facts, !facts.isEmpty {
+                            ForEach(facts, id: \.quote) { fact in
+                                VStack(alignment: .leading) {
+                                    Text(fact.kind.capitalized).font(.caption).foregroundStyle(.secondary)
+                                    Text("“\(fact.quote)”").textSelection(.enabled)
+                                }
+                            }
+                        } else if let excerpt = item.excerpt {
+                            Text(excerpt).foregroundStyle(.secondary).lineLimit(8)
+                        }
                         NavigationLink("Open email") {
                             let route = ThreadRoute(accountID: item.accountId, threadID: item.threadId, messageID: item.messageId)
                             ThreadView(route: route, summary: environment.store.threads.first { route.matches($0) })
@@ -499,7 +622,7 @@ private struct AgentSetup: View {
         NavigationStack {
             Form {
                 if let failure = model.actionError ?? model.failure { Text(failure).foregroundStyle(.red) }
-                if let accounts = model.desk?.accounts, !accounts.isEmpty {
+                if let accounts = model.desk(for: environment.sessionStore.ownerID)?.accounts, !accounts.isEmpty {
                     Section("Agent") {
                         Menu("Use a template") {
                             Button("Vendor quotes") {
@@ -528,6 +651,20 @@ private struct AgentSetup: View {
                                 subject = "agenda"
                                 instruction = "Identify the decision for this meeting. Propose checking my calendar, related mail and project files for commitments, conflicts and open questions."
                                 fields = "Decision, When, Who"
+                                action = "research"
+                            }
+                            Button("Promises and changes") {
+                                name = "Promises and changes"
+                                subject = ""
+                                instruction = "Track explicit promises and deadlines from this sender. Quote the commitment and flag changes to earlier dates or terms. Leave unconfirmed details blank."
+                                fields = "Owner, Commitment, Due date"
+                                action = "track"
+                            }
+                            Button("Meeting follow-through") {
+                                name = "Meeting follow-through"
+                                subject = "recap"
+                                instruction = "Identify decisions and named owners in the recap. Propose checking the meeting, previous promises and current tasks for changes, missing owners and unresolved next steps."
+                                fields = "Decision, Owner, Deadline"
                                 action = "research"
                             }
                             Button("Start from scratch") {
@@ -588,17 +725,24 @@ private struct AgentSetup: View {
 
 // Keep a stable key across retries, including a response lost after enqueue.
 struct AgentWorkRequest {
-    private var key = UUID()
-    private var lastText: String?
+    // Retries can arrive out of order after a lost response or a dismissed sheet.
+    private var pending: [JSONValue: String] = [:]
 
-    mutating func command(text: String, item: MailAgentDesk.Item?) -> JSONValue {
-        if lastText != text { key = UUID() }
-        lastText = text
-        var body: [String: JSONValue] = [
-            "op": .string("work"), "requestId": .string(key.uuidString), "text": .string(text)
-        ]
+    mutating func command(text: String, item: MailAgentDesk.Item?, selection: JSONValue? = nil) -> JSONValue {
+        var body: [String: JSONValue] = ["op": .string("work"), "text": .string(text)]
+        if let selection { body["selection"] = selection }
         if let item { body["decision"] = item.reference }
+        let payload = JSONValue.object(body)
+        let key = pending[payload] ?? UUID().uuidString
+        pending[payload] = key
+        body["requestId"] = .string(key)
         return .object(body)
+    }
+
+    mutating func acknowledge(_ command: JSONValue) {
+        guard var body = command.objectValue, let id = body.removeValue(forKey: "requestId")?.stringValue,
+              pending[.object(body)] == id else { return }
+        pending.removeValue(forKey: .object(body))
     }
 }
 
@@ -715,12 +859,49 @@ private struct AgentRequestField: View {
         let instruction = text
         let body = request.command(text: instruction, item: item)
         Task {
-            guard await model.submit(body, environment: environment), isVisible,
-                  let id = model.startedWorkID else { return }
+            guard await model.submit(body, environment: environment), let id = model.startedWorkID else { return }
+            request.acknowledge(body)
+            guard isVisible else { return }
             draft = ""
-            request = AgentWorkRequest()
             onOpen()
             environment.navigation.openWork(id: id, title: String(instruction.prefix(140)))
         }
+    }
+}
+
+
+// The home page and Agents open the same decision, including its version fence.
+struct HomeMailDecisions: View {
+    @Environment(AppEnvironment.self) private var environment
+    #if os(iOS)
+    private var model: MailAgentModel { environment.homeDecisions }
+    #else
+    @Environment(\.scenePhase) private var phase
+    @State private var model = MailAgentModel(attentionOnly: true)
+    #endif
+    @State private var selected: MailAgentDesk.Item?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let item = model.desk(for: environment.sessionStore.ownerID)?.items.first(where: { $0.needsReview }) {
+                HStack(spacing: 12) {
+                    Button { selected = item } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.label).font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                            Text(item.summary?.nilIfBlank ?? item.subject).lineLimit(2)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain)
+                    Button("All decisions") { environment.navigation.selectPrimary(.agents) }
+                }.font(.subheadline).padding(.horizontal).padding(.vertical, 6)
+            } else if let failure = model.failure {
+                Button(failure) { Task { await model.refresh(environment) } }.font(.caption)
+            }
+        }
+        .sheet(item: $selected) { item in AgentReview(model: model, item: item) }
+        #if !os(iOS)
+        .task(id: phase) {
+            if phase == .active { await model.follow(environment) }
+        }
+        #endif
     }
 }

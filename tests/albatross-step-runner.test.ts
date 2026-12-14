@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { getFunctionName } from 'convex/server';
 import { z } from 'zod';
+import * as execution from '../lib/ai/execution';
+import { liftToolsForAgent } from '../lib/ai/loop';
 import type { AgentConnector, AgentPage } from '../lib/albatross/browser-agent';
 import { RunModelStepStall } from '../lib/albatross/run-model-stream';
 import {
@@ -16,6 +18,7 @@ import {
 import type { SecureItemView } from '../lib/secure/contract';
 import { createSecureRunAccess, type SecureRunAccess } from '../lib/secure/runner-access';
 import type { SecureInventoryEntry } from '../lib/secure/store';
+import * as registry from '../lib/tools/registry';
 
 // The runner end to end, with a fake model that calls the run's tools the way
 // a real model would. Convex, the gateway, and the browser are fakes.
@@ -78,7 +81,10 @@ function harness(
     verdict?: { satisfies: boolean; reason: string; unavailable?: boolean };
     pageVerdict?: { satisfies: boolean; reason: string; unavailable?: boolean };
     browser?: boolean;
+    selection?: { account: string; threadId: string }[];
+    monitoring?: boolean;
     heartbeatOk?: boolean;
+    failReviewCheckpoint?: boolean;
     parent?: any;
     liveSession?: any;
     runtimes?: any[];
@@ -117,6 +123,9 @@ function harness(
       switch (fnName) {
         case 'albatrossStepRuns:claim':
           return options.run === null ? null : claimedRun(options.run || {});
+        case 'albatrossStepRuns:progress':
+          if (args.fileReviews && options.failReviewCheckpoint) throw Error('offline');
+          return true;
         case 'albatrossStepRuns:heartbeat':
           return options.heartbeatOk ?? true;
         case 'albatrossStepRuns:settle':
@@ -139,6 +148,10 @@ function harness(
     }) as any,
     convexQuery: (async (fn: any) => {
       switch (name(fn)) {
+        case 'mailAgents:selectionForRun':
+          return options.selection
+            ? { threads: options.selection, monitoring: options.monitoring ?? false }
+            : null;
         case 'albatrossWorkV2:workDetail':
           return options.detail === undefined ? detail : options.detail;
         case 'albatrossStepRuns:get':
@@ -161,7 +174,8 @@ function harness(
       read_thread: {
         description: 'Read the source',
         inputSchema: z.object({}),
-        execute: async () => ({ ok: true }),
+        execute: async (args: any) =>
+          options.selection ? { ...args, messages: [{ messageId: 'e', body: 'Price $10' }] } : { ok: true },
       },
       save_draft: {
         description: 'Save a draft',
@@ -169,6 +183,16 @@ function harness(
         execute: async (args: any) => ({
           ok: true,
           draft: { id: 'draft-1', subject: args.subject, account: 'acct-1' },
+        }),
+      },
+      word_document_create: {
+        description: 'Create a Word document',
+        inputSchema: z.object({}).passthrough(),
+        execute: async (args: any) => ({
+          ok: true,
+          documentId: 'word-1',
+          title: args.title,
+          sourceRefs: args.sourceRefs,
         }),
       },
       document_create: {
@@ -273,6 +297,332 @@ describe('runStepRun', () => {
     });
     await runStepRun('user-1', 'run-1', done.deps);
     expect(done.settled()).toMatchObject({ outcome: 'done', summary: 'The step was already done.' });
+  });
+
+  test('selected mail is checked at execution and a partial read cannot close the assignment', async () => {
+    const pair = { account: 'one', threadId: 'thread' };
+    const selected = {
+      ...detail,
+      work: {
+        ...detail.work,
+        nextSelectionCheck: 1234,
+        agentAssignment: { mode: 'research', selection: { threads: [pair] } },
+      },
+    };
+    const gone = harness(
+      async () => {
+        throw Error('must not run');
+      },
+      { detail: selected },
+    );
+    await runStepRun('user-1', 'run-1', gone.deps);
+    expect(gone.settled().error).toContain('selected mail changed');
+    for (const complete of [false, true]) {
+      const h = harness(
+        async (opts) => {
+          expect(opts.system).toContain('Read every selected thread');
+          expect(opts.tools.save_draft).toBeUndefined();
+          expect(await opts.tools.read_thread.execute({ ...pair, account: 'other' })).toMatchObject({
+            ok: false,
+          });
+          if (complete)
+            expect(await opts.tools.read_thread.execute(pair)).toMatchObject({ incomplete: false });
+          await opts.tools.step_handoff.execute({ outcome: 'done', summary: 'Costs $10' });
+          return { text: 'Costs $10', usage, totalUsage: usage };
+        },
+        { detail: selected, selection: [pair], monitoring: true },
+      );
+      await runStepRun('user-1', 'run-1', h.deps);
+      expect(h.settled().outcome).toBe(complete ? 'ready_for_you' : 'your_turn');
+      expect(h.settled().summary).toContain(complete ? 'Costs' : 'could not be fully checked');
+    }
+  });
+  test('losing access after the last read suppresses the proposed result and its notification', async () => {
+    const pair = { account: 'primary', threadId: 'quote' };
+    let available = true;
+    const h = harness(
+      async ({ tools }) => {
+        expect(await tools.read_thread.execute(pair)).toMatchObject({ incomplete: false });
+        await tools.step_handoff.execute({ outcome: 'done', summary: 'The quoted price is $10.' });
+        // The filing moves while the model is finishing its response.
+        available = false;
+        return { text: '', usage, totalUsage: usage };
+      },
+      {
+        run: { trigger: 'conductor' },
+        get selection() {
+          return available ? [pair] : undefined;
+        },
+        detail: {
+          ...detail,
+          work: {
+            ...detail.work,
+            agentAssignment: { mode: 'research', selection: { threads: [pair] } },
+          },
+        },
+      },
+    );
+    expect(await runStepRun('user-1', 'run-1', h.deps)).toEqual({ state: 'failed' });
+    expect(h.settled().error).toContain('selected mail is no longer available');
+    expect(h.settled().summary).toBeUndefined();
+    expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
+    expect(h.calls('albatrossNotifications:queueStepRunHandoff')).toHaveLength(0);
+    expect(h.deps.notify).not.toHaveBeenCalled();
+  });
+
+  test('only opted-in investigations consult related mail and prepare new private files, never on a recheck', async () => {
+    const pair = { account: 'primary', threadId: 'thread' };
+    const other = { account: 'secondary', threadId: 'thread' };
+    for (const automatic of [false, true]) {
+      const h = harness(
+        async (opts) => {
+          expect(opts.tools.save_draft).toBeUndefined();
+          expect(opts.tools.calendar_create_event).toBeUndefined();
+          expect(await opts.tools.read_thread.execute(other)).toMatchObject({ ok: false });
+          await opts.tools.read_thread.execute(pair);
+          expect(await opts.tools.read_thread.execute(other)).toMatchObject(other);
+          if (automatic) expect(opts.tools.document_create).toBeUndefined();
+          else {
+            expect(
+              await opts.tools.document_create.execute({ title: 'private', publishToGoogle: true }),
+            ).toMatchObject({ ok: false });
+            expect(await opts.tools.document_create.execute({ title: 'Report' })).toMatchObject({ ok: true });
+            expect(
+              await opts.tools.word_document_create.execute({ title: 'Report', sourceRefs: [other] }),
+            ).toMatchObject({
+              ok: true,
+              sourceRefs: [{ kind: 'mail', accountId: pair.account, id: pair.threadId }],
+            });
+          }
+          await opts.tools.step_handoff.execute({
+            outcome: 'your_turn',
+            summary: automatic ? 'No material change.' : 'Prepared the report.',
+            next: { kind: 'review', label: 'Review', detail: 'Review findings.' },
+          });
+          return { text: '', usage, totalUsage: usage };
+        },
+        {
+          selection: [pair],
+          run: { trigger: automatic ? 'conductor' : 'user' },
+          detail: {
+            ...detail,
+            work: {
+              ...detail.work,
+              agentAssignment: {
+                mode: 'research',
+                selection: { threads: [pair], related: true, prepare: true, budget: 1 },
+              },
+            },
+          },
+        },
+      );
+      await runStepRun('user-1', 'run-1', h.deps);
+      expect(h.settled().summary).toBe(automatic ? 'No material change.' : 'Prepared the report.');
+      if (automatic) expect(h.calls('albatrossNotifications:queueStepRunHandoff')).toHaveLength(0);
+    }
+  });
+  test('a partial handoff retains the findings, next action and named missing evidence', async () => {
+    const pair = { account: 'one', threadId: 'thread' };
+    const other = { ...pair, threadId: 'unavailable' };
+    const next = { kind: 'review', label: 'Check attachment', detail: 'Open the missing terms.' };
+    for (const warning of [undefined, 'The saved contract has unfilled fields.']) {
+      const h = harness(
+        async ({ tools }) => {
+          await tools.read_thread.execute(pair);
+          const partial = {
+            outcome: 'your_turn',
+            summary: 'The quote is $10.',
+            next,
+            unsure: ['Missing terms.pdf'],
+          };
+          expect(await tools.step_handoff.execute(partial)).toEqual({ ok: true });
+          return { text: '', usage, totalUsage: usage };
+        },
+        {
+          selection: [pair, other],
+          run: warning
+            ? {
+                attempts: 2,
+                fileReviews: [
+                  {
+                    id: 'contract',
+                    revision: 1,
+                    warning,
+                    unpublished: false,
+                    url: '/?view=files&office=contract',
+                  },
+                ],
+              }
+            : {},
+          detail: {
+            ...detail,
+            work: {
+              ...detail.work,
+              agentAssignment: { mode: 'research', selection: { threads: [pair, other] } },
+            },
+          },
+        },
+      );
+      await runStepRun('user-1', 'run-1', h.deps);
+      expect(h.settled().summary).toBe('The quote is $10.');
+      if (warning) {
+        expect(h.settled()).toMatchObject({
+          outcome: 'ready_for_you',
+          next: {
+            kind: 'review_document',
+            detail: warning,
+            target: { id: 'contract', url: '/?view=files&office=contract' },
+          },
+        });
+        expect(h.settled().unsure).toContain(warning);
+        expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
+      } else {
+        expect(h.settled()).toMatchObject({ outcome: 'your_turn', next });
+      }
+      expect(h.settled().unsure).toContain('Missing terms.pdf');
+      expect(h.settled().unsure.join(' ')).toContain('could not be fully checked');
+    }
+  });
+
+  test('settlement uses current monitoring status and only quiets accepted no-change handoffs', async () => {
+    const pair = { account: 'one', threadId: 'thread' };
+    for (const state of ['stopped', 'watching', 'uncertain', 'fallback'] as const) {
+      let watching = true;
+      const h = harness(
+        async ({ tools }) => {
+          await tools.read_thread.execute(pair);
+          const summary = state === 'stopped' ? 'Terms changed.' : 'No material change.';
+          if (state !== 'fallback')
+            await tools.step_handoff.execute({
+              outcome: 'done',
+              summary,
+              ...(state === 'uncertain'
+                ? { unsure: ['  Calendar unavailable  ', 'Calendar unavailable'] }
+                : {}),
+            });
+          watching = state !== 'stopped';
+          return { text: summary, usage, totalUsage: usage };
+        },
+        {
+          selection: [pair],
+          get monitoring() {
+            return watching;
+          },
+          run: { trigger: 'conductor' },
+          detail: {
+            ...detail,
+            work: {
+              ...detail.work,
+              nextSelectionCheck: 1234,
+              agentAssignment: { mode: 'research', selection: { threads: [pair] } },
+            },
+          },
+        },
+      );
+      if (state === 'uncertain')
+        h.deps.notify = async () => {
+          throw Error('offline');
+        };
+      await runStepRun('user-1', 'run-1', h.deps);
+      const monitoring = state === 'watching' || state === 'uncertain';
+      if (state === 'uncertain') {
+        expect(h.settled().unsure).toEqual(['Calendar unavailable']);
+        expect(h.deps.reportError).toHaveBeenCalledWith(
+          '[step-runner] handoff notice failed',
+          'run-1',
+          expect.anything(),
+        );
+        expect(h.calls('albatrossStepRuns:settle')).toHaveLength(1);
+      }
+      expect(h.settled().outcome).toBe(
+        state === 'fallback' ? 'stopped' : monitoring ? 'ready_for_you' : 'done',
+      );
+      expect(h.settled().next?.detail?.includes('Monitoring is still active') ?? false).toBe(monitoring);
+      expect(h.calls('albatrossNotifications:queueStepRunHandoff')).toHaveLength(
+        state === 'watching' ? 0 : 1,
+      );
+    }
+  });
+
+  test('a lifted write reads the saved revision and blocks completion on a broken spreadsheet', async () => {
+    const h = harness(async ({ tools }) => {
+      const written = await tools.document_create.execute({ kind: 'sheet', title: 'Budget' });
+      expect(written.reviewWarning).toContain('spreadsheet');
+      await tools.step_handoff.execute({ outcome: 'done', summary: 'All done' });
+      return { text: '', usage, totalUsage: usage };
+    });
+    h.deps.liftTools = liftToolsForAgent;
+    const checkpoint = spyOn(execution, 'executeCheckpointedTool').mockImplementation((_input, invoke) =>
+      invoke('test-key'),
+    );
+    const tool = spyOn(registry, 'invokeTool').mockImplementation(async (t) => {
+      if (t.name === 'document_create')
+        return { ok: true, documentId: 'sheet', title: 'Budget', kind: 'sheet', revision: 1 };
+      if (t.name === 'document_get')
+        return { text: '#DIV/0!', document: { kind: 'sheet', documentId: 'sheet', currentRevision: 1 } };
+      throw Error('Unexpected tool');
+    });
+    try {
+      await runStepRun('user-1', 'run-1', h.deps);
+      expect(tool.mock.calls.map(([t]) => t.name)).toEqual(['document_create', 'document_get']);
+      expect(tool.mock.calls[1][1]).toEqual({ documentId: 'sheet' });
+      expect(h.settled()).toMatchObject({
+        outcome: 'ready_for_you',
+        next: { kind: 'review_document', target: { id: 'sheet' } },
+      });
+      expect(h.settled().summary).toContain('spreadsheet');
+      expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
+      const updates = h.calls('albatrossStepRuns:progress').filter((row) => row.fileReviews);
+      expect(updates[0].fileReviews[0].warning).toContain('Could not verify');
+      expect(updates.at(-1).fileReviews[0].warning).toContain('spreadsheet');
+      expect(h.settled().fileReviews).toEqual(updates.at(-1).fileReviews);
+
+      // Lose the progress write as well as the provider response. The retry
+      // still has to carry the warning through settlement.
+      const first = harness(
+        async ({ tools }) => {
+          await tools.document_create.execute({ kind: 'sheet', title: 'Budget' });
+          throw Object.assign(Error('upstream'), { statusCode: 503 });
+        },
+        { failReviewCheckpoint: true },
+      );
+      first.deps.liftTools = liftToolsForAgent;
+      await runStepRun('user-1', 'run-1', first.deps);
+      expect(first.settled().retryable).toBe(true);
+      const fileReviews = first.settled().fileReviews;
+      expect(fileReviews).toEqual(updates.at(-1).fileReviews);
+      expect(first.deps.reportError).toHaveBeenCalledWith(
+        '[step-runner] file review checkpoint failed',
+        'run-1',
+        expect.anything(),
+      );
+      for (const done of [false, true]) {
+        const retry = harness(
+          async ({ tools }) => {
+            await tools.step_handoff.execute({ outcome: 'done', summary: 'All done' });
+            return { text: '', usage, totalUsage: usage };
+          },
+          {
+            run: {
+              attempts: 2,
+              fileReviews,
+              artifacts: [{ kind: 'document', id: 'sheet', title: 'Budget', url: '/budget' }],
+            },
+            detail: { ...detail, execution: { ...detail.execution, guideSteps: [{ ...step, done }] } },
+          },
+        );
+        await runStepRun('user-1', 'run-1', retry.deps);
+        expect(retry.settled()).toMatchObject({
+          outcome: 'ready_for_you',
+          next: { kind: 'review_document', target: { id: 'sheet', url: '/budget' } },
+        });
+        expect(retry.settled().summary).toContain('spreadsheet');
+        expect(retry.deps.completeWorkStep).not.toHaveBeenCalled();
+      }
+    } finally {
+      tool.mockRestore();
+      checkpoint.mockRestore();
+    }
   });
 
   test('mail investigations can read sources and hand off, even on resume, without write tools', async () => {
@@ -621,6 +971,28 @@ describe('runStepRun', () => {
       statusDetail: 'Sign in on the page, then press Continue.',
     });
     expect(h.settled().next.target).toEqual({ kind: 'session', id: 'bb-1' });
+  });
+
+  test('Continue cannot report done while the parent file still needs publishing', async () => {
+    const fileReviews = [{ id: 'deck', revision: 2, unpublished: true, url: '/?view=files&document=deck' }];
+    const h = harness(
+      async ({ tools }) => {
+        await tools.step_handoff.execute({ outcome: 'done', summary: 'Published.' });
+        return { text: '', usage };
+      },
+      {
+        run: { trigger: 'resume', parentRunId: 'parent', fileReviews },
+        parent: { summary: 'Paused at the cost limit.', artifacts: [] },
+      },
+    );
+    await runStepRun('user-1', 'run-1', h.deps);
+    expect(h.settled()).toMatchObject({
+      outcome: 'ready_for_you',
+      fileReviews,
+      next: { kind: 'review_document', target: { id: 'deck', url: fileReviews[0].url } },
+    });
+    expect(h.settled().summary).toContain('Publishing did not finish');
+    expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
   });
 
   test('a resumed run reads the earlier run and keeps its open browser', async () => {

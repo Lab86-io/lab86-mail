@@ -2,6 +2,7 @@ import { cronJobs } from 'convex/server';
 import { internal } from './_generated/api';
 
 const crons = cronJobs();
+crons.interval('check selected mail', { minutes: 1 }, internal.mailAgents.checkSelections, {});
 crons.interval('process mail agents', { minutes: 1 }, internal.mailAgents.tick, {});
 crons.interval('recover brief jobs', { minutes: 1 }, internal.briefJobs.recover, {});
 // Step runs: requeue lost leases and deliver due runs (convex/albatrossStepRuns.ts).

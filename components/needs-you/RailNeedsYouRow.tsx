@@ -45,6 +45,7 @@ function Row({ active, onSelect }: RowProps) {
   const { isLoading, summary } = useNeedsYou({ execution: false });
   const badge = isLoading ? null : railNeedsYouBadge(summary);
   useNeedsYouTabTitle(isLoading ? 0 : summary.now);
+  if (!badge && !active) return null;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton

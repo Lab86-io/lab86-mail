@@ -2,9 +2,11 @@ import { afterEach, expect, test } from 'bun:test';
 import type { UseQueryResult } from 'convex/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { HomeDecisions } from '../components/agents/AgentReviewLink';
 import { AgentWorkspace } from '../components/agents/AgentSurface';
 import { ThreadsCard } from '../components/ai-elements/shapes/ThreadsCard';
 import { resolveToolShape } from '../lib/ai/tool-shapes';
+import { useClientStore } from '../lib/client-state';
 import type { AgentCommand, AgentDesk, AgentItem, MailAgent } from '../lib/mail/agents';
 
 const agent: MailAgent = {
@@ -56,27 +58,29 @@ async function render(desk: AgentDesk = data, scoped?: UseQueryResult<AgentDesk>
   const opened: AgentItem[] = [];
   const filters: string[] = [];
   globals.IS_REACT_ACT_ENVIRONMENT = true;
+  const workspace = (data: AgentDesk) => (
+    <AgentWorkspace
+      filter={filter}
+      onFilter={(id) => filters.push(id)}
+      open={(row) => opened.push(row)}
+      data={data}
+      scoped={scoped}
+      send={async (command) => {
+        sent.push(command);
+        return { agentId: 'saved' };
+      }}
+    />
+  );
   await act(async () => {
-    tree = create(
-      <AgentWorkspace
-        filter={filter}
-        onFilter={(id) => filters.push(id)}
-        open={(row) => opened.push(row)}
-        data={desk}
-        scoped={scoped}
-        send={async (command) => {
-          sent.push(command);
-          return { agentId: 'saved' };
-        }}
-      />,
-    );
+    tree = create(workspace(desk));
   });
+  const update = (next: AgentDesk) => act(async () => tree.update(workspace(next)));
   const button = (label: string) => tree.root.findAllByType('button').find((b) => words(b).includes(label))!;
   const click = (label: string) =>
     act(async () => {
       button(label).props.onClick();
     });
-  return { sent, opened, filters, button, click };
+  return { sent, opened, filters, button, click, update };
 }
 test('review opens the source, uses edited text and version, table and board use the same rows', async () => {
   const { click, button, opened, sent } = await render();
@@ -203,4 +207,81 @@ test('recent work is available without recurring agents and hidden in a filtered
   await act(async () => tree.unmount());
   await render({ ...data, recentWork });
   expect(words(tree.root)).not.toContain('Compare calendar and mail');
+});
+
+test('Home has no empty prompt and the review shows the dated source and price change', async () => {
+  expect(renderToStaticMarkup(<HomeDecisions desk={{ ...data, items: [] }} />)).toBe('');
+  const html = renderToStaticMarkup(<HomeDecisions desk={data} />);
+  expect(html).toContain('Price confirmed');
+  expect(html).toContain('All decisions');
+  const { click } = await render({
+    ...data,
+    items: [
+      {
+        ...item,
+        previous: { messageId: 'older', values: ['$500'] },
+        facts: [{ kind: 'change', quote: 'Reduced to $450' }],
+      },
+    ],
+  });
+  await click('Offer');
+  expect(words(tree.root)).toContain('Reduced to $450');
+  expect(words(tree.root.findByType('s'))).toBe('$500');
+});
+
+test('an active watch appears once and stops by work id even without a recurring rule', async () => {
+  const watch = { workId: 'abc', title: 'Compare quotes', until: Date.now() + 86400000, remaining: 3 };
+  const { click, sent } = await render(
+    { ...data, agents: [], items: [], recentWork: [{ ...watch, status: 'Working' }], monitors: [watch] },
+    undefined,
+    '',
+  );
+  expect(words(tree.root).match(/Compare quotes/g)).toHaveLength(1);
+  expect(words(tree.root)).toContain('3 left');
+  expect(tree.root.findAllByType('form')).toHaveLength(0);
+  await click('Stop watching');
+  expect(sent).toEqual([{ op: 'stopMonitoring', workId: 'abc' }]);
+});
+
+test('Ask identifies the selected tracker even if another tracker has the same name', async () => {
+  const before = useClientStore.getState();
+  try {
+    const { click } = await render({ ...data, agents: [{ ...agent, _id: 'duplicate' }, agent] });
+    await click('Ask');
+    expect(useClientStore.getState().assistantPrompt).toContain('mail_agent_desk with agentId "a"');
+  } finally {
+    useClientStore.setState(before, true);
+  }
+});
+
+test('tracker reviews distinguish missing, newly filled and unchanged fields', async () => {
+  const { click } = await render({
+    ...data,
+    agents: [{ ...agent, fields: ['Price', 'Deadline', 'Notes', 'Terms'] }],
+    items: [
+      {
+        ...item,
+        values: ['', 'Friday', '', 'Net 30'],
+        previous: { messageId: 'prev', values: ['$500', '', '', 'Net 30'] },
+      },
+    ],
+  });
+  await click('Offer');
+  expect(tree.root.findAllByType('dd').map(words)).toEqual(['$500 → —', '— → Friday', '—', 'Net 30']);
+});
+
+test('removing the selected tracker in another window leaves active watches and recent work reachable', async () => {
+  const watch = { workId: 'watch', title: 'Compare offers', until: Date.now() + 86400000, remaining: 2 };
+  const desk = {
+    ...data,
+    monitors: [watch],
+    recentWork: [{ workId: 'report', title: 'Prepare report', status: 'Working' }],
+  };
+  const { click, sent, update } = await render(desk);
+  expect(words(tree.root)).not.toContain(watch.title);
+  await update({ ...desk, agents: [], items: [] });
+  expect(words(tree.root)).toContain(watch.title);
+  expect(words(tree.root)).toContain('Prepare report');
+  await click('Stop watching');
+  expect(sent).toEqual([{ op: 'stopMonitoring', workId: watch.workId }]);
 });

@@ -357,7 +357,12 @@ describe('document tools', () => {
       documentId: 'document-1',
       connectionId: 'google-1',
     });
-    expect(published).toMatchObject({ ok: true, fileId: 'file-1', syncedRevision: 2 });
+    expect(published).toMatchObject({
+      ok: true,
+      documentId: 'document-1',
+      fileId: 'file-1',
+      syncedRevision: 2,
+    });
 
     await expect(runTool(documentGet.handler, { documentId: 'missing' })).rejects.toThrow(
       'Document not found',

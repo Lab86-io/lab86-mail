@@ -37,6 +37,21 @@ import Testing
         #expect(throws: (any Error).self) { try MailAgentDesk.decode(.object([:])) }
     }
 
+    @Test func reviewsShowNewAndRemovedValuesButDoNotStrikeUnchangedOnes() throws {
+        let data = """
+        {"_id":"one","agentId":"price","accountId":"a","threadId":"t","messageId":"m","subject":"Quote",
+         "sender":"supplier","receivedAt":1,"updatedAt":2,"status":"ready","values":["","Friday","Paid"],
+         "previous":{"messageId":"before","values":["$500","","Paid","Delivery"]}}
+        """
+        let item = try JSONDecoder().decode(MailAgentDesk.Item.self, from: Data(data.utf8))
+        #expect(item.field(at: 0)?.previous == "$500")
+        #expect(item.field(at: 0)?.current == "—")
+        #expect(item.field(at: 1)?.previous == "—")
+        #expect(item.field(at: 2)?.previous == nil)
+        #expect(item.field(at: 3)?.previous == "Delivery")
+        #expect(item.field(at: 3)?.current == "—")
+    }
+
     @Test func recentWorkHasItsOwnConversationAndStatus() throws {
         let data = """
         {"agents":[],"accounts":[],"items":[],"more":false,"paused":false,"recentWork":[
@@ -48,6 +63,45 @@ import Testing
         #expect(desk.recentWork?.first?.id == "work-a")
         #expect(desk.recentWork?.last?.summary == "Two openings")
         #expect(desk.recentWork?.last?.status == "Ready for you")
+    }
+
+    @Test func theSameSelectionRetriesButAChangedWatchNeedsItsOwnIdentity() {
+        var request = AgentWorkRequest()
+        let first = request.command(text: "Compare", item: nil, selection: .object(["limit": .number(1)]))
+        #expect(request.command(text: "Compare", item: nil, selection: .object(["limit": .number(1)])) == first)
+        let next = request.command(text: "Compare", item: nil, selection: .object(["limit": .number(3)]))
+        #expect(next["requestId"] != first["requestId"])
+        #expect(next["selection"] != first["selection"])
+        #expect(request.command(text: "Compare", item: nil, selection: first["selection"]) == first)
+        request.acknowledge(first)
+        let restarted = request.command(text: "Compare", item: nil, selection: first["selection"])
+        #expect(restarted["requestId"] != first["requestId"])
+        request.acknowledge(first)
+        #expect(request.command(text: "Compare", item: nil, selection: first["selection"]) == restarted)
+        #expect(request.command(text: "Compare", item: nil, selection: next["selection"]) == next)
+    }
+
+    @Test func speechReadsCompleteSentencesOnlyOnce() {
+        var queue = VoiceSentences()
+        #expect(queue.take("The total is $99.", final: false) == nil)
+        #expect(queue.take("The total is $99.95. Due", final: false) == "The total is $99.95.")
+        #expect(queue.take("The total is $99.95. Due Friday", final: false) == nil)
+        #expect(queue.take("The total is $99.95. Due Friday", final: true) == "Due Friday")
+        #expect(queue.take("The total is $99.95. Due Friday", final: true) == nil)
+        #expect(queue.take("Another answer.", final: true) == nil)
+        var cjk = VoiceSentences()
+        #expect(cjk.take("確認しました。次に進みます", final: false) == "確認しました。")
+        #expect(cjk.take("確認しました。次に進みます！", final: false) == "次に進みます！")
+        #expect(cjk.take("確認しました。次に進みます！可以嗎？好", final: false) == "可以嗎？")
+        #expect(cjk.take("確認しました。次に進みます！可以嗎？好", final: true) == "好")
+    }
+
+    @Test func voiceLeavesRoomForPausesAndUnfinishedThoughts() {
+        let complete = VoiceTurn.pauseMilliseconds("What changed?", cadence: 0.25)
+        let thought = VoiceTurn.pauseMilliseconds("Check the invoices", cadence: 0.25)
+        #expect(complete < thought)
+        #expect(thought < VoiceTurn.pauseMilliseconds("Check the invoices and", cadence: 0.25))
+        #expect(thought < VoiceTurn.pauseMilliseconds("Check the invoices", cadence: 0.9))
     }
 
     @Test func handsFreePausesForSecretsAndDecisions() {
@@ -74,6 +128,7 @@ import Testing
         #expect(!VoiceTurn.listening.canSubmit(" ", active: true, streaming: false, messages: []))
         #expect(!VoiceTurn.listening.canSubmit("Check mail", active: false, streaming: false, messages: []))
         #expect(!VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: true, messages: []))
+        #expect(!VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: false, held: true, messages: []))
         #expect(VoiceTurn.listening.canSubmit("Check mail", active: true, streaming: false, messages: []))
         for turn in [VoiceTurn.ready, .waiting, .paused, .speaking, .review] {
             #expect(!turn.canSubmit("Check mail", active: true, streaming: false, messages: []))
@@ -92,6 +147,7 @@ import Testing
         #expect(source.finishes == 1 && source.cancels == 0)
         first?("last word", true, nil)
         #expect(input.transcript == "last word" && !input.isCapturing)
+        #expect(input.finalText == "last word")
         await input.toggle()
         let cancelled = source.event
         input.finish()
@@ -101,6 +157,7 @@ import Testing
         cancelled?("old", true, nil)
         first?("older", true, nil)
         #expect(input.transcript == "fresh" && input.isRecording)
+        #expect(input.finalText == nil)
         input.sceneChanged(.inactive)
         #expect(!input.isCapturing)
     }
@@ -169,6 +226,61 @@ import Testing
         model.agentID = ""
         #expect(model.refreshPath == "/api/mail-agents")
         #expect(model.showingSelection)
+    }
+
+    @Test func widgetWaitsForSessionRestorationAndClearsOnColdSignOut() {
+        let model = MailAgentModel(attentionOnly: true)
+        var clears = 0
+        let clear: @MainActor () -> Void = { clears += 1 }
+        model.sessionChanged(.loading, clearWidget: clear)
+        model.sessionChanged(.activating, clearWidget: clear)
+        model.sessionChanged(.validating(ownerID: "a"), clearWidget: clear)
+        #expect(clears == 0)
+        model.sessionChanged(.signedOut, clearWidget: clear)
+        #expect(clears == 1)
+        model.sessionChanged(.ready(ownerID: "a"), clearWidget: clear)
+        model.sessionChanged(.validating(ownerID: "a"), clearWidget: clear)
+        model.sessionChanged(.ready(ownerID: "a"), clearWidget: clear)
+        #expect(clears == 1)
+        model.sessionChanged(.ready(ownerID: "b"), clearWidget: clear)
+        #expect(clears == 2)
+        #expect(model.ownerID == "b")
+        model.sessionChanged(.failed(message: "Session expired"), clearWidget: clear)
+        #expect(clears == 3)
+        #expect(model.ownerID == nil)
+    }
+
+    @Test func attentionAndWidgetUseAggregateStateOnly() throws {
+        let model = MailAgentModel(attentionOnly: true)
+        #expect(model.refreshPath == "/api/mail-agents?attention=1")
+        let fixture = """
+        {"agents":[],"accounts":[],"paused":false,"more":false,"items":[],
+         "recentWork":[{"workId":"private-id","title":"Confidential title","status":"Working"}]}
+        """
+        let desk = try JSONDecoder().decode(MailAgentDesk.self, from: Data(fixture.utf8))
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(fixture.utf8))
+        model.activate(owner: "a")
+        try model.receive(value, owner: "a")
+        #expect(model.desk(for: "a")?.recentWork?.first?.id == "private-id")
+        #expect(model.desk(for: "b") == nil)
+        #expect(model.desk(for: nil) == nil)
+        model.activate(owner: "b")
+        try model.receive(value, owner: "a")
+        #expect(model.desk == nil)
+        try model.receive(value, owner: "b")
+        model.activate(owner: "b")
+        #expect(model.desk(for: "b") != nil)
+        model.reset()
+        #expect(model.desk == nil)
+        #if os(iOS)
+        #expect(desk.pulse.isWorking)
+        #expect(desk.pulse.label == "Working")
+        let payload = String(decoding: try JSONEncoder().encode(desk.pulse), as: UTF8.self)
+        #expect(!payload.contains("private-id") && !payload.contains("Confidential"))
+        let navigation = NavigationModel()
+        navigation.open(try #require(WorkPulse.agents))
+        #expect(navigation.selectedTab == .agents)
+        #endif
     }
 
     @Test func reviewAlertOpensAgentsFromMail() {

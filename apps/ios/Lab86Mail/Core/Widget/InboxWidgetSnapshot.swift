@@ -54,3 +54,41 @@ struct InboxWidgetSnapshot: Codable, Equatable, Sendable {
         if let url { try? FileManager.default.removeItem(at: url) }
     }
 }
+
+
+#if os(iOS)
+import ActivityKit
+
+// The Lock Screen and widget only receive aggregate state, never names, ids,
+// recipients, instructions, mail subjects, or the text of a recommendation.
+struct WorkPulse: Codable, Hashable, Sendable {
+    let needsReview: Bool
+    let isWorking: Bool
+    let hasResult: Bool
+    var label: String {
+        if needsReview { return "Review a decision" }
+        if hasResult { return "Result ready" }
+        if isWorking { return "Working" }
+        return "Open Work"
+    }
+    static let agents = URL(string: "lab86://mail?view=agents")
+    static let kind = "AlbatrossDecisions"
+    static var file: URL? { InboxWidgetSnapshot.containerURL()?.deletingLastPathComponent().appending(path: "work-pulse.json") }
+}
+
+struct WorkActivity: ActivityAttributes {
+    typealias ContentState = WorkPulse
+}
+
+struct TimedWorkPulse: Codable, Sendable {
+    let state: WorkPulse
+    let date: Date
+    var expires: Date { date.addingTimeInterval(1800) }
+
+    static func read() -> Self? {
+        guard let url = WorkPulse.file, let data = try? Data(contentsOf: url),
+              let entry = try? JSONDecoder().decode(Self.self, from: data), entry.expires > .now else { return nil }
+        return entry
+    }
+}
+#endif

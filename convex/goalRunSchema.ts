@@ -3,6 +3,20 @@
 
 import { v } from 'convex/values';
 
+// Private runner state. Keep publishing separate from the latest content check.
+export const runFileReviewsValidator = v.optional(
+  v.array(
+    v.object({
+      id: v.string(),
+      revision: v.number(),
+      warning: v.optional(v.string()),
+      unpublished: v.boolean(),
+      syncedRevision: v.optional(v.number()),
+      url: v.optional(v.string()),
+    }),
+  ),
+);
+
 export const runArtifactKindValidator = v.union(
   v.literal('document'),
   v.literal('draft'),

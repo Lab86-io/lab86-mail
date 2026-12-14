@@ -66,9 +66,9 @@ describe('quiet rail selection in both modes', () => {
     expect(read('app/globals.css')).toContain('.rail-wash .rail-selection[data-active="true"]');
   });
 
-  test('surfaces and areas use the same static selection treatment', () => {
+  test('chat, surfaces and areas use the same static selection treatment', () => {
     const rail = read('components/shell/Rail.tsx');
     expect(rail).not.toContain('ShineBorder');
-    expect(rail.match(/className="rail-selection"/g)).toHaveLength(2);
+    expect(rail.match(/className="rail-selection"/g)).toHaveLength(3);
   });
 });

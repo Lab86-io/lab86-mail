@@ -50,7 +50,15 @@ export type MailAgent = AgentDefinition & {
   status: 'proposed' | 'active' | 'paused';
   updatedAt: number;
 };
+export const mailFact = z.object({
+  kind: z.enum(['commitment', 'deadline', 'role', 'preference', 'change', 'meeting']),
+  quote: z.string(),
+});
+export type MailFact = z.infer<typeof mailFact>;
 export type AgentItem = {
+  facts?: MailFact[];
+  previous?: { messageId: string; values: string[] };
+  resultId?: string;
   _id: string;
   accountId: string;
   agentId: string;
@@ -69,7 +77,13 @@ export type AgentItem = {
   workId?: string;
 };
 export type AgentDesk = {
-  recentWork?: { workId: string; title: string; status: string; summary?: string }[];
+  monitors?: { workId: string; title: string; until: number; remaining: number }[];
+  recentWork?: {
+    workId: string;
+    title: string;
+    status: string;
+    summary?: string;
+  }[];
   accounts: { accountId: string; email: string }[];
   agents: MailAgent[];
   items: AgentItem[];
@@ -80,13 +94,21 @@ export function needsReview(status: AgentStatus) {
   return status === 'ready' || status === 'failed' || status === 'uncertain';
 }
 export const decisionSchema = z.object({
+  facts: z.array(mailFact).optional(),
   match: z.boolean(),
   summary: z.string(),
   text: z.string(),
   values: z.array(z.string()),
 });
 export type AgentDecision = z.infer<typeof decisionSchema>;
-export type AgentJob = { agent: MailAgent; item: AgentItem; userId: string; lease: number; body: string };
+export type AgentJob = {
+  prior?: { messageId: string; receivedAt: number; facts: MailFact[] }[];
+  agent: MailAgent;
+  item: AgentItem;
+  userId: string;
+  lease: number;
+  body: string;
+};
 const workInstruction = z.string().trim().min(1).max(2000);
 const decisionRef = z.object({ itemId: z.string().min(1).max(80), version: z.number() });
 export const agentCommand = z.discriminatedUnion('op', [
@@ -94,9 +116,21 @@ export const agentCommand = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('work'),
     requestId: z.string().uuid(),
+    selection: z
+      .object({
+        areaId: z.string().min(1).max(180),
+        linkIds: z.array(z.string().min(1).max(180)).min(1).max(12),
+        limit: z.number().int().min(0).max(5),
+        related: z.boolean().optional(),
+        prepare: z.boolean().optional(),
+        budget: z.union([z.literal(1), z.literal(3), z.literal(5)]).optional(),
+      })
+      .strict()
+      .optional(),
     decision: decisionRef.optional(),
     text: workInstruction,
   }),
+  z.object({ op: z.literal('stopMonitoring'), workId: z.string().min(1) }),
   z.object({ op: z.literal('create'), rule: agentDefinition }),
   z.object({ op: z.enum(['activate', 'pause', 'scan', 'remove']), agentId: z.string().min(1) }),
   z.object({ op: z.enum(['dismiss', 'retry', 'close']), itemId: z.string().min(1), version: z.number() }),

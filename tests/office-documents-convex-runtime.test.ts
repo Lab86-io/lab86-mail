@@ -54,10 +54,12 @@ describe('Word files from an agent tool call', () => {
   test('creation records its effect and its template data in the same transaction', async () => {
     const t = convexTest(schema, modules);
     await claim(t);
-    await newFile(t, { template, execution });
+    const sourceRefs = [{ kind: 'mail', accountId: 'account', id: 'thread' }];
+    await newFile(t, { template, execution, sourceRefs });
     expect(await effect(t)).toEqual({ documentId: 'word-agent', revision: 1 });
     const file = await t.query(office.get, { ...auth, documentId: 'word-agent' });
     expect(file.template).toEqual(template);
+    expect(file.sourceRefs).toEqual(sourceRefs);
     // A retry of the same call sees the saved file instead of a clean claim.
     expect(await claim(t)).toMatchObject({ claimed: false, effect: { documentId: 'word-agent' } });
   });

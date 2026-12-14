@@ -37,6 +37,34 @@ struct ComposerDraftStoreTests {
         #expect(store.files(for: "w-a").isEmpty)
     }
 
+    @Test("An unsent voice note returns to its Work without replacing newer typing or attachments")
+    func restoreVoiceNote() {
+        let store = ComposerDraftStore()
+        store.restoreUnsentNote("Try Friday", for: "a")
+        #expect(store.draft(for: "a") == "Try Friday")
+        let attachment = ComposeAttachment(filename: "invoice.pdf", contentType: "application/pdf", data: Data([1]))
+        store.set("New draft", files: [attachment], for: "b")
+        store.restoreUnsentNote("Check totals", for: "b")
+        store.restoreUnsentNote("Check totals", for: "b")
+        #expect(store.draft(for: "b") == "New draft\n\nCheck totals")
+        #expect(store.files(for: "b").map(\.id) == [attachment.id])
+        #expect(store.draft(for: "a") == "Try Friday")
+    }
+
+    @Test("Voice recovery accepts blank draft changes and protects every nonblank edit")
+    func voiceRecoveryMatchesStoredText() {
+        let store = ComposerDraftStore()
+        let blank = "  \n\t"
+        store.set(blank, files: [], for: "w")
+        let old = store.draft(for: "w")
+        store.restoreUnsentNote("Try Friday", for: "w")
+        let note = store.draft(for: "w")
+        #expect(ComposerDraftStore.recoveredText(note, replacing: old, in: blank) == "Try Friday")
+        #expect(ComposerDraftStore.recoveredText(note, replacing: old, in: "New") == "New")
+        #expect(ComposerDraftStore.recoveredText(note, replacing: "New", in: "New ") == "New ")
+        #expect(ComposerDraftStore.recoveredText("", replacing: "New", in: "New") == "New")
+    }
+
     @Test("A late send removes only what went out; edits made during the upload stay")
     func removesOnlyTheSend() {
         let store = ComposerDraftStore()

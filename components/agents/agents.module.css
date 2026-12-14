@@ -480,3 +480,24 @@
 .desk .recent button:hover {
   background: var(--soft);
 }
+
+.watch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.desk .recent .watch button:first-child {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.desk .recent .watch button:last-child {
+  display: block;
+  color: var(--muted);
+  padding: 6px;
+}
+@container (max-width: 520px) {
+  .desk .recent .watch button:first-child {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}

@@ -68,6 +68,8 @@ struct AreaDetailPage: View {
     @State private var showsImagePrompt = false
     @State private var imageURLDraft = ""
     @State private var showsManagement = false
+    @State private var investigation: SelectedMailRequest?
+    @State private var investigationAttempts = AgentWorkRequest()
     @State private var inboxSelection: Set<String> = []
     @State private var inboxEditMode: EditMode = .inactive
     @State private var artifactReview: ArtifactReviewRequest?
@@ -133,6 +135,9 @@ struct AreaDetailPage: View {
         .task(id: isBriefGenerating) { await pollBriefWhileGenerating() }
         .onChange(of: environment.store.areaRefreshStates[route.areaID]?.phase) { _, phase in
             if phase == .done { Task { await load(initial: false) } }
+        }
+        .sheet(item: $investigation) { request in
+            SelectedMailInvestigation(request: request, attempt: $investigationAttempts)
         }
         .sheet(item: $watchTarget) { target in
             ReplyWatchSheet(target: target) { saved in
@@ -599,7 +604,16 @@ struct AreaDetailPage: View {
 
     private func inboxBulkToolbar(_ rows: [AreaDetail.MailRow]) -> some View {
         HStack {
-            Button("Ask", systemImage: "bubble.left") { askInbox(rows) }
+            Menu {
+                Button("Ask now", systemImage: "bubble.left") { askInbox(rows) }
+                Button("Talk about selection", systemImage: "waveform") {
+                    askInbox(rows)
+                    environment.assistantChat?.presentsVoice = true
+                }
+                Button("Investigate in background", systemImage: "magnifyingglass") {
+                    investigation = SelectedMailRequest(areaID: route.areaID, rows: rows)
+                }
+            } label: { Label("Ask", systemImage: "bubble.left") }
                 .disabled(rows.isEmpty || rows.count > 12 || rows.contains { $0.linkID == nil })
             Spacer()
             Button("Archive", systemImage: "archivebox") {
@@ -1335,5 +1349,96 @@ private struct AreaDetailMonogram: View {
 
     var body: some View {
         InitialsAvatar(name: name, seed: seed, size: 36)
+    }
+}
+
+
+private struct SelectedMailRequest: Identifiable {
+    let id = UUID()
+    let areaID: String
+    let rows: [AreaDetail.MailRow]
+}
+
+private struct SelectedMailInvestigation: View {
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.dismiss) private var dismiss
+    let request: SelectedMailRequest
+    @State private var model = MailAgentModel()
+    @Binding var attempt: AgentWorkRequest
+    @State private var text = ""
+    @State private var limit = 0
+    @State private var related = false
+    @State private var prepare = false
+    @State private var budget = 1
+    @State private var visible = false
+    @State private var voice = ConversationVoice()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Selected conversations") {
+                    ForEach(request.rows, id: \.id) { row in
+                        Text(row.subject.nilIfBlank ?? "No subject").lineLimit(2)
+                    }
+                }
+                Section("What decision are you trying to make?") {
+                    HStack {
+                        TextField("Compare the offers and flag missing terms", text: $text, axis: .vertical)
+                            .lineLimit(3...8).disabled(voice.input.isCapturing || model.busy)
+                        DictationButton(voice: voice, draft: $text).disabled(model.busy)
+                    }
+                    if voice.input.isCapturing { Text(voice.input.status) }
+                    if let error = voice.input.errorMessage { Text(error) }
+                    Toggle("Also check related mail, calendar, tasks and files", isOn: $related).disabled(model.busy)
+                    Toggle("Allow new private files on the first pass", isOn: $prepare).disabled(model.busy)
+                    Picker("Estimated budget per check", selection: $budget) {
+                        Text("$1").tag(1)
+                        Text("$3").tag(3)
+                        Text("$5").tag(5)
+                    }.disabled(model.busy)
+                    Picker("When mail changes", selection: $limit) {
+                        Text("Run once").tag(0)
+                        Text("One more check in 7 days").tag(1)
+                        Text("Up to 3 more checks in 7 days").tag(3)
+                        Text("Up to 5 more checks in 7 days").tag(5)
+                    }.disabled(model.busy)
+                }
+                Section {
+                    if let error = model.actionError { Text(error).foregroundStyle(.red) }
+                    Button(limit == 0 ? "Start investigation" : "Start and watch for changes", action: start)
+                        .disabled(text.nilIfBlank == nil || text.utf16.count > 2000 || model.busy || voice.input.isCapturing)
+                } footer: {
+                    Text("Includes supported attachments. Nothing is sent or shared. The current model call may finish over budget.")
+                }
+            }
+            .navigationTitle("Investigate")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { visible = false; dismiss() }
+                }
+            }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false; voice.reset() }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 480)
+        #endif
+    }
+
+    private func start() {
+        let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let links = request.rows.compactMap(\.linkID)
+        guard links.count == request.rows.count, !links.isEmpty else { return }
+        let body = attempt.command(text: instruction, item: nil, selection: .object([
+            "related": .bool(related), "prepare": .bool(prepare), "budget": .number(Double(budget)),
+            "areaId": .string(request.areaID), "linkIds": .array(links.map(JSONValue.string)), "limit": .number(Double(limit))
+        ]))
+        Task {
+            guard await model.submit(body, environment: environment), let id = model.startedWorkID else { return }
+            attempt.acknowledge(body)
+            guard visible else { return }
+            dismiss()
+            environment.navigation.openWork(id: id, title: String(instruction.prefix(140)))
+        }
     }
 }

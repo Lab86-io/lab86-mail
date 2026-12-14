@@ -190,6 +190,49 @@ describe('enqueue', () => {
     ).rejects.toThrow('Run not found');
   });
 
+  test('Continue inherits unresolved checks across handoffs, then stops carrying repaired files', async () => {
+    const t = harness();
+    const workId = String(await seedWork(t));
+    const start = async (parentRunId?: Id<'albatrossStepRuns'>) => {
+      const { runId } = await t.mutation(
+        api.albatrossStepRuns.enqueue,
+        enqueueArgs(workId, parentRunId ? { trigger: 'resume', parentRunId } : {}),
+      );
+      const id = runId as Id<'albatrossStepRuns'>;
+      const run = await claimRun(t, runId!);
+      return { run, fence: { ...caller, id, token: 'token-1' } };
+    };
+    const parent = await start();
+    const url = '/?view=files&office=contract';
+    const contract = { id: 'contract', revision: 2, warning: 'Unfilled field', unpublished: false };
+    const deck = { id: 'deck', revision: 3, unpublished: true };
+    const clean = { id: 'other', revision: 4, unpublished: false };
+    await t.mutation(api.albatrossStepRuns.progress, {
+      ...parent.fence,
+      artifact: { id: contract.id, title: 'Contract', kind: 'document', url },
+    });
+    await t.mutation(api.albatrossStepRuns.settle, {
+      ...parent.fence,
+      outcome: 'stopped',
+      fileReviews: [contract, deck, clean],
+    });
+    const child = await start(parent.fence.id);
+    expect(child.run).toMatchObject({ fileReviews: [{ ...contract, url }, deck], artifacts: [] });
+    await t.mutation(api.albatrossStepRuns.settle, { ...child.fence, outcome: 'needs_answer' });
+    const resumed = await start(child.fence.id);
+    expect(resumed.run?.fileReviews).toEqual([{ ...contract, url }, deck]);
+    await t.mutation(api.albatrossStepRuns.settle, {
+      ...resumed.fence,
+      outcome: 'stopped',
+      fileReviews: [
+        { id: contract.id, revision: 3, unpublished: false },
+        { ...deck, unpublished: false },
+      ],
+    });
+    const repaired = await start(resumed.fence.id);
+    expect(repaired.run?.fileReviews ?? []).toEqual([]);
+  });
+
   test('a resume keeps its note and the shared browser', async () => {
     const t = harness();
     const workId = String(await seedWork(t));
@@ -294,17 +337,22 @@ describe('the lease', () => {
     const { runId } = await t.mutation(api.albatrossStepRuns.enqueue, enqueueArgs(workId));
     const id = runId as Id<'albatrossStepRuns'>;
     await claimRun(t, runId!, 'a');
+    const fileReviews = [
+      { id: 'sheet', revision: 3, warning: 'Check totals', unpublished: false },
+      { id: 'published', revision: 2, syncedRevision: 2, unpublished: false },
+    ];
     expect(
       await t.mutation(api.albatrossStepRuns.settle, {
         ...caller,
         id,
         token: 'a',
+        fileReviews,
         error: 'socket hang up',
         retryable: true,
       }),
     ).toEqual({ state: 'queued' });
     await t.run((ctx) => ctx.db.patch(id, { availableAt: 0 }));
-    expect(await claimRun(t, runId!, 'b')).toMatchObject({ attempts: 2 });
+    expect(await claimRun(t, runId!, 'b')).toMatchObject({ attempts: 2, fileReviews });
     expect(
       await t.mutation(api.albatrossStepRuns.settle, {
         ...caller,
@@ -350,10 +398,17 @@ describe('the lease', () => {
     const { runId } = await t.mutation(api.albatrossStepRuns.enqueue, enqueueArgs(workId));
     const id = runId as Id<'albatrossStepRuns'>;
     await claimRun(t, runId!);
+    const fileReviews = [{ id: 'slides', revision: 1, unpublished: true }];
+    const fence = { ...caller, id, token: 'token-1' };
+    await t.mutation(api.albatrossStepRuns.progress, { ...fence, fileReviews });
     await endLease(t, id);
     await t.mutation(internal.albatrossStepRuns.expireLost, {});
     expect(await t.query(api.albatrossStepRuns.get, { ...caller, id })).toMatchObject({ state: 'queued' });
-    await claimRun(t, runId!, 'second');
+    expect(await claimRun(t, runId!, 'second')).toMatchObject({ fileReviews });
+    await t.mutation(api.albatrossStepRuns.progress, { ...fence, fileReviews: [] });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.fileReviews).toEqual(fileReviews);
+    await t.mutation(api.albatrossStepRuns.progress, { ...fence, token: 'second', fileReviews: [] });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.fileReviews).toEqual([]);
     await endLease(t, id);
     await t.mutation(internal.albatrossStepRuns.expireLost, {});
     expect(await t.query(api.albatrossStepRuns.get, { ...caller, id })).toMatchObject({

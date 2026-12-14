@@ -21,6 +21,7 @@ import {
   checklistItemValidator,
   handoffItemValidator,
   runArtifactKindValidator,
+  runFileReviewsValidator,
   runMessageValidator,
 } from './goalRunSchema';
 import { fanOutInternalPost, now, requireInternalSecret } from './lib';
@@ -357,12 +358,24 @@ export async function enqueueStepRun(ctx: MutationCtx, args: ObjectType<typeof e
     if (earlier) return { runId: String(earlier._id), created: false, reason: 'already_ran' as const };
   }
   let carried: ReturnType<typeof unreadNotes> = [];
+  let fileReviews: RunDoc['fileReviews'];
   if (args.parentRunId) {
     const parent = await ctx.db.get(args.parentRunId);
     if (!parent || parent.userId !== userId || parent.workId !== args.workId)
       throw new Error('Run not found.');
     // A note the earlier run did not read is never lost (T9).
     carried = unreadNotes(parent);
+    // Checkpoints belong to one run. Only outstanding reviews cross into a
+    // new run. Keep the editor link without duplicating the parent's artifacts.
+    fileReviews = parent.fileReviews
+      ?.filter((review) => review.warning || review.unpublished)
+      .map((review) => {
+        const url = parent.artifacts.find(
+          (artifact) =>
+            artifact.id === review.id && (artifact.kind === 'document' || artifact.kind === 'deck'),
+        )?.url;
+        return url ? { ...review, url } : review;
+      });
   }
   const ts = now();
   const checklist = args.goal ? cleanChecklist(args.checklist) : [];
@@ -381,6 +394,7 @@ export async function enqueueStepRun(ctx: MutationCtx, args: ObjectType<typeof e
     ...(args.resumeNote?.trim() ? { resumeNote: truncateText(args.resumeNote.trim(), 2_000) } : {}),
     ...(args.browserSessionId ? { browserSessionId: args.browserSessionId } : {}),
     ...(carried.length ? { steer: carried.slice(-STEER_MAX) } : {}),
+    ...(fileReviews?.length ? { fileReviews } : {}),
     ...(args.goal ? { goal: true } : {}),
     ...(checklist.length ? { checklist } : {}),
     log: [],
@@ -530,6 +544,7 @@ export const progress = mutation({
     ),
     liveText: v.optional(v.union(v.string(), v.null())),
     artifact: v.optional(artifactValidator),
+    fileReviews: runFileReviewsValidator,
     browserSessionId: v.optional(v.string()),
     message: v.optional(runMessageValidator),
     checklist: v.optional(v.array(checklistItemValidator)),
@@ -557,11 +572,17 @@ export const progress = mutation({
     const visible = Boolean(ops.some((op) => op.text?.trim()) || args.message || args.liveText);
     const firstVisible = visible && !run.firstVisibleAt ? { firstVisibleAt: ts } : {};
     const rowChanges =
-      ops.length || args.artifact || args.browserSessionId || args.message || checklist?.length;
+      ops.length ||
+      args.artifact ||
+      args.fileReviews ||
+      args.browserSessionId ||
+      args.message ||
+      checklist?.length;
     if (rowChanges)
       await ctx.db.patch(run._id, {
         log,
         artifacts,
+        ...(args.fileReviews ? { fileReviews: args.fileReviews } : {}),
         ...(args.browserSessionId ? { browserSessionId: args.browserSessionId } : {}),
         ...(args.message ? { messages: appendRunMessage(run.messages || [], args.message) } : {}),
         ...(checklist?.length ? { checklist } : {}),
@@ -616,6 +637,7 @@ export const settle = mutation({
     budget: v.optional(budgetValidator),
     error: v.optional(v.string()),
     retryable: v.optional(v.boolean()),
+    fileReviews: runFileReviewsValidator,
     // Goal runs (docs/albatross-goal-runs.md, G3): the package and the doubts.
     items: v.optional(v.array(handoffItemValidator)),
     unsure: v.optional(v.array(v.string())),
@@ -634,6 +656,7 @@ export const settle = mutation({
         state: 'queued',
         token: undefined,
         availableAt: retryAt,
+        ...(args.fileReviews ? { fileReviews: args.fileReviews } : {}),
         error: truncateText(args.error, 300),
         ...closedLogPatch(run),
         ...(args.budget ? { budget: args.budget } : {}),
@@ -648,6 +671,7 @@ export const settle = mutation({
       active: false,
       token: undefined,
       ...closedLogPatch(run),
+      ...(args.fileReviews ? { fileReviews: args.fileReviews } : {}),
       ...(args.outcome ? { outcome: args.outcome } : {}),
       ...(args.summary?.trim() ? { summary: truncateText(args.summary.trim(), 800) } : {}),
       ...(args.next
