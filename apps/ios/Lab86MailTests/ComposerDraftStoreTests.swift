@@ -51,6 +51,20 @@ struct ComposerDraftStoreTests {
         #expect(store.draft(for: "a") == "Try Friday")
     }
 
+    @Test("Voice recovery accepts blank draft changes and protects every nonblank edit")
+    func voiceRecoveryMatchesStoredText() {
+        let store = ComposerDraftStore()
+        let blank = "  \n\t"
+        store.set(blank, files: [], for: "w")
+        let old = store.draft(for: "w")
+        store.restoreUnsentNote("Try Friday", for: "w")
+        let note = store.draft(for: "w")
+        #expect(ComposerDraftStore.recoveredText(note, replacing: old, in: blank) == "Try Friday")
+        #expect(ComposerDraftStore.recoveredText(note, replacing: old, in: "New") == "New")
+        #expect(ComposerDraftStore.recoveredText(note, replacing: "New", in: "New ") == "New ")
+        #expect(ComposerDraftStore.recoveredText("", replacing: "New", in: "New") == "New")
+    }
+
     @Test("A late send removes only what went out; edits made during the upload stay")
     func removesOnlyTheSend() {
         let store = ComposerDraftStore()

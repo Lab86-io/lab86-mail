@@ -20,14 +20,19 @@ final class ComposerDraftStore {
         files[workID] ?? []
     }
 
+    private static func storedText(_ text: String) -> String? {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    /// A late voice recovery can replace only the text we previously stored.
+    static func recoveredText(_ next: String, replacing old: String, in draft: String) -> String {
+        guard !next.isEmpty, (storedText(draft) ?? "") == old else { return draft }
+        return next
+    }
+
     /// Keeps the draft. An empty draft with no files removes the entry.
     func set(_ text: String, files pending: [ComposeAttachment], for workID: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            texts[workID] = nil
-        } else {
-            texts[workID] = text
-        }
+        texts[workID] = Self.storedText(text)
         if pending.isEmpty {
             files[workID] = nil
         } else {

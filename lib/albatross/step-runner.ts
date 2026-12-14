@@ -643,7 +643,7 @@ export async function runStepRun(
   });
   const artifacts: RunArtifact[] = [...(run.artifacts || [])];
   // Parallel writes can finish in either order. Serialize the snapshots using
-  // the same attempt token as the log and send a final copy when requeuing.
+  // the same attempt token as the log and send a final copy at settlement.
   let reviewWrites = Promise.resolve();
   const fileReview = deliverableReview(run.fileReviews, (fileReviews) => {
     reviewWrites = reviewWrites
@@ -655,7 +655,7 @@ export async function runStepRun(
       );
     return reviewWrites;
   });
-  const reviewFiles = (settled: SettleInput): SettleInput => {
+  const reviewFiles = (settled: SettleInput, preserveFindings = false): SettleInput => {
     const pending = fileReview.pending();
     if (pending.length && settled.outcome !== 'needs_answer' && settled.outcome !== 'stopped') {
       const first = pending[0];
@@ -663,13 +663,17 @@ export async function runStepRun(
       return {
         ...settled,
         outcome: 'ready_for_you',
-        summary: first.warning,
-        unsure: cleanUnsure([...pending.map((p) => p.warning!), ...(settled.unsure ?? [])]),
+        summary: preserveFindings && settled.summary?.trim() ? settled.summary : first.warning,
+        unsure: cleanUnsure([
+          first.warning,
+          ...(settled.unsure ?? []),
+          ...pending.slice(1).map((p) => p.warning),
+        ]),
         next: {
           kind: 'review_document',
           label: 'Review the file',
-          detail: first.warning!,
-          target: { kind: 'document', id: first.id, url: entry?.url },
+          detail: first.warning,
+          target: { kind: 'document', id: first.id, url: entry?.url ?? first.url },
         },
       };
     }
@@ -704,10 +708,11 @@ export async function runStepRun(
     await reviewWrites;
     await live.flush();
     const record = meter.record(false);
+    const fileReviews = fileReview.snapshot();
     return deps.convexMutation<{ state: string | null }>(api.albatrossStepRuns.settle, {
       ...fence,
       ...input,
-      ...(input.retryable ? { fileReviews: fileReview.snapshot() } : {}),
+      ...(fileReviews.length ? { fileReviews } : {}),
       ...(input.items ? { items: applySealedNotes(input.items, sealedFiles) } : {}),
       ...(input.next?.target
         ? {
@@ -1377,7 +1382,7 @@ export async function runStepRun(
         };
       }
     }
-    settled = reviewFiles(settled);
+    settled = reviewFiles(settled, !!reader && finalHandoff?.outcome === 'your_turn');
     if (goal) settled = redactGoalSettle(settled, secure);
 
     // A cancel or a lost lease shows only at the next heartbeat. Ask now, before

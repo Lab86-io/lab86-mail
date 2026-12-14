@@ -70,30 +70,40 @@ async function problem(word: boolean, result: Written, saved: Saved) {
     return 'Check the file notes for missing content.';
 }
 
-export type FileReview = { id: string; revision: number; warning?: string; unpublished: boolean };
+export type FileReview = {
+  id: string;
+  revision: number;
+  warning?: string;
+  unpublished: boolean;
+  url?: string;
+};
 
 export function deliverableReview(
   previous: readonly FileReview[] = [],
-  persist?: (pending: FileReview[]) => Promise<void>,
+  persist?: (reviews: FileReview[]) => Promise<void>,
 ) {
   type Entry = Omit<FileReview, 'id'>;
   const files = new Map<string, Entry>(previous.map(({ id, ...entry }) => [id, entry]));
+  // A retried tool can replay a successful write from before a later clean edit.
+  // Keep its latest revision even after every warning has been resolved.
   const snapshot = () =>
     Array.from(files, ([id, entry]) => ({
       id,
       revision: entry.revision,
       unpublished: entry.unpublished,
+      ...(entry.url ? { url: entry.url } : {}),
       ...(entry.warning ? { warning: entry.warning } : {}),
-    })).filter((entry) => entry.warning || entry.unpublished);
+    }));
   const warning = (entry: Entry) =>
     entry.warning ??
     (entry.unpublished ? 'The private file was saved. Publishing did not finish.' : undefined);
   return {
     snapshot,
     pending: () =>
-      Array.from(files, ([id, entry]) => ({ id, revision: entry.revision, warning: warning(entry) })).filter(
-        (e) => e.warning,
-      ),
+      snapshot().flatMap((entry) => {
+        const message = warning(entry);
+        return message ? [{ ...entry, warning: message }] : [];
+      }),
     async check(name: string, result: Written, read: (tool: string, id: string) => Promise<Saved>) {
       const id = result?.documentId;
       const revision = result?.revision;
@@ -112,6 +122,7 @@ export function deliverableReview(
       const word = name.startsWith('word_');
       const entry: Entry = {
         revision,
+        ...(current?.url ? { url: current.url } : {}),
         unpublished: !!result.publishError || !!current?.unpublished,
         warning: 'Could not verify the saved revision. Open it before using it.',
       };

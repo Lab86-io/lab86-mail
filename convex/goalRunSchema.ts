@@ -11,6 +11,7 @@ export const runFileReviewsValidator = v.optional(
       revision: v.number(),
       warning: v.optional(v.string()),
       unpublished: v.boolean(),
+      url: v.optional(v.string()),
     }),
   ),
 );

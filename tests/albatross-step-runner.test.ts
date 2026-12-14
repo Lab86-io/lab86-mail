@@ -425,33 +425,63 @@ describe('runStepRun', () => {
     const pair = { account: 'one', threadId: 'thread' };
     const other = { ...pair, threadId: 'unavailable' };
     const next = { kind: 'review', label: 'Check attachment', detail: 'Open the missing terms.' };
-    const h = harness(
-      async ({ tools }) => {
-        await tools.read_thread.execute(pair);
-        const partial = {
-          outcome: 'your_turn',
-          summary: 'The quote is $10.',
-          next,
-          unsure: ['Missing terms.pdf'],
-        };
-        expect(await tools.step_handoff.execute(partial)).toEqual({ ok: true });
-        return { text: '', usage, totalUsage: usage };
-      },
-      {
-        selection: [pair, other],
-        detail: {
-          ...detail,
-          work: {
-            ...detail.work,
-            agentAssignment: { mode: 'research', selection: { threads: [pair, other] } },
+    for (const warning of [undefined, 'The saved contract has unfilled fields.']) {
+      const h = harness(
+        async ({ tools }) => {
+          await tools.read_thread.execute(pair);
+          const partial = {
+            outcome: 'your_turn',
+            summary: 'The quote is $10.',
+            next,
+            unsure: ['Missing terms.pdf'],
+          };
+          expect(await tools.step_handoff.execute(partial)).toEqual({ ok: true });
+          return { text: '', usage, totalUsage: usage };
+        },
+        {
+          selection: [pair, other],
+          run: warning
+            ? {
+                attempts: 2,
+                fileReviews: [
+                  {
+                    id: 'contract',
+                    revision: 1,
+                    warning,
+                    unpublished: false,
+                    url: '/?view=files&office=contract',
+                  },
+                ],
+              }
+            : {},
+          detail: {
+            ...detail,
+            work: {
+              ...detail.work,
+              agentAssignment: { mode: 'research', selection: { threads: [pair, other] } },
+            },
           },
         },
-      },
-    );
-    await runStepRun('user-1', 'run-1', h.deps);
-    expect(h.settled()).toMatchObject({ outcome: 'your_turn', summary: 'The quote is $10.', next });
-    expect(h.settled().unsure).toContain('Missing terms.pdf');
-    expect(h.settled().unsure.join(' ')).toContain('could not be fully checked');
+      );
+      await runStepRun('user-1', 'run-1', h.deps);
+      expect(h.settled().summary).toBe('The quote is $10.');
+      if (warning) {
+        expect(h.settled()).toMatchObject({
+          outcome: 'ready_for_you',
+          next: {
+            kind: 'review_document',
+            detail: warning,
+            target: { id: 'contract', url: '/?view=files&office=contract' },
+          },
+        });
+        expect(h.settled().unsure).toContain(warning);
+        expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
+      } else {
+        expect(h.settled()).toMatchObject({ outcome: 'your_turn', next });
+      }
+      expect(h.settled().unsure).toContain('Missing terms.pdf');
+      expect(h.settled().unsure.join(' ')).toContain('could not be fully checked');
+    }
   });
 
   test('settlement uses current monitoring status and only quiets accepted no-change handoffs', async () => {
@@ -545,6 +575,7 @@ describe('runStepRun', () => {
       const updates = h.calls('albatrossStepRuns:progress').filter((row) => row.fileReviews);
       expect(updates[0].fileReviews[0].warning).toContain('Could not verify');
       expect(updates.at(-1).fileReviews[0].warning).toContain('spreadsheet');
+      expect(h.settled().fileReviews).toEqual(updates.at(-1).fileReviews);
 
       // Lose the progress write as well as the provider response. The retry
       // still has to carry the warning through settlement.
@@ -940,6 +971,28 @@ describe('runStepRun', () => {
       statusDetail: 'Sign in on the page, then press Continue.',
     });
     expect(h.settled().next.target).toEqual({ kind: 'session', id: 'bb-1' });
+  });
+
+  test('Continue cannot report done while the parent file still needs publishing', async () => {
+    const fileReviews = [{ id: 'deck', revision: 2, unpublished: true, url: '/?view=files&document=deck' }];
+    const h = harness(
+      async ({ tools }) => {
+        await tools.step_handoff.execute({ outcome: 'done', summary: 'Published.' });
+        return { text: '', usage };
+      },
+      {
+        run: { trigger: 'resume', parentRunId: 'parent', fileReviews },
+        parent: { summary: 'Paused at the cost limit.', artifacts: [] },
+      },
+    );
+    await runStepRun('user-1', 'run-1', h.deps);
+    expect(h.settled()).toMatchObject({
+      outcome: 'ready_for_you',
+      fileReviews,
+      next: { kind: 'review_document', target: { id: 'deck', url: fileReviews[0].url } },
+    });
+    expect(h.settled().summary).toContain('Publishing did not finish');
+    expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
   });
 
   test('a resumed run reads the earlier run and keeps its open browser', async () => {

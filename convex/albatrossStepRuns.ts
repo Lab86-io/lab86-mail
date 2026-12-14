@@ -358,12 +358,24 @@ export async function enqueueStepRun(ctx: MutationCtx, args: ObjectType<typeof e
     if (earlier) return { runId: String(earlier._id), created: false, reason: 'already_ran' as const };
   }
   let carried: ReturnType<typeof unreadNotes> = [];
+  let fileReviews: RunDoc['fileReviews'];
   if (args.parentRunId) {
     const parent = await ctx.db.get(args.parentRunId);
     if (!parent || parent.userId !== userId || parent.workId !== args.workId)
       throw new Error('Run not found.');
     // A note the earlier run did not read is never lost (T9).
     carried = unreadNotes(parent);
+    // Checkpoints belong to one run. Only outstanding reviews cross into a
+    // new run. Keep the editor link without duplicating the parent's artifacts.
+    fileReviews = parent.fileReviews
+      ?.filter((review) => review.warning || review.unpublished)
+      .map((review) => {
+        const url = parent.artifacts.find(
+          (artifact) =>
+            artifact.id === review.id && (artifact.kind === 'document' || artifact.kind === 'deck'),
+        )?.url;
+        return url ? { ...review, url } : review;
+      });
   }
   const ts = now();
   const checklist = args.goal ? cleanChecklist(args.checklist) : [];
@@ -382,6 +394,7 @@ export async function enqueueStepRun(ctx: MutationCtx, args: ObjectType<typeof e
     ...(args.resumeNote?.trim() ? { resumeNote: truncateText(args.resumeNote.trim(), 2_000) } : {}),
     ...(args.browserSessionId ? { browserSessionId: args.browserSessionId } : {}),
     ...(carried.length ? { steer: carried.slice(-STEER_MAX) } : {}),
+    ...(fileReviews?.length ? { fileReviews } : {}),
     ...(args.goal ? { goal: true } : {}),
     ...(checklist.length ? { checklist } : {}),
     log: [],
@@ -658,6 +671,7 @@ export const settle = mutation({
       active: false,
       token: undefined,
       ...closedLogPatch(run),
+      ...(args.fileReviews ? { fileReviews: args.fileReviews } : {}),
       ...(args.outcome ? { outcome: args.outcome } : {}),
       ...(args.summary?.trim() ? { summary: truncateText(args.summary.trim(), 800) } : {}),
       ...(args.next

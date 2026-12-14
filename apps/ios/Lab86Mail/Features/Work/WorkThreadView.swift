@@ -49,8 +49,7 @@ struct WorkThreadView: View {
     var body: some View {
         refreshed
             .onChange(of: environment.composerDrafts.draft(for: route.workID)) { old, next in
-                // Reflect a late voice recovery only while this field still matches its stored draft.
-                if draft == old, !next.isEmpty { draft = next }
+                draft = ComposerDraftStore.recoveredText(next, replacing: old, in: draft)
             }
             .onChange(of: draft) { _, next in
                 environment.composerDrafts.set(next, files: pendingFiles, for: route.workID)
