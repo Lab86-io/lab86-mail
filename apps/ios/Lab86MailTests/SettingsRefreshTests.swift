@@ -10,8 +10,9 @@ struct ShortcutReferenceTests {
     func numberedRowsFollowTheMenu() {
         let rows = ShortcutReference.rows(showsFiles: true)
         let numbered = rows.filter { $0.keys.count == 2 && $0.keys.last?.isNumber == true }
-        #expect(numbered.map(\.keys) == ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5"])
-        #expect(numbered.map(\.action) == ["Today", "Mail", "Albatrosses", "Calendar", "Files"])
+        let menu = PrimaryTab.commandShortcuts(showsFiles: true)
+        #expect(numbered.map(\.keys) == menu.map { "⌘\($0.key)" })
+        #expect(numbered.map(\.action) == menu.map { $0.tab.title })
     }
 
     @Test("Files leaves the list with its switch")

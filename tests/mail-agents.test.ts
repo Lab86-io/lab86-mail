@@ -205,7 +205,7 @@ test('ingest → worker → review → edited reply and receipt, duplicate appro
     mutate,
     invoke: async (tool: { name: string }, args: unknown) => {
       calls.push([tool.name, args]);
-      return { ok: true };
+      return { ok: true, messageId: 'sent-42' };
     },
   };
   const results = await Promise.allSettled([
@@ -227,7 +227,12 @@ test('ingest → worker → review → edited reply and receipt, duplicate appro
     ],
   ]);
   expect((await t.run((ctx) => ctx.db.get(notice!._id)))?.status).toBe('acted');
-  expect((await desk()).items[0]).toMatchObject({ status: 'done', text: 'Edited', receipt: 'Reply sent' });
+  expect((await desk()).items[0]).toMatchObject({
+    status: 'done',
+    text: 'Edited',
+    receipt: 'Reply sent',
+    resultId: 'sent-42',
+  });
   expect(await me.query(api.mailAgents.count, {})).toBe(0);
 });
 test('thread changes and corrected mail invalidate stale analyses and block approval', async () => {
@@ -865,5 +870,174 @@ test('the approved chat tool deduplicates the same call and rejects direct or se
     stub.mockRestore();
     if (before === undefined) delete process.env.LAB86_STEP_RUNS;
     else process.env.LAB86_STEP_RUNS = before;
+  }
+});
+
+test('a selected investigation retains its sources, coalesces changed mail, and can stop', async () => {
+  const { t, deliver, account } = await setup();
+  await deliver();
+  const { areaId, linkId } = await t.run(async (ctx) => {
+    const common = { userId, createdAt: 1, updatedAt: 1 };
+    const areaId = await ctx.db.insert('areas', {
+      ...common,
+      name: 'Quotes',
+      kind: 'project',
+      status: 'active',
+    });
+    const linkId = await ctx.db.insert('areaArtifactLinks', {
+      ...common,
+      areaId,
+      artifactId: 'thread',
+      accountId,
+      artifactKind: 'mailThread',
+      role: 'supporting',
+      status: 'verified',
+      sourceRefs: [],
+      confirmationRefs: [],
+    });
+    return { areaId, linkId };
+  });
+  const selection = { areaId, linkIds: [linkId], limit: 2, budget: 1 as const };
+  const request = {
+    ...auth,
+    op: 'work' as const,
+    requestId: crypto.randomUUID(),
+    goal: false,
+    text: 'Compare the quotes.',
+    selection,
+  };
+  const start = () => t.mutation(api.mailAgents.startWork, request);
+  const first = await start();
+  if (!('workId' in first) || !first.workId) throw Error('work missing');
+  const workId = first.workId;
+  const read = () => t.query(api.mailAgents.selectionForRun, { ...auth, workId });
+  const check = async () => {
+    await t.run((ctx) => ctx.db.patch(workId, { nextSelectionCheck: 1 }));
+    await t.mutation(internal.mailAgents.checkSelections, {});
+  };
+  expect(await start()).toMatchObject({ workId });
+  await expect(
+    t.mutation(api.mailAgents.startWork, { ...request, selection: { ...selection, related: true } }),
+  ).rejects.toThrow('already started');
+  await expect(
+    t.mutation(api.mailAgents.startWork, { ...request, selection: { ...selection, prepare: true } }),
+  ).rejects.toThrow('already started');
+  const stub = spyOn(hosted, 'convexMutation').mockResolvedValue({ workId, receipt: 'Work started' });
+  try {
+    const key = 'a'.repeat(24);
+    const chat = {
+      userId,
+      agent: 'ai' as const,
+      toolCallId: 'start-watch',
+      inboxSelection: { key, areaId, linkIds: [linkId] },
+    };
+    await expect(albatrossStartWork.handler({ instruction: 'Check again', checks: 1 }, chat)).rejects.toThrow(
+      'changed',
+    );
+    await albatrossStartWork.handler({ instruction: 'Check again', selectionKey: key, checks: 2 }, chat);
+    expect(stub.mock.calls[0][1]).toMatchObject({ selection });
+  } finally {
+    stub.mockRestore();
+  }
+  expect(await read()).toEqual([{ account: accountId, threadId: 'thread' }]);
+  await expect(t.mutation(api.mailAgents.startWork, { ...request, selection: undefined })).rejects.toThrow(
+    'already started',
+  );
+  await expect(
+    t.mutation(api.mailAgents.startWork, {
+      ...request,
+      requestId: crypto.randomUUID(),
+      selection: { ...selection, linkIds: [] },
+    }),
+  ).rejects.toThrow('Choose');
+  await expect(t.mutation(api.mailAgents.startWork, { ...request, userId: 'other' })).rejects.toThrow(
+    'changed',
+  );
+  await check();
+  const runs = () => t.run((ctx) => ctx.db.query('albatrossStepRuns').collect());
+  const [run] = await runs();
+  await t.run((ctx) => ctx.db.patch(run._id, { active: false, state: 'handed_off' }));
+  await check();
+  expect(await runs()).toHaveLength(1);
+  await deliver([{ ...incoming, providerMessageId: 'two', receivedAt: incoming.receivedAt + 5000 }]);
+  await check();
+  expect(await runs()).toHaveLength(2);
+  await check();
+  expect(await runs()).toHaveLength(2);
+  expect((await t.query(api.mailAgents.desk, auth)).monitors?.[0]?.remaining).toBe(1);
+  await expect(
+    t.mutation(api.mailAgents.stopMonitoring, { ...auth, userId: 'someone', workId }),
+  ).rejects.toThrow();
+  await t.mutation(api.mailAgents.stopMonitoring, { ...auth, workId });
+  expect((await t.run((ctx) => ctx.db.get(workId)))?.nextSelectionCheck).toBeUndefined();
+  await t.run((ctx) => ctx.db.patch(account, { grantId: 'replacement' }));
+  expect(await read()).toBeNull();
+  await t.run((ctx) => ctx.db.patch(linkId, { status: 'rejected' }));
+  await expect(
+    t.mutation(api.mailAgents.startWork, { ...request, requestId: crypto.randomUUID() }),
+  ).rejects.toThrow('changed');
+});
+
+test('sender history uses verbatim quotes, retires superseded actions and compares prior terms', async () => {
+  const { t, me, deliver, claim, desk } = await setup();
+  await deliver();
+  const ref = await claim();
+  const quote = { kind: 'commitment' as const, quote: 'Price $10' };
+  await t.mutation(api.mailAgents.finish, {
+    ...ref,
+    decision: {
+      ...decision,
+      facts: [quote, quote, { kind: 'deadline', quote: 'by Tuesday' }, { kind: 'change', quote: '$1' }],
+    },
+  });
+  expect((await desk()).items[0].facts).toEqual([quote]);
+  await deliver([
+    { ...incoming, providerMessageId: 'two', textBody: 'New price $15', receivedAt: incoming.receivedAt + 1 },
+  ]);
+  const [{ id }] = await t.query(internal.mailAgents.due, {});
+  const job = await t.mutation(api.mailAgents.claim, { id, internalSecret });
+  expect(job?.prior).toEqual([{ messageId: 'one', receivedAt: incoming.receivedAt, facts: [quote] }]);
+  await t.mutation(api.mailAgents.finish, {
+    id,
+    internalSecret,
+    lease: job!.lease,
+    decision: { ...decision, values: ['$15'] },
+  });
+  const rows = (await me.query(api.mailAgents.attention, {})).items;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ messageId: 'two', previous: { messageId: 'one', values: ['$10'] } });
+  expect((await desk()).items.find((i) => i.messageId === 'one')?.status).toBe('outdated');
+  await t.run(async (ctx) => {
+    const first = await ctx.db
+      .query('mailCorpusMessages')
+      .withIndex('by_user_account_message', (q) =>
+        q.eq('userId', userId).eq('accountId', accountId).eq('providerMessageId', 'one'),
+      )
+      .first();
+    await ctx.db.patch(first!._id, { grantId: 'different' });
+  });
+  await deliver([
+    {
+      ...incoming,
+      providerMessageId: 'three',
+      providerThreadId: 'other',
+      receivedAt: incoming.receivedAt + 2,
+    },
+  ]);
+  const [next] = await t.query(internal.mailAgents.due, {});
+  expect((await t.mutation(api.mailAgents.claim, { id: next.id, internalSecret }))?.prior).toEqual([]);
+});
+test('approval without the correct provider identifier is uncertain and cannot be replayed', async () => {
+  for (const action of ['task', 'reply'] as const) {
+    const { mutate, ready, desk } = await setup(action);
+    const input = await ready();
+    const deps = {
+      mutate,
+      invoke: async () =>
+        action === 'task' ? { ok: true, messageId: 'other' } : { ok: true, cardId: 'other' },
+    };
+    expect(await approveAgentItem(user, input, deps)).toHaveProperty('error');
+    expect((await desk()).items[0].status).toBe('uncertain');
+    await expect(approveAgentItem(user, input, deps)).rejects.toThrow('changed');
   }
 });

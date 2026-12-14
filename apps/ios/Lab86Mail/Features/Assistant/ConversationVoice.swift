@@ -2,8 +2,29 @@
 import Observation
 import SwiftUI
 
-// Only the visible words of a completed assistant turn can be read aloud.
-// The speaker stays off until the person enables it for this conversation.
+// Only completed sentences of visible assistant text go to the synthesizer.
+// Wait for whitespace after punctuation so decimal amounts and URLs are not split.
+struct VoiceSentences {
+    private var spoken = ""
+    mutating func take(_ text: String, final: Bool) -> String? {
+        guard text.hasPrefix(spoken) else { return nil }
+        let pending = text.dropFirst(spoken.count)
+        let end: String.Index
+        if final {
+            end = text.endIndex
+        } else {
+            guard let boundary = pending.indices.last(where: { i in
+                let next = text.index(after: i)
+                return ".!?。！？".contains(text[i]) && next < text.endIndex && text[next].isWhitespace
+            }) else { return nil }
+            end = text.index(after: boundary)
+        }
+        let next = String(text[pending.startIndex..<end])
+        spoken = String(text[..<end])
+        return next.trimmingCharacters(in: .whitespacesAndNewlines).nilIfBlank
+    }
+}
+
 @MainActor @Observable
 final class ConversationVoice: NSObject, AVSpeechSynthesizerDelegate {
     let input = CaptureVoiceCoordinator()
@@ -13,6 +34,7 @@ final class ConversationVoice: NSObject, AVSpeechSynthesizerDelegate {
     private var initialDraft = ""
     private var pendingSession: String?
     private var previousReply: String?
+    private var sentences = VoiceSentences()
     var readsReplies = false
     var isSpeaking: Bool { speakingID != nil }
 
@@ -53,6 +75,7 @@ final class ConversationVoice: NSObject, AVSpeechSynthesizerDelegate {
         silence()
         pendingSession = readsReplies ? session : nil
         previousReply = lastID
+        sentences = VoiceSentences()
     }
 
     func reply(in session: String, last: AssistantChatMessage?) -> String? {
@@ -64,6 +87,21 @@ final class ConversationVoice: NSObject, AVSpeechSynthesizerDelegate {
 
     func speak(_ text: String) {
         silence()
+        enqueue(text)
+    }
+
+    func stream(_ message: AssistantChatMessage, in session: String) {
+        guard readsReplies, pendingSession == session, message.role == .assistant,
+              message.id != previousReply, !input.isCapturing,
+              let text = message.text.nilIfBlank, let words = sentences.take(text, final: false) else { return }
+        enqueue(words)
+    }
+
+    func complete(_ text: String) {
+        if let words = sentences.take(text, final: true) { enqueue(words) }
+    }
+
+    private func enqueue(_ text: String) {
         interrupted = false
         let utterance = AVSpeechUtterance(string: text)
         speakingID = ObjectIdentifier(utterance)
@@ -155,7 +193,18 @@ enum VoiceTurn: Equatable {
         }
     }
 
-    // A partial transcript can only be submitted from a live listening turn.
+    // A complete question can end sooner. Give a speaker mid-clause or
+    // speaking slowly more room. Only the recognizer's final result auto-sends.
+    static func pauseMilliseconds(_ words: String, cadence: Double) -> Int {
+        let tail = words.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let last = tail.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
+        let unfinished = ["and", "or", "but", "because", "with", "so", "to", "about", "then", "um", "uh"].contains(last)
+            || [",", ":", "…"].contains(String(tail.suffix(1)))
+        let complete = ["?", "!", ".", "。", "？"].contains(String(tail.suffix(1)))
+        let base = unfinished ? 2050 : complete ? 550 : 1000
+        return base + Int(max(0.1, min(1.5, cadence)) * 800)
+    }
+
     // Private values and answers to cards always stay out of the voice loop.
     func canSubmit(_ words: String, active: Bool, streaming: Bool, messages: [AssistantChatMessage]) -> Bool {
         self == .listening && active && !streaming && words.nilIfBlank != nil
@@ -195,7 +244,11 @@ struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         if turn == .ready {
-                            Text("Speak naturally. After a pause, your words go to this chat. Albatross reads the answer aloud and listens again.")
+                            if model.voiceBriefing {
+                                Text("Listen to today’s priorities, then ask a question or change the plan. You can interrupt at any time.")
+                            } else {
+                                Text("Speak naturally. After a pause, your words go to this chat. Albatross reads the answer aloud and listens again.")
+                            }
                             Text("For approvals and forms, you’ll return to chat.").foregroundStyle(.secondary)
                         } else {
                             if let words = words.nilIfBlank, note == nil {
@@ -239,19 +292,33 @@ struct VoiceConversationView: View {
         }
         .task(id: words) {
             let heard = words
-            guard turn == .listening, heard.nilIfBlank != nil else { return }
-            do { try await Task.sleep(for: .milliseconds(1800)) } catch { return }
-            guard !Task.isCancelled, words == heard, turn == .listening else { return }
-            submit(heard)
+            guard turn == .listening, heard.nilIfBlank != nil, voice.input.isRecording else { return }
+            let delay = VoiceTurn.pauseMilliseconds(heard, cadence: voice.input.cadence)
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            guard !Task.isCancelled, words == heard, turn == .listening, voice.input.isRecording else { return }
+            voice.input.finish()
+        }
+        .onChange(of: voice.input.finalText) { _, final in
+            guard turn == .listening, let final else { return }
+            guard final.nilIfBlank != nil else { pause("I didn’t hear anything. Resume when you’re ready."); return }
+            submit(final)
         }
         .onChange(of: voice.input.errorMessage) { _, error in
             if turn == .listening, let error { pause(error) }
+        }
+        .onChange(of: last?.text) { _, _ in
+            guard turn == .waiting, model.isStreaming, !needsReview,
+                  phase == .active, owner == environment.sessionStore.ownerID,
+                  let last, last.role == .assistant, SecureDraftScan.detect(last.text).isEmpty else { return }
+            answer = last.text
+            voice.stream(last, in: model.sessionID)
         }
         .onChange(of: model.isStreaming) { _, streaming in
             if !streaming, turn == .waiting { readReply() }
         }
         .onChange(of: voice.isSpeaking) { _, playing in
-            guard !playing, turn == .speaking, phase == .active else { return }
+            guard !playing, turn == .speaking || turn == .waiting, phase == .active else { return }
+            if turn == .waiting && !voice.interrupted { return }
             if voice.interrupted { pause("Audio was interrupted.") } else { listen() }
         }
         .onChange(of: needsReview) { _, pending in
@@ -263,23 +330,31 @@ struct VoiceConversationView: View {
             if next != .active && turn != .ready && turn != .review { pause("Voice paused when the app lost focus.") }
         }
         .onChange(of: environment.sessionStore.ownerID) { _, _ in close() }
-        .onDisappear { pause(nil) }
+        .onDisappear { model.voiceBriefing = false; pause(nil) }
     }
 
     @ViewBuilder private var controls: some View {
         switch turn {
         case .ready, .paused:
-            Button(turn == .ready ? "Start talking" : "Resume", systemImage: "mic.fill") { listen() }
-                .disabled(model.isStreaming || phase != .active)
+            Button(model.voiceBriefing ? "Play briefing" : turn == .ready ? "Start talking" : "Resume", systemImage: "mic.fill") {
+                if model.voiceBriefing {
+                    model.voiceBriefing = false
+                    startTurn("Brief me for today, aloud in a few sentences. Check current mail, decisions, follow-ups, work and upcoming calendar events. Lead with the choice that needs me most and cite the sender or meeting. Tell me what changed and what can wait. Skip empty categories. Ask before taking any action.")
+                } else { listen() }
+            }
+                .disabled(model.isStreaming || model.isUploading || model.isHolding || phase != .active)
         case .review:
             Button("Review in chat", systemImage: "bubble.left") { close() }
         case .listening, .waiting, .speaking:
             HStack {
                 Button("Pause", systemImage: "pause.fill") { pause(nil) }
-                if turn == .speaking {
-                    Button("Interrupt", systemImage: "mic.fill") { listen() }
+                if turn == .speaking || (turn == .waiting && voice.isSpeaking) {
+                    Button("Interrupt", systemImage: "mic.fill") {
+                        if model.isStreaming { model.stop() }
+                        listen()
+                    }
                 } else if turn == .listening, words.nilIfBlank != nil {
-                    Button("Send now", systemImage: "arrow.up") { submit(words) }
+                    Button("Send now", systemImage: "arrow.up") { voice.input.finish() }.disabled(!voice.input.isRecording)
                 } else if turn == .waiting {
                     Button("Stop", systemImage: "stop.fill") {
                         pause(nil)
@@ -292,7 +367,7 @@ struct VoiceConversationView: View {
 
     private func listen() {
         guard !needsReview else { pauseForReview(); return }
-        guard phase == .active, !model.isStreaming else { return }
+        guard phase == .active, !model.isStreaming, !model.isUploading, !model.isHolding else { return }
         note = nil
         answer = ""
         turn = .listening
@@ -302,10 +377,16 @@ struct VoiceConversationView: View {
     private func submit(_ heard: String) {
         guard let owner, environment.sessionStore.ownerID == owner else { close(); return }
         if needsReview { pauseForReview(); return }
-        guard turn.canSubmit(heard, active: phase == .active, streaming: model.isStreaming, messages: model.messages) else {
+        guard !model.isUploading, !model.isHolding, turn.canSubmit(heard, active: phase == .active, streaming: model.isStreaming, messages: model.messages) else {
             pause("Voice stopped. Check for sensitive information and continue in chat.")
             return
         }
+        startTurn(heard)
+    }
+
+    private func startTurn(_ heard: String) {
+        guard phase == .active, let owner, owner == environment.sessionStore.ownerID,
+              !needsReview, !model.isStreaming, !model.isUploading, !model.isHolding else { return }
         turn = .waiting
         voice.readsReplies = true
         voice.prepareReply(in: model.sessionID, lastID: last?.id)
@@ -320,9 +401,13 @@ struct VoiceConversationView: View {
             pause(model.errorMessage ?? "Open chat to see the result.")
             return
         }
+        guard SecureDraftScan.detect(reply).isEmpty else {
+            pause("Check the reply privately in chat.")
+            return
+        }
         answer = reply
-        turn = .speaking
-        voice.speak(reply)
+        voice.complete(reply)
+        if voice.isSpeaking { turn = .speaking } else { listen() }
     }
 
     private func pause(_ message: String?) {

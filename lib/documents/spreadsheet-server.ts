@@ -23,8 +23,26 @@ export async function applySpreadsheetChanges(
   const plan = sheetChangeSetSchema.parse(input);
   plan.commands?.forEach(validateSpreadsheetCommand);
   assertModelWithinLimit(plan);
+  const output = await runWorker(source, plan, options.timeoutMs);
+  const result = sheetWorkbookModelSchema.parse(output);
+  assertModelWithinLimit(result);
+  return result;
+}
+
+/** Reopen the exact saved workbook in the normal calculation engine, read only. */
+export async function reviewSpreadsheet(source: AlbatrossDocumentModel) {
+  if (source.kind !== 'sheet') throw Error('Expected a spreadsheet.');
+  const report = await runWorker(source, { review: true, changes: [] });
+  return report as { checked: number; errors: string[] };
+}
+
+function runWorker(
+  source: AlbatrossDocumentModel,
+  plan: SheetChangeSet | { review: true; changes: [] },
+  timeoutMs = 15000,
+) {
   assertModelWithinLimit(source);
-  const output = await new Promise<unknown>((resolve, reject) => {
+  return new Promise<unknown>((resolve, reject) => {
     // Spawn the traced worker as a runtime asset; Turbopack rewrites fork() module paths.
     const worker = spawn(
       process.versions.bun ? 'node' : process.execPath,
@@ -45,7 +63,7 @@ export async function applySpreadsheetChanges(
     };
     const timer = setTimeout(
       () => finish(new Error('Spreadsheet editing timed out. No changes were saved.')),
-      Math.min(15_000, Math.max(1, options.timeoutMs ?? 15_000)),
+      Math.min(15_000, Math.max(1, timeoutMs)),
     );
     worker.once('message', (message: any) =>
       finish(message.error ? new Error(message.error) : undefined, message.output),
@@ -71,7 +89,4 @@ export async function applySpreadsheetChanges(
       },
     );
   });
-  const result = sheetWorkbookModelSchema.parse(output);
-  assertModelWithinLimit(result);
-  return result;
 }

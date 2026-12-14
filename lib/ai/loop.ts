@@ -7,6 +7,7 @@ import {
   type UIMessage,
 } from 'ai';
 import { z } from 'zod';
+import { deliverableReview } from '../albatross/deliverable-review';
 import { bindInboxTool, type InboxFocus } from '../albatross/inbox-context';
 import { formQuestionSchema } from '../albatross/thread-contract';
 import { isDeckV2AuthoringEnabled } from '../documents/editor-flags';
@@ -353,6 +354,7 @@ export function stripPatterns<T>(value: T): T {
 }
 
 export interface AgentToolOptions {
+  fileReview?: ReturnType<typeof deliverableReview>;
   inboxFocus?: InboxFocus;
   /** Tool groups the chat scope turns on. They are never unloaded. */
   scopeGroups?: readonly string[];
@@ -407,6 +409,7 @@ export function liftToolsForAgent(
   presentationSession?: PresentationSession,
   options: AgentToolOptions = {},
 ): Record<string, any> {
+  const fileReview = options.fileReview ?? deliverableReview();
   const inboxFocus = options.inboxFocus;
   const lifted: Record<string, any> = {};
   const rejectedInputs = new Set<string>();
@@ -519,6 +522,7 @@ export function liftToolsForAgent(
             presentationChoicesDelegated: presentationSession?.delegate,
             runId: context.runId,
             toolExecutionKey: key,
+            inboxSelection: inboxFocus?.selection,
             toolCallId: options?.toolCallId,
             abortSignal,
           });
@@ -535,7 +539,7 @@ export function liftToolsForAgent(
           return invoke(); // registry emits repairable, audited field feedback
         }
         try {
-          return await withToolTimeout(
+          const result = await withToolTimeout(
             (signal) =>
               context.runId && context.userId && t.mutating
                 ? executeCheckpointedTool(
@@ -558,6 +562,10 @@ export function liftToolsForAgent(
               mutating: t.mutating,
             },
           );
+          const warning = await fileReview.check(name, result as any, (tool, documentId) =>
+            lifted[tool].execute({ documentId }, { abortSignal: options?.abortSignal }),
+          );
+          return warning ? { ...(result as object), reviewWarning: warning } : result;
         } catch (error) {
           console.warn('[agent-tool-error]', {
             runId: context.runId,

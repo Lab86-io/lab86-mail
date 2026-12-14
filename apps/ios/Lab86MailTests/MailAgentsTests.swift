@@ -50,6 +50,33 @@ import Testing
         #expect(desk.recentWork?.last?.status == "Ready for you")
     }
 
+    @Test func theSameSelectionRetriesButAChangedWatchNeedsItsOwnIdentity() {
+        var request = AgentWorkRequest()
+        let first = request.command(text: "Compare", item: nil, selection: .object(["limit": .number(1)]))
+        #expect(request.command(text: "Compare", item: nil, selection: .object(["limit": .number(1)])) == first)
+        let next = request.command(text: "Compare", item: nil, selection: .object(["limit": .number(3)]))
+        #expect(next["requestId"] != first["requestId"])
+        #expect(next["selection"] != first["selection"])
+    }
+
+    @Test func speechReadsCompleteSentencesOnlyOnce() {
+        var queue = VoiceSentences()
+        #expect(queue.take("The total is $99.", final: false) == nil)
+        #expect(queue.take("The total is $99.95. Due", final: false) == "The total is $99.95.")
+        #expect(queue.take("The total is $99.95. Due Friday", final: false) == nil)
+        #expect(queue.take("The total is $99.95. Due Friday", final: true) == "Due Friday")
+        #expect(queue.take("The total is $99.95. Due Friday", final: true) == nil)
+        #expect(queue.take("Another answer.", final: true) == nil)
+    }
+
+    @Test func voiceLeavesRoomForPausesAndUnfinishedThoughts() {
+        let complete = VoiceTurn.pauseMilliseconds("What changed?", cadence: 0.25)
+        let thought = VoiceTurn.pauseMilliseconds("Check the invoices", cadence: 0.25)
+        #expect(complete < thought)
+        #expect(thought < VoiceTurn.pauseMilliseconds("Check the invoices and", cadence: 0.25))
+        #expect(thought < VoiceTurn.pauseMilliseconds("Check the invoices", cadence: 0.9))
+    }
+
     @Test func handsFreePausesForSecretsAndDecisions() {
         let input = AssistantInlineApproval(id: "approval", toolCallID: "tool", toolName: "albatross_start_work",
                                             input: .object([:]), usesApprovalResponse: true, title: "Start work?",
@@ -92,6 +119,7 @@ import Testing
         #expect(source.finishes == 1 && source.cancels == 0)
         first?("last word", true, nil)
         #expect(input.transcript == "last word" && !input.isCapturing)
+        #expect(input.finalText == "last word")
         await input.toggle()
         let cancelled = source.event
         input.finish()
@@ -101,6 +129,7 @@ import Testing
         cancelled?("old", true, nil)
         first?("older", true, nil)
         #expect(input.transcript == "fresh" && input.isRecording)
+        #expect(input.finalText == nil)
         input.sceneChanged(.inactive)
         #expect(!input.isCapturing)
     }
@@ -169,6 +198,28 @@ import Testing
         model.agentID = ""
         #expect(model.refreshPath == "/api/mail-agents")
         #expect(model.showingSelection)
+    }
+
+    @Test func attentionAndWidgetUseAggregateStateOnly() throws {
+        let model = MailAgentModel(attentionOnly: true)
+        #expect(model.refreshPath == "/api/mail-agents?attention=1")
+        let fixture = """
+        {"agents":[],"accounts":[],"paused":false,"more":false,"items":[],
+         "recentWork":[{"workId":"private-id","title":"Confidential title","status":"Working"}]}
+        """
+        let desk = try JSONDecoder().decode(MailAgentDesk.self, from: Data(fixture.utf8))
+        model.desk = desk
+        model.reset()
+        #expect(model.desk == nil)
+        #if os(iOS)
+        #expect(desk.pulse.isWorking)
+        #expect(desk.pulse.label == "Working")
+        let payload = String(decoding: try JSONEncoder().encode(desk.pulse), as: UTF8.self)
+        #expect(!payload.contains("private-id") && !payload.contains("Confidential"))
+        let navigation = NavigationModel()
+        navigation.open(try #require(WorkPulse.agents))
+        #expect(navigation.selectedTab == .agents)
+        #endif
     }
 
     @Test func reviewAlertOpensAgentsFromMail() {

@@ -78,6 +78,7 @@ function harness(
     verdict?: { satisfies: boolean; reason: string; unavailable?: boolean };
     pageVerdict?: { satisfies: boolean; reason: string; unavailable?: boolean };
     browser?: boolean;
+    selection?: { account: string; threadId: string }[];
     heartbeatOk?: boolean;
     parent?: any;
     liveSession?: any;
@@ -139,6 +140,8 @@ function harness(
     }) as any,
     convexQuery: (async (fn: any) => {
       switch (name(fn)) {
+        case 'mailAgents:selectionForRun':
+          return options.selection ?? null;
         case 'albatrossWorkV2:workDetail':
           return options.detail === undefined ? detail : options.detail;
         case 'albatrossStepRuns:get':
@@ -161,7 +164,8 @@ function harness(
       read_thread: {
         description: 'Read the source',
         inputSchema: z.object({}),
-        execute: async () => ({ ok: true }),
+        execute: async (args: any) =>
+          options.selection ? { ...args, messages: [{ messageId: 'e', body: 'Price $10' }] } : { ok: true },
       },
       save_draft: {
         description: 'Save a draft',
@@ -273,6 +277,114 @@ describe('runStepRun', () => {
     });
     await runStepRun('user-1', 'run-1', done.deps);
     expect(done.settled()).toMatchObject({ outcome: 'done', summary: 'The step was already done.' });
+  });
+
+  test('selected mail is checked at execution and a partial read cannot close the assignment', async () => {
+    const pair = { account: 'one', threadId: 'thread' };
+    const selected = {
+      ...detail,
+      work: {
+        ...detail.work,
+        nextSelectionCheck: 1234,
+        agentAssignment: { mode: 'research', selection: { threads: [pair] } },
+      },
+    };
+    const gone = harness(
+      async () => {
+        throw Error('must not run');
+      },
+      { detail: selected },
+    );
+    await runStepRun('user-1', 'run-1', gone.deps);
+    expect(gone.settled().error).toContain('selected mail changed');
+    for (const complete of [false, true]) {
+      const h = harness(
+        async (opts) => {
+          expect(opts.system).toContain('Read every selected thread');
+          expect(opts.tools.save_draft).toBeUndefined();
+          expect(await opts.tools.read_thread.execute({ ...pair, account: 'other' })).toMatchObject({
+            ok: false,
+          });
+          if (complete)
+            expect(await opts.tools.read_thread.execute(pair)).toMatchObject({ incomplete: false });
+          await opts.tools.step_handoff.execute({ outcome: 'done', summary: 'Costs $10' });
+          return { text: 'Costs $10', usage, totalUsage: usage };
+        },
+        { detail: selected, selection: [pair] },
+      );
+      await runStepRun('user-1', 'run-1', h.deps);
+      expect(h.settled().outcome).toBe(complete ? 'ready_for_you' : 'your_turn');
+      expect(h.settled().summary).toContain(complete ? 'Costs' : 'could not be fully checked');
+    }
+  });
+  test('only opted-in investigations consult related mail and prepare new private files, never on a recheck', async () => {
+    const pair = { account: 'primary', threadId: 'thread' };
+    const other = { account: 'secondary', threadId: 'thread' };
+    for (const automatic of [false, true]) {
+      const h = harness(
+        async (opts) => {
+          expect(opts.tools.save_draft).toBeUndefined();
+          expect(opts.tools.calendar_create_event).toBeUndefined();
+          expect(await opts.tools.read_thread.execute(other)).toMatchObject({ ok: false });
+          await opts.tools.read_thread.execute(pair);
+          expect(await opts.tools.read_thread.execute(other)).toMatchObject(other);
+          if (automatic) expect(opts.tools.document_create).toBeUndefined();
+          else {
+            expect(
+              await opts.tools.document_create.execute({ title: 'private', publishToGoogle: true }),
+            ).toMatchObject({ ok: false });
+            expect(await opts.tools.document_create.execute({ title: 'Report' })).toMatchObject({ ok: true });
+          }
+          await opts.tools.step_handoff.execute({
+            outcome: 'your_turn',
+            summary: automatic ? 'No material change.' : 'Prepared the report.',
+            next: { kind: 'review', label: 'Review', detail: 'Review findings.' },
+          });
+          return { text: '', usage, totalUsage: usage };
+        },
+        {
+          selection: [pair],
+          run: { trigger: automatic ? 'conductor' : 'user' },
+          detail: {
+            ...detail,
+            work: {
+              ...detail.work,
+              agentAssignment: {
+                mode: 'research',
+                selection: { threads: [pair], related: true, prepare: true, budget: 1 },
+              },
+            },
+          },
+        },
+      );
+      await runStepRun('user-1', 'run-1', h.deps);
+      expect(h.settled().summary).toBe(automatic ? 'No material change.' : 'Prepared the report.');
+      if (automatic) expect(h.calls('albatrossNotifications:queueStepRunHandoff')).toHaveLength(0);
+    }
+  });
+  test('unverified saved outputs cannot be closed by the model', async () => {
+    const h = harness(async (opts) => {
+      await opts.tools.step_handoff.execute({ outcome: 'done', summary: 'All done' });
+      return { text: '', usage, totalUsage: usage };
+    });
+    const lift = h.deps.liftTools!;
+    h.deps.liftTools = (batch, zone, session, options) => {
+      void options?.fileReview?.check(
+        'document_create',
+        { ok: true, documentId: 'sheet', revision: 1 },
+        async () => ({
+          text: '#DIV/0!',
+          document: { kind: 'sheet', documentId: 'sheet', currentRevision: 1 },
+        }),
+      );
+      return lift(batch, zone, session, options);
+    };
+    await runStepRun('user-1', 'run-1', h.deps);
+    expect(h.settled()).toMatchObject({
+      outcome: 'ready_for_you',
+      next: { kind: 'review_document', target: { id: 'sheet' } },
+    });
+    expect(h.settled().summary).toContain('spreadsheet');
   });
 
   test('mail investigations can read sources and hand off, even on resume, without write tools', async () => {

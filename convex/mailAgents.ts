@@ -2,6 +2,7 @@ import { ConvexError, v } from 'convex/values';
 import { GOAL_STEP_KEY, goalStepIdentity } from '../lib/albatross/goal-run-contract';
 import { mailAddresses, type ReplyMessage } from '../lib/albatross/reply-watch';
 import { planStepsForProgress } from '../lib/albatross/step-progress';
+import { isTerminalWork } from '../lib/albatross/work-lifecycle';
 import {
   type AgentDesk,
   type AgentJob,
@@ -25,6 +26,7 @@ import {
   type QueryCtx,
   query,
 } from './_generated/server';
+import { resolveAreaSelection } from './albatross';
 import { enqueueWorkNotice, scheduleMailNotice } from './albatrossNotifications';
 import { watchesPaused } from './albatrossReplies';
 import { enqueueStepRun } from './albatrossStepRuns';
@@ -83,11 +85,38 @@ async function recentWork(ctx: QueryCtx, userId: string) {
         return {
           workId: work._id,
           title: work.title || truncateText(work.rawText, 140),
-          status: run ? runLabels[run.state] : 'Open',
+          status:
+            run?.trigger === 'conductor' &&
+            run.summary === 'No material change.' &&
+            run.state === 'handed_off'
+              ? 'No changes'
+              : run
+                ? runLabels[run.state]
+                : 'Open',
           summary: run?.summary,
         };
       }),
   );
+}
+
+async function monitors(ctx: QueryCtx, userId: string) {
+  const rows = await ctx.db
+    .query('albatrossIntents')
+    .withIndex('by_owner_selection_check', (q) => q.eq('userId', userId).gt('nextSelectionCheck', 0))
+    .take(21);
+  return rows.flatMap((w) => {
+    const watch = w.agentAssignment?.selection;
+    return watch?.watchUntil && watch.watchUntil > Date.now() && !isTerminalWork(w)
+      ? [
+          {
+            workId: w._id,
+            title: w.title || 'Selected mail',
+            until: watch.watchUntil,
+            remaining: watch.remaining,
+          },
+        ]
+      : [];
+  });
 }
 
 export const desk = query({
@@ -119,6 +148,7 @@ export const desk = query({
     const [review, recent] = await Promise.all([rows(true), rows(false)]);
     return {
       recentWork: agentId ? [] : await recentWork(ctx, userId),
+      monitors: agentId ? [] : await monitors(ctx, userId),
       paused: await watchesPaused(ctx, userId),
       accounts: (await accounts(ctx, userId))
         .filter((a) => a.status === 'connected')
@@ -131,6 +161,35 @@ export const desk = query({
     };
   },
 });
+// Home reads only the decisions it can display, plus a compact work snapshot.
+export const attention = query({
+  args: { internalSecret: auth.internalSecret, userId: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<AgentDesk> => {
+    const userId = await owner(ctx, args);
+    const rows = await ctx.db
+      .query('mailAgentItems')
+      .withIndex('by_user_attention', (q) => q.eq('userId', userId).eq('attention', true))
+      .order('desc')
+      .take(4);
+    const agents = await Promise.all(
+      [...new Set(rows.map((row) => row.agentId))].map((id) => ctx.db.get(id)),
+    );
+    const visible = agents.filter((a): a is Agent => a !== null && a.userId === userId);
+    return {
+      agents: visible,
+      items: rows.filter((i) => visible.some((a) => a._id === i.agentId)),
+      more: rows.length > 3,
+      accounts: rows.length
+        ? (await accounts(ctx, userId))
+            .filter((a) => a.status === 'connected')
+            .map(({ accountId, email }) => ({ accountId, email }))
+        : [],
+      paused: await watchesPaused(ctx, userId),
+      recentWork: await recentWork(ctx, userId),
+    };
+  },
+});
+
 export const count = query({
   args: {},
   handler: async (ctx) => {
@@ -323,7 +382,68 @@ async function source(ctx: QueryCtx, agent: Agent, item: Item) {
     JSON.stringify([message.from, message.subject, body, message.bodyHash, message.grantId]),
   );
   if (item.sourceHash && item.sourceHash !== hash) return;
-  return { hash, body };
+  return { hash, body, grantId: account.grantId };
+}
+
+// Remember only verifiable words from the same sender under the same rule.
+// Removal, dismissal, a changed message or a new mailbox grant breaks the link.
+async function sameSource(ctx: QueryCtx, row: Item, grantId: string) {
+  const message = await ctx.db
+    .query('mailCorpusMessages')
+    .withIndex('by_user_account_message', (q) =>
+      q.eq('userId', row.userId).eq('accountId', row.accountId).eq('providerMessageId', row.messageId),
+    )
+    .first();
+  if (!message || message.grantId !== grantId || message.providerThreadId !== row.threadId) return false;
+  const body = truncateText(storedBodyText(message) || message.snippet, 6000);
+  return (
+    row.sourceHash ===
+    bodyPartHash(JSON.stringify([message.from, message.subject, body, message.bodyHash, message.grantId]))
+  );
+}
+async function history(ctx: QueryCtx, item: Item, grantId: string) {
+  const rows = await ctx.db
+    .query('mailAgentItems')
+    .withIndex('by_agent_sender', (q) =>
+      q.eq('agentId', item.agentId).eq('sender', item.sender).lt('receivedAt', item.receivedAt),
+    )
+    .order('desc')
+    .take(10);
+  const prior = [];
+  for (const row of rows) {
+    if (
+      !row.facts?.length ||
+      !['tracked', 'ready', 'done', 'outdated'].includes(row.status) ||
+      row.userId !== item.userId ||
+      row.accountId !== item.accountId
+    )
+      continue;
+    if (!(await sameSource(ctx, row, grantId))) continue;
+    prior.push({ messageId: row.messageId, receivedAt: row.receivedAt, facts: row.facts });
+    if (prior.length === 3) break;
+  }
+  return prior;
+}
+
+function verifiedFacts(body: string, proposed: Item['facts']) {
+  const normalized = body.replace(/\s+/g, ' ');
+  const seen = new Set<string>();
+  const facts = [];
+  for (const fact of proposed ?? []) {
+    const quote = fact.quote.trim().replace(/\s+/g, ' ');
+    if (
+      quote.length < 4 ||
+      quote.length > 180 ||
+      seen.has(quote) ||
+      !normalized.includes(quote) ||
+      detectSecretShapes(quote).length
+    )
+      continue;
+    seen.add(quote);
+    facts.push({ kind: fact.kind, quote });
+    if (facts.length === 4) break;
+  }
+  return facts;
 }
 // Resolving on another device also retires the notification in the bell.
 async function retireNotice(ctx: MutationCtx, item: Item) {
@@ -404,7 +524,14 @@ export const claim = mutation({
     }
     const lease = Date.now() + 180000;
     await change(ctx, item, 'reading', { runAt: lease, attempts: item.attempts + 1, sourceHash: input.hash });
-    return { userId: item.userId, agent, item, body: input.body, lease };
+    return {
+      userId: item.userId,
+      agent,
+      item,
+      body: input.body,
+      lease,
+      prior: await history(ctx, item, input.grantId),
+    };
   },
 });
 export const finish = mutation({
@@ -412,7 +539,27 @@ export const finish = mutation({
     ...worker,
     lease: v.number(),
     decision: v.optional(
-      v.object({ match: v.boolean(), summary: v.string(), text: v.string(), values: v.array(v.string()) }),
+      v.object({
+        facts: v.optional(
+          v.array(
+            v.object({
+              kind: v.union(
+                v.literal('commitment'),
+                v.literal('deadline'),
+                v.literal('role'),
+                v.literal('preference'),
+                v.literal('change'),
+                v.literal('meeting'),
+              ),
+              quote: v.string(),
+            }),
+          ),
+        ),
+        match: v.boolean(),
+        summary: v.string(),
+        text: v.string(),
+        values: v.array(v.string()),
+      }),
     ),
   },
   handler: async (ctx, { internalSecret, id, lease, decision }) => {
@@ -439,8 +586,27 @@ export const finish = mutation({
         ? change(ctx, item, 'failed')
         : change(ctx, item, 'queued', { runAt: Date.now() + item.attempts * 60000 });
     }
+    const older = await ctx.db
+      .query('mailAgentItems')
+      .withIndex('by_agent_thread', (q) =>
+        q.eq('agentId', item.agentId).eq('threadId', item.threadId).lt('receivedAt', item.receivedAt),
+      )
+      .order('desc')
+      .take(12);
+    const previous = older.find(
+      (r) => r.sender === item.sender && ['tracked', 'ready', 'done'].includes(r.status) && r.values?.length,
+    );
+    for (const row of older) if (row.status === 'ready') await change(ctx, row, 'outdated');
     if (!decision.match) return change(ctx, item, 'skipped');
     await change(ctx, item, agent.action === 'track' ? 'tracked' : 'ready', {
+      facts: verifiedFacts(input.body, decision.facts),
+      previous:
+        previous?.values &&
+        previous.userId === item.userId &&
+        previous.accountId === item.accountId &&
+        (await sameSource(ctx, previous, input.grantId))
+          ? { messageId: previous.messageId, values: previous.values }
+          : undefined,
       excerpt: truncateText(input.body, 900),
       summary: truncateText(decision.summary.trim(), 450),
       values: decision.values.map((value) => truncateText(value.trim(), 160)),
@@ -477,11 +643,21 @@ export const startWork = mutation({
     ...auth,
     op: v.union(v.literal('delegate'), v.literal('work')),
     requestId: v.optional(v.string()),
+    selection: v.optional(
+      v.object({
+        areaId: v.string(),
+        linkIds: v.array(v.string()),
+        limit: v.number(),
+        related: v.optional(v.boolean()),
+        prepare: v.optional(v.boolean()),
+        budget: v.optional(v.union(v.literal(1), v.literal(3), v.literal(5))),
+      }),
+    ),
     decision: v.optional(v.object({ itemId: v.id('mailAgentItems'), version: v.number() })),
     text: v.string(),
     goal: v.boolean(),
   },
-  handler: async (ctx, { internalSecret, userId, decision, requestId, text, op, goal }) => {
+  handler: async (ctx, { internalSecret, userId, decision, selection, requestId, text, op, goal }) => {
     requireInternalSecret(internalSecret);
     const research = op === 'delegate';
     const request = text.trim();
@@ -492,6 +668,15 @@ export const startWork = mutation({
       (research ? !decision : !requestId || !/^[a-f0-9-]{36}$/i.test(requestId))
     )
       throw new ConvexError('Check the request before starting work.');
+    if (
+      selection &&
+      (decision ||
+        !selection.linkIds.length ||
+        !Number.isInteger(selection.limit) ||
+        selection.limit < 0 ||
+        selection.limit > 5)
+    )
+      throw new ConvexError('Choose the conversations and a valid monitoring limit.');
     const ref = decision ? `${decision.itemId}:${decision.version}` : 'global';
     const externalId = decision
       ? `agent-research:${ref}${research ? '' : `:${requestId}`}`
@@ -501,10 +686,26 @@ export const startWork = mutation({
       .withIndex('by_user_external', (q) => q.eq('userId', userId).eq('externalId', externalId))
       .unique();
     if (prior) {
-      if (prior.rawText !== request)
+      const original = prior.agentAssignment?.selection;
+      if (
+        prior.rawText !== request ||
+        original?.areaId !== selection?.areaId ||
+        original?.limit !== selection?.limit ||
+        !!original?.related !== !!selection?.related ||
+        !!original?.prepare !== !!selection?.prepare ||
+        original?.budget !== selection?.budget ||
+        JSON.stringify(original?.linkIds) !== JSON.stringify(selection?.linkIds)
+      )
         throw new ConvexError('That request already started. Open the original work.');
       return { workId: prior._id, receipt: 'Work already started' };
     }
+    if (selection?.limit && (await monitors(ctx, userId)).length >= 20)
+      throw new ConvexError('Stop a watch before adding another.');
+    const resolved = selection ? await selectedSources(ctx, userId, selection) : null;
+    if (selection && !resolved)
+      throw new ConvexError('The selection changed. Select the conversations again.');
+    if (selection?.limit && (await watchesPaused(ctx, userId)))
+      throw new ConvexError('Resume checks before monitoring mail.');
     let item: Item | null = null;
     if (decision) {
       item = await ctx.db.get(decision.itemId);
@@ -533,8 +734,19 @@ export const startWork = mutation({
       externalId,
       title,
       rawText: request,
+      primaryAreaId: resolved?.areaId,
+      nextSelectionCheck: selection?.limit ? ts + checkInterval : undefined,
       agentAssignment: {
-        mode: item ? 'research' : 'work',
+        mode: item || selection ? 'research' : 'work',
+        selection:
+          selection && resolved
+            ? {
+                ...selection,
+                threads: resolved.threads,
+                remaining: selection.limit,
+                watchUntil: selection.limit ? ts + 7 * 86400000 : undefined,
+              }
+            : undefined,
         startedAt: ts,
         mail: item
           ? { account: item.accountId, threadId: item.threadId, messageId: item.messageId }
@@ -550,8 +762,8 @@ export const startWork = mutation({
       updatedAt: ts,
     });
     const action = {
-      key: item ? 'investigate' : 'assignment',
-      kind: item ? 'research' : 'task',
+      key: item || selection ? 'investigate' : 'assignment',
+      kind: item || selection ? 'research' : 'task',
       title,
       stepMode: 'agent_does',
       doneWhen: 'Bring back the requested result with sources and flag what is still uncertain.',
@@ -564,7 +776,9 @@ export const startWork = mutation({
       status: 'ready',
       outcome: title,
       assumptions: [],
-      sourceRefs: item ? [{ kind: 'mail_thread', accountId: item.accountId, id: item.threadId }] : [],
+      sourceRefs: (
+        resolved?.threads ?? (item ? [{ account: item.accountId, threadId: item.threadId }] : [])
+      ).map((row) => ({ kind: 'mail_thread', accountId: row.account, id: row.threadId })),
       createdAt: ts,
       updatedAt: ts,
     });
@@ -591,6 +805,26 @@ export const startWork = mutation({
       });
       if (research)
         await change(ctx, item, 'done', { text: request, workId, receipt: 'Investigation started' });
+    }
+    for (const row of resolved?.rows ?? []) {
+      await ctx.db.insert('albatrossEvidence', {
+        userId,
+        targetKind: 'work',
+        targetId: workId,
+        sourceKind: 'mail_thread',
+        sourceId: row.providerThreadId,
+        accountId: row.accountId,
+        title: truncateText(row.subject || 'Selected conversation', 320),
+        claim: 'Selected by the owner for this investigation.',
+        trust: 'observed',
+        weight: 1,
+        confidence: 1,
+        occurredAt: row.lastDate,
+        dedupeKey: `selected:${workId}:${row.linkId}`,
+        searchText: title,
+        createdAt: ts,
+        updatedAt: ts,
+      });
     }
     const [step] = planStepsForProgress(plan);
     const result = await enqueueStepRun(ctx, {
@@ -647,11 +881,162 @@ export const decide = mutation({
   },
 });
 export const record = mutation({
-  args: { ...auth, itemId: v.id('mailAgentItems'), receipt: v.optional(v.string()) },
-  handler: async (ctx, { internalSecret, userId, itemId, receipt }) => {
+  args: {
+    ...auth,
+    itemId: v.id('mailAgentItems'),
+    receipt: v.optional(v.string()),
+    resultId: v.optional(v.string()),
+  },
+  handler: async (ctx, { internalSecret, userId, itemId, receipt, resultId }) => {
     requireInternalSecret(internalSecret);
     const item = await ctx.db.get(itemId);
     if (item?.userId === userId && ['executing', 'uncertain'].includes(item.status))
-      await change(ctx, item, receipt ? 'done' : 'uncertain', { receipt });
+      await change(
+        ctx,
+        item,
+        receipt && resultId ? 'done' : 'uncertain',
+        receipt && resultId ? { receipt, resultId } : {},
+      );
+  },
+});
+
+const checkInterval = 5 * 60000;
+type Selection = NonNullable<NonNullable<Doc<'albatrossIntents'>['agentAssignment']>['selection']>;
+
+// Verify ownership, filing, mailbox connection and grant in the same snapshot.
+// A filing can move and an account can be reconnected under the same id.
+async function selectedSources(
+  ctx: QueryCtx,
+  userId: string,
+  ref: { areaId: string; linkIds: string[] },
+  prior?: Selection,
+) {
+  const result = await resolveAreaSelection(ctx, userId, ref);
+  if (!result?.rows.length) return null;
+  const connected = await accounts(ctx, userId);
+  const threads: Selection['threads'] = [];
+  for (const [index, row] of result.rows.entries()) {
+    const account = connected.find((a) => a.accountId === row.accountId && a.status === 'connected');
+    const previous = prior?.threads[index];
+    if (
+      !account ||
+      (prior &&
+        (!previous ||
+          previous.account !== row.accountId ||
+          previous.threadId !== row.providerThreadId ||
+          previous.grantId !== account.grantId))
+    )
+      return null;
+    const thread = await ctx.db
+      .query('mailCorpusThreads')
+      .withIndex('by_user_account_thread', (q) =>
+        q.eq('userId', userId).eq('accountId', row.accountId).eq('providerThreadId', row.providerThreadId),
+      )
+      .first();
+    if (!thread || thread.grantId !== account.grantId) return null;
+    threads.push({
+      account: row.accountId,
+      threadId: row.providerThreadId,
+      grantId: thread.grantId,
+      revision: JSON.stringify([
+        row.latestMessageId,
+        row.lastDate,
+        row.messageCount,
+        bodyPartHash(row.snippet),
+      ]),
+    });
+  }
+  return { areaId: result.area._id, rows: result.rows, threads };
+}
+
+export const selectionForRun = query({
+  args: { ...auth, workId: v.id('albatrossIntents') },
+  handler: async (ctx, { internalSecret, userId, workId }) => {
+    requireInternalSecret(internalSecret);
+    const work = await ctx.db.get(workId);
+    const ref = work?.agentAssignment?.selection;
+    if (!ref || !work || work.userId !== userId || isTerminalWork(work)) return null;
+    const selected = await selectedSources(ctx, userId, ref, ref);
+    return selected?.threads.map(({ account, threadId }) => ({ account, threadId })) ?? null;
+  },
+});
+
+export const stopMonitoring = mutation({
+  args: { ...auth, workId: v.id('albatrossIntents') },
+  handler: async (ctx, { internalSecret, userId, workId }) => {
+    requireInternalSecret(internalSecret);
+    const work = await ctx.db.get(workId);
+    if (work?.userId !== userId || !work.agentAssignment?.selection)
+      throw new ConvexError('This watch is unavailable.');
+    await ctx.db.patch(workId, { nextSelectionCheck: undefined });
+  },
+});
+
+// One periodic read coalesces bursts. Only consume a check once a changed
+// snapshot has actually claimed a run. Busy queues and paused owners keep it.
+export const checkSelections = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const internalSecret = process.env.LAB86_CONVEX_INTERNAL_SECRET;
+    if (!internalSecret) return;
+    const due = await ctx.db
+      .query('albatrossIntents')
+      .withIndex('by_selection_check', (q) => q.gt('nextSelectionCheck', 0).lte('nextSelectionCheck', now))
+      .take(6);
+    for (const work of due) {
+      const { userId, _id: workId, agentAssignment } = work;
+      const watch = agentAssignment?.selection;
+      const stop = () => ctx.db.patch(workId, { nextSelectionCheck: undefined });
+      if (
+        !agentAssignment ||
+        !watch?.watchUntil ||
+        watch.watchUntil <= now ||
+        !watch.remaining ||
+        isTerminalWork(work)
+      ) {
+        await stop();
+        continue;
+      }
+      await ctx.db.patch(workId, { nextSelectionCheck: now + checkInterval });
+      if (await watchesPaused(ctx, userId)) continue;
+      const last = await ctx.db
+        .query('albatrossStepRuns')
+        .withIndex('by_user', (q) => q.eq('userId', userId).eq('workId', workId))
+        .order('desc')
+        .first();
+      if (!last || ['cancelled', 'failed'].includes(last.state)) {
+        await stop();
+        continue;
+      }
+      if (last.active || work.workState !== 'active') continue;
+      const updated = await selectedSources(ctx, userId, watch, watch);
+      if (!updated) {
+        await stop();
+        continue;
+      }
+      if (updated.threads.every((t, i) => t.revision === watch.threads[i].revision)) continue;
+      const result = await enqueueStepRun(ctx, {
+        internalSecret,
+        userId,
+        workId,
+        stepKey: last.stepKey,
+        stepIdentity: `selection:${workId}:${watch.remaining}`,
+        stepTitle: last.stepTitle,
+        goal: last.goal,
+        parentRunId: last._id,
+        trigger: 'conductor',
+        resumeNote:
+          'Selected mail changed. Recheck the original request. Compare the new mail against earlier findings, identify changed commitments and deadlines, and bring back only material changes and decisions with sources.',
+      });
+      if (!result.created) continue;
+      await ctx.db.patch(workId, {
+        agentAssignment: {
+          ...agentAssignment,
+          selection: { ...watch, threads: updated.threads, remaining: watch.remaining - 1 },
+        },
+        nextSelectionCheck: watch.remaining > 1 ? now + checkInterval : undefined,
+      });
+    }
   },
 });

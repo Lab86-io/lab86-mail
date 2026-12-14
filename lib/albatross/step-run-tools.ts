@@ -90,6 +90,7 @@ export const RUNNER_REGISTRY_TOOLS = [
   'document_list',
   'document_get',
   'document_edit',
+  'document_review_slides',
   'document_apply_instruction',
   'document_export',
   'document_publish_google',
@@ -115,7 +116,6 @@ export const RUNNER_REGISTRY_TOOLS = [
   // Goal runs only (GOAL_RUN_ONLY_TOOLS). A name that the registry does not
   // have yet is skipped, so these can ship before their tools do.
   'presentation_plan',
-  'document_review_slides',
   'web_research',
   'web_file_save',
   'mail_attachment_save',
@@ -126,7 +126,6 @@ export const RUNNER_REGISTRY_TOOLS = [
 /** Registry tools that only a goal run gets (docs/albatross-goal-runs.md). A step run keeps its old set. */
 export const GOAL_RUN_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'presentation_plan',
-  'document_review_slides',
   'web_research',
   'web_file_save',
   'mail_attachment_save',

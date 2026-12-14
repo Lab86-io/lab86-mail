@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import type { UseQueryResult } from 'convex/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { HomeDecisions } from '../components/agents/AgentReviewLink';
 import { AgentWorkspace } from '../components/agents/AgentSurface';
 import { ThreadsCard } from '../components/ai-elements/shapes/ThreadsCard';
 import { resolveToolShape } from '../lib/ai/tool-shapes';
@@ -203,4 +204,38 @@ test('recent work is available without recurring agents and hidden in a filtered
   await act(async () => tree.unmount());
   await render({ ...data, recentWork });
   expect(words(tree.root)).not.toContain('Compare calendar and mail');
+});
+
+test('Home has no empty prompt and the review shows the dated source and price change', async () => {
+  expect(renderToStaticMarkup(<HomeDecisions desk={{ ...data, items: [] }} />)).toBe('');
+  const html = renderToStaticMarkup(<HomeDecisions desk={data} />);
+  expect(html).toContain('Price confirmed');
+  expect(html).toContain('All decisions');
+  const { click } = await render({
+    ...data,
+    items: [
+      {
+        ...item,
+        previous: { messageId: 'older', values: ['$500'] },
+        facts: [{ kind: 'change', quote: 'Reduced to $450' }],
+      },
+    ],
+  });
+  await click('Offer');
+  expect(words(tree.root)).toContain('Reduced to $450');
+  expect(words(tree.root.findByType('s'))).toBe('$500');
+});
+
+test('an active watch appears once and stops by work id even without a recurring rule', async () => {
+  const watch = { workId: 'abc', title: 'Compare quotes', until: Date.now() + 86400000, remaining: 3 };
+  const { click, sent } = await render(
+    { ...data, agents: [], items: [], recentWork: [{ ...watch, status: 'Working' }], monitors: [watch] },
+    undefined,
+    '',
+  );
+  expect(words(tree.root).match(/Compare quotes/g)).toHaveLength(1);
+  expect(words(tree.root)).toContain('3 left');
+  expect(tree.root.findAllByType('form')).toHaveLength(0);
+  await click('Stop watching');
+  expect(sent).toEqual([{ op: 'stopMonitoring', workId: 'abc' }]);
 });

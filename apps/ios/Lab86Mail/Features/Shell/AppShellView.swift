@@ -7,6 +7,7 @@ struct AppShellView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsSourceList = false
+    @Environment(\.scenePhase) private var workPhase
     @GestureState private var sourceListDragOffset: CGFloat = 0
 
     var body: some View {
@@ -22,6 +23,10 @@ struct AppShellView: View {
             ShellStatusOverlay()
                 .padding(.horizontal, 16)
                 .padding(.bottom, max(windowSafeAreaInsets.bottom, 12))
+        }
+        .task(id: "\(workPhase)-\(environment.sessionStore.ownerID ?? "")") {
+            guard workPhase == .active else { return }
+            await environment.homeDecisions.follow(environment)
         }
         // The wake nudge sits under the navigation bar, at the trailing edge.
         .shellWakeNudge(topInset: windowSafeAreaInsets.top + 52)
@@ -303,8 +308,14 @@ struct AppShellView: View {
     // `content-available`. A background refresh reads everything; a push
     // drains the outbox and refreshes only the domain it names, and skips a
     // domain the app read a moment ago while active (K2).
+    private static func refreshWorkStatus(_ environment: AppEnvironment, ownerID: String) async {
+        guard !Task.isCancelled, ownerID == environment.sessionStore.ownerID else { return }
+        await environment.homeDecisions.refresh(environment)
+    }
+
     private static func refresh(for wake: RemoteWake, environment: AppEnvironment, ownerID: String) async -> Bool {
         async let outbox = environment.flushCommandOutbox(ownerID: ownerID)
+        async let workStatus: Void = Self.refreshWorkStatus(environment, ownerID: ownerID)
         switch wake {
         case .backgroundRefresh:
             async let accounts = Self.refreshAccounts(environment, ownerID: ownerID)
@@ -312,6 +323,7 @@ struct AppShellView: View {
             let (drained, loaded) = await (outbox, accounts)
             guard !Task.isCancelled, ownerID == environment.sessionStore.ownerID else { return false }
             await environment.refreshTodayWidget()
+            await workStatus
             return drained && loaded && environment.store.errorMessage == nil && environment.store.mailErrorMessage == nil
         case .push(let payload):
             let plan = RemoteRefreshPlan.make(payload)
@@ -329,6 +341,7 @@ struct AppShellView: View {
             // A Needs you push names its mail thread, as a mail push does;
             // the list reads again whenever the feature is on.
             await environment.needsYou.refreshAfterPush(environment.backend)
+            await workStatus
             return drained && environment.store.errorMessage == nil &&
                 (!plan.domains.contains(.mail) || environment.store.mailErrorMessage == nil)
         }

@@ -323,6 +323,23 @@ export function Rail({
           </div>
 
           <RailPrimaryActions searchShortcut={searchShortcut} onSearch={() => setPaletteOpen(true)} />
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                className="rail-selection"
+                tooltip="Ask Albatross"
+                isActive={chatActive}
+                data-rail-target="chat"
+                onClick={() => {
+                  setPrimaryView('chat');
+                  closeMobileSidebar();
+                }}
+              >
+                <SURFACE_ICONS.chat />
+                <span>Ask Albatross</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
         </SidebarHeader>
 
         <SidebarContent>
@@ -339,7 +356,11 @@ export function Rail({
                 {SURFACES.map(({ view, label, Icon }) => (
                   <SidebarMenuItem key={view}>
                     <SidebarMenuButton
-                      isActive={view === 'chat' ? chatActive : !chatActive && visiblePrimaryView === view}
+                      isActive={
+                        !chatActive &&
+                        (visiblePrimaryView === view ||
+                          (view === 'albatrosses' && visiblePrimaryView === 'agents'))
+                      }
                       tooltip={label}
                       data-rail-target={view}
                       onPointerEnter={() => preloadSurface(view)}
@@ -353,7 +374,7 @@ export function Rail({
                     >
                       <Icon />
                       <span>{label}</span>
-                      {view === 'agents' && agentCount.status === 'success' && agentCount.data > 0 ? (
+                      {view === 'today' && agentCount.status === 'success' && agentCount.data > 0 ? (
                         <span className="ml-auto text-[11px] font-medium text-[var(--color-accent)] group-data-[collapsible=icon]:hidden">
                           {agentCount.data === 100 ? '99+' : agentCount.data} to review
                         </span>

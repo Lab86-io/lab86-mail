@@ -98,8 +98,8 @@ struct TrustRoundTwoTests {
 
     @Test
     func filesLeavesTheSidebarOnlyWhenTheSwitchIsOff() {
-        #expect(PrimaryTab.sourceList(showsFiles: true) == [.today, .agents, .mail, .work, .calendar, .files])
-        #expect(PrimaryTab.sourceList(showsFiles: false) == [.today, .agents, .mail, .work, .calendar])
+        #expect(PrimaryTab.sourceList(showsFiles: true) == [.today, .mail, .work, .calendar, .files])
+        #expect(PrimaryTab.sourceList(showsFiles: false) == [.today, .mail, .work, .calendar])
         #expect(AccountSurfaces(json: .object(["files": .bool(true)]))?.files == true)
         #expect(AccountSurfaces(json: .object(["ok": .bool(true)])) == nil)
         #expect(AccountSurfaces.body(files: false) == .object(["files": .bool(false)]))

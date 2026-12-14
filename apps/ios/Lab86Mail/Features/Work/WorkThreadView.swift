@@ -28,6 +28,7 @@ struct WorkThreadView: View {
     @State private var pendingFiles: [ComposeAttachment] = []
     @State private var attachRequest: ComposerAttachSource?
     @State private var showsPlan = false
+    @State private var talksAboutWork = false
     @State private var showsDetails = false
     @State private var showsHorizonSheet = false
     @State private var showsArchiveConfirmation = false
@@ -222,6 +223,9 @@ struct WorkThreadView: View {
             }
             .environment(\.workThread, model)
             .toolbar { toolbar(model) }
+            .sheet(isPresented: $talksAboutWork, onDismiss: { model.chat.presentsVoice = false }) {
+                VoiceConversationView(model: model.chat)
+            }
             .sheet(isPresented: $showsPlan) {
                 if model.isGoalWork {
                     // A goal Work keeps a checklist, not a plan (docs/albatross-goal-runs.md, G1).
@@ -446,6 +450,10 @@ struct WorkThreadView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
+                Button("Talk about this work", systemImage: "waveform") {
+                    model.chat.presentsVoice = true
+                    talksAboutWork = true
+                }.disabled(model.sendsAreHeld || model.chat.isUploading || model.redirectArmed != nil)
                 Button("Details") { showsDetails = true }
                 Button("Split…") {
                     draft = Self.splitPrompt

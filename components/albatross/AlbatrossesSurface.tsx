@@ -176,6 +176,13 @@ export function AlbatrossesSurface() {
             <p data-list-count className="flex-1 text-[14px] text-[var(--color-text-muted)]">
               {loading ? null : listCountSentence(counts.needsYou, counts.working)}
             </p>
+            <button
+              type="button"
+              onClick={() => useClientStore.getState().setPrimaryView('agents')}
+              className="text-[13px] font-medium text-[var(--color-accent)] hover:underline"
+            >
+              Agents and decisions
+            </button>
             {closedCount ? (
               <button
                 type="button"

@@ -206,7 +206,11 @@ export function approvalSummary(
         metadata: [
           {
             label: 'Access',
-            value: 'Connected tools and private workspace changes. Invitations still need approval.',
+            value: args.selectionKey
+              ? args.checks
+                ? `Only selected mail and supported attachments. Up to ${String(args.checks)} additional checks on changes over 7 days. Estimated $1 budget per check.`
+                : 'Only selected mail and supported attachments. One read-only investigation. Estimated $1 budget.'
+              : 'Connected tools and private workspace changes. Invitations still need approval.',
           },
         ],
         confirmLabel: 'Start work',

@@ -234,5 +234,12 @@ test('an inbox continuation verifies the original filings once before saving any
   await send(body);
   expect(save).toHaveBeenCalledTimes(1);
   expect(convexQuery.mock.calls.filter((call: any[]) => call[1]?.linkIds)).toHaveLength(2);
-  expect(runAgent.mock.calls[0][0].inboxFocus).toEqual(focus);
+  expect(runAgent.mock.calls[0][0].inboxFocus).toEqual({
+    ...focus,
+    selection: {
+      areaId: 'studio',
+      linkIds: ['proofs'],
+      key: expect.stringMatching(/^[a-f0-9]{24}$/),
+    },
+  });
 });

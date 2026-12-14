@@ -17,6 +17,9 @@ final class AppEnvironment {
     let mailIdentity: MailIdentityStore
     let sessionStore: SessionStore
     let navigation = NavigationModel()
+    #if os(iOS)
+    let homeDecisions = MailAgentModel(attentionOnly: true)
+    #endif
     let theme = ThemeStore()
     let notifications: NotificationCoordinator
     let oneTimeCodes: OneTimeCodeCoordinator
@@ -197,9 +200,14 @@ final class AppEnvironment {
         )
         self.store = store
         #if os(iOS)
+        let decisions = homeDecisions
         store.publishInbox = { owner, snapshot in
             guard owner == nil || owner == sessionStore.ownerID else { return }
             InboxWidgetBridge.update(snapshot)
+            if owner == nil {
+                decisions.reset()
+                WorkWidgetBridge.clear()
+            }
         }
         #endif
         assistantDrafts = AssistantDraftStore(transport: store)

@@ -106,7 +106,12 @@ struct TodayView: View {
     }
 
     var body: some View {
-        todayBody
+        VStack(spacing: 0) {
+            if store.showsLatestDailyReport {
+                HomeMailDecisions().id(environment.sessionStore.ownerID)
+            }
+            todayBody
+        }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -138,6 +143,15 @@ struct TodayView: View {
             }
             // Secondary actions share the system overflow menu, so the bar
             // carries one ellipsis, never two side by side (D20).
+            if store.showsLatestDailyReport {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button("Talk through today", systemImage: "waveform") {
+                        environment.startAssistantChat()
+                        environment.assistantChat?.voiceBriefing = true
+                        environment.assistantChat?.presentsVoice = true
+                    }
+                }
+            }
             ToolbarItem(placement: .secondaryAction) {
                 Button("Past briefs", systemImage: "clock") { openHistory() }
             }

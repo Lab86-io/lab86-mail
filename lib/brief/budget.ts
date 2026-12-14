@@ -75,7 +75,16 @@ export interface BriefUsageStep {
 
 export class BriefEditionMeter {
   readonly timeBudgetMs: number;
-  readonly costBudgetUsd: number;
+  private costLimit: number;
+  get costBudgetUsd() {
+    return this.costLimit;
+  }
+
+  // An assignment may lower the server's limit, never raise it.
+  restrictCost(usd: number) {
+    if (Number.isFinite(usd) && usd > 0) this.costLimit = Math.min(this.costLimit, usd);
+    if (this.prior.costUsd + this.costUsd >= this.costLimit) this.stop('cost');
+  }
   private readonly controller = new AbortController();
   private readonly prior: Pick<
     BriefEditionBudget,
@@ -105,7 +114,7 @@ export class BriefEditionMeter {
   ) {
     const limits = briefBudgetLimits();
     this.timeBudgetMs = options.timeBudgetMs ?? limits.timeBudgetMs;
-    this.costBudgetUsd = options.costBudgetUsd ?? limits.costBudgetUsd;
+    this.costLimit = options.costBudgetUsd ?? limits.costBudgetUsd;
     this.now = options.now ?? Date.now;
     this.prior = {
       timeMs: Math.max(0, Number(options.prior?.timeMs) || 0),

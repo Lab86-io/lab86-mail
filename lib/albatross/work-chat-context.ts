@@ -13,6 +13,7 @@ export interface WorkChatContextData {
     shape?: string | null;
     agentAssignment?: {
       mode: 'work' | 'research';
+      selection?: { threads: { account: string; threadId: string }[] };
       mail?: { account: string; threadId: string; messageId: string };
     };
     replyWatch?: { requirement: string; senderEmails: string[] } | null;
@@ -217,6 +218,9 @@ export function formatWorkChatContext(
       1200,
     ),
     line('Selected message id', linked?.messageId, 600),
+    ...(detail.work.agentAssignment?.selection?.threads ?? []).map(({ account, threadId }) =>
+      line('Selected conversation for read_thread', JSON.stringify({ account, threadId }), 1200),
+    ),
     line('Work state', detail.work.workState || detail.work.status, 80),
     line(
       'Waiting for reply',

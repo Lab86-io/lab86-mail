@@ -27,7 +27,12 @@ export function createAgentRoute(
       const { userId } = user;
       await deps.limit({ userId, key: 'mail-agents', limit: 60, windowMs: 60000 });
       if (request.method === 'GET') {
-        const agentId = new URL(request.url).searchParams.get('agentId');
+        const params = new URL(request.url).searchParams;
+        if (params.get('attention') === '1')
+          return Response.json(await deps.query(api.mailAgents.attention, { userId }), {
+            headers: { 'Cache-Control': 'private, no-store' },
+          });
+        const agentId = params.get('agentId');
         return Response.json(
           await deps.query(api.mailAgents.desk, agentId ? { userId, agentId } : { userId }),
           {
@@ -57,6 +62,10 @@ export function createAgentRoute(
         });
         if (result.outdated) return problem('The email changed. Review the latest message.', 409);
         return Response.json(result);
+      }
+      if (cmd.op === 'stopMonitoring') {
+        await deps.mutate(api.mailAgents.stopMonitoring, { userId, workId: cmd.workId });
+        return Response.json({ receipt: 'Monitoring stopped' });
       }
       if (cmd.op === 'approve') {
         const result = await deps.approve(user, cmd);

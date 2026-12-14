@@ -28,6 +28,7 @@ import { ConvexError } from 'convex/values';
 import { ArrowRight, ChevronDown, Inbox, MoreHorizontal, RefreshCw, Search, X } from 'lucide-react';
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { SelectionAssignment } from '@/components/agents/SelectionAssignment';
 import { groupWork, type WorkListItem } from '@/components/albatross/AlbatrossesSurface';
 import { AlbatrossList, AlbatrossRow } from '@/components/albatross/primitives';
 import { InboxThreadRow, type ThreadRow } from '@/components/inbox/Inbox';
@@ -1279,6 +1280,14 @@ function AreaInbox({
             >
               {selectedRows.length > AREA_MAIL_SELECTION_LIMIT ? 'Ask about up to 12' : 'Ask about selection'}
             </Button>
+            {selectedRows.length <= AREA_MAIL_SELECTION_LIMIT && (
+              <SelectionAssignment
+                disabled={selectionHasPending}
+                areaId={area._id}
+                rows={selectedRows}
+                onStarted={(id) => setSelectedWorkId(id)}
+              />
+            )}
             {selectedRows.length === 1 ? (
               <Button
                 size="sm"

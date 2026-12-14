@@ -26,6 +26,9 @@ final class CaptureVoiceCoordinator {
     private(set) var isRecording = false
     private(set) var isFinishing = false
     private(set) var transcript = ""
+    private(set) var finalText: String?
+    private(set) var lastSpeech: ContinuousClock.Instant?
+    private(set) var cadence = 0.35
     var errorMessage: String?
     var isCapturing: Bool { isStarting || isRecording || isFinishing }
     var status: String { isStarting ? "Starting microphone…" : isFinishing ? "Finishing…" : "Listening…" }
@@ -59,6 +62,9 @@ final class CaptureVoiceCoordinator {
         let turn = generation
         isStarting = true
         transcript = ""
+        finalText = nil
+        lastSpeech = nil
+        cadence = 0.35
         errorMessage = nil
         defer { if generation == turn { isStarting = false } }
 
@@ -81,7 +87,17 @@ final class CaptureVoiceCoordinator {
         do {
             try input.begin { [weak self] words, final, failure in
                 guard let self, self.generation == turn else { return }
-                if let words { self.transcript = words }
+                if let words, !words.isEmpty, words != self.transcript {
+                    let now = ContinuousClock.now
+                    if let prior = self.lastSpeech {
+                        let delta = prior.duration(to: now).components
+                        let gap = Double(delta.seconds) + Double(delta.attoseconds) / 1e18
+                        self.cadence = 0.6 * self.cadence + 0.4 * min(1.5, max(0.12, gap))
+                    }
+                    self.lastSpeech = now
+                    self.transcript = words
+                }
+                if final { self.finalText = self.transcript }
                 if let failure, !final { self.errorMessage = failure }
                 if final || failure != nil { self.stop() }
             }
