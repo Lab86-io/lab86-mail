@@ -404,14 +404,20 @@ struct VoiceConversationView: View {
             let redirect = work.redirectArmed?.id
             let run = work.openRun?.id
             let session = environment.sessionStore
+            let drafts = environment.composerDrafts
             close()
             Task {
-                guard session.ownerID == owner, !work.sendsAreHeld else { return }
-                if let redirect, work.redirectArmed?.id == redirect {
-                    _ = await work.sendRedirect(heard)
-                } else if redirect == nil, work.redirectArmed == nil, let run, work.openRun?.id == run {
-                    await work.steer(heard)
+                guard session.ownerID == owner else { return }
+                if !work.sendsAreHeld {
+                    if let redirect, work.redirectArmed?.id == redirect {
+                        if await work.sendRedirect(heard) { return }
+                    } else if redirect == nil, work.redirectArmed == nil, let run, work.openRun?.id == run {
+                        await work.steer(heard)
+                        return
+                    }
                 }
+                guard session.ownerID == owner else { return }
+                drafts.restoreUnsentNote(heard, for: work.workID)
             }
             return
         }

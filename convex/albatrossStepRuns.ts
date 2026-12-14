@@ -21,6 +21,7 @@ import {
   checklistItemValidator,
   handoffItemValidator,
   runArtifactKindValidator,
+  runFileReviewsValidator,
   runMessageValidator,
 } from './goalRunSchema';
 import { fanOutInternalPost, now, requireInternalSecret } from './lib';
@@ -530,6 +531,7 @@ export const progress = mutation({
     ),
     liveText: v.optional(v.union(v.string(), v.null())),
     artifact: v.optional(artifactValidator),
+    fileReviews: runFileReviewsValidator,
     browserSessionId: v.optional(v.string()),
     message: v.optional(runMessageValidator),
     checklist: v.optional(v.array(checklistItemValidator)),
@@ -557,11 +559,17 @@ export const progress = mutation({
     const visible = Boolean(ops.some((op) => op.text?.trim()) || args.message || args.liveText);
     const firstVisible = visible && !run.firstVisibleAt ? { firstVisibleAt: ts } : {};
     const rowChanges =
-      ops.length || args.artifact || args.browserSessionId || args.message || checklist?.length;
+      ops.length ||
+      args.artifact ||
+      args.fileReviews ||
+      args.browserSessionId ||
+      args.message ||
+      checklist?.length;
     if (rowChanges)
       await ctx.db.patch(run._id, {
         log,
         artifacts,
+        ...(args.fileReviews ? { fileReviews: args.fileReviews } : {}),
         ...(args.browserSessionId ? { browserSessionId: args.browserSessionId } : {}),
         ...(args.message ? { messages: appendRunMessage(run.messages || [], args.message) } : {}),
         ...(checklist?.length ? { checklist } : {}),
@@ -616,6 +624,7 @@ export const settle = mutation({
     budget: v.optional(budgetValidator),
     error: v.optional(v.string()),
     retryable: v.optional(v.boolean()),
+    fileReviews: runFileReviewsValidator,
     // Goal runs (docs/albatross-goal-runs.md, G3): the package and the doubts.
     items: v.optional(v.array(handoffItemValidator)),
     unsure: v.optional(v.array(v.string())),
@@ -634,6 +643,7 @@ export const settle = mutation({
         state: 'queued',
         token: undefined,
         availableAt: retryAt,
+        ...(args.fileReviews ? { fileReviews: args.fileReviews } : {}),
         error: truncateText(args.error, 300),
         ...closedLogPatch(run),
         ...(args.budget ? { budget: args.budget } : {}),

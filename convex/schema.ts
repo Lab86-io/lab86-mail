@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { contentTables } from './contentSchema';
-import { goalRunFields, runArtifactKindValidator } from './goalRunSchema';
+import { goalRunFields, runArtifactKindValidator, runFileReviewsValidator } from './goalRunSchema';
 import { googlePushTables } from './googlePushSchema';
 import { narrativeTables } from './narrativeSchema';
 
@@ -1249,6 +1249,7 @@ export default defineSchema({
         ),
       }),
     ),
+    fileReviews: runFileReviewsValidator,
     artifacts: v.array(
       v.object({
         kind: runArtifactKindValidator,

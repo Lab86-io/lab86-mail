@@ -24,11 +24,6 @@ struct AppShellView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, max(windowSafeAreaInsets.bottom, 12))
         }
-        .onChange(of: environment.sessionStore.ownerID, initial: true) { _, owner in
-            let decisions = environment.homeDecisions
-            if let previous = decisions.ownerID, previous != owner { WorkWidgetBridge.clear() }
-            decisions.activate(owner: owner)
-        }
         .task(id: "\(workPhase)-\(environment.sessionStore.ownerID ?? "")") {
             guard workPhase == .active else { return }
             await environment.homeDecisions.follow(environment)

@@ -112,6 +112,21 @@ final class MailAgentModel {
         return desk
     }
 
+    // A nil owner during session restoration is provisional. A confirmed
+    // sign-out also clears the previous launch's widget and Live Activities.
+    func sessionChanged(_ state: SessionStore.State, clearWidget: @MainActor () -> Void) {
+        switch state {
+        case .loading, .activating, .validating:
+            return
+        case .signedOut, .failed:
+            reset()
+            clearWidget()
+        case .ready(let owner):
+            if let ownerID, ownerID != owner { clearWidget() }
+            activate(owner: owner)
+        }
+    }
+
     func activate(owner: String?) {
         guard owner != ownerID else { return }
         reset()

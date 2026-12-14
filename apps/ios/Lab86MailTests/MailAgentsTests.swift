@@ -228,6 +228,28 @@ import Testing
         #expect(model.showingSelection)
     }
 
+    @Test func widgetWaitsForSessionRestorationAndClearsOnColdSignOut() {
+        let model = MailAgentModel(attentionOnly: true)
+        var clears = 0
+        let clear: @MainActor () -> Void = { clears += 1 }
+        model.sessionChanged(.loading, clearWidget: clear)
+        model.sessionChanged(.activating, clearWidget: clear)
+        model.sessionChanged(.validating(ownerID: "a"), clearWidget: clear)
+        #expect(clears == 0)
+        model.sessionChanged(.signedOut, clearWidget: clear)
+        #expect(clears == 1)
+        model.sessionChanged(.ready(ownerID: "a"), clearWidget: clear)
+        model.sessionChanged(.validating(ownerID: "a"), clearWidget: clear)
+        model.sessionChanged(.ready(ownerID: "a"), clearWidget: clear)
+        #expect(clears == 1)
+        model.sessionChanged(.ready(ownerID: "b"), clearWidget: clear)
+        #expect(clears == 2)
+        #expect(model.ownerID == "b")
+        model.sessionChanged(.failed(message: "Session expired"), clearWidget: clear)
+        #expect(clears == 3)
+        #expect(model.ownerID == nil)
+    }
+
     @Test func attentionAndWidgetUseAggregateStateOnly() throws {
         let model = MailAgentModel(attentionOnly: true)
         #expect(model.refreshPath == "/api/mail-agents?attention=1")

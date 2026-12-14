@@ -49,7 +49,7 @@ import {
   sessionConnectUrl,
 } from './browser-session';
 import type { OutcomeContract } from './contract';
-import { deliverableReview } from './deliverable-review';
+import { deliverableReview, type FileReview } from './deliverable-review';
 import { evidenceSatisfies } from './evidence-gate';
 import {
   type ChecklistItem,
@@ -138,6 +138,7 @@ export interface ClaimedRun {
   browserSessionId?: string;
   log: Array<{ at: number; text: string }>;
   artifacts: RunArtifact[];
+  fileReviews?: FileReview[];
   budget?: { timeMs: number; costUsd: number; inputTokens: number; outputTokens: number; calls: number };
   /** Goal runs (docs/albatross-goal-runs.md). */
   goal?: boolean;
@@ -437,6 +438,8 @@ export function normalizeHandoff(
     saveSignIn?: SecureSaveSignInOffer | null;
     /** A goal run: the package and the doubts go with the handoff. */
     goal?: boolean;
+    /** Selected-mail investigations also accept uncertainties on ordinary steps. */
+    selectedMail?: boolean;
     /** Things earlier runs of the Work made, for the links of items named by id. */
     known?: RunArtifact[];
   },
@@ -492,18 +495,19 @@ export function normalizeHandoff(
     }
   }
   if (next?.kind === 'sign_in' && context.saveSignIn) next.saveSignIn = context.saveSignIn;
+  const unsure = context.goal || context.selectedMail ? cleanUnsure(handoff.unsure) : [];
   if (!context.goal)
     return {
       outcome,
       summary: handoff.summary,
       ...(next ? { next } : {}),
+      ...(unsure.length ? { unsure } : {}),
     };
   const items = resolveHandoffItems(handoff.items, {
     artifacts: context.artifacts,
     known: context.known,
     next,
   });
-  const unsure = cleanUnsure(handoff.unsure);
   return {
     outcome,
     summary: handoff.summary,
@@ -638,6 +642,39 @@ export async function runStepRun(
     prior: run.budget,
   });
   const artifacts: RunArtifact[] = [...(run.artifacts || [])];
+  // Parallel writes can finish in either order. Serialize the snapshots using
+  // the same attempt token as the log and send a final copy when requeuing.
+  let reviewWrites = Promise.resolve();
+  const fileReview = deliverableReview(run.fileReviews, (fileReviews) => {
+    reviewWrites = reviewWrites
+      .then(async () => {
+        await deps.convexMutation(api.albatrossStepRuns.progress, { ...fence, fileReviews });
+      })
+      .catch((error) =>
+        deps.reportError('[step-runner] file review checkpoint failed', runId, describeModelError(error)),
+      );
+    return reviewWrites;
+  });
+  const reviewFiles = (settled: SettleInput): SettleInput => {
+    const pending = fileReview.pending();
+    if (pending.length && settled.outcome !== 'needs_answer' && settled.outcome !== 'stopped') {
+      const first = pending[0];
+      const entry = artifacts.find((a) => a.id === first.id);
+      return {
+        ...settled,
+        outcome: 'ready_for_you',
+        summary: first.warning,
+        unsure: cleanUnsure([...pending.map((p) => p.warning!), ...(settled.unsure ?? [])]),
+        next: {
+          kind: 'review_document',
+          label: 'Review the file',
+          detail: first.warning!,
+          target: { kind: 'document', id: first.id, url: entry?.url },
+        },
+      };
+    }
+    return settled;
+  };
   let connection: Awaited<ReturnType<AgentConnector>> | null = null;
   let browser: AgentBrowser | null = null;
   let sessionId: string | null = run.browserSessionId || null;
@@ -664,11 +701,13 @@ export async function runStepRun(
     stopTimer(heartbeat);
     heartbeat = null;
     await talk;
+    await reviewWrites;
     await live.flush();
     const record = meter.record(false);
     return deps.convexMutation<{ state: string | null }>(api.albatrossStepRuns.settle, {
       ...fence,
       ...input,
+      ...(input.retryable ? { fileReviews: fileReview.snapshot() } : {}),
       ...(input.items ? { items: applySealedNotes(input.items, sealedFiles) } : {}),
       ...(input.next?.target
         ? {
@@ -740,7 +779,8 @@ export async function runStepRun(
     } else {
       step = (detail?.execution?.guideSteps || []).find((entry: RunnerStep) => entry.key === run.stepKey);
       if (!detail?.work || !step) return await settle({ error: 'This step is no longer in the plan.' });
-      if (step.done) return await settle({ outcome: 'done', summary: 'The step was already done.' });
+      if (step.done)
+        return await settle(reviewFiles({ outcome: 'done', summary: 'The step was already done.' }));
       // The queue is server-only, but the step may have changed since: a run
       // never works a step that stays with the user.
       if (!stepAcceptsTrigger(step as any, run.trigger === 'resume' ? 'user' : run.trigger))
@@ -820,7 +860,6 @@ export async function runStepRun(
     const timezone = await deps.resolveTimezone(userId, undefined).catch(() => 'UTC');
     const paused = await deps.pausedRisks(userId);
     // A goal run decides a deck's choices itself: presentation_plan asks no pickers (G3).
-    const fileReview = deliverableReview();
     const lifted = deps.liftTools(runId, timezone, goal ? { delegate: true } : undefined, {
       fileReview,
       clientPlatform: 'ios',
@@ -1306,6 +1345,7 @@ export async function runStepRun(
             allow: secure?.pendingAllow() ?? null,
             saveSignIn,
             goal,
+            selectedMail: !!reader,
             known: made,
           },
         )
@@ -1323,7 +1363,7 @@ export async function runStepRun(
           outcome: 'your_turn',
           summary: partial ? settled.summary : gap,
           next: partial ? settled.next : { kind: 'review', label: 'Check the sources', detail: gap },
-          unsure: cleanUnsure([gap, ...(partial ? (finalHandoff.unsure ?? []) : [])]),
+          unsure: cleanUnsure([gap, ...(settled.unsure ?? [])]),
         };
       } else if (current.monitoring && settled.outcome === 'done') {
         settled = {
@@ -1337,23 +1377,7 @@ export async function runStepRun(
         };
       }
     }
-    const pending = fileReview.pending();
-    if (pending.length && settled.outcome !== 'needs_answer' && settled.outcome !== 'stopped') {
-      const first = pending[0];
-      const entry = artifacts.find((a) => a.id === first.id);
-      settled = {
-        ...settled,
-        outcome: 'ready_for_you',
-        summary: first.warning,
-        unsure: cleanUnsure([...pending.map((p) => p.warning!), ...(settled.unsure ?? [])]),
-        next: {
-          kind: 'review_document',
-          label: 'Review the file',
-          detail: first.warning!,
-          target: { kind: 'document', id: first.id, url: entry?.url },
-        },
-      };
-    }
+    settled = reviewFiles(settled);
     if (goal) settled = redactGoalSettle(settled, secure);
 
     // A cancel or a lost lease shows only at the next heartbeat. Ask now, before

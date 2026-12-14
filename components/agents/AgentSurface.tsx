@@ -660,7 +660,7 @@ export function AgentWorkspace({
           </button>
         )}
       </header>
-      {!filter && !setup && !!recent.length && (
+      {!agent && !setup && !!recent.length && (
         <section className={styles.recent} aria-label="Recent work">
           <h3>Recent work</h3>
           {recent.map((work) => (
@@ -672,7 +672,7 @@ export function AgentWorkspace({
           ))}
         </section>
       )}
-      {!filter && !setup && !!all.monitors?.length && (
+      {!agent && !setup && !!all.monitors?.length && (
         <section className={styles.recent} aria-label="Watching for changes">
           <h3>Watching for changes</h3>
           {all.monitors.map((m) => (
@@ -889,17 +889,18 @@ export function AgentWorkspace({
 }
 export function AgentSurface() {
   const { isAuthenticated, isLoading } = useConvexAuth();
-  const [filter, setFilter] = useState('');
+  const [requestedAgent, setFilter] = useState('');
   const result = useQuery({
     query: api.mailAgents.desk,
     args: isAuthenticated ? {} : 'skip',
   });
-  const needsScope =
-    isAuthenticated &&
-    filter &&
-    result.status === 'success' &&
-    result.data.more &&
-    result.data.agents.some((a) => a._id === filter);
+  // A newly created agent may arrive after the mutation responds. Only scope
+  // to IDs in the live desk, so a removed agent immediately falls back to all.
+  const filter =
+    result.status === 'success' && result.data.agents.some((a) => a._id === requestedAgent)
+      ? requestedAgent
+      : '';
+  const needsScope = isAuthenticated && filter && result.status === 'success' && result.data.more;
   const filtered = useQuery({
     query: api.mailAgents.desk,
     args: needsScope ? { agentId: filter as Id<'mailAgents'> } : 'skip',

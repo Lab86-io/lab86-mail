@@ -58,27 +58,29 @@ async function render(desk: AgentDesk = data, scoped?: UseQueryResult<AgentDesk>
   const opened: AgentItem[] = [];
   const filters: string[] = [];
   globals.IS_REACT_ACT_ENVIRONMENT = true;
+  const workspace = (data: AgentDesk) => (
+    <AgentWorkspace
+      filter={filter}
+      onFilter={(id) => filters.push(id)}
+      open={(row) => opened.push(row)}
+      data={data}
+      scoped={scoped}
+      send={async (command) => {
+        sent.push(command);
+        return { agentId: 'saved' };
+      }}
+    />
+  );
   await act(async () => {
-    tree = create(
-      <AgentWorkspace
-        filter={filter}
-        onFilter={(id) => filters.push(id)}
-        open={(row) => opened.push(row)}
-        data={desk}
-        scoped={scoped}
-        send={async (command) => {
-          sent.push(command);
-          return { agentId: 'saved' };
-        }}
-      />,
-    );
+    tree = create(workspace(desk));
   });
+  const update = (next: AgentDesk) => act(async () => tree.update(workspace(next)));
   const button = (label: string) => tree.root.findAllByType('button').find((b) => words(b).includes(label))!;
   const click = (label: string) =>
     act(async () => {
       button(label).props.onClick();
     });
-  return { sent, opened, filters, button, click };
+  return { sent, opened, filters, button, click, update };
 }
 test('review opens the source, uses edited text and version, table and board use the same rows', async () => {
   const { click, button, opened, sent } = await render();
@@ -266,4 +268,20 @@ test('tracker reviews distinguish missing, newly filled and unchanged fields', a
   });
   await click('Offer');
   expect(tree.root.findAllByType('dd').map(words)).toEqual(['$500 → —', '— → Friday', '—', 'Net 30']);
+});
+
+test('removing the selected tracker in another window leaves active watches and recent work reachable', async () => {
+  const watch = { workId: 'watch', title: 'Compare offers', until: Date.now() + 86400000, remaining: 2 };
+  const desk = {
+    ...data,
+    monitors: [watch],
+    recentWork: [{ workId: 'report', title: 'Prepare report', status: 'Working' }],
+  };
+  const { click, sent, update } = await render(desk);
+  expect(words(tree.root)).not.toContain(watch.title);
+  await update({ ...desk, agents: [], items: [] });
+  expect(words(tree.root)).toContain(watch.title);
+  expect(words(tree.root)).toContain('Prepare report');
+  await click('Stop watching');
+  expect(sent).toEqual([{ op: 'stopMonitoring', workId: watch.workId }]);
 });

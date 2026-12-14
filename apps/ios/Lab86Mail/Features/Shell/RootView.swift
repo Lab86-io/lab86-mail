@@ -31,6 +31,11 @@ struct RootView: View {
                 showsAuthentication = false
             }
         }
+        #if os(iOS)
+        .onChange(of: environment.sessionStore.state, initial: true) { _, state in
+            environment.homeDecisions.sessionChanged(state, clearWidget: WorkWidgetBridge.clear)
+        }
+        #endif
         .task(id: environment.sessionStore.ownerID) {
             // The plan and the Files choice belong to the signed-in owner.
             environment.trust.activate(ownerID: environment.sessionStore.ownerID)

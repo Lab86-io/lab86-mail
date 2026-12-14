@@ -102,17 +102,24 @@ test('reviewing updated slides never implies they were published', async () => {
       saved(1),
     ),
   ).toContain('visual check');
+  let savedChecks = audit.snapshot();
+  const retry = deliverableReview(savedChecks, async (pending) => {
+    savedChecks = pending;
+  });
+  expect(retry.pending()[0]?.warning).toContain('visual check');
   expect(
-    await audit.check(
+    await retry.check(
       'document_review_slides',
       { ...file, revision: 2, visualReview: { status: 'passed' } },
       saved(2),
     ),
   ).toContain('Publishing');
-  await audit.check('document_publish_google', { ...file, syncedRevision: 1 }, saved(2));
-  expect(audit.pending()[0]?.warning).toContain('Publishing');
-  await audit.check('document_publish_google', { ...file, syncedRevision: 2 }, saved(2));
-  expect(audit.pending()).toHaveLength(0);
+  expect(savedChecks).toEqual([{ id: 'deck', revision: 2, unpublished: true }]);
+  await retry.check('document_publish_google', { ...file, syncedRevision: 1 }, saved(2));
+  expect(retry.pending()[0]?.warning).toContain('Publishing');
+  await retry.check('document_publish_google', { ...file, syncedRevision: 2 }, saved(2));
+  expect(retry.pending()).toHaveLength(0);
+  expect(savedChecks).toEqual([]);
 });
 
 test('a spreadsheet needs actual cell content beyond tab names and formatting', async () => {

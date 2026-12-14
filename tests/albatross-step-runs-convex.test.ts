@@ -294,17 +294,19 @@ describe('the lease', () => {
     const { runId } = await t.mutation(api.albatrossStepRuns.enqueue, enqueueArgs(workId));
     const id = runId as Id<'albatrossStepRuns'>;
     await claimRun(t, runId!, 'a');
+    const fileReviews = [{ id: 'sheet', revision: 3, warning: 'Check totals', unpublished: false }];
     expect(
       await t.mutation(api.albatrossStepRuns.settle, {
         ...caller,
         id,
         token: 'a',
+        fileReviews,
         error: 'socket hang up',
         retryable: true,
       }),
     ).toEqual({ state: 'queued' });
     await t.run((ctx) => ctx.db.patch(id, { availableAt: 0 }));
-    expect(await claimRun(t, runId!, 'b')).toMatchObject({ attempts: 2 });
+    expect(await claimRun(t, runId!, 'b')).toMatchObject({ attempts: 2, fileReviews });
     expect(
       await t.mutation(api.albatrossStepRuns.settle, {
         ...caller,
@@ -350,10 +352,17 @@ describe('the lease', () => {
     const { runId } = await t.mutation(api.albatrossStepRuns.enqueue, enqueueArgs(workId));
     const id = runId as Id<'albatrossStepRuns'>;
     await claimRun(t, runId!);
+    const fileReviews = [{ id: 'slides', revision: 1, unpublished: true }];
+    const fence = { ...caller, id, token: 'token-1' };
+    await t.mutation(api.albatrossStepRuns.progress, { ...fence, fileReviews });
     await endLease(t, id);
     await t.mutation(internal.albatrossStepRuns.expireLost, {});
     expect(await t.query(api.albatrossStepRuns.get, { ...caller, id })).toMatchObject({ state: 'queued' });
-    await claimRun(t, runId!, 'second');
+    expect(await claimRun(t, runId!, 'second')).toMatchObject({ fileReviews });
+    await t.mutation(api.albatrossStepRuns.progress, { ...fence, fileReviews: [] });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.fileReviews).toEqual(fileReviews);
+    await t.mutation(api.albatrossStepRuns.progress, { ...fence, token: 'second', fileReviews: [] });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.fileReviews).toEqual([]);
     await endLease(t, id);
     await t.mutation(internal.albatrossStepRuns.expireLost, {});
     expect(await t.query(api.albatrossStepRuns.get, { ...caller, id })).toMatchObject({

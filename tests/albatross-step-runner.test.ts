@@ -84,6 +84,7 @@ function harness(
     selection?: { account: string; threadId: string }[];
     monitoring?: boolean;
     heartbeatOk?: boolean;
+    failReviewCheckpoint?: boolean;
     parent?: any;
     liveSession?: any;
     runtimes?: any[];
@@ -122,6 +123,9 @@ function harness(
       switch (fnName) {
         case 'albatrossStepRuns:claim':
           return options.run === null ? null : claimedRun(options.run || {});
+        case 'albatrossStepRuns:progress':
+          if (args.fileReviews && options.failReviewCheckpoint) throw Error('offline');
+          return true;
         case 'albatrossStepRuns:heartbeat':
           return options.heartbeatOk ?? true;
         case 'albatrossStepRuns:settle':
@@ -452,13 +456,20 @@ describe('runStepRun', () => {
 
   test('settlement uses current monitoring status and only quiets accepted no-change handoffs', async () => {
     const pair = { account: 'one', threadId: 'thread' };
-    for (const state of ['stopped', 'watching', 'fallback'] as const) {
+    for (const state of ['stopped', 'watching', 'uncertain', 'fallback'] as const) {
       let watching = true;
       const h = harness(
         async ({ tools }) => {
           await tools.read_thread.execute(pair);
           const summary = state === 'stopped' ? 'Terms changed.' : 'No material change.';
-          if (state !== 'fallback') await tools.step_handoff.execute({ outcome: 'done', summary });
+          if (state !== 'fallback')
+            await tools.step_handoff.execute({
+              outcome: 'done',
+              summary,
+              ...(state === 'uncertain'
+                ? { unsure: ['  Calendar unavailable  ', 'Calendar unavailable'] }
+                : {}),
+            });
           watching = state !== 'stopped';
           return { text: summary, usage, totalUsage: usage };
         },
@@ -478,13 +489,25 @@ describe('runStepRun', () => {
           },
         },
       );
+      if (state === 'uncertain')
+        h.deps.notify = async () => {
+          throw Error('offline');
+        };
       await runStepRun('user-1', 'run-1', h.deps);
+      const monitoring = state === 'watching' || state === 'uncertain';
+      if (state === 'uncertain') {
+        expect(h.settled().unsure).toEqual(['Calendar unavailable']);
+        expect(h.deps.reportError).toHaveBeenCalledWith(
+          '[step-runner] handoff notice failed',
+          'run-1',
+          expect.anything(),
+        );
+        expect(h.calls('albatrossStepRuns:settle')).toHaveLength(1);
+      }
       expect(h.settled().outcome).toBe(
-        state === 'fallback' ? 'stopped' : state === 'watching' ? 'ready_for_you' : 'done',
+        state === 'fallback' ? 'stopped' : monitoring ? 'ready_for_you' : 'done',
       );
-      expect(h.settled().next?.detail?.includes('Monitoring is still active') ?? false).toBe(
-        state === 'watching',
-      );
+      expect(h.settled().next?.detail?.includes('Monitoring is still active') ?? false).toBe(monitoring);
       expect(h.calls('albatrossNotifications:queueStepRunHandoff')).toHaveLength(
         state === 'watching' ? 0 : 1,
       );
@@ -519,6 +542,52 @@ describe('runStepRun', () => {
       });
       expect(h.settled().summary).toContain('spreadsheet');
       expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
+      const updates = h.calls('albatrossStepRuns:progress').filter((row) => row.fileReviews);
+      expect(updates[0].fileReviews[0].warning).toContain('Could not verify');
+      expect(updates.at(-1).fileReviews[0].warning).toContain('spreadsheet');
+
+      // Lose the progress write as well as the provider response. The retry
+      // still has to carry the warning through settlement.
+      const first = harness(
+        async ({ tools }) => {
+          await tools.document_create.execute({ kind: 'sheet', title: 'Budget' });
+          throw Object.assign(Error('upstream'), { statusCode: 503 });
+        },
+        { failReviewCheckpoint: true },
+      );
+      first.deps.liftTools = liftToolsForAgent;
+      await runStepRun('user-1', 'run-1', first.deps);
+      expect(first.settled().retryable).toBe(true);
+      const fileReviews = first.settled().fileReviews;
+      expect(fileReviews).toEqual(updates.at(-1).fileReviews);
+      expect(first.deps.reportError).toHaveBeenCalledWith(
+        '[step-runner] file review checkpoint failed',
+        'run-1',
+        expect.anything(),
+      );
+      for (const done of [false, true]) {
+        const retry = harness(
+          async ({ tools }) => {
+            await tools.step_handoff.execute({ outcome: 'done', summary: 'All done' });
+            return { text: '', usage, totalUsage: usage };
+          },
+          {
+            run: {
+              attempts: 2,
+              fileReviews,
+              artifacts: [{ kind: 'document', id: 'sheet', title: 'Budget', url: '/budget' }],
+            },
+            detail: { ...detail, execution: { ...detail.execution, guideSteps: [{ ...step, done }] } },
+          },
+        );
+        await runStepRun('user-1', 'run-1', retry.deps);
+        expect(retry.settled()).toMatchObject({
+          outcome: 'ready_for_you',
+          next: { kind: 'review_document', target: { id: 'sheet', url: '/budget' } },
+        });
+        expect(retry.settled().summary).toContain('spreadsheet');
+        expect(retry.deps.completeWorkStep).not.toHaveBeenCalled();
+      }
     } finally {
       tool.mockRestore();
       checkpoint.mockRestore();

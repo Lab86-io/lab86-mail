@@ -48,6 +48,10 @@ struct WorkThreadView: View {
     // thread-list hooks (docs/albatross-threads.md) and the file importer.
     var body: some View {
         refreshed
+            .onChange(of: environment.composerDrafts.draft(for: route.workID)) { old, next in
+                // Reflect a late voice recovery only while this field still matches its stored draft.
+                if draft == old, !next.isEmpty { draft = next }
+            }
             .onChange(of: draft) { _, next in
                 environment.composerDrafts.set(next, files: pendingFiles, for: route.workID)
             }

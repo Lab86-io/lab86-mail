@@ -35,6 +35,12 @@ final class ComposerDraftStore {
         }
     }
 
+    /// A voice redirect may finish after the sheet or the Work page has closed.
+    /// Keep newer text and attachments in place for the next send.
+    func restoreUnsentNote(_ note: String, for workID: String) {
+        texts[workID] = HoldUndo.restoredDraft(current: draft(for: workID), held: note)
+    }
+
     /// The draft went out, or the person cleared it.
     func clear(for workID: String) {
         texts[workID] = nil

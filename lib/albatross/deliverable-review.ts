@@ -70,13 +70,26 @@ async function problem(word: boolean, result: Written, saved: Saved) {
     return 'Check the file notes for missing content.';
 }
 
-export function deliverableReview() {
-  type Entry = { revision: number; warning?: string; unpublished: boolean };
-  const files = new Map<string, Entry>();
+export type FileReview = { id: string; revision: number; warning?: string; unpublished: boolean };
+
+export function deliverableReview(
+  previous: readonly FileReview[] = [],
+  persist?: (pending: FileReview[]) => Promise<void>,
+) {
+  type Entry = Omit<FileReview, 'id'>;
+  const files = new Map<string, Entry>(previous.map(({ id, ...entry }) => [id, entry]));
+  const snapshot = () =>
+    Array.from(files, ([id, entry]) => ({
+      id,
+      revision: entry.revision,
+      unpublished: entry.unpublished,
+      ...(entry.warning ? { warning: entry.warning } : {}),
+    })).filter((entry) => entry.warning || entry.unpublished);
   const warning = (entry: Entry) =>
     entry.warning ??
     (entry.unpublished ? 'The private file was saved. Publishing did not finish.' : undefined);
   return {
+    snapshot,
     pending: () =>
       Array.from(files, ([id, entry]) => ({ id, revision: entry.revision, warning: warning(entry) })).filter(
         (e) => e.warning,
@@ -89,7 +102,10 @@ export function deliverableReview() {
       // A visual check can update the draft. Only a confirmed sync of that
       // revision can discharge a previous failed publish.
       if (name === 'document_publish_google') {
-        if (current && result.syncedRevision === current.revision) current.unpublished = false;
+        if (current?.unpublished && result.syncedRevision === current.revision) {
+          current.unpublished = false;
+          await persist?.(snapshot());
+        }
         return;
       }
       if (!writes.has(name) || revision === undefined || (current && current.revision > revision)) return;
@@ -100,12 +116,15 @@ export function deliverableReview() {
         warning: 'Could not verify the saved revision. Open it before using it.',
       };
       files.set(id, entry);
+      // If the worker disappears during readback, the retry still requires verification.
+      await persist?.(snapshot());
       try {
         const saved = await read(word ? 'word_document_get' : 'document_get', id);
         entry.warning = await problem(word, result, saved);
       } catch {
         // Losing read access is a review condition. The write already succeeded.
       }
+      await persist?.(snapshot());
       return warning(entry);
     },
   };
