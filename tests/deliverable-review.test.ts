@@ -119,7 +119,7 @@ test('reviewing updated slides never implies they were published', async () => {
   expect(retry.pending()[0]?.warning).toContain('Publishing');
   await retry.check('document_publish_google', { ...file, syncedRevision: 2 }, saved(2));
   expect(retry.pending()).toHaveLength(0);
-  expect(savedChecks).toEqual([{ id: 'deck', revision: 2, unpublished: false }]);
+  expect(savedChecks).toEqual([{ id: 'deck', revision: 2, unpublished: false, syncedRevision: 2 }]);
   const restored = deliverableReview(savedChecks);
   let reads = 0;
   await restored.check('document_edit', { ...file, revision: 1 }, async () => {
@@ -130,6 +130,52 @@ test('reviewing updated slides never implies they were published', async () => {
   expect(restored.pending()).toEqual([]);
   await restored.check('document_edit', { ...file, revision: 3 }, saved(3));
   expect(restored.pending()[0]?.warning).toContain('visual check');
+});
+
+test('a replayed publish error cannot undo a confirmed sync, including after a retry', async () => {
+  const file = { ok: true, documentId: 'brief', revision: 1 };
+  const failed = { ...file, publishError: 'Offline' };
+  const read =
+    (currentRevision: number, text = 'Quarterly results') =>
+    async () => ({
+      document: { documentId: file.documentId, kind: 'doc', currentRevision },
+      text,
+    });
+  const audit = deliverableReview();
+  // A clean private save alone does not confirm publication.
+  await audit.check('document_create', file, read(1));
+  const firstWarning = await audit.check('document_create', failed, read(1));
+  expect(firstWarning).toContain('Publishing');
+  expect(audit.output(failed, firstWarning)).toEqual({ ...failed, reviewWarning: firstWarning });
+  await audit.check('document_publish_google', { ...file, syncedRevision: 1 }, read(1));
+  expect(await audit.check('document_create', failed, read(1))).toBeUndefined();
+  const retry = deliverableReview(audit.snapshot());
+  expect(await retry.check('document_create', failed, read(1))).toBeUndefined();
+  expect(retry.pending()).toEqual([]);
+  expect(retry.output(failed)).toEqual({ ...file, syncedRevision: 1 });
+  expect(failed.publishError).toBe('Offline');
+  // The successful sync must never bypass independent content checks.
+  const warning = await retry.check('document_create', failed, read(1, 'TBD'));
+  expect(warning).toContain('placeholder');
+  expect(retry.output(failed, warning)).toEqual({ ...file, syncedRevision: 1, reviewWarning: warning });
+  expect(await retry.check('document_edit', { ...failed, revision: 2 }, read(2))).toContain('Publishing');
+  await retry.check('document_publish_google', { ...file, syncedRevision: 1 }, read(2));
+  expect(retry.pending()[0]?.warning).toContain('Publishing');
+});
+
+test('a saved Google link confirms only the matching document and revision on readback', async () => {
+  const file = { ok: true, documentId: 'brief', revision: 3, publishError: 'Offline' };
+  const audit = deliverableReview();
+  const check = (documentId: string, syncedRevision: number) =>
+    audit.check('document_create', file, async () => ({
+      document: { documentId, currentRevision: 3, kind: 'doc', google: { syncedRevision } },
+      text: 'Quarterly results',
+    }));
+  expect(await check('other', 3)).toContain('changed');
+  expect(audit.snapshot()[0].unpublished).toBe(true);
+  expect(await check('brief', 2)).toContain('Publishing');
+  expect(await check('brief', 3)).toBeUndefined();
+  expect(audit.snapshot()).toEqual([{ id: 'brief', revision: 3, syncedRevision: 3, unpublished: false }]);
 });
 
 test('a spreadsheet needs actual cell content beyond tab names and formatting', async () => {

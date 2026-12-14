@@ -337,7 +337,10 @@ describe('the lease', () => {
     const { runId } = await t.mutation(api.albatrossStepRuns.enqueue, enqueueArgs(workId));
     const id = runId as Id<'albatrossStepRuns'>;
     await claimRun(t, runId!, 'a');
-    const fileReviews = [{ id: 'sheet', revision: 3, warning: 'Check totals', unpublished: false }];
+    const fileReviews = [
+      { id: 'sheet', revision: 3, warning: 'Check totals', unpublished: false },
+      { id: 'published', revision: 2, syncedRevision: 2, unpublished: false },
+    ];
     expect(
       await t.mutation(api.albatrossStepRuns.settle, {
         ...caller,

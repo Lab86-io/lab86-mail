@@ -565,7 +565,7 @@ export function liftToolsForAgent(
           const warning = await fileReview.check(name, result as any, (tool, documentId) =>
             lifted[tool].execute({ documentId }, { abortSignal: options?.abortSignal }),
           );
-          return warning ? { ...(result as object), reviewWarning: warning } : result;
+          return fileReview.output(result, warning);
         } catch (error) {
           console.warn('[agent-tool-error]', {
             runId: context.runId,
