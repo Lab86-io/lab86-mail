@@ -317,6 +317,39 @@ describe('runStepRun', () => {
       expect(h.settled().summary).toContain(complete ? 'Costs' : 'could not be fully checked');
     }
   });
+  test('losing access after the last read suppresses the proposed result and its notification', async () => {
+    const pair = { account: 'primary', threadId: 'quote' };
+    let available = true;
+    const h = harness(
+      async ({ tools }) => {
+        expect(await tools.read_thread.execute(pair)).toMatchObject({ incomplete: false });
+        await tools.step_handoff.execute({ outcome: 'done', summary: 'The quoted price is $10.' });
+        // The filing moves while the model is finishing its response.
+        available = false;
+        return { text: '', usage, totalUsage: usage };
+      },
+      {
+        run: { trigger: 'conductor' },
+        get selection() {
+          return available ? [pair] : undefined;
+        },
+        detail: {
+          ...detail,
+          work: {
+            ...detail.work,
+            agentAssignment: { mode: 'research', selection: { threads: [pair] } },
+          },
+        },
+      },
+    );
+    expect(await runStepRun('user-1', 'run-1', h.deps)).toEqual({ state: 'failed' });
+    expect(h.settled().error).toContain('selected mail is no longer available');
+    expect(h.settled().summary).toBeUndefined();
+    expect(h.deps.completeWorkStep).not.toHaveBeenCalled();
+    expect(h.calls('albatrossNotifications:queueStepRunHandoff')).toHaveLength(0);
+    expect(h.deps.notify).not.toHaveBeenCalled();
+  });
+
   test('only opted-in investigations consult related mail and prepare new private files, never on a recheck', async () => {
     const pair = { account: 'primary', threadId: 'thread' };
     const other = { account: 'secondary', threadId: 'thread' };
