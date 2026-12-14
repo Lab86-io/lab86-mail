@@ -25,3 +25,14 @@ test('the review must still be visible after approval before opening the investi
   expect(action).toMatch(/guard await model\.submit\([^\n]+\),\s+isVisible else \{ return \}\s+dismiss\(\)/);
   expect(action.indexOf('navigation.openWork(')).toBeGreaterThan(action.indexOf('isVisible else'));
 });
+
+test('sign-out only dismisses Live Activities that belonged to the departing session', () => {
+  const source = readFileSync('apps/ios/Lab86Mail/Core/Widget/TodayWidgetBridge.swift', 'utf8');
+  const clear = source.slice(source.indexOf('static func clear()', source.indexOf('enum WorkWidgetBridge')));
+  const [snapshot, cleanup] = clear.split('Task {');
+  expect(snapshot).toContain('Set(Activity<WorkActivity>.activities.map(\\.id))');
+  expect(cleanup).toContain(
+    'for activity in Activity<WorkActivity>.activities where ids.contains(activity.id)',
+  );
+  expect(cleanup).toContain('await activity.end(nil, dismissalPolicy: .immediate)');
+});

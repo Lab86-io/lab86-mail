@@ -111,8 +111,13 @@ extension MailAgentDesk {
     static func clear() {
         if let url = WorkPulse.file { try? FileManager.default.removeItem(at: url) }
         WidgetCenter.shared.reloadTimelines(ofKind: WorkPulse.kind)
-        for activity in Activity<WorkActivity>.activities {
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        // Capture only IDs across the task boundary. A later sign-in may start a new activity.
+        let ids = Set(Activity<WorkActivity>.activities.map(\.id))
+        guard !ids.isEmpty else { return }
+        Task {
+            for activity in Activity<WorkActivity>.activities where ids.contains(activity.id) {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
         }
     }
 }
