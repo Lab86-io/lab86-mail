@@ -130,6 +130,32 @@ async function monitors(ctx: QueryCtx, userId: string) {
   return active;
 }
 
+function ownerAgents(ctx: QueryCtx, userId: string) {
+  return ctx.db
+    .query('mailAgents')
+    .withIndex('by_user', (q) => q.eq('userId', userId))
+    .order('desc')
+    .collect();
+}
+
+// Agent removal cleans up items asynchronously. Filter by the owner's
+// remaining agents (at most 12) before counting or limiting any page.
+async function visibleItems(
+  ctx: QueryCtx,
+  userId: string,
+  agents: Agent[],
+  attention: boolean,
+  limit: number,
+) {
+  if (!agents.length) return [];
+  return ctx.db
+    .query('mailAgentItems')
+    .withIndex('by_user_attention', (q) => q.eq('userId', userId).eq('attention', attention))
+    .order('desc')
+    .filter((q) => q.or(...agents.map((agent) => q.eq(q.field('agentId'), agent._id))))
+    .take(limit);
+}
+
 export const desk = query({
   args: {
     internalSecret: auth.internalSecret,
@@ -140,22 +166,16 @@ export const desk = query({
     const userId = await owner(ctx, args);
     const { agentId } = args;
     if (agentId) await owned(ctx, userId, agentId);
-    const agents = await ctx.db
-      .query('mailAgents')
-      .withIndex('by_user', (q) => q.eq('userId', userId))
-      .order('desc')
-      .collect();
-    const rows = async (attention: boolean) =>
-      (agentId
+    const agents = await ownerAgents(ctx, userId);
+    const rows = (attention: boolean) =>
+      agentId
         ? ctx.db
             .query('mailAgentItems')
             .withIndex('by_agent_attention', (q) => q.eq('agentId', agentId).eq('attention', attention))
-        : ctx.db
-            .query('mailAgentItems')
-            .withIndex('by_user_attention', (q) => q.eq('userId', userId).eq('attention', attention))
-      )
-        .order('desc')
-        .take(101);
+            .order('desc')
+            .filter((q) => q.eq(q.field('userId'), userId))
+            .take(101)
+        : visibleItems(ctx, userId, agents, attention, 101);
     const [review, recent] = await Promise.all([rows(true), rows(false)]);
     return {
       recentWork: agentId ? [] : await recentWork(ctx, userId),
@@ -165,9 +185,7 @@ export const desk = query({
         .filter((a) => a.status === 'connected')
         .map(({ accountId, email }) => ({ accountId, email })),
       agents,
-      items: [...review.slice(0, 100), ...recent.slice(0, 100)].filter((i) =>
-        agents.some((a) => a._id === i.agentId),
-      ),
+      items: [...review.slice(0, 100), ...recent.slice(0, 100)],
       more: review.length > 100 || recent.length > 100,
     };
   },
@@ -177,18 +195,12 @@ export const attention = query({
   args: { internalSecret: auth.internalSecret, userId: v.optional(v.string()) },
   handler: async (ctx, args): Promise<AgentDesk> => {
     const userId = await owner(ctx, args);
-    const rows = await ctx.db
-      .query('mailAgentItems')
-      .withIndex('by_user_attention', (q) => q.eq('userId', userId).eq('attention', true))
-      .order('desc')
-      .take(25);
-    const agents = await Promise.all(
-      [...new Set(rows.map((row) => row.agentId))].map((id) => ctx.db.get(id)),
-    );
-    const visible = agents.filter((a): a is Agent => a !== null && a.userId === userId);
+    const agents = await ownerAgents(ctx, userId);
+    const rows = await visibleItems(ctx, userId, agents, true, 25);
+    const items = rows.slice(0, 24);
     return {
-      agents: visible,
-      items: rows.slice(0, 24).filter((i) => visible.some((a) => a._id === i.agentId)),
+      agents: agents.filter((agent) => items.some((item) => item.agentId === agent._id)),
+      items,
       more: rows.length > 24,
       accounts: rows.length
         ? (await accounts(ctx, userId))
@@ -205,12 +217,8 @@ export const count = query({
   args: {},
   handler: async (ctx) => {
     const userId = await owner(ctx, {});
-    return (
-      await ctx.db
-        .query('mailAgentItems')
-        .withIndex('by_user_attention', (q) => q.eq('userId', userId).eq('attention', true))
-        .take(100)
-    ).length;
+    const agents = await ownerAgents(ctx, userId);
+    return (await visibleItems(ctx, userId, agents, true, 100)).length;
   },
 });
 
