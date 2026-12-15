@@ -226,7 +226,7 @@ export function PreparedWorkCard({
     </article>
   );
 }
-export function PreparedWork() {
+export function PreparedWork({ compact = false }: { compact?: boolean } = {}) {
   const client = useQueryClient();
   const state = useQuery({
     queryKey: ['brief-preparations'],
@@ -243,14 +243,8 @@ export function PreparedWork() {
     },
   });
   if (!state.data?.items?.length && !state.error && !change.isSuccess && !change.error) return null;
-  return (
-    <section aria-labelledby="prepared-work-heading" className="mx-auto mt-8 w-full max-w-[620px] px-1">
-      <h2 id="prepared-work-heading" className="text-[17px] font-semibold">
-        Prepared for you
-      </h2>
-      <p className="mb-3 mt-1 text-xs text-[var(--color-text-muted)]">
-        Research and draft files, updated as sources change. These stay in your Brief until you adopt them.
-      </p>
+  const content = (
+    <>
       {state.error || change.error ? (
         <p role="alert" className="mb-3 text-sm text-[var(--color-danger)]">
           {(state.error || change.error)?.message}
@@ -278,6 +272,32 @@ export function PreparedWork() {
           )}
         </p>
       ) : null}
+    </>
+  );
+  if (compact) {
+    const count = state.data?.items?.length ?? 0;
+    if (!count) return content;
+    return (
+      <details
+        className="group border-b border-[var(--color-border)]"
+        open={state.error || change.error ? true : undefined}
+      >
+        <summary className="cursor-pointer py-3 text-[13.5px] font-medium text-[var(--color-accent)]">
+          Review {count} prepared {count === 1 ? 'draft' : 'drafts'}
+        </summary>
+        {content}
+      </details>
+    );
+  }
+  return (
+    <section aria-labelledby="prepared-work-heading" className="mx-auto mt-8 w-full max-w-[620px] px-1">
+      <h2 id="prepared-work-heading" className="text-[17px] font-semibold">
+        Prepared for you
+      </h2>
+      <p className="mb-3 mt-1 text-xs text-[var(--color-text-muted)]">
+        Research and draft files, updated as sources change. These stay in your Brief until you adopt them.
+      </p>
+      {content}
     </section>
   );
 }

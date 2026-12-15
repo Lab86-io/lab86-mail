@@ -14,7 +14,7 @@ export function createHandoffsGet(deps = defaults) {
       const user = await deps.requireCurrentUser();
       const items = await deps.convexQuery<unknown[]>(api.albatrossStepRuns.openHandoffs, {
         userId: user.userId,
-        limit: 8,
+        limit: 20,
       });
       return Response.json({ ok: true, items: items || [] });
     } catch (error) {

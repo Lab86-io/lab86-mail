@@ -2,9 +2,10 @@ import { afterEach, expect, test } from 'bun:test';
 import type { UseQueryResult } from 'convex/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { HomeDecisions } from '../components/agents/AgentReviewLink';
+import { HomeDecisions, openHomeThread } from '../components/agents/AgentReviewLink';
 import { AgentWorkspace } from '../components/agents/AgentSurface';
 import { ThreadsCard } from '../components/ai-elements/shapes/ThreadsCard';
+import { decisionActions } from '../components/needs-you/HomeActions';
 import { resolveToolShape } from '../lib/ai/tool-shapes';
 import { useClientStore } from '../lib/client-state';
 import type { AgentCommand, AgentDesk, AgentItem, MailAgent } from '../lib/mail/agents';
@@ -284,4 +285,40 @@ test('removing the selected tracker in another window leaves active watches and 
   expect(words(tree.root)).toContain('Prepare report');
   await click('Stop watching');
   expect(sent).toEqual([{ op: 'stopMonitoring', workId: watch.workId }]);
+});
+
+test('Home offers the right review for each open decision without executing it', () => {
+  const seen: string[] = [];
+  const rows = decisionActions(
+    {
+      ...data,
+      items: [
+        ...data.items,
+        { ...item, _id: 'retry', status: 'failed' },
+        { ...item, _id: 'check', status: 'uncertain' },
+      ],
+    },
+    (id) => seen.push(id),
+    false,
+  );
+  expect(rows.map((row) => row.verb)).toEqual(['Review reply', 'Review error', 'Check result']);
+  rows[2].act();
+  rows[1].open();
+  expect(seen).toEqual(['check', 'retry']);
+  expect(decisionActions(data, () => {}, true)[0].disabled).toBe(true);
+});
+
+test('opening a source keeps Home mounted and targets the thread on the right account', () => {
+  const previous = useClientStore.getState();
+  try {
+    useClientStore.setState({ primaryView: 'today', threadAccount: 'other', selectedThreadId: 'old' });
+    openHomeThread('work', 'mail');
+    expect(useClientStore.getState()).toMatchObject({
+      primaryView: 'today',
+      threadAccount: 'work',
+      selectedThreadId: 'mail',
+    });
+  } finally {
+    useClientStore.setState(previous);
+  }
 });

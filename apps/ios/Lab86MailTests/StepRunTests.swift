@@ -331,6 +331,21 @@ struct StepRunTests {
         #expect(StepRunNextBehaviour.markStepDone.showsPrimaryButton)
     }
 
+    @Test func homeMatchesExactQuestionsAndApprovalsAndExcludesRunningSteps() {
+        let question = TodayRow(entry: .albatross(NeedsYouExtra(id: "question:q", kind: .question)), urgent: true)
+        let approval = TodayRow(entry: .albatross(NeedsYouExtra(id: "approval:a", kind: .approval)), urgent: true)
+        func queue(_ run: StepRunView) -> [String] {
+            let step = StepHandoffItem(workID: "work_1", workTitle: "Hours", run: run)
+            return TodayPage.actions(rows: [question, approval], decisions: [], steps: [step]).map(\.id)
+        }
+        let expected = ["question:q", "approval:a"]
+        #expect(queue(Self.handoff(.yourTurn, next: Self.next(.answer, target: .init(kind: .question, id: "q")))) == expected)
+        #expect(queue(Self.handoff(.yourTurn, next: Self.next(.approve, target: .init(kind: .approval, id: "a")))) == expected)
+        #expect(queue(Self.handoff(.yourTurn, next: Self.next(.approve, target: .init(kind: .approval, id: "b")))) == expected + ["handoff:run_h"])
+        let running = StepRunView(id: "r", workID: "work_1", stepKey: "key", stepTitle: "Hours", state: .running)
+        #expect(queue(running) == expected)
+    }
+
     /// A handed-off run with one next action, for the button table.
     private static func handoff(
         _ outcome: StepRunView.Outcome?,

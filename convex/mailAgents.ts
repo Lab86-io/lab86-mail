@@ -181,15 +181,15 @@ export const attention = query({
       .query('mailAgentItems')
       .withIndex('by_user_attention', (q) => q.eq('userId', userId).eq('attention', true))
       .order('desc')
-      .take(4);
+      .take(25);
     const agents = await Promise.all(
       [...new Set(rows.map((row) => row.agentId))].map((id) => ctx.db.get(id)),
     );
     const visible = agents.filter((a): a is Agent => a !== null && a.userId === userId);
     return {
       agents: visible,
-      items: rows.filter((i) => visible.some((a) => a._id === i.agentId)),
-      more: rows.length > 3,
+      items: rows.slice(0, 24).filter((i) => visible.some((a) => a._id === i.agentId)),
+      more: rows.length > 24,
       accounts: rows.length
         ? (await accounts(ctx, userId))
             .filter((a) => a.status === 'connected')

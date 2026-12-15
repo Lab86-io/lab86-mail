@@ -26,9 +26,13 @@ describe('desktop brief chrome composition', () => {
     // An older HTML edition has no native masthead, so the source line and
     // the Reconnect rows lead the legacy branch (round 2).
     expect(body).toMatch(
-      /BriefDocumentView\([\s\S]+\} else \{\s+LazyVStack\([^\n]+\{(?:\s+\/\/[^\n]*)*\s+sourceStrip\s+(?:NarrativeBriefView\([^\n]+\)|narrativeView)\s+DailyBriefView\(/,
+      /BriefDocumentView\([\s\S]+\} else \{\s+LazyVStack\([^\n]+\{(?:\s+\/\/[^\n]*)*\s+sourceStrip\s+editionActions\s+(?:NarrativeBriefView\([^\n]+\)|narrativeView)\s+DailyBriefView\(/,
     );
     expect(body.match(/^\s+sourceStrip$/gm)).toHaveLength(2);
+    expect(body.match(/^\s+editionActions$/gm)).toHaveLength(2);
+    expect(today).toMatch(
+      /private var editionActions:[\s\S]*?if store\.showsLatestDailyReport \{[\s\S]*?TodayNeedsYouSection\(/,
+    );
     expect(body).toMatch(/\.padding\(\.bottom, 32\)\s+\}\s+\}\s+\.background/);
     expect(body.match(/\.onScrollGeometryChange\(/g)).toHaveLength(1);
     expect(body).toContain('containerWidth: min(geometry.containerSize.width, 920)');

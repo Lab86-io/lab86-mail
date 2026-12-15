@@ -29,6 +29,16 @@ struct MailAgentDesk: Decodable {
         let values: [String]?
         var id: String { _id }
         var needsReview: Bool { ["ready", "failed", "uncertain"].contains(status) }
+        func reviewLabel(action: String?) -> String {
+            if status == "failed" { return "Review error" }
+            if status == "uncertain" { return "Check result" }
+            switch action {
+            case "reply": return "Review reply"
+            case "task": return "Review task"
+            case "research": return "Review research"
+            default: return "Review"
+            }
+        }
         var lane: String {
             if needsReview { return "Needs review" }
             return ["queued", "reading", "executing", "tracked"].contains(status) ? "In progress" : "History"
@@ -478,7 +488,7 @@ struct MailAgentsView: View {
     }
 }
 
-private struct AgentReview: View {
+struct AgentReview: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
     let model: MailAgentModel
@@ -866,42 +876,5 @@ private struct AgentRequestField: View {
             onOpen()
             environment.navigation.openWork(id: id, title: String(instruction.prefix(140)))
         }
-    }
-}
-
-
-// The home page and Agents open the same decision, including its version fence.
-struct HomeMailDecisions: View {
-    @Environment(AppEnvironment.self) private var environment
-    #if os(iOS)
-    private var model: MailAgentModel { environment.homeDecisions }
-    #else
-    @Environment(\.scenePhase) private var phase
-    @State private var model = MailAgentModel(attentionOnly: true)
-    #endif
-    @State private var selected: MailAgentDesk.Item?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let item = model.desk(for: environment.sessionStore.ownerID)?.items.first(where: { $0.needsReview }) {
-                HStack(spacing: 12) {
-                    Button { selected = item } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.label).font(.caption.weight(.semibold)).foregroundStyle(.tint)
-                            Text(item.summary?.nilIfBlank ?? item.subject).lineLimit(2)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain)
-                    Button("All decisions") { environment.navigation.selectPrimary(.agents) }
-                }.font(.subheadline).padding(.horizontal).padding(.vertical, 6)
-            } else if let failure = model.failure {
-                Button(failure) { Task { await model.refresh(environment) } }.font(.caption)
-            }
-        }
-        .sheet(item: $selected) { item in AgentReview(model: model, item: item) }
-        #if !os(iOS)
-        .task(id: phase) {
-            if phase == .active { await model.follow(environment) }
-        }
-        #endif
     }
 }

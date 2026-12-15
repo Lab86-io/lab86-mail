@@ -106,12 +106,7 @@ struct TodayView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if store.showsLatestDailyReport {
-                HomeMailDecisions().id(environment.sessionStore.ownerID)
-            }
-            todayBody
-        }
+        VStack(spacing: 0) { todayBody }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -304,7 +299,7 @@ struct TodayView: View {
     }
 
     /// The live page (docs/research/today-live-2026-11-04.md): the painting,
-    /// the note, Needs you, the day, and at most two short facts. No stories.
+    /// Needs you, the day, and at most two short facts. No stories.
     /// What is live and not part of the edition follows, as on the web.
     private var livePageBody: some View {
         ScrollView {
@@ -321,8 +316,6 @@ struct TodayView: View {
                         onRetryCalendar: { await refreshTodayPage() }
                     )
                 }
-                ReadyForYouSection()
-                PreparedWorkSection()
                 sourceStrip
                     .padding(.top, 16)
                     .padding(.bottom, 32)
@@ -421,7 +414,7 @@ struct TodayView: View {
                 )
                 sourceStrip
                     .modifier(TodayColumn(trailingReserve: trailingReserve))
-                todayDeck
+                editionActions
                     .modifier(TodayColumn(trailingReserve: trailingReserve))
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     liveLayer(now: context.date)
@@ -470,9 +463,7 @@ struct TodayView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     DailyBriefMasthead(generatedAt: report.generatedAt, art: report.art, kind: report.kind)
                     sourceStrip
-                    if BriefOwnerMounts.mountsReadyForYou(hasReport: true, showsLatest: store.showsLatestDailyReport) {
-                        ReadyForYouSection()
-                    }
+                    editionActions
                     if BriefOwnerMounts.mountsNarrative(document) {
                         narrativeView
                     }
@@ -513,6 +504,7 @@ struct TodayView: View {
                     // source line, the Reconnect rows, and the trial note
                     // lead the page (round 2).
                     sourceStrip
+                    editionActions
                     narrativeView
                     DailyBriefView(
                         report: report,
@@ -560,33 +552,20 @@ struct TodayView: View {
         }
     }
 
-    /// The deck under the plate: one sentence about the shape of the day. The
-    /// plate already carries the date, so this never repeats it.
-    private var todayDeck: some View {
-        Text(dayShape)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 2)
-            .padding(.bottom, 18)
-            .overlay(alignment: .bottom) { Divider() }
-    }
-
-    /// What needs the user today: approvals waiting, plus every Albatross
-    /// that cannot move without them. The deck counts them. The page no longer
-    /// lists them; that list is the Work page.
-    private var needsYouCount: Int {
-        store.approvals.count + store.workExecution.needsYou.count
-    }
-
-    private var dayShape: String {
-        TodayComposition.dayShapeLine(
-            needsYouCount: needsYouCount,
-            eventCount: store.todaysEvents.count,
-            capacity: .normal
-        )
+    /// Written editions keep their stories. The user's pending questions,
+    /// approvals, mail reviews and handoffs share the live page's controls.
+    @ViewBuilder private var editionActions: some View {
+        if store.showsLatestDailyReport {
+            let now = Date()
+            let extras = NeedsYouPresentation.extras(questions: store.pendingQuestions, approvals: store.approvals)
+            let groups = NeedsYouGrouping.groups(
+                items: [], extras: extras, now: NeedsYouClock.millis(now), timezone: environment.needsYou.timezone
+            )
+            TodayNeedsYouSection(list: TodayPage.rows(groups: groups, cap: .max), now: now, listWidth: 0)
+                .id(environment.sessionStore.ownerID)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+        }
     }
 
     /// The conversations the letter below already lists, as "account:thread"
@@ -748,10 +727,6 @@ struct TodayView: View {
 
     @ViewBuilder
     private func briefContent(_ report: DailyReportModel?) -> some View {
-        // The step runner's handoffs come first, before the editorial body.
-        if BriefOwnerMounts.mountsReadyForYou(hasReport: report != nil, showsLatest: store.showsLatestDailyReport) {
-            ReadyForYouSection()
-        }
         // An editorial edition places the narrative in its own body.
         if BriefOwnerMounts.mountsNarrative(
             report.flatMap { Self.rendersNativeDocument($0) ? $0.document : nil }

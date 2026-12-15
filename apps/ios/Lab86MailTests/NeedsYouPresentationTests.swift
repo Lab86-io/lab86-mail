@@ -155,6 +155,16 @@ struct NeedsYouPresentationTests {
         #expect(invite.line == invite.queueDetail)
         let extras = NeedsYouPresentation.extras(questions: [], approvals: [invite])
         #expect(extras[0].line == invite.queueDetail)
+        #expect(TodayPage.pendingApproval(for: extras[0].id, in: [invite]) == invite)
+        #expect(TodayPage.pendingApproval(for: "approval:other", in: [invite]) == nil)
+        let changed = try #require(ApprovalSummary(json: .object([
+            "_id": .string("ap2"), "detail": .string("Different invitees")
+        ])))
+        #expect(TodayPage.pendingApproval(for: extras[0].id, in: [changed]) != invite)
+        let claimed = try #require(ApprovalSummary(json: .object([
+            "_id": .string("ap2"), "status": .string("claiming")
+        ])))
+        #expect(TodayPage.pendingApproval(for: extras[0].id, in: [claimed]) == nil)
         // An older row has no queue words, and it keeps the older line.
         let older = try #require(ApprovalSummary(json: .object(["_id": .string("ap3")])))
         #expect(older.queueDetail == nil)

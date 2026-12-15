@@ -8,6 +8,8 @@
 
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AgentReviewLink, openAgents, openHomeThread } from '@/components/agents/AgentReviewLink';
+import { DailyCheckin } from '@/components/albatross/DailyCheckin';
 import type { NotificationAction, NotificationItem } from '@/components/notifications/model';
 import { useNotificationActions } from '@/components/notifications/NotificationsSurface';
 import { BriefLiveLayer } from '@/components/report/live-layer';
@@ -22,13 +24,8 @@ import type {
 import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { groupNeedsYou, isClosedObligation, type LaterOption, laterOptions } from '@/lib/obligations/groups';
 import { canSendReply, closeReasonLabel } from '@/lib/obligations/labels';
-import {
-  scheduleLines,
-  type TodayRow,
-  type TodayScheduleEvent,
-  todayNote,
-  todayRows,
-} from '@/lib/obligations/today-page';
+import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
+import { type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
 import {
   postObligationAlbatross,
   postObligationDraft,
@@ -36,10 +33,10 @@ import {
   requestNeedsYouItem,
   useNeedsYouSnapshot,
 } from './data';
+import { type HomeAction, HomeActionRow, HomeActions } from './HomeActions';
 import { NeedsYouGate } from './NeedsYouGate';
 import { NeedsYouRow } from './NeedsYouRow';
 import { COPIED_MS, sonnerNeedsYouNotifier } from './NeedsYouView';
-import { TodayNote } from './TodayNote';
 import { TodaySchedule, useDayEvents } from './TodaySchedule';
 import { useNeedsYou } from './useNeedsYou';
 import { type ObligationPost, useObligationActions } from './useObligationActions';
@@ -63,9 +60,12 @@ export interface TodayNeedsYouProps {
   sendReply: (obligation: ObligationView, body: string) => Promise<ObligationReplyResponse>;
   startAlbatross: (obligation: ObligationView) => Promise<ObligationAlbatrossResponse>;
   copyText?: (text: string) => Promise<void>;
-  /** The row itself: the item on the Needs you page. */
+  /** Mail rows can go straight to their thread. Other items retain the detail view. */
+  onOpenMail?: (accountId: string, threadId: string) => void;
   onOpenItem: (id: string) => void;
-  onOpenPage: () => void;
+  homeActions?: readonly HomeAction[];
+  moreDecisions?: boolean;
+  footer?: ReactNode;
   onOpenWork: (workId: string) => void;
   onAlbatrossAction: (item: NotificationItem, action: NotificationAction) => void;
 }
@@ -82,7 +82,9 @@ export function TodayNeedsYou({
   startAlbatross,
   copyText = (text) => navigator.clipboard.writeText(text),
   onOpenItem,
-  onOpenPage,
+  onOpenMail,
+  homeActions = [],
+  moreDecisions = false,
   onOpenWork,
   onAlbatrossAction,
 }: TodayNeedsYouProps) {
@@ -91,7 +93,10 @@ export function TodayNeedsYou({
   // Rows that the user closed or put off: they stay in place for the Undo
   // window, then leave with a height collapse. The map holds the leave time.
   const [leaving, setLeaving] = useState<
-    ReadonlyMap<string, { until: number; word?: string; undoable: boolean; others: ObligationView[] }>
+    ReadonlyMap<
+      string,
+      { index: number; until: number; word?: string; undoable: boolean; others: ObligationView[] }
+    >
   >(() => new Map());
   const [replyId, setReplyId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<string, DraftState>>(() => new Map());
@@ -101,39 +106,9 @@ export function TodayNeedsYou({
 
   const merged = useMemo(() => actions.merge(items), [actions, items]);
   const groups = useMemo(() => groupNeedsYou(merged, extras, now, timezone), [merged, extras, now, timezone]);
-  const list = useMemo(() => todayRows(groups), [groups]);
+  const [expanded, setExpanded] = useState(false);
+  const list = useMemo(() => todayRows(groups, Infinity), [groups]);
   const later = useMemo(() => laterOptions(now, timezone), [now, timezone]);
-
-  // The rows in view: the open list, with the rows that leave still in their
-  // old place. A row that comes back (Undo) keeps its place too.
-  const rows = useMemo(() => {
-    const byId = new Map<string, TodayRow<NotificationItem>>();
-    for (const row of list.rows) byId.set(row.entry.id, row);
-    for (const [id, stay] of leaving) {
-      if (byId.has(id)) continue;
-      const obligation = merged.find((item) => item.id === id);
-      if (obligation) byId.set(id, { entry: { type: 'obligation', id, obligation }, others: stay.others });
-    }
-    const ordered: TodayRow<NotificationItem>[] = [];
-    const seen = new Set<string>();
-    for (const id of orderRef.current) {
-      const row = byId.get(id);
-      if (row && !seen.has(id)) {
-        ordered.push(row);
-        seen.add(id);
-      }
-    }
-    for (const row of list.rows) {
-      if (!seen.has(row.entry.id)) {
-        ordered.push(row);
-        seen.add(row.entry.id);
-      }
-    }
-    return ordered;
-  }, [list.rows, leaving, merged]);
-  useEffect(() => {
-    orderRef.current = rows.map((row) => row.entry.id);
-  }, [rows]);
 
   // Each leaving row leaves at its time.
   useEffect(() => {
@@ -160,10 +135,10 @@ export function TodayNeedsYou({
   );
 
   const leave = useCallback(
-    (id: string, until: number | undefined, word?: string, others: ObligationView[] = []) => {
+    (id: string, index: number, until: number | undefined, word?: string, others: ObligationView[] = []) => {
       const undoable = Boolean(until && until > Date.now());
       const at = undoable && until ? until : Date.now() + LEAVE_WITHOUT_UNDO_MS;
-      setLeaving((current) => new Map(current).set(id, { until: at, word, undoable, others }));
+      setLeaving((current) => new Map(current).set(id, { index, until: at, word, undoable, others }));
     },
     [],
   );
@@ -178,12 +153,14 @@ export function TodayNeedsYou({
     ) => {
       // The server starts the Undo window when the lead closes, so the row's window
       // starts no later than that, however long the other notices take.
+      const index = orderRef.current.indexOf(obligation.id);
       const until = action.action === 'rsvp' ? undefined : Date.now() + UNDO_WINDOW_MS;
       // The other notices follow only after the lead closes: a failed lead leaves all of them open.
       if (!(await actions.act(obligation, action))) return;
       const results = [true, ...(await Promise.all(others.map((member) => actions.act(member, action))))];
       leave(
         obligation.id,
+        index,
         until,
         word,
         others.filter((_, index) => results[index + 1]),
@@ -252,12 +229,13 @@ export function TodayNeedsYou({
     async (obligation: ObligationView) => {
       const body = drafts.get(obligation.id)?.body.trim();
       if (!body) return;
+      const index = orderRef.current.indexOf(obligation.id);
       setSending(obligation.id);
       setSendError(null);
       try {
         const response = await sendReply(obligation, body);
         actions.override(response.obligation);
-        leave(obligation.id, response.undoUntil);
+        leave(obligation.id, index, response.undoUntil);
         setReplyId(null);
       } catch (caught) {
         setSendError(
@@ -279,7 +257,37 @@ export function TodayNeedsYou({
     [startAlbatross, actions, onOpenWork],
   );
 
-  if (!rows.length) return null;
+  // Keep due items first, then give each kind of work a turn before
+  // filling the rest. A long run of reviews cannot crowd out every reply.
+  const rows = list.rows;
+  const queue: (TodayRow<NotificationItem> | HomeAction)[] = rows.filter((row) => row.urgent);
+  const sources = [
+    homeActions.filter((action) => action.kind === 'decision'),
+    homeActions.filter((action) => action.kind === 'handoff'),
+    rows.filter((row) => !row.urgent),
+  ];
+  for (let i = 0; i < Math.max(...sources.map((source) => source.length)); i++) {
+    for (const source of sources) if (source[i]) queue.push(source[i]);
+  }
+  const openCount = list.open + homeActions.length;
+  const visible = queue.filter(
+    (row, index) => expanded || index < TODAY_NEEDS_YOU_CAP || ('entry' in row && row.entry.id === replyId),
+  );
+  // Capture positions in the combined list, including decisions and handoffs.
+  // Undo stays at the tap point even when the row loses its due date.
+  for (const [id, stay] of [...leaving].sort((a, b) => a[1].index - b[1].index)) {
+    if (visible.some((row) => 'entry' in row && row.entry.id === id)) continue;
+    const obligation = merged.find((item) => item.id === id);
+    if (obligation)
+      visible.splice(Math.max(0, stay.index), 0, {
+        entry: { type: 'obligation', id, obligation },
+        others: stay.others,
+      });
+  }
+  useEffect(() => {
+    orderRef.current = visible.map((row) => ('entry' in row ? row.entry.id : row.id));
+  }, [visible]);
+  if (!visible.length && !moreDecisions) return null;
   // A row answers for all of its notices, so a failure of any of them shows on it.
   const errorFor = (row: TodayRow<NotificationItem>) =>
     actions.error && [row.entry.id, ...row.others.map((other) => other.id)].includes(actions.error.id)
@@ -292,25 +300,35 @@ export function TodayNeedsYou({
         <h2 className="font-display text-[17px] font-medium tracking-tight text-[var(--color-text)]">
           Needs you
         </h2>
-        {list.more > 0 ? (
-          <span className="flex items-baseline gap-2">
-            <span className="text-[13px] tabular-nums text-[var(--color-text-muted)]">
-              {list.rows.length} of {list.open}
+        <span className="flex items-baseline gap-3 text-[13px] tabular-nums text-[var(--color-text-muted)]">
+          {openCount > 0 ? (
+            <span>
+              {openCount}
+              {moreDecisions ? '+' : ''} open
             </span>
+          ) : null}
+          {openCount > TODAY_NEEDS_YOU_CAP ? (
             <button
               type="button"
               data-today-more
-              onClick={onOpenPage}
-              className="rounded-ui text-[13px] font-medium text-[var(--color-accent)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((value) => !value)}
+              className="rounded-ui font-medium text-[var(--color-accent)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
             >
-              View all
+              {expanded ? 'Show fewer' : 'View all'}
             </button>
-          </span>
-        ) : null}
+          ) : null}
+        </span>
       </div>
       <ul className="border-t border-[var(--color-border)]">
         <AnimatePresence initial={false}>
-          {rows.map((row, rowIndex) => {
+          {visible.map((row, rowIndex) => {
+            if (!('entry' in row))
+              return (
+                <motion.li key={row.id} layout={!reduceMotion} initial={false}>
+                  <HomeActionRow action={row} />
+                </motion.li>
+              );
             const { entry, others } = row;
             const obligation = entry.type === 'obligation' ? entry.obligation : null;
             const leavingEntry = leaving.get(entry.id);
@@ -353,7 +371,12 @@ export function TodayNeedsYou({
                     onOpen={() =>
                       entry.type === 'albatross'
                         ? entry.item.action && onAlbatrossAction(entry.item, entry.item.action)
-                        : onOpenItem(entry.id)
+                        : onOpenMail &&
+                            entry.obligation.source === 'mail' &&
+                            entry.obligation.accountId &&
+                            entry.obligation.threadId
+                          ? onOpenMail(entry.obligation.accountId, entry.obligation.threadId)
+                          : onOpenItem(entry.id)
                     }
                     onKeyDown={() => undefined}
                     onDone={open ? () => void close(open, { action: 'done' }, undefined, others) : undefined}
@@ -377,7 +400,15 @@ export function TodayNeedsYou({
                         ? () => onAlbatrossAction(entry.item, entry.item.action as NotificationAction)
                         : undefined
                     }
-                    albatrossActionLabel={entry.type === 'albatross' ? 'Answer' : undefined}
+                    albatrossActionLabel={
+                      entry.type !== 'albatross'
+                        ? undefined
+                        : entry.item.kind === 'approval'
+                          ? 'Review'
+                          : entry.item.kind === 'checkin'
+                            ? 'Check in'
+                            : 'Answer'
+                    }
                     onUndo={canUndo && obligation ? () => void undo(obligation) : undefined}
                     undoWord={canUndo ? undoWord : undefined}
                     registerRef={() => undefined}
@@ -406,11 +437,27 @@ export function TodayNeedsYou({
           })}
         </AnimatePresence>
       </ul>
+      {moreDecisions && (expanded || openCount <= TODAY_NEEDS_YOU_CAP) ? (
+        <button type="button" className="py-3 text-[13px] text-[var(--color-accent)]" onClick={openAgents}>
+          More decisions in Agents
+        </button>
+      ) : null}
     </section>
   );
 }
 
-/** The live page under the painting: the note, the list, and the day. */
+// Keep the preparations mounted when the last open action is completed.
+// Moving this footer in or out of the section would discard unsaved edits.
+function TodayColumn(props: TodayNeedsYouProps) {
+  return (
+    <div className="min-w-0 empty:hidden has-[>div:only-child:empty]:hidden">
+      <TodayNeedsYou {...props} />
+      {props.footer}
+    </div>
+  );
+}
+
+/** The live page under the painting: one action list and the day. */
 export function TodayLive({
   events,
   onOpenCalendar,
@@ -419,33 +466,12 @@ export function TodayLive({
   events: readonly TodayScheduleEvent[] | undefined;
   onOpenCalendar: () => void;
 }) {
-  const { items, extras, timezone, now } = list;
+  const { timezone, now } = list;
   const worthKnowing = useContext(TodayWorthKnowing);
-  const groups = useMemo(() => groupNeedsYou(items, extras, now, timezone), [items, extras, now, timezone]);
-  const summary = useMemo(() => todayRows(groups), [groups]);
-  const lines = useMemo(() => scheduleLines(events ?? [], now), [events, now]);
-  const note = useMemo(
-    () =>
-      events
-        ? todayNote({
-            rows: summary.rows,
-            open: summary.open,
-            dueToday: summary.dueToday,
-            lines,
-            now,
-            timezone,
-          })
-        : null,
-    [events, summary, lines, now, timezone],
-  );
   return (
     <div data-today-live className="@container/today">
-      <TodayNote note={note} />
-      <div
-        data-today-grid
-        className="mt-5 grid gap-x-12 gap-y-8 @[860px]/today:grid-cols-[minmax(0,1fr)_288px]"
-      >
-        <TodayNeedsYou {...list} />
+      <div data-today-grid className="grid gap-x-12 gap-y-8 @[860px]/today:grid-cols-[minmax(0,1fr)_288px]">
+        <TodayColumn {...list} />
         <div data-today-aside className="flex min-w-0 flex-col gap-8">
           <TodaySchedule events={events} now={now} timezone={timezone} onOpen={onOpenCalendar} />
           <WorthKnowing items={worthKnowing} />
@@ -531,7 +557,7 @@ function ReplyInPlace({
 function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou> }) {
   const setPrimaryView = useClientStore((state) => state.setPrimaryView);
   const setSelectedWorkId = useClientStore((state) => state.setSelectedWorkId);
-  const { onAction } = useNotificationActions();
+  const { onAction, checkinOpen, setCheckinOpen } = useNotificationActions();
   const onOpenItem = useCallback(
     (id: string) => {
       requestNeedsYouItem(id);
@@ -539,7 +565,6 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
     },
     [setPrimaryView],
   );
-  const onOpenPage = useCallback(() => setPrimaryView('notifications'), [setPrimaryView]);
   const onOpenWork = useCallback(
     (workId: string) => {
       setSelectedWorkId(workId);
@@ -547,38 +572,41 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
     },
     [setSelectedWorkId, setPrimaryView],
   );
-  // A question or an approval opens its Albatross. A check-in opens the page, which hosts the check-in.
-  const onAlbatrossAction = useCallback(
-    (item: NotificationItem, action: NotificationAction) => {
-      if (action.kind === 'checkin') onOpenItem(item.id);
-      else void onAction(action);
-    },
-    [onAction, onOpenItem],
-  );
   const onOpenCalendar = useCallback(() => setPrimaryView('calendar'), [setPrimaryView]);
   const snapshot = data.snapshot;
-  const events = useDayEvents(data.nowMs, snapshot?.timezone);
-  if (!snapshot?.enabled) return null;
+  const events = useDayEvents(data.nowMs, snapshot?.enabled ? snapshot.timezone : undefined);
+  if (!snapshot) return null;
+  const Page = snapshot.enabled ? TodayLive : TodayColumn;
   return (
-    <TodayLive
-      items={snapshot.items}
-      extras={data.extras}
-      timezone={snapshot.timezone}
-      now={data.nowMs}
-      events={events}
-      onOpenCalendar={onOpenCalendar}
-      loadDraft={(obligation) => postObligationDraft(obligation.id)}
-      sendReply={(obligation, body) => postObligationReply(obligation.id, body)}
-      startAlbatross={(obligation) => postObligationAlbatross(obligation.id)}
-      onOpenItem={onOpenItem}
-      onOpenPage={onOpenPage}
-      onOpenWork={onOpenWork}
-      onAlbatrossAction={onAlbatrossAction}
-    />
+    <>
+      <HomeActions extras={data.extras} includeDrafts={snapshot.enabled}>
+        {(homeActions, footer, moreDecisions) => (
+          <Page
+            homeActions={homeActions}
+            footer={footer}
+            moreDecisions={moreDecisions}
+            items={snapshot.enabled ? snapshot.items : []}
+            extras={data.extras}
+            timezone={snapshot.timezone}
+            now={data.nowMs}
+            events={events}
+            onOpenCalendar={onOpenCalendar}
+            loadDraft={(obligation) => postObligationDraft(obligation.id)}
+            sendReply={(obligation, body) => postObligationReply(obligation.id, body)}
+            startAlbatross={(obligation) => postObligationAlbatross(obligation.id)}
+            onOpenItem={onOpenItem}
+            onOpenMail={openHomeThread}
+            onOpenWork={onOpenWork}
+            onAlbatrossAction={(_, action) => void onAction(action)}
+          />
+        )}
+      </HomeActions>
+      <DailyCheckin checkin={data.notifications.checkin} open={checkinOpen} onOpenChange={setCheckinOpen} />
+    </>
   );
 }
 
-/** The list with its data: mounts only for a user in the flag, so nobody else starts the second read. */
+/** The same pending decisions join the latest written edition, without a calendar or ledger read. */
 function LiveTodayNeedsYou() {
   // Counts and rows only: no current-move read.
   const data = useNeedsYou({ execution: false });
@@ -592,7 +620,7 @@ function LayerChooser({ children }: { children: ReactNode }) {
   const enabled = snapshot?.enabled === true;
   const value = useMemo(
     () => ({
-      node: enabled ? <LiveTodayNeedsYou /> : null,
+      node: loading ? null : <LiveTodayNeedsYou />,
       // A user outside the flag has no live list, so a stored lane stays: an edition
       // moved its threads out of the other lanes. A user in the flag sees no lane flash.
       hideNeedsYou: loading || enabled,
@@ -607,12 +635,19 @@ function LayerChooser({ children }: { children: ReactNode }) {
 /**
  * Today wraps the brief in this layer. For a user in LAB86_NEEDS_YOU the
  * brief canvas shows the live list under the masthead and hides the stored
- * lane. Everyone else sees no change, and so does everyone when the snapshot
- * cannot load.
+ * lane. The written edition keeps its stories. A failed snapshot falls back
+ * to the previous view.
  */
 export function TodayNeedsYouLayer({ children }: { children: ReactNode }) {
   return (
-    <NeedsYouGate fallback={children}>
+    <NeedsYouGate
+      fallback={
+        <div className="flex h-full min-h-0 flex-col">
+          <AgentReviewLink />
+          <div className="min-h-0 flex-1">{children}</div>
+        </div>
+      }
+    >
       <LayerChooser>{children}</LayerChooser>
     </NeedsYouGate>
   );

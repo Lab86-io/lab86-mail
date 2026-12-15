@@ -10,14 +10,17 @@ import {
   EventNeedsYou,
   EventNeedsYouMark,
 } from '../components/needs-you/CalendarNeedsYou';
+import { homeHandoffs } from '../components/needs-you/HomeActions';
 import { NeedsYouRow } from '../components/needs-you/NeedsYouRow';
 import { THREAD_STRIP_COPY, ThreadNeedsYouStrip } from '../components/needs-you/ThreadNeedsYouStrip';
-import { TodayNeedsYou, type TodayNeedsYouProps } from '../components/needs-you/TodayNeedsYou';
+import { TodayLive, TodayNeedsYou, type TodayNeedsYouProps } from '../components/needs-you/TodayNeedsYou';
 import { TodaySchedule } from '../components/needs-you/TodaySchedule';
 import type { NotificationItem } from '../components/notifications/model';
+import { projectNotifications } from '../components/notifications/model';
 import { BriefCanvas } from '../components/report/brief-canvas/BriefCanvas';
 import { BriefLiveLayer } from '../components/report/live-layer';
 import { SHORTCUTS } from '../components/shell/ShortcutsSheet';
+import { stepRunFixtures } from '../lib/albatross/step-run-fixtures';
 import { interleaveThreadExtras, type ThreadTimelineItem } from '../lib/albatross/thread-contract';
 import { applyObligationsToThreadRows, THREAD_ROW_ITEM_WORD } from '../lib/albatross/thread-list-view';
 import type { ThreadRow } from '../lib/albatross/threads';
@@ -499,9 +502,6 @@ function todayProps(overrides: Partial<TodayNeedsYouProps> = {}) {
     onOpenItem: (id) => {
       opened.push(id);
     },
-    onOpenPage: () => {
-      opened.push('page');
-    },
     onOpenWork: () => undefined,
     onAlbatrossAction: () => undefined,
     ...overrides,
@@ -523,6 +523,38 @@ describe('the Today list', () => {
     expect(page.querySelector('[data-today-more]')?.textContent).toBe('View all');
     // No group labels, no code value outside the code row.
     expect(page.querySelector('h2 + ul h2')).toBeNull();
+  });
+
+  test('show only the approval controls and keep the row available for context', () => {
+    const approvals = projectNotifications({
+      notifications: [],
+      questions: [],
+      checkin: null,
+      approvals: [{ _id: 'x', title: 'Send estimate', status: 'pending', intentId: 'w' }],
+    }).attention;
+    const props = todayProps({ items: [], extras: approvals }).props;
+    const result = doc(renderToStaticMarkup(<TodayLive {...props} events={[]} onOpenCalendar={() => {}} />));
+    expect(result.querySelector('[data-today-note]')).toBeNull();
+    const buttons = [...result.querySelectorAll('[data-needs-you-row] button')];
+    expect(buttons[0].textContent).toContain('Send estimate');
+    expect(buttons.slice(1).map((node) => node.textContent)).toEqual(['Approve', 'Decline']);
+    expect(buttons.some((node) => node.getAttribute('tabindex') === '-1')).toBe(false);
+  });
+
+  test('match only the exact handoff target and preserve active work and separate decisions', () => {
+    const runs = stepRunFixtures(NOW);
+    const steps = [runs.approve, runs.needsAnswer, runs.readyDraft].map((run) => ({
+      workId: 'w',
+      workTitle: 'Trip',
+      run,
+    }));
+    const pending = [
+      { ...extras[0], id: 'approval:approval_fixture', kind: 'approval' as const },
+      { ...extras[0], id: 'question:question_fixture', kind: 'question' as const },
+    ];
+    expect(homeHandoffs(steps, pending).map((row) => row.runId)).toEqual([runs.readyDraft.id]);
+    expect(homeHandoffs(steps, [{ ...pending[1], id: 'question:other' }])).toHaveLength(3);
+    expect(homeHandoffs(steps, [{ ...pending[0], attention: false }])).toHaveLength(3);
   });
 
   test('it takes no space when nothing is open', () => {
@@ -732,6 +764,49 @@ describe('the Today list acts in place', () => {
     ).toBe(1);
   });
 
+  test('the source opens the addressed thread while the reply draft stays editable across collapse', async () => {
+    const opened: string[] = [];
+    const reply = {
+      ...byId('ob_sow'),
+      source: 'mail' as const,
+      accountId: 'a',
+      threadId: 't',
+      due: 'none' as const,
+      dueAt: undefined,
+    };
+    const { props } = todayProps({
+      items: [
+        ...Array.from({ length: 7 }, (_, i) => ({
+          ...byId('ob_review'),
+          id: String(i),
+          due: 'today' as const,
+        })),
+        reply,
+      ],
+      extras: [],
+      onOpenMail: (account, thread) => opened.push([account, thread].join('/')),
+    });
+    const renderer = await mount(props);
+    const more = renderer.root.find((node) => node.type === 'button' && node.props['data-today-more']);
+    await act(async () => {
+      more.props.onClick();
+    });
+    await act(async () => {
+      rowOf(renderer, 'ob_sow').findAllByType('button')[0].props.onClick();
+    });
+    expect(opened).toEqual(['a/t']);
+    await act(async () => {
+      button(renderer, 'ob_sow', 'Reply').props.onClick({ stopPropagation() {} });
+    });
+    await act(async () => {
+      renderer.root.findByType('textarea').props.onChange({ target: { value: 'Keep this draft' } });
+    });
+    await act(async () => {
+      more.props.onClick();
+    });
+    expect(renderer.root.findByType('textarea').props.value).toBe('Keep this draft');
+  });
+
   test('Reply opens the prepared draft under the row and Send reply sends it', async () => {
     const { props, replies } = todayProps({ items: few, extras: [] });
     const renderer = await mount(props);
@@ -753,7 +828,7 @@ describe('the Today list acts in place', () => {
     ).toBe(1);
   });
 
-  test('the row itself opens the item on the page; the link under the list opens the page', async () => {
+  test('the row opens its item and View all expands the queue in place', async () => {
     const { props, opened } = todayProps({ items: few, extras: [] });
     const renderer = await mount(props);
     await act(async () => {
@@ -762,14 +837,79 @@ describe('the Today list acts in place', () => {
         .props.onClick();
     });
     expect(opened).toEqual(['ob_sow']);
-    const full = await mount(todayProps({ onOpenPage: () => opened.push('page') }).props);
+    const full = await mount(todayProps({ onOpenItem: (id) => opened.push(id) }).props);
     const foot = full.root.findAll(
       (node) => node.type === 'button' && node.props['data-today-more'] !== undefined,
     )[0];
     await act(async () => {
       foot.props.onClick();
     });
-    expect(opened).toEqual(['ob_sow', 'page']);
+    expect(opened).toEqual(['ob_sow']);
+    expect(foot.props['aria-expanded']).toBe(true);
+    const count = () =>
+      full.root.findAll((node) => node.type === 'li' && node.props['data-needs-you-row']).length;
+    expect(count()).toBeGreaterThan(TODAY_NEEDS_YOU_CAP);
+    await act(async () => {
+      foot.props.onClick();
+    });
+    expect(foot.props['aria-expanded']).toBe(false);
+  });
+
+  test('one list prioritizes urgent mail, makes room for both reviews and work, and keeps actions distinct', async () => {
+    const calls: string[] = [];
+    const homeActions = Array.from({ length: 8 }, (_, i) => ({
+      id: `decision:${i}`,
+      kind: 'decision' as const,
+      title: `Quote ${i}`,
+      detail: 'Price changed',
+      verb: 'Review reply',
+      act: () => {
+        calls.push(`review:${i}`);
+      },
+      open: () => {
+        calls.push(`mail:${i}`);
+      },
+    }));
+    const renderer = await mount(
+      todayProps({
+        items: [byId('ob_code_now')],
+        extras: [],
+        homeActions: [
+          ...homeActions,
+          {
+            id: 'handoff:1',
+            kind: 'handoff',
+            title: 'Invoice',
+            detail: 'Two files',
+            verb: 'Open files',
+            open: () => {
+              calls.push('work');
+            },
+            act: () => {
+              calls.push('files');
+            },
+          },
+        ],
+      }).props,
+    );
+    const list = renderer.root;
+    const buttons = () => list.findAll((node) => node.type === 'button');
+    expect(buttons()[0].props['data-today-more']).toBe(true);
+    expect(buttons()[1].parent?.props['data-needs-you-row']).toBe('ob_code_now');
+    const click = async (label: string) =>
+      act(async () => {
+        buttons()
+          .find((node) => node.props['aria-label'] === label)
+          ?.props.onClick();
+      });
+    await click('Open files · Invoice');
+    await click('Review reply · Quote 7');
+    expect(calls).toEqual(['files']);
+    await act(async () => {
+      buttons()[0].props.onClick();
+    });
+    await click('Review reply · Quote 7');
+    expect(calls).toEqual(['files', 'review:7']);
   });
 });
 

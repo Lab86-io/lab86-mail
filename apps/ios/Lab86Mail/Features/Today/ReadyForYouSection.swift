@@ -1,10 +1,7 @@
 import SwiftUI
 
-// "Ready for you" at the top of the newest daily edition: the handoffs that
-// wait for the user and the runs at work, one row for each Work. The list is
-// live (`GET /api/albatross/handoffs`), not part of the edition document, so
-// a handoff that lands after the morning edition still appears. Hidden when
-// it is empty. Mirrors the web's `ReadyForYou` list.
+// Home keeps the actions waiting for the user in the list and ongoing
+// runs under a disclosure. Both use the current handoff on the latest edition.
 
 /// The transport behind the list, so the store runs against a scripted
 /// server in tests. `BackendClient` is the production conformer.
@@ -29,7 +26,8 @@ final class ReadyForYouStore {
     private(set) var loaded = false
     private var revision = 0
 
-    /// Hidden until there is a row. An error never shows on the Brief.
+    static let pollInterval: Duration = .seconds(20)
+
     var isVisible: Bool { !items.isEmpty }
 
     func clear() {
@@ -62,64 +60,26 @@ final class ReadyForYouStore {
     }
 }
 
-struct ReadyForYouSection: View {
+/// The Brief and Home share the same native routing and dismiss controls.
+struct HandoffActionRow: View {
     @Environment(AppEnvironment.self) private var environment
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @State private var store = ReadyForYouStore()
-    @State private var busyID: String?
-
-    static let pollInterval: Duration = .seconds(20)
+    let item: StepHandoffItem
+    let store: ReadyForYouStore
+    @Binding var busyID: String?
 
     var body: some View {
-        // The poll lives on a container that always appears, so the first
-        // load runs while the store is still empty and hidden.
-        VStack(spacing: 0) { content }
-            .task(id: scenePhase) {
-                guard scenePhase == .active else { return }
-                while !Task.isCancelled {
-                    await store.load(environment.backend)
-                    do { try await Task.sleep(for: Self.pollInterval) } catch { return }
-                }
-            }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if store.isVisible {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.45))
-                        .frame(width: 18, height: 1)
-                    Text("Ready for you")
-                        .font(.system(.subheadline, design: .serif).weight(.semibold))
-                    Spacer(minLength: 0)
-                }
-                .padding(.bottom, 4)
-                ForEach(store.items) { item in
-                    Divider()
-                    #if os(macOS)
-                    // The Mac row: the text at the left, one button at the
-                    // trailing edge, a hover fill, and a context menu.
-                    MacReadyForYouRow(
-                        item: item,
-                        busy: busyID == item.id,
-                        onOpen: { openWork(item) },
-                        onAct: { Task { await act(item) } },
-                        onDismiss: { Task { await dismiss(item) } }
-                    )
-                    #else
-                    row(item)
-                    #endif
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Ready for you")
-        }
+        #if os(macOS)
+        MacReadyForYouRow(
+            item: item,
+            busy: busyID == item.id,
+            onOpen: { openWork(item) },
+            onAct: { Task { await act(item) } },
+            onDismiss: { Task { await dismiss(item) } }
+        )
+        #else
+        row(item)
+        #endif
     }
 
     private func row(_ item: StepHandoffItem) -> some View {
@@ -132,20 +92,19 @@ struct ReadyForYouSection: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if item.run.state.isOpen {
-                            ProgressView()
-                                .controlSize(.mini)
+                    if item.run.state.isOpen {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            ProgressView().controlSize(.mini)
+                            Text(StepRunCopy.readyRowTitle(item.run))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Text(StepRunCopy.readyRowTitle(item.run))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(StepRunCopy.readyRowLine(item.run))
                         .font(.subheadline)
                         .foregroundStyle(.primary)
-                        .lineLimit(3)
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     // The package of a goal run (docs/albatross-goal-runs.md, G3).
                     if let package = StepRunCopy.readyRowPackageLine(item.run) {
@@ -165,6 +124,7 @@ struct ReadyForYouSection: View {
                     Task { await act(item) }
                 }
                 .buttonStyle(.borderedProminent)
+                .frame(minHeight: 44)
                 .controlSize(.small)
                 .disabled(busyID != nil)
             }

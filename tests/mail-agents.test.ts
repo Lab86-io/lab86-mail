@@ -418,6 +418,9 @@ test('refresh after an action retains the agent’s reviews outside the global p
     approve: approveAgentItem,
   });
   const url = 'https://example.invalid/api/mail-agents';
+  const home = await (await get(new Request(`${url}?attention=1`))).json();
+  expect(home.items).toHaveLength(24);
+  expect(home.more).toBe(true);
   const global = await (await get(new Request(url))).json();
   expect(global.more).toBe(true);
   expect(global.items).toHaveLength(100);
