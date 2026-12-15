@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, CheckCircle2, Inbox, Newspaper, RefreshCw } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AgentReviewLink } from '@/components/agents/AgentReviewLink';
 import { ContextVortex, type VortexSource } from '@/components/albatross/ContextVortex';
 import { ConnectionLogo, GmailLogo, ProviderLogo } from '@/components/icons/provider-logos';
 import { Ring } from '@/components/loading-ui/ring';
@@ -1017,6 +1018,7 @@ export function DailyReport({
         </div>
       ) : null}
 
+      {!embedded && !selectedId && liveLayer && (displayArtifact || showVortex) && <AgentReviewLink />}
       {retrying && !busy ? (
         <p
           role="status"
@@ -1164,6 +1166,14 @@ export function DailyReport({
             : cn('@container', embedded ? 'py-1' : 'scrollable assistant-launcher-clearance px-5 pt-5'),
         )}
       >
+        {!selectedId &&
+        liveLayer?.node &&
+        !showsLetter &&
+        !displayArtifact &&
+        !showVortex &&
+        !reportQuery.isLoading ? (
+          <div className="daily-brief-layout mb-6">{liveLayer.node}</div>
+        ) : null}
         {reportQuery.isError && !report ? (
           <div role="alert" className="px-6 py-12 text-center">
             <p className="text-sm text-[var(--color-text-muted)]">Your brief couldn’t load. Try again.</p>
@@ -1229,16 +1239,13 @@ export function DailyReport({
                             className="daily-brief-layout"
                           />
                           {/* Live, not part of the edition: a handoff after 7:00 still shows. */}
-                          <ReadyForYou className="daily-brief-layout" />
+                          {!liveLayer?.node && <ReadyForYou className="daily-brief-layout" />}
                         </>
                       )
                     }
                     footer={
                       livePage ? (
                         <div className="daily-brief-layout mt-2">
-                          {/* Live, not part of the edition: a handoff after 7:00 still shows. */}
-                          <ReadyForYou />
-                          <PreparedWork />
                           <BriefSourceLine reportId={report._id} className="mt-8" />
                         </div>
                       ) : (
@@ -1270,7 +1277,7 @@ export function DailyReport({
                             report.document &&
                             hasLiveBriefSection(report.document, 'prepared_work')
                           ) ? (
-                            <PreparedWork />
+                            <PreparedWork compact={Boolean(liveLayer?.node)} />
                           ) : null}
                           <BriefMailBacklog
                             items={report.sections.overflow || []}

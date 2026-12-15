@@ -393,6 +393,47 @@ test('assistant can only propose scoped rules and inspect bounded rows outside a
     query.mockRestore();
   }
 });
+test.each([
+  24, 100,
+])('only visible agent decisions count toward the %i-item page and overflow', async (limit) => {
+  const { t, me, ready, create, agentId } = await setup();
+  const { itemId } = await ready();
+  const removed = await create({ name: 'Removed' });
+  const foreign = await create({ name: 'Other owner' });
+  await t.run(async (ctx) => {
+    const { _id, _creationTime, ...row } = (await ctx.db.get(itemId))!;
+    for (let i = 1; i <= limit; i++) {
+      await ctx.db.insert('mailAgentItems', { ...row, messageId: String(i), threadId: String(i) });
+    }
+    // Removal leaves items behind until the scheduled cleanup runs.
+    await ctx.db.insert('mailAgentItems', { ...row, agentId: removed, messageId: 'removed' });
+    await ctx.db.insert('mailAgentItems', { ...row, agentId: foreign, messageId: 'foreign' });
+    await ctx.db.insert('mailAgentItems', { ...row, userId: 'other', messageId: 'other-owner' });
+    await ctx.db.delete(removed);
+    await ctx.db.patch(foreign, { userId: 'other' });
+  });
+
+  const read = () =>
+    limit === 24 ? me.query(api.mailAgents.attention, {}) : me.query(api.mailAgents.desk, {});
+  const page = await read();
+  expect(page.items).toHaveLength(limit);
+  expect(page.items.map((item) => item.messageId)).toEqual(
+    Array.from({ length: limit }, (_, i) => String(limit - i)),
+  );
+  expect(page.agents.map((agent) => agent._id)).toEqual([agentId]);
+  expect(page.more).toBe(true);
+  expect(await me.query(api.mailAgents.count, {})).toBe(Math.min(100, limit + 1));
+
+  await t.run((ctx) => ctx.db.delete(itemId));
+  const full = await read();
+  expect(full.items).toEqual(page.items);
+  expect(full.more).toBe(false);
+  expect(await me.query(api.mailAgents.count, {})).toBe(limit);
+  const scoped = await me.query(api.mailAgents.desk, { agentId });
+  expect(scoped.items).toEqual(full.items);
+  expect(scoped.more).toBe(false);
+});
+
 test('refresh after an action retains the agent’s reviews outside the global page', async () => {
   const { t, agentId, ready, create, query, mutate, control } = await setup();
   const { itemId } = await ready();
@@ -418,6 +459,9 @@ test('refresh after an action retains the agent’s reviews outside the global p
     approve: approveAgentItem,
   });
   const url = 'https://example.invalid/api/mail-agents';
+  const home = await (await get(new Request(`${url}?attention=1`))).json();
+  expect(home.items).toHaveLength(24);
+  expect(home.more).toBe(true);
   const global = await (await get(new Request(url))).json();
   expect(global.more).toBe(true);
   expect(global.items).toHaveLength(100);

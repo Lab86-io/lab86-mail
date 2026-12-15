@@ -13,6 +13,11 @@ import Testing
         """
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(fixture.utf8))
         let desk = try MailAgentDesk.decode(value)
+        let queue = TodayPage.actions(rows: [], decisions: desk.items, steps: [])
+        #expect(queue.map(\.id) == ["decision:one", "decision:three"])
+        #expect(desk.items[0].reviewLabel(action: "reply") == "Review reply")
+        #expect(desk.items[0].reviewLabel(action: "research") == "Review research")
+        #expect(desk.items[2].reviewLabel(action: "task") == "Check result")
         #expect(desk.rows(agentID: "", search: "", review: true).map(\.id) == ["one", "three"])
         #expect(desk.rows(agentID: "price", search: "denver", review: false).map(\.id) == ["one"])
         #expect(desk.rows(agentID: "price", search: "invoice", review: false).isEmpty)

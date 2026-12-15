@@ -51,6 +51,30 @@ function Inner() {
         <TodayLive
           items={items}
           extras={[] as NotificationItem[]}
+          homeActions={
+            state === 'clear'
+              ? []
+              : [
+                  {
+                    id: 'decision:pricing',
+                    kind: 'decision',
+                    title: 'Revised estimate for Denver',
+                    detail: 'Morgan can hold the lower rate until Friday.',
+                    verb: 'Review reply',
+                    open: () => {},
+                    act: () => {},
+                  },
+                  {
+                    id: 'handoff:renewal',
+                    kind: 'handoff',
+                    title: 'Renewal options',
+                    detail: 'Two quotes compared. One fee is still unconfirmed.',
+                    verb: 'Open comparison',
+                    open: () => {},
+                    act: () => {},
+                  },
+                ]
+          }
           timezone={NEEDS_YOU_FIXTURE_TIMEZONE}
           now={now}
           events={events}
@@ -68,13 +92,12 @@ function Inner() {
             throw new Error('The preview does not start work.');
           }}
           onOpenItem={() => undefined}
-          onOpenPage={() => undefined}
           onOpenWork={() => undefined}
           onAlbatrossAction={() => undefined}
         />
       ),
     }),
-    [items, events, now],
+    [items, events, now, state],
   );
   return (
     <div className="h-screen bg-[var(--color-content)]">

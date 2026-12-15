@@ -358,7 +358,7 @@ export function NeedsYouRow({
   const code = obligation?.kind === 'code' && !closed ? obligation.code : null;
   const pills = obligation
     ? rowPills(obligation, { onOpen, onDone, onCopy, onRsvp, onStartAlbatross, copied, onReply })
-    : onAlbatrossAction
+    : onAlbatrossAction && !(actionsInline && approvalView?.canDecide)
       ? [{ label: albatrossActionLabel || 'Answer', onClick: onAlbatrossAction, primary: true }]
       : [];
   // The Today list: each row says where to start, so a row with no other first action opens.
@@ -557,12 +557,16 @@ export function NeedsYouRow({
       {approval && approvalView?.canDecide ? (
         <ApprovalDecisionPills
           approval={approval}
-          size="row"
-          className={cn(
-            'absolute bottom-[9px]',
-            flush ? 'right-0' : 'right-3',
-            pillsAlways ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
-          )}
+          size={actionsInline ? 'block' : 'row'}
+          className={
+            actionsInline
+              ? 'flex flex-wrap gap-2 pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:w-[220px] @[560px]:-translate-y-1/2 @[560px]:pb-0 @[560px]:pl-0'
+              : cn(
+                  'absolute bottom-[9px]',
+                  flush ? 'right-0' : 'right-3',
+                  pillsAlways ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
+                )
+          }
         />
       ) : null}
       {undo ? (

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The live page under the painting (docs/research/today-live-2026-11-04.md):
-// the note, the Needs you list, the day's schedule, and at most two short
+// the Needs you list, the day's schedule, and at most two short
 // facts. It reads the Needs you store and the calendar, so it is current, and
 // the list acts in place: Done, Later, Reply with the prepared draft, Copy,
 // Accept and Decline, Undo. The rules and the words live in `TodayPage`. A wide
@@ -33,14 +33,6 @@ private enum TodayType {
         .subheadline.weight(.medium)
         #endif
     }
-
-    static var day: Font {
-        #if os(macOS)
-        .title3
-        #else
-        .subheadline
-        #endif
-    }
 }
 
 struct TodayLivePage: View {
@@ -63,7 +55,7 @@ struct TodayLivePage: View {
 
     private var list: TodayRows {
         let extras = NeedsYouPresentation.extras(questions: store.pendingQuestions, approvals: store.approvals)
-        return TodayPage.rows(groups: needsYou.groups(now: now, extras: extras))
+        return TodayPage.rows(groups: needsYou.groups(now: now, extras: extras), cap: .max)
     }
 
     private var events: [TodayScheduleEvent] {
@@ -74,21 +66,17 @@ struct TodayLivePage: View {
         let list = list
         let events = events
         let lines = TodayPage.scheduleLines(events, now: nowMillis)
-        let showsList = !list.rows.isEmpty || needsYou.undo != nil
-        let columns = TodayPage.usesColumns(pageWidth: pageWidth) && (showsList || !needsYou.loaded)
+        let columns = TodayPage.usesColumns(pageWidth: pageWidth)
         let layout = columns
             ? AnyLayout(HStackLayout(alignment: .top, spacing: TodayPage.columnGap))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 32))
 
         VStack(alignment: .leading, spacing: 24) {
-            note(list: list, lines: lines)
             // One layout value, so a turn of the device keeps a reply in
             // progress and the row in its Undo window.
             layout {
-                if showsList || !needsYou.loaded {
-                    needsYouColumn(list: list, width: pageWidth)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                needsYouColumn(list: list, width: pageWidth)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 32) {
                     TodayScheduleSection(
                         events: events,
@@ -114,71 +102,23 @@ struct TodayLivePage: View {
         }
     }
 
-    // The lead waits for the first read of the list, and the day line for the
-    // first read of the calendar, so neither says "nothing" before it knows.
-    private func note(list: TodayRows, lines: [TodayScheduleLine]) -> some View {
-        let words = TodayPage.note(
-            rows: list.rows,
-            open: list.open,
-            dueToday: list.dueToday,
-            lines: lines,
-            now: nowMillis,
-            timezone: needsYou.timezone
-        )
-        return TodayNoteView(
-            lead: needsYou.loaded ? words.lead : nil,
-            day: store.calendarDidLoad ? words.day : nil,
-            wide: TodayPage.usesColumns(pageWidth: pageWidth)
-        )
-    }
-
     @ViewBuilder private func needsYouColumn(list: TodayRows, width: CGFloat) -> some View {
-        if !needsYou.loaded, let error = needsYou.loadError {
-            TodayProblemLine(message: "Needs you did not load.", detail: error) {
-                await needsYou.load(environment.backend, force: true)
+        VStack(alignment: .leading, spacing: 0) {
+            if !needsYou.loaded, let error = needsYou.loadError {
+                TodayProblemLine(message: "Needs you did not load.", detail: error) {
+                    await needsYou.load(environment.backend, force: true)
+                }
+            } else if !needsYou.loaded {
+                BriefPlaceholderBars().padding(.vertical, 8)
             }
-        } else if !needsYou.loaded {
-            BriefPlaceholderBars()
-                .padding(.vertical, 8)
-        } else {
             TodayNeedsYouSection(
                 list: list,
                 now: now,
                 listWidth: TodayPage.listWidth(pageWidth: width, asideWidth: asideWidth)
             )
+            PreparedWorkSection(compact: true)
         }
-    }
-}
-
-// MARK: - The note
-
-/// The first line is the one to read, in the display face. The day is a plain
-/// line under it, one step back. The space stays while the words load, so the
-/// list does not jump when they arrive.
-private struct TodayNoteView: View {
-    @Environment(AppEnvironment.self) private var environment
-    let lead: String?
-    let day: String?
-    let wide: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let lead {
-                Text(lead)
-                    .font(environment.theme.displayType.displayFont(size: wide ? 28 : 24, weight: .regular))
-                    .lineSpacing(2)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let day {
-                Text(day)
-                    .font(TodayType.day)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: 736, minHeight: 60, alignment: .topLeading)
-        .accessibilityElement(children: .combine)
+        .id(environment.sessionStore.ownerID)
     }
 }
 
@@ -231,7 +171,19 @@ private struct TodayReplyDraft: Equatable {
     var body: String
 }
 
-private struct TodayNeedsYouSection: View {
+struct TodayNeedsYouSection: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var expanded = false
+    @State private var handoffs = ReadyForYouStore()
+    @State private var busyStep: String?
+    @State private var selected: MailAgentDesk.Item?
+    @State private var proposal: ApprovalSummary?
+    @State private var decidingID: String?
+    #if os(iOS)
+    private var model: MailAgentModel { environment.homeDecisions }
+    #else
+    @State private var model = MailAgentModel(attentionOnly: true)
+    #endif
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -254,30 +206,124 @@ private struct TodayNeedsYouSection: View {
         return leaving
     }
 
-    private var rows: [TodayRow] { TodayPage.rowsInView(list.rows, leaving: activeLeaving) }
-
     private var actionsBeside: Bool {
         TodayPage.actionsBeside(listWidth: listWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
 
     var body: some View {
-        let rows = rows
+        let desk = model.desk(for: environment.sessionStore.ownerID)
+        let actions = TodayPage.actions(rows: list.rows, decisions: desk?.items ?? [], steps: handoffs.items)
+        let visible = TodayPage.visibleActions(actions, expanded: expanded, replyID: replyID, leaving: activeLeaving)
+        let working = handoffs.items.filter { $0.run.state.isOpen }
         VStack(alignment: .leading, spacing: 0) {
-            TodayLiveHead(
-                title: "Needs you",
-                actionTitle: list.more > 0 ? "View all \(list.open)" : nil,
-                action: { environment.navigation.openNeedsYou() }
-            )
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    rowBlock(row, index: index)
-                    Divider()
-                }
+            if !visible.isEmpty {
+                actionList(visible, count: actions.count, desk: desk)
             }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: rows.map(\.id))
+            if let failure = model.failure {
+                Button(failure) { Task { await model.refresh(environment) } }
+                    .font(.footnote)
+            }
+            if handoffs.error != nil {
+                Button("Couldn’t load work. Retry") { Task { await handoffs.load(environment.backend) } }
+                    .font(.footnote)
+            }
+            if !working.isEmpty {
+                DisclosureGroup("\(working.count) in progress") {
+                    ForEach(working) { item in
+                        HandoffActionRow(item: item, store: handoffs, busyID: $busyStep)
+                    }
+                }
+                .font(.subheadline)
+                .padding(.vertical, 12)
+            }
         }
+        .sheet(item: $selected) { item in AgentReview(model: model, item: item) }
+        .alert(
+            proposal?.title ?? "Review action",
+            isPresented: Binding(get: { proposal != nil }, set: { if !$0 { proposal = nil } }),
+            presenting: proposal
+        ) { approval in
+            Button("Approve") { decide(approval, approve: true) }
+            Button("Decline", role: .destructive) { decide(approval, approve: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: { approval in
+            Text(approval.line)
+        }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await handoffs.load(environment.backend)
+                do { try await Task.sleep(for: ReadyForYouStore.pollInterval) } catch { return }
+            }
+        }
+        #if !os(iOS)
+        .task(id: phase) {
+            if phase == .active { await model.follow(environment) }
+        }
+        #endif
+    }
+
+    private func actionList(_ visible: [TodayAction], count: Int, desk: MailAgentDesk?) -> some View {
+        let more = desk?.more == true
+        let canExpand = count > TodayPage.needsYouCap
+        let total = "\(count)" + (more ? "+" : "")
+        return VStack(alignment: .leading, spacing: 0) {
+            TodayLiveHead(
+                title: count == 0 ? "Needs you" : "Needs you · \(total)",
+                actionTitle: canExpand ? (expanded ? "Show fewer" : "View all") : nil,
+                action: { expanded.toggle() }
+            )
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, item in
+                switch item {
+                case .row(let row):
+                    rowBlock(row, index: index)
+                case .decision(let decision):
+                    decisionRow(decision, agent: desk?.agents.first { $0.id == decision.agentId })
+                case .handoff(let step):
+                    HandoffActionRow(item: step, store: handoffs, busyID: $busyStep)
+                }
+                Divider()
+            }
+            if more && (expanded || !canExpand) {
+                Button("More decisions in Agents") { environment.navigation.selectPrimary(.agents) }
+                    .font(.footnote)
+                    .padding(.vertical, 12)
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: visible.map(\.id))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Needs you")
+    }
+
+    private func decisionRow(_ item: MailAgentDesk.Item, agent: MailAgentDesk.Agent?) -> some View {
+        Button { selected = item } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "envelope")
+                    .font(.footnote)
+                    .foregroundStyle(environment.theme.accentColor)
+                    .frame(width: 28, height: 28)
+                    .background(environment.theme.accentColor.opacity(0.1), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.subject.nilIfBlank ?? item.sender)
+                        .font(TodayType.line)
+                        .lineLimit(2)
+                    Text(item.summary?.nilIfBlank ?? agent?.name ?? item.sender)
+                        .font(TodayType.detail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Text(item.reviewLabel(action: agent?.action))
+                        .font(TodayType.name)
+                        .foregroundStyle(environment.theme.accentColor)
+                        .padding(.top, 3)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.busy)
     }
 
     @ViewBuilder private func rowBlock(_ row: TodayRow, index: Int) -> some View {
@@ -325,20 +371,52 @@ private struct TodayNeedsYouSection: View {
         }
     }
 
+    private func decide(_ approval: ApprovalSummary, approve: Bool) {
+        guard decidingID == nil, let owner = environment.sessionStore.ownerID else { return }
+        let rowID = "approval:\(approval.id)"
+        decidingID = rowID
+        failure = nil
+        Task {
+            defer { decidingID = nil }
+            guard owner == environment.sessionStore.ownerID else { return }
+            guard TodayPage.pendingApproval(for: rowID, in: environment.store.approvals) == approval else {
+                failure = TodayRowFailure(rowID: rowID, text: "This action changed. Review it again.")
+                return
+            }
+            if approve {
+                await environment.store.approve(approval)
+            } else {
+                await environment.store.reject(approval)
+            }
+            guard owner == environment.sessionStore.ownerID else { return }
+            if environment.store.approvals.contains(approval) {
+                failure = TodayRowFailure(rowID: rowID, text: "Couldn’t confirm the result. Refresh before retrying.")
+            }
+        }
+    }
+
     private func isBusy(_ row: TodayRow) -> Bool {
+        if case .albatross(let extra) = row.entry, extra.kind == .approval { return decidingID != nil }
         guard let busyID = store.busyID else { return sendingID == row.id }
         return busyID == row.id || row.otherIDs.contains(busyID) || sendingID == row.id
     }
 
     // MARK: - Actions
 
-    /// The row itself: the item on the Needs you page, or the Albatross.
+    /// Open the exact source when present. Keep the detail route for other items.
     private func open(_ row: TodayRow) {
         switch row.entry {
         case .obligation(let obligation):
-            environment.navigation.openNeedsYou(.id(obligation.id))
+            if obligation.source == .mail, let accountID = obligation.accountID, let threadID = obligation.threadID {
+                environment.navigation.openThread(accountID: accountID, threadID: threadID)
+            } else {
+                environment.navigation.openNeedsYou(.id(obligation.id))
+            }
         case .albatross(let extra):
-            if let workID = extra.workID {
+            if extra.kind == .approval, let pending = TodayPage.pendingApproval(for: extra.id, in: environment.store.approvals) {
+                guard decidingID == nil else { return }
+                proposal = pending
+            } else if let workID = extra.workID {
                 environment.navigation.openWork(id: workID, title: extra.title)
             } else {
                 environment.navigation.sheet = .activity
@@ -1004,15 +1082,17 @@ private struct TodayWorthKnowingSection: View {
     var body: some View {
         let shown = Array(facts.prefix(TodayPage.worthKnowingLimit))
         if !shown.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                TodayLiveHead(title: "Worth knowing")
+            DisclosureGroup("Worth knowing · \(shown.count)") {
                 ForEach(shown) { fact in
                     Text("\(Text(fact.title).fontWeight(.medium).foregroundStyle(.primary)) \(fact.line)")
                         .font(TodayType.detail)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 8)
                 }
             }
+            .font(TodayType.name)
             .accessibilityElement(children: .contain)
         }
     }

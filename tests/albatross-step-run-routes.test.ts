@@ -374,7 +374,7 @@ describe('GET /api/albatross/handoffs', () => {
     expect(await response.json()).toEqual({ ok: true, items });
     const [fn, args] = convexQuery.mock.calls[0] as any;
     expect(nameOf(fn)).toBe('albatrossStepRuns:openHandoffs');
-    expect(args).toEqual({ userId: 'user-1', limit: 8 });
+    expect(args).toEqual({ userId: 'user-1', limit: 20 });
   });
 
   test('a null answer is an empty list', async () => {

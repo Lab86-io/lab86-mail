@@ -157,7 +157,6 @@ function LiveListStandIn() {
       })}
       startAlbatross={async (obligation) => ({ workId: 'work_new', created: true, obligation })}
       onOpenItem={() => undefined}
-      onOpenPage={() => undefined}
       onOpenWork={() => undefined}
       onAlbatrossAction={() => undefined}
     />

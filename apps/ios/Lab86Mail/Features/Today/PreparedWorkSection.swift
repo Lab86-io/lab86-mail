@@ -11,6 +11,7 @@ struct PreparedWorkSection: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = PreparedWorkStore()
+    var compact = false
 
     var body: some View {
         if let client = environment.preparedWork {
@@ -31,20 +32,22 @@ struct PreparedWorkSection: View {
     private func content(_ client: PreparedWorkClient) -> some View {
         if store.isVisible {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.45))
-                        .frame(width: 18, height: 1)
-                    Text("Prepared for you")
-                        .font(.system(.subheadline, design: .serif).weight(.semibold))
-                    Spacer(minLength: 0)
+                if !compact {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Rectangle()
+                            .fill(Color.secondary.opacity(0.45))
+                            .frame(width: 18, height: 1)
+                        Text("Prepared for you")
+                            .font(.system(.subheadline, design: .serif).weight(.semibold))
+                        Spacer(minLength: 0)
+                    }
+                    Text("Research and draft files, updated as sources change. These stay in your Brief until you adopt them.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                        .padding(.bottom, 12)
                 }
-                Text("Research and draft files, updated as sources change. These stay in your Brief until you adopt them.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
                 if let error = store.error {
                     Text(error)
                         .font(.footnote)
@@ -54,7 +57,7 @@ struct PreparedWorkSection: View {
                 }
                 ForEach(store.items) { item in
                     Divider()
-                    PreparedWorkCard(item: item, busy: store.busy) { action in
+                    PreparedWorkCard(item: item, busy: store.busy, compact: compact) { action in
                         await perform(action, for: item, client: client)
                     }
                 }
@@ -66,8 +69,8 @@ struct PreparedWorkSection: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
+            .padding(.horizontal, compact ? 0 : 20)
+            .padding(.top, compact ? 0 : 24)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Prepared for you")
         }
@@ -89,6 +92,7 @@ struct PreparedWorkSection: View {
 struct PreparedWorkCard: View {
     let item: PreparedItem
     let busy: Bool
+    var compact = false
     let onAction: @MainActor (PreparedWorkAction) async -> Bool
 
     @Environment(\.openURL) private var openURL
@@ -113,7 +117,7 @@ struct PreparedWorkCard: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if let draft, !draft.situation.isEmpty {
+            if let draft, !draft.situation.isEmpty, !compact || open {
                 Text(draft.situation)
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)

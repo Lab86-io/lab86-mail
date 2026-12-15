@@ -16,9 +16,12 @@ test('dictation leaves route selection to the user and classifies the completed 
 test('the review must still be visible after approval before opening the investigation', () => {
   const source = readFileSync('apps/ios/Lab86Mail/Features/Mail/MailAgentsView.swift', 'utf8');
   const review = source.slice(
-    source.indexOf('private struct AgentReview:'),
+    source.indexOf('struct AgentReview:'),
     source.indexOf('private struct AgentSetup:'),
   );
+  const today = readFileSync('apps/ios/Lab86Mail/Features/Today/TodayLivePage.swift', 'utf8');
+  expect(today).toContain('AgentReview(model: model, item: item)');
+  expect(today).toContain('model.desk(for: environment.sessionStore.ownerID)');
   expect(review).toContain('.onDisappear { isVisible = false }');
   expect(review).toMatch(/Button\("Close"\) \{\s+isVisible = false\s+dismiss\(\)/);
   const action = review.slice(review.indexOf('private func submit('));

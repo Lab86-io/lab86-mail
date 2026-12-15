@@ -155,11 +155,10 @@ describe('Today puts responsibility above decoration', () => {
   test('the shell routes Today to the Daily Brief', () => {
     const shell = read('components/shell/AppShell.tsx');
     expect(shell).toContain('<Today />');
-    // The Brief stays primary. The trial note and live decision link appear only when needed.
+    // Home decisions live in the list under the masthead.
     const today = read('components/report/Today.tsx');
     expect(today).toContain('<DailyReport />');
     expect([...today.matchAll(/<([A-Z][A-Za-z]+)/g)].map((match) => match[1]).sort()).toEqual([
-      'AgentReviewLink',
       'DailyReport',
       'TodayNeedsYouLayer',
       'TrialDaysLeftNote',

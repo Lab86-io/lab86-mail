@@ -14,10 +14,10 @@ export function WorthKnowing({ items }: { items: readonly DailyReportWorthKnowin
   const shown = (items ?? []).slice(0, 2);
   if (!shown.length) return null;
   return (
-    <section data-today-worth-knowing aria-label="Worth knowing" className="min-w-0">
-      <h2 className="border-b border-[var(--color-border)] pb-2 font-display text-[17px] font-medium tracking-tight text-[var(--color-text)]">
-        Worth knowing
-      </h2>
+    <details data-today-worth-knowing aria-label="Worth knowing" className="min-w-0">
+      <summary className="cursor-pointer border-b border-[var(--color-border)] py-2 text-[13px] font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+        Worth knowing · {shown.length}
+      </summary>
       <ul>
         {shown.map((item) => (
           <li key={item.title} className="pt-3.5 text-[14px] leading-[21px] text-[var(--color-text-muted)]">
@@ -25,6 +25,6 @@ export function WorthKnowing({ items }: { items: readonly DailyReportWorthKnowin
           </li>
         ))}
       </ul>
-    </section>
+    </details>
   );
 }

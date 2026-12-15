@@ -2,10 +2,8 @@ import Foundation
 
 // The live Today page (docs/research/today-live-2026-11-04.md), a port of
 // `lib/obligations/today-page.ts` and the row rules of
-// `components/needs-you/NeedsYouRow.tsx`. Pure: the note at the top, the rows
-// of the list, and the day's schedule. All of it reads the ledger and the
-// calendar at this moment, so no sentence goes stale after the morning. No
-// model writes these words. TodayPageTests holds it to the web's answers.
+// `components/needs-you/NeedsYouRow.tsx`. The same live sources feed the list
+// and the day's schedule. TodayPageTests holds it to the web's answers.
 
 /// One row of the Today list: the entry, and the other notices from the same
 /// sender. Done and Later close them with the row.
@@ -27,6 +25,22 @@ struct TodayRows: Hashable, Sendable {
     let open: Int
     /// The open rows that are due now or today.
     let dueToday: Int
+}
+
+/// Home combines the live sources by identity. Keep the original item for
+/// each action so opening it uses the same review as its source.
+enum TodayAction: Identifiable {
+    case row(TodayRow)
+    case decision(MailAgentDesk.Item)
+    case handoff(StepHandoffItem)
+
+    var id: String {
+        switch self {
+        case .row(let row): row.id
+        case .decision(let item): "decision:\(item.id)"
+        case .handoff(let item): "handoff:\(item.id)"
+        }
+    }
 }
 
 /// The moment of an event, as `scheduleLines` reads it.
@@ -257,6 +271,50 @@ enum TodayPage {
         return shown
     }
 
+    /// Keep deadlines first. A long batch of decisions cannot displace
+    /// every reply or handoff. Only merge exact matches, never a whole Work.
+    static func actions(rows: [TodayRow], decisions: [MailAgentDesk.Item], steps: [StepHandoffItem]) -> [TodayAction] {
+        let ids = Set(rows.map(\.id))
+        let handoffs = steps.filter { item in
+            guard item.run.isHandoff else { return false }
+            if item.run.items.count > 1 { return true }
+            switch StepRunNextBehaviour.from(item.run.next) {
+            case .openApproval(let id?): return !ids.contains("approval:\(id)")
+            case .showQuestion(let id?): return !ids.contains("question:\(id)")
+            default: return true
+            }
+        }
+        var result = rows.filter(\.urgent).map(TodayAction.row)
+        let sources = [
+            decisions.filter(\.needsReview).map(TodayAction.decision),
+            handoffs.map(TodayAction.handoff),
+            rows.filter { !$0.urgent }.map(TodayAction.row)
+        ]
+        for index in 0..<(sources.map(\.count).max() ?? 0) {
+            for source in sources where index < source.count { result.append(source[index]) }
+        }
+        return result
+    }
+
+    /// Match the exact proposal again after the system confirmation.
+    /// A replacement with new details must be read before it can be approved.
+    static func pendingApproval(for id: String, in approvals: [ApprovalSummary]) -> ApprovalSummary? {
+        approvals.first { "approval:\($0.id)" == id && $0.status == "pending" }
+    }
+
+    static func visibleActions(
+        _ actions: [TodayAction], expanded: Bool, replyID: String?, leaving: TodayLeavingRow?
+    ) -> [TodayAction] {
+        var visible = expanded ? actions : Array(actions.prefix(needsYouCap))
+        if !expanded, let replyID, let reply = actions.dropFirst(needsYouCap).first(where: { $0.id == replyID }) {
+            visible.append(reply)
+        }
+        if let leaving, !visible.contains(where: { $0.id == leaving.row.id }) {
+            visible.insert(.row(leaving.row), at: min(max(0, leaving.index), visible.count))
+        }
+        return visible
+    }
+
     // MARK: - The schedule
 
     private static func liveEvents(_ events: [TodayScheduleEvent]) -> [TodayScheduleEvent] {
@@ -442,9 +500,11 @@ enum TodayPage {
     /// The first action says what to do, in words from fixed rules. Done,
     /// Decline, and Later stay quiet (`rowPills` with `actionsInline`).
     static func buttons(for entry: NeedsYouEntry, copied: Bool = false) -> [TodayRowButton] {
-        guard case .obligation(let obligation) = entry else {
-            return [TodayRowButton(title: "Answer", action: .answer, isPrimary: true)]
+        if case .albatross(let extra) = entry {
+            let title = extra.kind == .approval ? "Review" : extra.kind == .checkin ? "Check in" : "Answer"
+            return [TodayRowButton(title: title, action: .answer, isPrimary: true)]
         }
+        guard let obligation = entry.obligation else { return [] }
         if obligation.isClosed { return [] }
         if obligation.kind == .rsvp {
             return [

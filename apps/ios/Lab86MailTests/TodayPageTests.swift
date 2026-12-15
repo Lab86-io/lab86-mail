@@ -11,6 +11,20 @@ struct TodayPageTests {
     private static let hour: ObligationMillis = 3_600_000
     private static let day: ObligationMillis = 86_400_000
 
+    @Test func collapsingKeepsReplyAndUndoWithoutCountingThemTwice() {
+        let rows = (0..<9).map { TodayRow(entry: .obligation(item("row_\($0)"))) }
+        let actions = TodayPage.actions(rows: rows, decisions: [], steps: [])
+        let undo = TodayLeavingRow(row: TodayRow(entry: .obligation(item("done"))), index: 2, word: "Done")
+        let collapsed = TodayPage.visibleActions(actions, expanded: false, replyID: "row_8", leaving: undo)
+        #expect(collapsed.map(\.id) == ["row_0", "row_1", "done", "row_2", "row_3", "row_4", "row_5", "row_8"])
+        let all = TodayPage.visibleActions(actions, expanded: true, replyID: "row_8", leaving: nil)
+        #expect(all.map(\.id) == rows.map(\.id))
+        let approval = NeedsYouEntry.albatross(NeedsYouExtra(id: "approval:a", kind: .approval))
+        #expect(TodayPage.buttons(for: approval).first?.title == "Review")
+        let checkin = NeedsYouEntry.albatross(NeedsYouExtra(id: "c", kind: .checkin))
+        #expect(TodayPage.buttons(for: checkin).first?.title == "Check in")
+    }
+
     private func item(
         _ id: String,
         kind: ObligationKind = .reply,

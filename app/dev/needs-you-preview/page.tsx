@@ -281,7 +281,6 @@ function TodaySurfacePreview({ server }: { server: FixtureServer }) {
           sendReply={server.onSendReply}
           startAlbatross={server.onStartAlbatross}
           onOpenItem={(id) => toast(`Open ${id}`)}
-          onOpenPage={say('Open the Needs you page')}
           onOpenWork={(workId) => toast(`Open thread ${workId}`)}
           onAlbatrossAction={say('Albatross action')}
         />
