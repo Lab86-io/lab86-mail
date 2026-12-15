@@ -360,7 +360,7 @@ final class NativeWorkspaceBrowser: NSObject, WKNavigationDelegate, WKUIDelegate
               let body = message.body as? [String: Any] else { return }
         if body["type"] as? String == "download", let raw = body["url"] as? String,
            let target = URL(string: raw), NativeWorkspacePolicy.acceptsDownloadURL(target, base: baseURL) {
-            Task { [weak self] in await self?.startDownload(target, name: body["name"] as? String) }
+            startDownload(target, name: body["name"] as? String)
             return
         }
         if body["type"] as? String == "editorState", url.path == "/native/files" {
@@ -478,12 +478,18 @@ final class NativeWorkspaceBrowser: NSObject, WKNavigationDelegate, WKUIDelegate
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { attach(download) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { attach(download) }
 
-    private func startDownload(_ url: URL, name: String?) async {
+    private func startDownload(_ url: URL, name: String?) {
         guard let view = webView else { return }
-        let transfer = await view.startDownload(using: URLRequest(url: url))
-        guard view === webView else { transfer.cancel(nil); return }
-        if let name, !name.isEmpty { downloadNames[ObjectIdentifier(transfer)] = name }
-        attach(transfer)
+        // WebKit requires a delegate before the start callback returns. A local
+        // blob can request its destination before an awaiting task resumes.
+        view.startDownload(using: URLRequest(url: url)) { [weak self, weak view] transfer in
+            guard let self, let view, self.webView === view else {
+                transfer.cancel(nil)
+                return
+            }
+            if let name, !name.isEmpty { self.downloadNames[ObjectIdentifier(transfer)] = name }
+            self.attach(transfer)
+        }
     }
 
     private func attach(_ transfer: WKDownload) {

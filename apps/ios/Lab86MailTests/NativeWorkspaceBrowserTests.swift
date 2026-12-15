@@ -71,17 +71,22 @@ struct NativeWorkspaceBrowserTests {
         #expect(download.lastPathComponent == "fixture.csv")
         #expect(try String(contentsOf: download, encoding: .utf8) == "name,value\nexample,42\n")
         try? FileManager.default.removeItem(at: download.deletingLastPathComponent())
-        _ = try await view.evaluateJavaScript("""
-          const blob = URL.createObjectURL(new Blob(['blob export'], {type: 'text/csv'}));
-          const link = document.createElement('a'); link.href = blob; link.download = 'blob.csv';
-          document.body.append(link); link.click(); link.remove(); true;
-          """)
-        try await eventually { browser.download?.lastPathComponent == "blob.csv" || browser.downloadError != nil }
-        let blobFile = try #require(browser.download)
-        #expect(blobFile.lastPathComponent == "blob.csv")
-        #expect(try String(contentsOf: blobFile, encoding: .utf8) == "blob export")
-        #expect(browser.error == nil)
-        try? FileManager.default.removeItem(at: blobFile.deletingLastPathComponent())
+        // Each small local export must reach its own destination, even when
+        // WebKit has the bytes available as soon as the download starts.
+        for (filename, contents) in [("blob.csv", "blob export"), ("second.csv", "second export")] {
+            _ = try await view.callAsyncJavaScript("""
+              const blob = URL.createObjectURL(new Blob([contents], {type: 'text/csv'}));
+              const link = document.createElement('a'); link.href = blob; link.download = filename;
+              document.body.append(link); link.click(); link.remove(); return true;
+              """, arguments: ["filename": filename, "contents": contents], in: nil, contentWorld: .page)
+            try await eventually { browser.download?.lastPathComponent == filename || browser.downloadError != nil }
+            #expect(browser.downloadError == nil)
+            let blobFile = try #require(browser.download)
+            #expect(blobFile.lastPathComponent == filename)
+            #expect(try String(contentsOf: blobFile, encoding: .utf8) == contents)
+            #expect(browser.error == nil)
+            try? FileManager.default.removeItem(at: blobFile.deletingLastPathComponent())
+        }
         #expect(external.count == 1)
         browser.close()
         try await eventually { server.requests.contains(where: { $0.hasPrefix("DELETE /api/native/web-session") }) }
