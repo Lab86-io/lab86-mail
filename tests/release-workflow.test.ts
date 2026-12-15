@@ -45,6 +45,7 @@ describe('production-only release workflow', () => {
     const distribution = config('.github/workflows/xcode-cloud-production.yml');
     expect(acceptance.on.pull_request.branches).toEqual(['main']);
     expect(acceptance.jobs.native.strategy.matrix.platform).toEqual(['ios', 'macos', 'release']);
+    expect(acceptance.jobs.native['timeout-minutes']).toContain("matrix.platform == 'release' && 90 || 60");
     expect(distribution.on.workflow_run.workflows).toEqual(['Deploy Production']);
   });
 });
