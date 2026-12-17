@@ -133,20 +133,34 @@ private struct TodayLiveHead: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(title)
-                    .font(environment.theme.displayType.displayFont(size: 17, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if let actionTitle, let action {
-                    Button(actionTitle, action: action)
-                        .buttonStyle(.plain)
-                        .font(TodayType.name)
-                        .foregroundStyle(environment.theme.accentColor)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    heading
+                    Spacer(minLength: 0)
+                    actionButton
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    actionButton
                 }
             }
             Divider()
+        }
+    }
+
+    private var heading: some View {
+        Text(title)
+            .font(environment.theme.displayType.displayFont(size: 17, weight: .medium))
+            .foregroundStyle(.primary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var actionButton: some View {
+        if let actionTitle, let action {
+            Button(actionTitle, action: action)
+                .buttonStyle(.plain)
+                .font(TodayType.name)
+                .foregroundStyle(environment.theme.accentColor)
         }
     }
 }
@@ -696,6 +710,7 @@ private struct TodayNeedsYouRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 nameAndPlace
                 status
+                    .multilineTextAlignment(.leading)
             }
         }
     }
@@ -729,17 +744,17 @@ private struct TodayNeedsYouRow: View {
                         environment.theme.accent2Color.opacity(0.14),
                         in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                     )
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
             case .hot:
                 Text(words.status)
                     .font(TodayType.name)
                     .foregroundStyle(environment.theme.accent2Color)
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
             case .plain:
                 Text(words.status)
                     .font(TodayType.detail)
                     .foregroundStyle(.secondary)
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -821,21 +836,21 @@ private struct TodayNeedsYouRow: View {
     @ViewBuilder private func primaryButton(_ button: TodayRowButton) -> some View {
         let label = Text(showReview ? "Review reply" : button.title)
             .font(TodayType.name)
-            .lineLimit(1)
-            .frame(minWidth: primaryWidth, minHeight: 28)
+            .multilineTextAlignment(.center)
+            .frame(minWidth: dynamicTypeSize.isAccessibilitySize ? nil : primaryWidth, minHeight: 28)
         let perform = { if showReview { onReview() } else { onAction(button.action) } }
         if isLead {
             Button(action: perform) { label }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.roundedRectangle(radius: 8))
                 .tint(environment.theme.accentColor)
-                .fixedSize()
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
         } else {
             Button(action: perform) { label }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.roundedRectangle(radius: 8))
                 .tint(isQuiet ? Color.primary : environment.theme.accentColor)
-                .fixedSize()
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
         }
     }
 
@@ -993,8 +1008,8 @@ private struct TodayScheduleSection: View {
             Text("Free until \(TodayPage.clockLabel(until, timezone: timezone))")
                 .font(TodayType.detail)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             Rectangle()
                 .fill(environment.theme.hairlineColor)
                 .frame(height: 1)
