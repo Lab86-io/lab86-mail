@@ -23,9 +23,10 @@ jobs:
     name: Native ${{ matrix.platform }} build and checks
     # Xcode 27's image contains the iOS 27 simulator and the macOS 27 SDK.
     # The Mac job also runs the Mac tour on the host (sw_vers shows its OS).
-    # The release job archives iOS and macOS in sequence. Each can take over 30 minutes.
+    # iOS runs the simulator tests and screenshot tour before a separate device
+    # build. Both that sequence and the two release archives can exceed an hour.
     runs-on: xcode-27
-    timeout-minutes: ${{ matrix.platform == 'release' && 90 || 60 }}
+    timeout-minutes: ${{ matrix.platform == 'macos' && 60 || 90 }}
     strategy:
       fail-fast: false
       matrix:

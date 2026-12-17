@@ -16,6 +16,54 @@ import XCTest
 /// identifier the window exposes.
 @MainActor
 final class MailToolbarRenderingTests: XCTestCase {
+    func testCalendarAndFilesStayInOneRowAtAccessibilitySizes() {
+        // The narrow split-view column, the smallest drawer, and a full drawer.
+        for width: CGFloat in [250, 286, 332] {
+            for size in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
+                for showsFiles in [true, false] {
+                    let bar = SidebarShortcutBar(showsFiles: showsFiles, showsNeedsYou: true) { _ in }
+                        .dynamicTypeSize(size)
+                    let measured = UIHostingController(rootView: bar)
+                        .sizeThatFits(in: CGSize(width: width, height: 800))
+                    let detail = "width \(width), size \(size), files \(showsFiles)"
+                    XCTAssertLessThanOrEqual(measured.width, width + 1, detail)
+                    XCTAssertGreaterThanOrEqual(measured.height, 44, detail)
+                    // Allow a single accessibility line, never a split word.
+                    XCTAssertLessThanOrEqual(measured.height, 68, detail)
+                }
+            }
+        }
+    }
+
+    func testHomeDeadlinesFitThePhoneWithoutPushingOffTheAvatar() throws {
+        let suite = "HomeWidthTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let configuration = AppConfiguration(bundle: Bundle(for: Self.self), defaults: defaults)
+        let environment = AppEnvironment(configuration: configuration, inMemoryPersistence: true)
+        // Keep the tour's 26-hour invitation in tomorrow's group even on late-night runs.
+        let now = try XCTUnwrap(Calendar(identifier: .gregorian).date(from:
+            DateComponents(year: 2026, month: 12, day: 17, hour: 11, minute: 30)
+        ))
+        environment.needsYou.apply(TodayLiveTourFixture.snapshot(now: now), now: now)
+        let list = TodayPage.rows(groups: environment.needsYou.groups(now: now), cap: .max)
+        let invite = try XCTUnwrap(list.rows.prefix(TodayPage.needsYouCap).first { $0.id == "tp-invite" })
+        let words = TodayPage.words(for: invite, now: NeedsYouClock.millis(now), timezone: environment.needsYou.timezone)
+        XCTAssertTrue(words.status.hasPrefix("Starts tomorrow"))
+        for phoneWidth: CGFloat in [320, 402] {
+            let width = phoneWidth - 2 * TodayLiveMasthead.pageMargin
+            for size in [DynamicTypeSize.accessibility3, .accessibility5] {
+                let section = TodayNeedsYouSection(list: list, now: now, listWidth: width)
+                    .environment(environment)
+                    .dynamicTypeSize(size)
+                let measured = UIHostingController(rootView: section)
+                    .sizeThatFits(in: CGSize(width: width, height: 10_000))
+                XCTAssertGreaterThan(measured.height, 0)
+                XCTAssertLessThanOrEqual(measured.width, width + 1, "phone \(phoneWidth), size \(size)")
+            }
+        }
+    }
+
     func testAskReturnsToCurrentChatUntilSignOut() throws {
         let suite = "AskTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

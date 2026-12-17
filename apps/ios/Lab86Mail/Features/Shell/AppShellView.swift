@@ -348,6 +348,58 @@ struct AppShellView: View {
     }
 }
 
+/// Keep both shortcuts in reach without taking height away from the wheel.
+/// Pick a single presentation for the whole row using its actual width.
+struct SidebarShortcutBar: View {
+    let showsFiles: Bool
+    let showsNeedsYou: Bool
+    let onSelect: (PrimaryTab) -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                shortcuts.labelStyle(.titleAndIcon).fixedSize()
+                shortcuts.labelStyle(.titleOnly).fixedSize()
+                shortcuts.labelStyle(.iconOnly).imageScale(.small)
+            }
+            Spacer(minLength: 0)
+            Menu {
+                ForEach(PrimaryTab.tools(showsNeedsYou: showsNeedsYou)) { destination in
+                    Button(destination.title, systemImage: destination.symbol) {
+                        onSelect(destination)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("More tools")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+    }
+
+    private var shortcuts: some View {
+        HStack(spacing: 12) {
+            ForEach(PrimaryTab.shortcuts(showsFiles: showsFiles)) { destination in
+                Button {
+                    onSelect(destination)
+                } label: {
+                    Label(destination.title, systemImage: destination.symbol)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel(Text(destination.title))
+                .accessibilityShowsLargeContentViewer {
+                    Label(destination.title, systemImage: destination.symbol)
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+        }
+    }
+}
+
 private struct SourceList: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -392,9 +444,14 @@ private struct SourceList: View {
 
             Divider()
 
+            SidebarShortcutBar(
+                showsFiles: environment.trust.showsFiles,
+                showsNeedsYou: environment.needsYou.isEnabled,
+                onSelect: openShortcut
+            )
+
             // After an update, one quiet row above Settings until the notes
             // are read. The sidebar holds it so nothing covers a page.
-            secondaryActions
             whatsNewRow
 
             // Settings is outside the wheel deliberately — see SidebarDestination.
@@ -435,34 +492,6 @@ private struct SourceList: View {
         model.cancelPreview()
         environment.navigation.selectPrimary(destination)
         onSelect()
-    }
-
-    // These are tools, outside the three pages on the wheel.
-    private var secondaryActions: some View {
-        HStack(spacing: 12) {
-            ForEach(PrimaryTab.shortcuts(showsFiles: environment.trust.showsFiles)) { destination in
-                Button {
-                    openShortcut(destination)
-                } label: {
-                    Label(destination.title, systemImage: destination.symbol)
-                        .frame(minHeight: 44)
-                }
-            }
-            Spacer(minLength: 0)
-            Menu {
-                ForEach(PrimaryTab.tools(showsNeedsYou: environment.needsYou.isEnabled)) { destination in
-                    Button(destination.title, systemImage: destination.symbol) {
-                        openShortcut(destination)
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("More tools")
-        }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
     }
 
     // MARK: - What's new

@@ -21,8 +21,8 @@ import {
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
-async function part(bytes: Uint8Array, path: string) {
-  const zip = await JSZip.loadAsync(bytes);
+async function part(source: Uint8Array | JSZip, path: string) {
+  const zip = source instanceof Uint8Array ? await JSZip.loadAsync(source) : source;
   return (await zip.file(path)?.async('string')) ?? '';
 }
 async function dom(bytes: Uint8Array, path = 'word/document.xml') {
@@ -34,26 +34,25 @@ async function text(bytes: Uint8Array) {
 const samples = { invoice: sampleInvoice, letter: sampleLetter, memo: sampleMemo, report: sampleReport };
 
 describe('Word templates', () => {
-  test('each template renders a valid package in the house page, fonts, and footer', async () => {
-    for (const template of DOCUMENT_TEMPLATES) {
+  for (const template of DOCUMENT_TEMPLATES) {
+    test(`${template} renders a valid package in the house page, fonts, and footer`, async () => {
       const { bytes } = await renderTemplate(template, samples[template], { title: `Sample ${template}` });
-      const document = await part(bytes, 'word/document.xml');
+      const zip = await JSZip.loadAsync(bytes);
+      const document = await part(zip, 'word/document.xml');
       expect(document).toContain('<w:pgSz w:w="12240" w:h="15840"');
       expect(document).toMatch(/<w:pgMar w:top="1152" w:right="1152" w:bottom="1152" w:left="1152"/);
-      const styles = await part(bytes, 'word/styles.xml');
+      const styles = await part(zip, 'word/styles.xml');
       expect(styles).toContain('w:ascii="Geist"');
       expect(styles).toContain('<w:color w:val="1F1D1A"/>');
       expect(styles).toContain('w:styleId="Heading"');
-      expect(await part(bytes, 'docProps/core.xml')).toContain(`Sample ${template}`);
-      const footers = Object.keys((await JSZip.loadAsync(bytes)).files).filter((name) =>
-        /^word\/footer\d+\.xml$/.test(name),
-      );
-      const footerXml = (await Promise.all(footers.map((name) => part(bytes, name)))).join('');
+      expect(await part(zip, 'docProps/core.xml')).toContain(`Sample ${template}`);
+      const footers = Object.keys(zip.files).filter((name) => /^word\/footer\d+\.xml$/.test(name));
+      const footerXml = (await Promise.all(footers.map((name) => part(zip, name)))).join('');
       expect(footerXml).toContain(' PAGE ');
       expect(footerXml).toContain(' NUMPAGES ');
       expect(document).not.toContain('[[lab86-');
-    }
-  });
+    });
+  }
 
   test('the invoice computes each amount and the totals from the items', async () => {
     const { bytes, blanks } = await renderTemplate('invoice', sampleInvoice, { title: 'Invoice INV-1042' });
