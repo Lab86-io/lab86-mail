@@ -176,7 +176,7 @@ struct AssistantDraftArtifactTests {
     func aStreamCannotIngestADraftAfterAnOwnerChange() {
         let fixture = Fixture()
         defer { fixture.tearDown() }
-        final class Owner { var id = "first" }
+        @MainActor final class Owner { var id = "first" }
         let owner = Owner()
         let model = AssistantChatModel(
             backend: BackendClient(baseURL: nil), baseURL: nil, sessionID: "s", draftStore: fixture.store,

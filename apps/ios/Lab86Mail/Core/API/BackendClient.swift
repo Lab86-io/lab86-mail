@@ -71,18 +71,42 @@ extension BackendClient: BackendExchanging {}
 actor BackendClient {
     private let baseURL: URL?
     private let session: URLSession
-    private let tokenProvider: @Sendable () async throws -> String
+    private let tokenProvider: (@Sendable () async throws -> String)?
 
     init(
         baseURL: URL?,
         session: URLSession = .shared,
-        tokenProvider: @escaping @Sendable () async throws -> String = {
-            try await ClerkSessionAccess.activeToken()
-        }
+        tokenProvider: (@Sendable () async throws -> String)? = nil
     ) {
         self.baseURL = baseURL
         self.session = session
         self.tokenProvider = tokenProvider
+    }
+
+    /// Reuse the transport but bind every credential lookup to one owner.
+    /// The token is resolved once per request, then attached without rereading
+    /// the active account. Injected transports use the same before/after gate.
+    nonisolated func bound(
+        to ownerID: String?,
+        currentOwner: @escaping @MainActor @Sendable () -> String?
+    ) -> BackendClient {
+        BackendClient(baseURL: baseURL, session: session) { [tokenProvider] in
+            guard await currentOwner() == ownerID else { throw SessionAuthenticationError.sessionNotActive }
+            let token: String
+            if let tokenProvider {
+                token = try await tokenProvider()
+            } else {
+                guard let ownerID else { throw SessionAuthenticationError.sessionNotActive }
+                token = try await ClerkSessionAccess.activeToken(expectedOwnerID: ownerID)
+            }
+            guard await currentOwner() == ownerID else { throw SessionAuthenticationError.sessionNotActive }
+            return token
+        }
+    }
+
+    func accessToken() async throws -> String {
+        if let tokenProvider { return try await tokenProvider() }
+        return try await ClerkSessionAccess.activeToken()
     }
 
     func get(path: String) async throws -> JSONValue {
@@ -217,7 +241,7 @@ actor BackendClient {
     }
 
     private func authenticate(_ request: inout URLRequest) async throws {
-        let token = try await tokenProvider()
+        let token = try await accessToken()
         guard !token.isEmpty else { throw SessionAuthenticationError.tokenUnavailable }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     }

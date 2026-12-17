@@ -110,10 +110,7 @@ final class AppEnvironment {
         let tokenProvider: @Sendable () async throws -> String = {
             try await ClerkSessionAccess.activeToken()
         }
-        let backend = backendOverride ?? BackendClient(
-            baseURL: configuration.apiBaseURL,
-            tokenProvider: tokenProvider
-        )
+        let backend = backendOverride ?? BackendClient(baseURL: configuration.apiBaseURL)
         // Company logos sit behind the app's sign-in: image requests to the
         // API origin carry the token (M7). Once for the process; rendering
         // tests build a second environment.

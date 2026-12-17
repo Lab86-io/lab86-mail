@@ -402,19 +402,22 @@ final class AssistantChatModel {
         scope: AssistantChatScope = .global,
         sessionID: String? = nil,
         session: URLSession = .shared,
-        tokenProvider: @escaping @Sendable () async throws -> String = {
-            try await ClerkSessionAccess.activeToken()
-        },
+        tokenProvider: (@Sendable () async throws -> String)? = nil,
         draftStore: AssistantDraftStore? = nil,
-        ownerIDProvider: @escaping @MainActor () -> String? = { nil }
+        ownerIDProvider: @escaping @MainActor @Sendable () -> String? = { nil }
     ) {
-        self.backend = backend
+        let ownerID = ownerIDProvider()
+        let chatBackend = backend.bound(to: ownerID, currentOwner: ownerIDProvider)
+        self.backend = chatBackend
         self.baseURL = baseURL
         self.scope = scope
         self.session = session
-        self.tokenProvider = tokenProvider
+        self.tokenProvider = {
+            if let tokenProvider { return try await tokenProvider() }
+            return try await chatBackend.accessToken()
+        }
         self.draftStore = draftStore
-        self.chatOwnerID = ownerIDProvider()
+        self.chatOwnerID = ownerID
         self.ownerIDProvider = ownerIDProvider
         self.sessionID = sessionID
             ?? "ios-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -1385,7 +1388,7 @@ final class AssistantChatModel {
     }
 
     // Best-effort history save; a failure never interrupts the conversation.
-    private func persistTranscript() async {
+    func persistTranscript() async {
         guard isCurrentOwner else { return }
         guard case let .array(items) = transcriptJSON(includeDisplayParts: true), !items.isEmpty else { return }
         let title = messages.first(where: { $0.role == .user }).map { String($0.text.prefix(64)) }
@@ -1397,6 +1400,7 @@ final class AssistantChatModel {
             "areaId": scope.kind == .area ? scope.contextID.map(JSONValue.string) ?? .null : .null,
             "workId": scope.kind == .work ? scope.contextID.map(JSONValue.string) ?? .null : .null,
         ]
+        if let chatOwnerID { body["expectedOwnerId"] = .string(chatOwnerID) }
         if let links = scope.inboxLinkIDs {
             body["inboxLinkIds"] = .array(links.map(JSONValue.string))
         }

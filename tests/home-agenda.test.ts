@@ -100,9 +100,26 @@ test('decision and work excerpts hide codes without a working Needs You snapshot
 });
 
 test('ordinary budgets and dated commitments retain their meaning', () => {
-  const title = 'Keep the event under $5000 by 2027-01-14';
-  const text = agendaContext({ ...snapshot, items: [{ ...source, title }] }, null, null, now);
-  expect(JSON.parse(text.split('\n')[1]).attention[0].title).toBe(title);
+  for (const title of [
+    'Keep the event under $5000 by 2027-01-14',
+    'Renew lease for unit 1204',
+    'Confirm 2027',
+    'Budget 5000 USD or EUR 4600',
+    'Suite #2134 costs 1200.50 CAD',
+  ]) {
+    const text = agendaContext({ ...snapshot, items: [{ ...source, title }] }, null, null, now);
+    expect(JSON.parse(text.split('\n')[1]).attention[0].title).toBe(title);
+  }
+});
+
+test('years and unit numbers still get masked when labelled or known as credentials', () => {
+  const item = { ...source, title: 'Sign-in code: 2027', why: 'Unit 1204' };
+  const active = { ...code, code: { value: '1204' } };
+  const text = agendaContext({ ...snapshot, items: [item, active] }, null, null, now);
+  expect(JSON.parse(text.split('\n')[1]).attention[0]).toMatchObject({
+    title: 'Sign-in code: [hidden]',
+    evidence: 'Unit [hidden]',
+  });
 });
 
 test('known code values cannot corrupt a date or an identifier containing the same digits', () => {

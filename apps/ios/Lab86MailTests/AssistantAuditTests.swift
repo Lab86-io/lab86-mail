@@ -5,6 +5,45 @@ import Testing
 // AI-1, AI-11, AI-2, NAT-6, NAT-11 (audit 2026-09-26).
 @MainActor
 struct AssistantAuditTests {
+    @MainActor
+    private final class ChatOwner {
+        var id: String? = "first"
+    }
+
+    @Test
+    func transcriptSaveChecksTheOwnerAfterResolvingTheCredential() async {
+        for nextOwner in ["second", nil, "first"] as [String?] {
+            let owner = ChatOwner()
+            let server = StubBackendServer()
+            defer { server.tearDown() }
+            server.routes["/api/chats"] = .object(["ok": .bool(true)])
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [StubURLProtocol.self]
+            let url = URL(string: "https://\(server.host)")
+            let backend = BackendClient(baseURL: url, session: URLSession(configuration: configuration)) {
+                // The save has passed its first check and is waiting on a token.
+                await MainActor.run { owner.id = nextOwner }
+                return "synthetic-token"
+            }
+            let chat = AssistantChatModel(
+                backend: backend, baseURL: url, sessionID: "owner-test",
+                ownerIDProvider: { owner.id }
+            )
+            let reply = chat.appendAssistantReply()
+            chat.apply(event: .object([
+                "type": .string("text-delta"), "delta": .string("Private text"),
+            ]), to: reply)
+            await chat.persistTranscript()
+            #expect(owner.id == nextOwner)
+            if nextOwner == "first" {
+                #expect(server.requests == ["/api/chats"])
+                #expect(server.recorded.first?.body?["expectedOwnerId"]?.stringValue == "first")
+            } else {
+                #expect(server.requests.isEmpty)
+            }
+        }
+    }
+
     private func waitUntilIdle(_ model: AssistantChatModel) async throws {
         for _ in 0..<400 where model.isStreaming {
             try await Task.sleep(for: .milliseconds(10))

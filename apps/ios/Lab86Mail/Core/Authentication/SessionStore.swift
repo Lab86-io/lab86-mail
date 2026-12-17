@@ -42,13 +42,25 @@ enum ClerkSessionAccess {
         )
     }
 
-    static func activeToken(from clerk: Clerk = .shared) async throws -> String {
+    static func activeToken(from clerk: Clerk = .shared, expectedOwnerID: String? = nil) async throws -> String {
         guard clerk.isLoaded else { throw SessionAuthenticationError.clerkNotLoaded }
         guard let session = clerk.session, session.status == .active else {
             throw SessionAuthenticationError.sessionNotActive
         }
+        if let expectedOwnerID, clerk.user?.id != expectedOwnerID {
+            throw SessionAuthenticationError.sessionNotActive
+        }
+        let sessionID = session.id
         guard let token = try await session.getToken(), !token.isEmpty else {
             throw SessionAuthenticationError.tokenUnavailable
+        }
+        // The SDK can change sessions while getToken is suspended, before
+        // SessionStore has observed the switch.
+        if let expectedOwnerID {
+            guard clerk.user?.id == expectedOwnerID, clerk.session?.id == sessionID,
+                  clerk.session?.status == .active else {
+                throw SessionAuthenticationError.sessionNotActive
+            }
         }
         return token
     }

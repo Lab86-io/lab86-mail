@@ -26,6 +26,21 @@ export function asksForAgenda(text: string) {
   return agendaQuestions.some((pattern) => pattern.test(question));
 }
 
+const currencies = new Set(Intl.supportedValuesOf('currency'));
+
+function ordinaryNumber(token: string, offset: number, source: string) {
+  // A year may stand alone. Other ambiguous numbers need an explicit unit
+  // or currency. Known codes and labelled credentials take precedence.
+  if (/^(?:19\d\d|20\d\d|2100)$/.test(token)) return true;
+  const before = source.slice(0, offset);
+  const after = source.slice(offset + token.length);
+  if (/\b(?:unit|apt\.?|apartment|suite|room|flat)\s*#?\s*$/i.test(before)) return true;
+  if (/\p{Sc}\s*$/u.test(before) || /^\d{4}-\d{2}-\d{2}\b/.test(source.slice(offset))) return true;
+  const prefix = before.match(/\b([a-z]{3})\s*$/i)?.[1];
+  const suffix = after.match(/^(?:[.,]\d{1,2})?\s*([a-z]{3})\b/i)?.[1];
+  return [prefix, suffix].some((unit) => unit && currencies.has(unit.toUpperCase()));
+}
+
 // Decisions and work can contain a code even when the owner's code feed is
 // unavailable. Scrub prose before truncation, never the serialized IDs or dates.
 function agendaText(items: readonly ObligationView[]) {
@@ -41,12 +56,7 @@ function agendaText(items: readonly ObligationView[]) {
       .text.replace(/\b(?:\d{3}[-\s]\d{3}|\d{2}[-\s]\d{2}[-\s]\d{2})\b/g, '[hidden]')
       .replace(/\b[a-zA-Z0-9]{4,8}\b/g, (token, offset: number, source: string) => {
         if (/^\d+$/.test(token)) {
-          // Preserve explicit amounts and ISO dates in ordinary commitments.
-          if (
-            !labelled &&
-            (/\p{Sc}\s*$/u.test(source.slice(0, offset)) || /^\d{4}-\d{2}-\d{2}\b/.test(source.slice(offset)))
-          )
-            return token;
+          if (!labelled && ordinaryNumber(token, offset, source)) return token;
           return '[hidden]';
         }
         if ((labelled || token === token.toUpperCase()) && /\d/.test(token)) return '[hidden]';

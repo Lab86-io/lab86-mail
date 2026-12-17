@@ -90,7 +90,13 @@ test('chat history stores bounded filing IDs, verifies them as the owner, and ke
       expect((await save({ scope: { ...area, inboxLinkIds } })).status).toBe(400);
     }
     expect((await save({ scopeKind: 'global', inboxLinkIds: [] })).status).toBe(400);
-    expect((await (await save({ scope: inbox })).json()).session.scope).toEqual(inbox);
+    // A native save may race a Clerk session change. Reject it before it
+    // counts against the new owner's rate limit or writes any history.
+    expect((await save({ expectedOwnerId: 'previous-owner', scope: inbox })).status).toBe(409);
+    expect(limit).not.toHaveBeenCalled();
+    expect(
+      (await (await save({ expectedOwnerId: 'history-owner', scope: inbox })).json()).session.scope,
+    ).toEqual(inbox);
     expect(
       (await save({ scopeKind: 'area', areaId: 'studio', inboxLinkIds: selection.inboxLinkIds })).status,
     ).toBe(200);
