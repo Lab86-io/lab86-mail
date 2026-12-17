@@ -2,6 +2,36 @@ import XCTest
 
 final class Lab86MailUITests: XCTestCase {
     @MainActor
+    func testCompactSidebarTapAndHold() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let navigation = app.buttons["Open navigation"]
+        guard navigation.waitForExistence(timeout: 8) else {
+            throw XCTSkip("Requires a signed-in compact-width session.")
+        }
+
+        let home = app.buttons["sidebar.primary.today"]
+        let inbox = app.buttons["sidebar.primary.mail"]
+        navigation.tap()
+        XCTAssertTrue(inbox.waitForExistence(timeout: 3))
+        inbox.tap()
+        XCTAssertTrue(navigation.waitForExistence(timeout: 3))
+        navigation.tap()
+        XCTAssertTrue(inbox.waitForExistence(timeout: 3))
+        XCTAssertTrue(inbox.isSelected)
+
+        // A stationary hold leaves the drawer open. A deliberate glide
+        // commits exactly the destination beneath the lift.
+        home.press(forDuration: 0.7)
+        XCTAssertTrue(inbox.isSelected)
+        inbox.press(forDuration: 0.7, thenDragTo: home)
+        XCTAssertTrue(navigation.waitForExistence(timeout: 3))
+        navigation.tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 3))
+        XCTAssertTrue(home.isSelected)
+    }
+
+    @MainActor
     func testLaunchesIntoConfigurationOrAuthenticationBoundary() {
         let app = XCUIApplication()
         app.launch()
