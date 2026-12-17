@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireCurrentUser } from '@/lib/auth/current-user';
 import {
   type ObligationAlbatrossDependencies,
+  preparationVersion,
   startObligationInAlbatross,
 } from '@/lib/obligations/albatross';
 import { enforceUserRateLimit } from '@/lib/rate-limit';
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic';
 
 // POST /api/obligations/[id]/albatross ("Start in Albatross"): the item goes
 // into its Albatross and reaches a run, or a new Albatross starts from it
-// (ObligationAlbatrossResponse, lib/obligations/contract.ts). No body.
+// (ObligationAlbatrossResponse, lib/obligations/contract.ts). Home can pass the version it displayed.
 
 export interface ObligationAlbatrossRouteDependencies {
   requireCurrentUser: typeof requireCurrentUser;
@@ -30,7 +31,7 @@ const defaults: ObligationAlbatrossRouteDependencies = {
 
 export function createObligationAlbatrossPost(overrides: Partial<ObligationAlbatrossRouteDependencies> = {}) {
   const deps = { ...defaults, ...overrides };
-  return async function POST(_req: NextRequest, context: ObligationRouteContext) {
+  return async function POST(request: NextRequest, context: ObligationRouteContext) {
     try {
       const user = await deps.requireCurrentUser();
       await deps.enforceUserRateLimit({
@@ -41,7 +42,9 @@ export function createObligationAlbatrossPost(overrides: Partial<ObligationAlbat
       });
       const caller = { userId: user.userId, email: user.email, name: user.name };
       const { id } = await context.params;
-      return NextResponse.json(await startObligationInAlbatross(caller, id, deps.albatross));
+      return NextResponse.json(
+        await startObligationInAlbatross(caller, id, deps.albatross, await preparationVersion(request)),
+      );
     } catch (error) {
       return obligationErrorResponse(error, '[obligations] start in Albatross failed');
     }

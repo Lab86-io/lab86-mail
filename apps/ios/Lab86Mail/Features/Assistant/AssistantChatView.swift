@@ -101,7 +101,9 @@ struct AssistantChatView: View {
     // MARK: - The desk
 
     private var desk: some View {
-        ChatDeskView(desk: ChatDesk.make(input: ChatDesk.Input(store: environment.store), now: .now)) { ask in
+        ChatDeskView(desk: ChatDesk.forInbox(model.scope) ?? ChatDesk.make(
+            input: ChatDesk.Input(store: environment.store), now: .now
+        )) { ask in
             model.send(ask)
         }
     }

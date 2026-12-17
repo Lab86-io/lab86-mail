@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useConvexAuth, useQuery_experimental as useConvexQuery } from 'convex/react';
 import { ChevronDown, SquarePen } from 'lucide-react';
 import { useState } from 'react';
-import { AgentReviewLink } from '@/components/agents/AgentReviewLink';
+import { openAgents } from '@/components/agents/AgentReviewLink';
 import { ScheduledSends } from '@/components/inbox/ScheduledSends';
 import { SenderCleanup } from '@/components/inbox/SenderCleanup';
 import { SmartLabelsSettings } from '@/components/inbox/SmartLabelsSettings';
@@ -55,6 +55,7 @@ export function MailNav() {
       ? { accountIds: accountFilter.length ? accountFilter : undefined }
       : ('skip' as never),
   });
+  const areas = useConvexQuery({ query: api.albatross.railAreas, args: isAuthenticated ? {} : 'skip' });
   const counts =
     liveCounts.status === 'success'
       ? (liveCounts.data?.counts as Record<string, { unread: number; attention: boolean }> | undefined)
@@ -75,7 +76,14 @@ export function MailNav() {
         query={query}
         smartCategory={smartCategory}
         customLabels={customLabels}
-        agentLink={<AgentReviewLink inMail />}
+        areas={areas.status === 'success' ? areas.data : []}
+        onArea={(id) => {
+          const state = useClientStore.getState();
+          state.setSelectedThread(null);
+          state.setSelectedWorkId(null);
+          state.setSelectedAreaId(id);
+          state.setPrimaryView('areas');
+        }}
         counts={counts}
         onCategory={setSmartCategory}
         onFolder={setQuery}
@@ -114,7 +122,8 @@ export function MailNavView({
   smartCategory,
   customLabels,
   counts,
-  agentLink,
+  areas = [],
+  onArea,
   onCategory,
   onFolder,
   onCompose,
@@ -124,7 +133,8 @@ export function MailNavView({
   query: string;
   smartCategory: string | null;
   customLabels: Array<{ _id: string; name: string }>;
-  agentLink?: React.ReactNode;
+  areas?: Array<{ _id: string; name: string }>;
+  onArea?: (id: string) => void;
   counts?: Record<string, { unread: number; attention: boolean }>;
   onCategory: (id: string) => void;
   onFolder: (query: string) => void;
@@ -179,7 +189,27 @@ export function MailNavView({
             </button>
           );
         })}
-        {agentLink}
+        {areas.length && onArea ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex shrink-0 items-center gap-1 rounded-ui px-2 py-1 text-[12.5px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)]"
+                aria-label="Area inboxes across mailboxes"
+              >
+                Areas <ChevronDown className="size-3" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuLabel>Area inboxes · All accounts</DropdownMenuLabel>
+              {areas.map((area) => (
+                <DropdownMenuItem key={area._id} onSelect={() => onArea(area._id)}>
+                  <span className="truncate">{area.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -202,6 +232,7 @@ export function MailNavView({
             scrolls past that, so the last item is always reachable. A fixed
             share of the window cut off Category settings at 900px. */}
         <DropdownMenuContent align="end" collisionPadding={8} className="w-56">
+          <DropdownMenuItem onSelect={openAgents}>Agents</DropdownMenuItem>
           <DropdownMenuLabel>Views</DropdownMenuLabel>
           {extras.map((category) => (
             <DropdownMenuItem

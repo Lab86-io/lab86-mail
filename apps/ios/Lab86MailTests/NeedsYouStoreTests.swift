@@ -345,11 +345,41 @@ struct NeedsYouStoreTests {
         ])
         let store = NeedsYouStore(defaults: try makeDefaults())
         await store.load(server.backend)
-        let result = try #require(await store.startAlbatross(id: "ob_1", transport: server.backend))
+        let result = try #require(await store.startAlbatross(id: "ob_1", transport: server.backend, homeVersion: Self.now))
+        #expect(server.recorded.last?.body == .object(["homeVersion": .number(Self.now)]))
         #expect(result.workID == "work_9")
         #expect(result.created)
         #expect(store.item(id: "ob_1")?.workTitle == "Q3 review deck")
         #expect(server.recorded.last?.path == path)
+    }
+
+    private struct SwitchingTransport: BackendExchanging {
+        let result: JSONValue
+        let changeSession: @MainActor @Sendable () -> Void
+
+        func exchange(method: String, path: String, body: JSONValue?) async throws -> BackendExchange {
+            await changeSession()
+            return BackendExchange(status: 200, body: result)
+        }
+    }
+
+    @Test("A late preparation cannot put another owner's mail or work on Home")
+    func preparationAfterSwitch() async throws {
+        let store = NeedsYouStore(defaults: try makeDefaults())
+        store.activate(ownerID: "first")
+        let second = try #require(NeedsYouSnapshot(json: Self.snapshot([Self.row("other")])))
+        let transport = SwitchingTransport(result: .object([
+            "workId": .string("work_9"),
+            "created": .bool(true),
+            "obligation": Self.row("first-mail", ["workId": .string("work_9")]),
+        ])) {
+            store.activate(ownerID: "second")
+            store.apply(second)
+        }
+        let result = await store.startAlbatross(id: "first-mail", transport: transport, homeVersion: Self.now)
+        #expect(result == nil)
+        #expect(store.items.map(\.id) == ["other"])
+        #expect(store.busyID == nil)
     }
 
     @Test("A push tap finds its item by the thread, the open one first")

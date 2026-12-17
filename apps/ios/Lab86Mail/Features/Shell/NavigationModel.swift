@@ -12,8 +12,6 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
     case work
     case files
     case mail
-    // A conversation with Albatross, separate from intent capture. Started
-    // from the sidebar plus; never listed as a peer destination.
     case chat
 
     var id: Self { self }
@@ -28,7 +26,7 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
         case .tasks: "Tasks"
         case .work: "Work"
         case .files: "Files"
-        case .chat: "Chat"
+        case .chat: "Ask"
         }
     }
 
@@ -46,23 +44,21 @@ enum PrimaryTab: String, Hashable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    // The Home and Work menus keep secondary routes accessible on all platforms.
-    static let sourceList: [PrimaryTab] = [.today, .mail, .work, .calendar, .files]
+    static let sourceList: [PrimaryTab] = [.today, .mail, .chat]
 
-    /// The sidebar rows. Files shows only when Settings, Advanced turns it on
-    /// (round 2, FEATURES item 17); a link to a document still opens it.
-    /// Needs you sits under Today while the feature is on for the user.
-    static func sourceList(showsFiles: Bool, showsNeedsYou: Bool = false) -> [PrimaryTab] {
-        var list = showsFiles ? sourceList : sourceList.filter { $0 != .files }
-        if showsNeedsYou { list.insert(.needsYou, at: 1) }
-        return list
+    static func shortcuts(showsFiles: Bool) -> [PrimaryTab] {
+        showsFiles ? [.calendar, .files] : [.calendar]
     }
 
-    /// Command-1 to Command-9 in the Albatross menu, in sidebar order, so the
-    /// numbers match the rows the user sees.
+    static func tools(showsNeedsYou: Bool) -> [PrimaryTab] {
+        showsNeedsYou ? [.work, .needsYou, .agents] : [.work, .agents]
+    }
+
+    // Keep existing keyboard habits. Ask already has Command-K.
     static func commandShortcuts(showsFiles: Bool, showsNeedsYou: Bool = false) -> [(tab: PrimaryTab, key: Character)] {
-        sourceList(showsFiles: showsFiles, showsNeedsYou: showsNeedsYou)
-            .prefix(9)
+        var tabs: [PrimaryTab] = [.today, .mail, .work] + shortcuts(showsFiles: showsFiles)
+        if showsNeedsYou { tabs.insert(.needsYou, at: 1) }
+        return tabs.prefix(9)
             .enumerated()
             .map { index, tab in (tab: tab, key: Character(String(index + 1))) }
     }

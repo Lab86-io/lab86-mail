@@ -3,18 +3,18 @@ import Testing
 
 struct CommandShortcutTests {
     @Test
-    func numberedShortcutsFollowTheSidebarOrder() {
+    func numberedShortcutsKeepTheirExistingDestinations() {
         let shortcuts = PrimaryTab.commandShortcuts(showsFiles: true)
         #expect(shortcuts.map(\.tab) == [.today, .mail, .work, .calendar, .files])
         #expect(shortcuts.map(\.key) == ["1", "2", "3", "4", "5"])
     }
 
     @Test
-    func needsYouSitsUnderTodayWhileTheFeatureIsOn() {
+    func needsYouRemainsReachableWhenEnabled() {
         let shortcuts = PrimaryTab.commandShortcuts(showsFiles: true, showsNeedsYou: true)
         #expect(shortcuts.map(\.tab) == [.today, .needsYou, .mail, .work, .calendar, .files])
         #expect(shortcuts.map(\.key) == ["1", "2", "3", "4", "5", "6"])
-        #expect(PrimaryTab.sourceList(showsFiles: false, showsNeedsYou: true) == [.today, .needsYou, .mail, .work, .calendar])
+        #expect(PrimaryTab.tools(showsNeedsYou: true) == [.work, .needsYou, .agents])
         #expect(PrimaryTab.needsYou.title == "Needs you")
     }
 

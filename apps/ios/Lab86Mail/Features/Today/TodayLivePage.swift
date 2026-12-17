@@ -212,7 +212,10 @@ struct TodayNeedsYouSection: View {
 
     var body: some View {
         let desk = model.desk(for: environment.sessionStore.ownerID)
-        let actions = TodayPage.actions(rows: list.rows, decisions: desk?.items ?? [], steps: handoffs.items)
+        let actions = TodayPage.actions(
+            rows: list.rows, decisions: desk?.items ?? [], steps: handoffs.items,
+            replyAgentIDs: Set(desk?.agents.filter { $0.action == "reply" }.map(\.id) ?? [])
+        )
         let visible = TodayPage.visibleActions(actions, expanded: expanded, replyID: replyID, leaving: activeLeaving)
         let working = handoffs.items.filter { $0.run.state.isOpen }
         VStack(alignment: .leading, spacing: 0) {
@@ -227,8 +230,8 @@ struct TodayNeedsYouSection: View {
                 Button("Couldn’t load work. Retry") { Task { await handoffs.load(environment.backend) } }
                     .font(.footnote)
             }
-            if !working.isEmpty {
-                DisclosureGroup("\(working.count) in progress") {
+            if let first = working.first {
+                DisclosureGroup("\(working.count) in progress · \(first.workTitle)") {
                     ForEach(working) { item in
                         HandoffActionRow(item: item, store: handoffs, busyID: $busyStep)
                     }
@@ -331,13 +334,17 @@ struct TodayNeedsYouSection: View {
             TodayNeedsYouRow(
                 row: row,
                 words: TodayPage.words(for: row, now: NeedsYouClock.millis(now), timezone: store.timezone),
-                buttons: TodayPage.buttons(for: row.entry, copied: copiedID == row.id),
+                buttons: TodayPage.buttons(for: row.entry, copied: copiedID == row.id, bundled: !row.others.isEmpty),
                 isLead: index == 0,
                 isQuiet: index > 0 && !row.urgent,
-                isBusy: isBusy(row),
+                isBusy: isBusy(row) || (row.reviewID != nil && model.busy),
                 beside: actionsBeside,
                 leavingWord: activeLeaving?.row.id == row.id ? activeLeaving?.word : nil,
                 laterOptions: NeedsYouGrouping.laterOptions(now: NeedsYouClock.millis(now), timezone: store.timezone),
+                showReview: row.reviewID != nil && replyID != row.id,
+                onReview: {
+                    selected = model.desk(for: environment.sessionStore.ownerID)?.items.first { $0.id == row.reviewID }
+                },
                 onOpen: { open(row) },
                 onAction: { action in run(action, on: row, index: index) },
                 onLater: { until in
@@ -482,12 +489,18 @@ struct TodayNeedsYouSection: View {
     }
 
     private func start(_ row: TodayRow) {
-        guard let obligation = row.entry.obligation else { return }
+        guard let obligation = row.entry.obligation, let owner = environment.sessionStore.ownerID else { return }
+        if let workID = obligation.workID {
+            environment.navigation.openWork(id: workID, title: obligation.workTitle)
+            return
+        }
         failure = nil
         Task {
-            let result = await store.startAlbatross(id: obligation.id, transport: environment.backend)
+            guard owner == environment.sessionStore.ownerID else { return }
+            let result = await store.startAlbatross(id: obligation.id, transport: environment.backend, homeVersion: obligation.updatedAt)
+            guard owner == environment.sessionStore.ownerID, !Task.isCancelled else { return }
             takeFailure(for: row.id)
-            guard let result else { return }
+            guard let result, !result.created else { return }
             environment.navigation.openWork(id: result.workID, title: obligation.workTitle)
         }
     }
@@ -552,7 +565,6 @@ private struct TodayNeedsYouRow: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .subheadline) private var primaryWidth: CGFloat = 92
-    @ScaledMetric(relativeTo: .subheadline) private var quietWidth: CGFloat = 64
     let row: TodayRow
     let words: TodayRowWords
     let buttons: [TodayRowButton]
@@ -563,6 +575,8 @@ private struct TodayNeedsYouRow: View {
     let beside: Bool
     let leavingWord: String?
     let laterOptions: [NeedsYouLaterOption]
+    let showReview: Bool
+    let onReview: () -> Void
     let onOpen: () -> Void
     let onAction: (TodayRowAction) -> Void
     let onLater: (ObligationMillis) -> Void
@@ -594,6 +608,12 @@ private struct TodayNeedsYouRow: View {
         .transition(.opacity)
     }
 
+    private var reason: String? {
+        guard isLead, let item = row.entry.obligation, item.kind != .code,
+              let why = item.why?.nilIfBlank, why != item.title, why != words.line else { return nil }
+        return why
+    }
+
     private var textButton: some View {
         Button(action: onOpen) {
             HStack(alignment: .top, spacing: 12) {
@@ -609,6 +629,13 @@ private struct TodayNeedsYouRow: View {
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 2)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let reason {
+                            Text(reason)
+                                .font(TodayType.detail)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                                .multilineTextAlignment(.leading)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -619,7 +646,7 @@ private struct TodayNeedsYouRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(TodayPage.accessibilityLabel(words))
+        .accessibilityLabel(TodayPage.accessibilityLabel(words) + (reason.map { ". " + $0 } ?? ""))
         .accessibilityHint("Opens the item")
         .accessibilityAddTraits(.isButton)
         .contextMenu { menu }
@@ -629,6 +656,12 @@ private struct TodayNeedsYouRow: View {
         if let obligation = row.entry.obligation, !obligation.isClosed, leavingWord == nil {
             Button("Not mine", action: onNotMine)
             if obligation.hasMailThread, let accountID = obligation.accountID, let threadID = obligation.threadID {
+                if obligation.kind != .code {
+                    Button("Ask about this email", systemImage: PrimaryTab.chat.symbol) {
+                        let route = ThreadRoute(accountID: accountID, threadID: threadID, messageID: obligation.messageID)
+                        environment.startAssistantChat(scope: .mail(route, subject: obligation.title))
+                    }
+                }
                 Button("Open in Mail") {
                     environment.navigation.openThread(accountID: accountID, threadID: threadID)
                 }
@@ -740,7 +773,7 @@ private struct TodayNeedsYouRow: View {
                     .disabled(isBusy)
             }
         } else {
-            // At the largest text sizes the three buttons stack.
+            // Keep the primary action available at larger text sizes.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 4) { actionButtons }
                 VStack(alignment: .leading, spacing: 8) { actionButtons }
@@ -750,21 +783,34 @@ private struct TodayNeedsYouRow: View {
     }
 
     @ViewBuilder private var actionButtons: some View {
-        ForEach(buttons) { button in
-            if button.isPrimary {
-                primaryButton(button)
-            } else {
-                quietButton(button.title) { onAction(button.action) }
-            }
+        if let primary = buttons.first {
+            primaryButton(primary)
         }
-        if TodayPage.showsLater(row.entry) {
+        if buttons.count > 1 || TodayPage.showsLater(row.entry) {
             Menu {
-                ForEach(laterOptions) { option in
-                    Button(option.label) { onLater(option.until) }
+                ForEach(buttons) { button in
+                    if !button.isPrimary || showReview {
+                        Button(button.title) { onAction(button.action) }
+                    }
                 }
+                if let item = row.entry.obligation, item.kind != .code, row.others.isEmpty,
+                   !buttons.contains(where: { $0.action == .startInAlbatross }) {
+                    Button(item.workID == nil ? "Prepare in background" : "Open work", systemImage: "list.bullet.clipboard") { onAction(.startInAlbatross) }
+                }
+                if TodayPage.showsLater(row.entry) {
+                    Menu("Later") {
+                        ForEach(laterOptions) { option in
+                            Button(option.label) { onLater(option.until) }
+                        }
+                    }
+                }
+                menu
             } label: {
-                quietLabel("Later")
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
+            .accessibilityLabel("More actions")
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
@@ -773,18 +819,19 @@ private struct TodayNeedsYouRow: View {
     }
 
     @ViewBuilder private func primaryButton(_ button: TodayRowButton) -> some View {
-        let label = Text(button.title)
+        let label = Text(showReview ? "Review reply" : button.title)
             .font(TodayType.name)
             .lineLimit(1)
             .frame(minWidth: primaryWidth, minHeight: 28)
+        let perform = { if showReview { onReview() } else { onAction(button.action) } }
         if isLead {
-            Button { onAction(button.action) } label: { label }
+            Button(action: perform) { label }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.roundedRectangle(radius: 8))
                 .tint(environment.theme.accentColor)
                 .fixedSize()
         } else {
-            Button { onAction(button.action) } label: { label }
+            Button(action: perform) { label }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.roundedRectangle(radius: 8))
                 .tint(isQuiet ? Color.primary : environment.theme.accentColor)
@@ -792,20 +839,6 @@ private struct TodayNeedsYouRow: View {
         }
     }
 
-    private func quietButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { quietLabel(title) }
-            .buttonStyle(.plain)
-            .fixedSize()
-    }
-
-    private func quietLabel(_ title: String) -> some View {
-        Text(title)
-            .font(TodayType.name)
-            .foregroundStyle(Color.primary.opacity(0.78))
-            .lineLimit(1)
-            .frame(minWidth: quietWidth, minHeight: 44)
-            .contentShape(.rect)
-    }
 }
 
 /// The prepared draft under the row: a plain field, Send reply, Cancel.

@@ -936,7 +936,7 @@ struct Lab86MailTests {
 
     @Test @MainActor
     func typedRoutesRespectTheVisibleHierarchyAndPreserveAreaContext() {
-        #expect(PrimaryTab.sourceList == [.today, .mail, .work, .calendar, .files])
+        #expect(PrimaryTab.sourceList == [.today, .mail, .chat])
         #expect(PrimaryTab.sourceList.contains(.mail))
         #expect(!PrimaryTab.sourceList.contains(.tasks))
         #expect(PrimaryTab.today.title == "Home")

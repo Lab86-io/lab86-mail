@@ -281,7 +281,7 @@ struct MacSourceList: View {
     // Files shows only while Settings, Advanced turns it on (round 2). Needs
     // you shows only while the snapshot says the feature is on (phase 5).
     private var primaries: [PrimaryTab] {
-        PrimaryTab.sourceList(showsFiles: environment.trust.showsFiles, showsNeedsYou: environment.needsYou.isEnabled)
+        PrimaryTab.sourceList
     }
     private var needsYouNowCount: Int { environment.needsYou.nowCount() }
     private var labels: [MailLabelSummary] { environment.store.mailLabels }
@@ -294,12 +294,20 @@ struct MacSourceList: View {
             }
             Section {
                 ForEach(primaries) { destination in
-                    if destination == .work {
-                        // The Albatrosses row is a disclosure: the live
-                        // thread rows sit one level under it (T1, T3).
-                        MacThreadRows { sourceRow(.work) }
-                    } else {
-                        sourceRow(destination)
+                    sourceRow(destination)
+                }
+            }
+            Section("Shortcuts") {
+                ForEach(PrimaryTab.shortcuts(showsFiles: environment.trust.showsFiles)) { destination in
+                    sourceRow(destination)
+                }
+                DisclosureGroup("More tools") {
+                    ForEach(PrimaryTab.tools(showsNeedsYou: environment.needsYou.isEnabled)) { destination in
+                        if destination == .work {
+                            MacThreadRows { sourceRow(.work) }
+                        } else {
+                            sourceRow(destination)
+                        }
                     }
                 }
             }
@@ -384,7 +392,7 @@ struct MacSourceList: View {
 
     private func sourceRow(_ destination: PrimaryTab) -> some View {
         let navigation = environment.navigation
-        let selected = MacSourceSelection.isPrimarySelected(
+        let selected = destination == .chat ? navigation.chatPanelPresented : MacSourceSelection.isPrimarySelected(
             destination,
             selectedTab: navigation.selectedTab,
             areaID: navigation.areaRoute?.areaID,
@@ -393,6 +401,10 @@ struct MacSourceList: View {
             workOpen: navigation.workRoute != nil
         )
         return Button {
+            if destination == .chat {
+                environment.showAssistantChat()
+                return
+            }
             let category = MacSourceSelection.mailCategory(
                 forPrimary: destination,
                 mailLabelID: navigation.mailLabelID,

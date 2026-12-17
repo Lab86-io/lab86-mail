@@ -163,6 +163,11 @@ struct MailView: View {
                     .disabled(selectedThreads.isEmpty || isBulkTriaging)
                 }
             } else {
+                #if os(iOS)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Ask", systemImage: PrimaryTab.chat.symbol) { environment.showAssistantChat() }
+                }
+                #endif
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
@@ -634,11 +639,17 @@ struct MailView: View {
                         selection = MailScopeSelection(category: category)
                     }
                     if category == .needsReply {
-                        Button { environment.navigation.selectPrimary(.agents) } label: {
-                            pillLabel(title: "Agents", count: nil, selected: false, trailingSymbol: PrimaryTab.agents.symbol)
+                        if !environment.store.areas.isEmpty {
+                            Menu {
+                                ForEach(environment.store.areas) { area in
+                                    Button(area.name) { environment.navigation.openArea(id: area.id, name: area.name) }
+                                }
+                            } label: {
+                                pillLabel(title: "Areas", count: nil, selected: false, trailingSymbol: "chevron.down")
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens an Area inbox across mailboxes")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Review proposed replies and tasks")
                         Button { showsFollowUps = true } label: {
                             pillLabel(title: "Follow-ups", count: nil, selected: false, trailingSymbol: "bell")
                         }
@@ -659,6 +670,7 @@ struct MailView: View {
     // web's More control does.
     private var moreViewsMenu: some View {
         Menu {
+            Button("Agents", systemImage: PrimaryTab.agents.symbol) { environment.navigation.selectPrimary(.agents) }
             Section("Views") {
                 ForEach(MailCategoryScope.more) { category in
                     let selected = selection.labelID == nil && selection.category == category

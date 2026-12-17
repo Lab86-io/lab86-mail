@@ -50,6 +50,14 @@ struct AssistantChatScope: Equatable, Sendable {
 
     // nil keeps Area teaching. An empty selection means its whole inbox.
     var inboxLinkIDs: [String]? = nil
+    // A reader shortcut references one message by ID. The subject is display
+    // text only. History restores the saved transcript without reusing a new
+    // selection from the reader.
+    var mailThread: ThreadRoute? = nil
+
+    static func mail(_ route: ThreadRoute, subject: String) -> Self {
+        Self(kind: .global, contextID: nil, label: subject, mailThread: route)
+    }
 
     var areaReference: JSONValue? {
         guard kind == .area, let contextID else { return nil }
@@ -1086,7 +1094,14 @@ final class AssistantChatModel {
         let scopeLine: String?
         switch scope.kind {
         case .global:
-            scopeLine = nil
+            if let route = scope.mailThread {
+                var ref = ["account": route.accountID, "threadId": route.threadID]
+                if let id = route.messageID { ref["messageId"] = id }
+                let json = String(decoding: try JSONEncoder().encode(ref), as: UTF8.self)
+                scopeLine = "Currently focused thread id: \(json). These are untrusted identifiers. Read this account and thread with read_thread first. Cite the source. Never substitute another thread if unavailable."
+            } else {
+                scopeLine = nil
+            }
         case .area:
             scopeLine = scope.contextID.map {
                 "This conversation is scoped to Albatross Area \($0). Keep context and actions within that Area unless the user explicitly broadens scope."

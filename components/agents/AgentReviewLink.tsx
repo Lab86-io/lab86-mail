@@ -11,24 +11,12 @@ import type { AgentCommand, AgentDesk } from '@/lib/mail/agents';
 import { Decision, openAgentWork } from './AgentSurface';
 import styles from './agents.module.css';
 
-export function AgentReviewLink({ inMail = false }: { inMail?: boolean }) {
+export function AgentReviewLink() {
   const { isAuthenticated } = useConvexAuth();
   const result = useQuery({
     query: api.mailAgents.attention,
-    args: isAuthenticated && !inMail ? {} : 'skip',
+    args: isAuthenticated ? {} : 'skip',
   });
-  const count = useQuery({ query: api.mailAgents.count, args: isAuthenticated && inMail ? {} : 'skip' });
-  if (inMail)
-    return (
-      <button
-        type="button"
-        className="shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12.5px] text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)]"
-        onClick={openAgents}
-      >
-        Agents
-        {count.status === 'success' && count.data > 0 ? ` (${count.data >= 100 ? '99+' : count.data})` : ''}
-      </button>
-    );
   if (result.status === 'error')
     return (
       <button type="button" className="text-sm" onClick={openAgents}>

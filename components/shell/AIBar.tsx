@@ -1774,10 +1774,10 @@ export function AssistantChat({
 }
 
 const BASE_SUGGESTIONS = [
-  'What needs my reply today? Open the most urgent one.',
+  'What needs me first today? Check deadlines and what’s already in progress.',
+  'Who am I waiting on? Check for new replies.',
   'Triage my newest 25 inbox threads',
   'Summarize unread from this week',
-  'Find every receipt from last year and label them Receipts',
 ];
 
 const AREA_MAIL_SUGGESTIONS = [

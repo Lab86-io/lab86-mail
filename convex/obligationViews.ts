@@ -45,10 +45,10 @@ async function preferenceTimezone(ctx: QueryCtx | MutationCtx, userId: string) {
  * the start of the user's day, oldest first, so the newest is last.
  */
 export const forWork = query({
-  args: { workId: v.string() },
+  args: { workId: v.string(), userId: v.optional(v.string()), internalSecret: v.optional(v.string()) },
   handler: async (ctx, args): Promise<ObligationView[]> => {
-    const identity = await ctx.auth.getUserIdentity();
-    const userId = identity?.subject;
+    if (args.userId !== undefined) requireInternalSecret(args.internalSecret);
+    const userId = args.userId ?? (await ctx.auth.getUserIdentity())?.subject;
     const workId = args.workId.trim();
     if (!userId || !workId || !(await needsYouEnabled(ctx, userId))) return [];
     const at = now();

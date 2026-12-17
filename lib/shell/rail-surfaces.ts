@@ -1,8 +1,4 @@
-/**
- * The rail's top-level surfaces, in the order a person meets them: the day,
- * the things being carried, then the systems those things run on. The board
- * and Files are optional; each shows only when Settings, Advanced turns it on.
- */
+// Keep routes stable for search, saved links and the Hold animation.
 export type RailSurfaceView =
   | 'today'
   | 'agents'
@@ -13,10 +9,15 @@ export type RailSurfaceView =
   | 'files'
   | 'tasks';
 
-const BASE: Array<{ view: RailSurfaceView; label: string }> = [
+export const primarySurfaces = [
   { view: 'today', label: 'Home' },
   { view: 'mail', label: 'Inbox' },
+  { view: 'chat', label: 'Ask' },
+] as const;
+
+const tools: Array<{ view: RailSurfaceView; label: string }> = [
   { view: 'albatrosses', label: 'Work' },
+  { view: 'agents', label: 'Agents' },
   { view: 'calendar', label: 'Calendar' },
   { view: 'files', label: 'Files' },
 ];
@@ -28,6 +29,6 @@ export function railSurfaces({
   boardEnabled: boolean;
   filesEnabled?: boolean;
 }) {
-  const base = filesEnabled ? BASE : BASE.filter((surface) => surface.view !== 'files');
+  const base = filesEnabled ? tools : tools.filter((surface) => surface.view !== 'files');
   return boardEnabled ? [...base, { view: 'tasks' as const, label: 'Board' }] : base;
 }

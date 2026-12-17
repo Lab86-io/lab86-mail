@@ -165,6 +165,8 @@ describe('obligationViews.forWork', () => {
     await row(t);
 
     const items = await t.withIdentity({ subject: USER }).query(views.forWork, { workId });
+    await expect(t.query(views.forWork, { workId, userId: USER })).rejects.toThrow(/internal secret/i);
+    expect(await t.query(views.forWork, { workId, userId: USER, internalSecret: SECRET })).toEqual(items);
     expect(items.map((item: any) => item.id)).toEqual([String(older), String(closedToday), String(newer)]);
     expect(items[2]).toMatchObject({
       workId,

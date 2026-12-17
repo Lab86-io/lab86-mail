@@ -69,14 +69,37 @@ struct ChatDesk: Equatable, Sendable {
     let sentence: String
     let rows: [Row]
 
+    static func forInbox(_ scope: AssistantChatScope) -> Self? {
+        guard scope.mailThread != nil || scope.inboxLinkIDs != nil else { return nil }
+        let one = scope.mailThread != nil || scope.inboxLinkIDs?.count == 1
+        let prompts = one ? [
+            "What changed and what do I need to decide?",
+            "Check the dates against my calendar.",
+            "What did each person commit to?",
+            "Prepare the next steps for my review."
+        ] : [
+            "Which emails need a decision today?",
+            "Who still owes me a reply?",
+            "What changed since yesterday?",
+            "Which deadlines might slip?"
+        ]
+        return Self(
+            dateline: one ? "Email" : "Inbox",
+            sentence: scope.label?.nilIfBlank ?? "Selected mail",
+            rows: prompts.enumerated().map { index, ask in
+                Row(id: "inbox-\(index)", kind: .mail, ask: ask, source: nil)
+            }
+        )
+    }
+
     static let fallbackSentence = "What should Albatross take on?"
     static let rowLimit = 4
     /// The asks that fill the list when the day has fewer real items.
     static let fixedAsks = [
-        "What needs my reply today?",
+        "What needs me first today? Check deadlines and what’s already in progress.",
         "Walk me through my afternoon",
         "What changed in my areas overnight?",
-        "Draft a reply to my newest thread",
+        "Who am I waiting on? Check for new replies.",
     ]
     static let sendHint = "Sends this to Albatross"
 

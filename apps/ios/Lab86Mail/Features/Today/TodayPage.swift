@@ -12,6 +12,7 @@ struct TodayRow: Identifiable, Hashable, Sendable {
     var others: [ObligationView] = []
     /// Due now or today. The row's first action carries the accent only then.
     var urgent = false
+    var reviewID: String?
 
     var id: String { entry.id }
     var otherIDs: [String] { others.map(\.id) }
@@ -201,10 +202,20 @@ enum TodayPage {
 
     /// One sender: the same name at the same domain. A company writes from
     /// more than one mailbox, and two companies can show the same short name.
-    private static func senderKey(_ obligation: ObligationView) -> String {
+    private struct SenderKey: Hashable {
+        let source: ObligationSource
+        let accountID: String?
+        let name: String
+        let domain: String
+    }
+
+    private static func senderKey(_ obligation: ObligationView) -> SenderKey {
         let name = obligation.asker.trimmingCharacters(in: .whitespacesAndNewlines)
         let domain = (obligation.askerAddress ?? "").split(separator: "@").dropFirst().first.map(String.init) ?? ""
-        return "\(name)|\(domain.trimmingCharacters(in: .whitespacesAndNewlines))".lowercased()
+        return SenderKey(
+            source: obligation.source, accountID: obligation.accountID, name: name.lowercased(),
+            domain: domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        )
     }
 
     /// Only a notice bundles. Two questions from one person are two things to answer.
@@ -242,7 +253,7 @@ enum TodayPage {
         let ordered = urgentEntries + laterEntries
 
         var rows: [TodayRow] = []
-        var rowOfSender: [String: Int] = [:]
+        var rowOfSender: [SenderKey: Int] = [:]
         for entry in ordered {
             if case .obligation(let obligation) = entry, bundles(obligation) {
                 let key = senderKey(obligation)
@@ -273,7 +284,10 @@ enum TodayPage {
 
     /// Keep deadlines first. A long batch of decisions cannot displace
     /// every reply or handoff. Only merge exact matches, never a whole Work.
-    static func actions(rows: [TodayRow], decisions: [MailAgentDesk.Item], steps: [StepHandoffItem]) -> [TodayAction] {
+    static func actions(
+        rows: [TodayRow], decisions: [MailAgentDesk.Item], steps: [StepHandoffItem],
+        replyAgentIDs: Set<String> = []
+    ) -> [TodayAction] {
         let ids = Set(rows.map(\.id))
         let handoffs = steps.filter { item in
             guard item.run.isHandoff else { return false }
@@ -284,11 +298,32 @@ enum TodayPage {
             default: return true
             }
         }
-        var result = rows.filter(\.urgent).map(TodayAction.row)
+        var paired = Set<String>()
+        let replySources = Dictionary(grouping: rows.compactMap { row -> [String]? in
+            guard let item = row.entry.obligation, item.kind == .reply, item.source == .mail,
+                  let account = item.accountID, let thread = item.threadID, let message = item.messageID else { return nil }
+            return [account, thread, message]
+        }, by: { $0 })
+        let combined = rows.map { row -> TodayRow in
+            guard let item = row.entry.obligation, item.kind == .reply, item.source == .mail,
+                  let account = item.accountID, !account.isEmpty, let thread = item.threadID, !thread.isEmpty,
+                  let message = item.messageID, !message.isEmpty,
+                  replySources[[account, thread, message]]?.count == 1 else { return row }
+            let matches = decisions.filter {
+                $0.status == "ready" && replyAgentIDs.contains($0.agentId) &&
+                $0.accountId == account && $0.threadId == thread && $0.messageId == message
+            }
+            guard matches.count == 1, let review = matches.first,
+                  paired.insert(review.id).inserted else { return row }
+            var merged = row
+            merged.reviewID = review.id
+            return merged
+        }
+        var result = combined.filter { $0.urgent || $0.reviewID != nil }.map(TodayAction.row)
         let sources = [
-            decisions.filter(\.needsReview).map(TodayAction.decision),
+            decisions.filter { $0.needsReview && !paired.contains($0.id) }.map(TodayAction.decision),
             handoffs.map(TodayAction.handoff),
-            rows.filter { !$0.urgent }.map(TodayAction.row)
+            combined.filter { !$0.urgent && $0.reviewID == nil }.map(TodayAction.row)
         ]
         for index in 0..<(sources.map(\.count).max() ?? 0) {
             for source in sources where index < source.count { result.append(source[index]) }
@@ -499,7 +534,7 @@ enum TodayPage {
 
     /// The first action says what to do, in words from fixed rules. Done,
     /// Decline, and Later stay quiet (`rowPills` with `actionsInline`).
-    static func buttons(for entry: NeedsYouEntry, copied: Bool = false) -> [TodayRowButton] {
+    static func buttons(for entry: NeedsYouEntry, copied: Bool = false, bundled: Bool = false) -> [TodayRowButton] {
         if case .albatross(let extra) = entry {
             let title = extra.kind == .approval ? "Review" : extra.kind == .checkin ? "Check in" : "Answer"
             return [TodayRowButton(title: title, action: .answer, isPrimary: true)]
@@ -518,7 +553,9 @@ enum TodayPage {
         } else if NeedsYouPresentation.canSendReply(obligation) {
             first = TodayRowButton(title: obligation.draftReady ? "Open draft" : "Reply", action: .reply, isPrimary: true)
         } else if obligation.workID != nil {
-            first = TodayRowButton(title: "Start in Albatross", action: .startInAlbatross, isPrimary: true)
+            first = TodayRowButton(title: "Open work", action: .startInAlbatross, isPrimary: true)
+        } else if obligation.kind == .change && !bundled {
+            first = TodayRowButton(title: "Check impact", action: .startInAlbatross, isPrimary: true)
         } else {
             first = TodayRowButton(title: firstActionWord(obligation), action: .open, isPrimary: true)
         }

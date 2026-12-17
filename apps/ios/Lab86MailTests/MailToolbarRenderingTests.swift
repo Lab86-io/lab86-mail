@@ -16,6 +16,22 @@ import XCTest
 /// identifier the window exposes.
 @MainActor
 final class MailToolbarRenderingTests: XCTestCase {
+    func testAskReturnsToCurrentChatUntilSignOut() throws {
+        let suite = "AskTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let configuration = AppConfiguration(bundle: Bundle(for: Self.self), defaults: defaults)
+        let environment = AppEnvironment(configuration: configuration, inMemoryPersistence: true)
+        environment.showAssistantChat()
+        let original = try XCTUnwrap(environment.assistantChat)
+        environment.navigation.selectPrimary(.mail)
+        environment.showAssistantChat()
+        XCTAssertTrue(original === environment.assistantChat)
+        XCTAssertEqual(environment.navigation.selectedTab, .chat)
+        environment.clearThreadState()
+        XCTAssertNil(environment.assistantChat)
+    }
+
     func testMailToolbarHasNoAllToolsButton() async throws {
         for (name, scheme) in [("mail-toolbar-light", ColorScheme.light), ("mail-toolbar-dark", ColorScheme.dark)] {
             let suite = "MailToolbarRenderingTests-\(UUID().uuidString)"

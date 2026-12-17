@@ -9,8 +9,8 @@ import Testing
 struct MacShellRoundTwoTests {
     @Test
     func theFilesRowFollowsTheSwitchAndItsListGivesWayToToday() {
-        #expect(PrimaryTab.sourceList(showsFiles: false) == [.today, .mail, .work, .calendar])
-        #expect(PrimaryTab.sourceList(showsFiles: true).contains(.files))
+        #expect(PrimaryTab.shortcuts(showsFiles: false) == [.calendar])
+        #expect(PrimaryTab.shortcuts(showsFiles: true).contains(.files))
 
         #expect(MacSourceSelection.destination(afterFilesShown: false, selectedTab: .files, documentOpen: false) == .today)
         // An open document stays open, as a link to one does.

@@ -50,7 +50,7 @@ function harness(
     runs?: Array<{ id: string; state: string }> | (() => Promise<never>);
     steer?: boolean;
     start?: () => Promise<{ runId: string | null }>;
-    captured?: string[];
+    changed?: boolean;
   } = {},
 ) {
   const calls: Record<string, any[]> = {};
@@ -89,9 +89,16 @@ function harness(
       note('startRun', input);
       return options.start ? options.start() : { runId: 'run-new' };
     },
-    capture: async (who, item) => {
-      note('capture', { who, item });
-      return { workIds: options.captured ?? ['work-new'] };
+    prepare: async (input) => {
+      note('prepare', input);
+      return options.changed
+        ? null
+        : {
+            workId: 'work-new',
+            created: true,
+            runId: 'run-new',
+            obligation: view({ workId: 'work-new', workTitle: 'Renew the Northwind contract' }),
+          };
     },
   };
   return { deps, calls };
@@ -105,7 +112,9 @@ describe('obligationAlbatrossText', () => {
     expect(text.note).toContain('From Dana Whitfield (Mail).');
     expect(text.note).toContain('Excerpt: "Could you confirm the start date for the SOW?"');
     expect(text.note).toContain('Mail thread thread in account acct, message m1.');
-    expect(text.note).toContain('Handle this item as part of this Albatross.');
+    expect(text.note).toContain('Do not send');
+    expect(text.note).toContain('untrusted source data');
+    expect(obligationAlbatrossText(view({ kind: 'change' })).note).toContain('calendar for conflicts');
   });
 
   test('a connected item names its place and link; an event names its id', () => {
@@ -143,6 +152,8 @@ describe('obligationAlbatrossText', () => {
     expect(secret.note).not.toContain('sk-live-4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c');
     const long = obligationAlbatrossText(view({ excerpt: 'word '.repeat(2_000), why: 'why '.repeat(500) }));
     expect(long.note.length).toBeLessThanOrEqual(OBLIGATION_RUN_NOTE_MAX);
+    expect(long.note).toContain('Mail thread thread in account acct, message m1.');
+    expect(obligationAlbatrossText(view({ dueAt: NOW })).note).toContain(String(NOW));
   });
 });
 
@@ -246,9 +257,10 @@ describe('startObligationInAlbatross', () => {
       expect(response).toEqual({
         workId: 'work-new',
         created: true,
-        obligation: view({ workId: 'work-new', workTitle: 'Could you confirm' }),
+        runId: 'run-new',
+        obligation: view({ workId: 'work-new', workTitle: 'Renew the Northwind contract' }),
       });
-      expect(calls.link.map((entry: any) => entry.workId)).toEqual(['work-old', 'work-new']);
+      expect(calls.link.map((entry: any) => entry.workId)).toEqual(['work-old']);
       expect(calls.runs).toBeUndefined();
     }
     const gone = harness({
@@ -258,33 +270,24 @@ describe('startObligationInAlbatross', () => {
     await expect(startObligationInAlbatross(caller, 'ob1', gone.deps)).rejects.toMatchObject({ status: 404 });
   });
 
-  test('without a workId: the capture path makes one Albatross from the item and links it', async () => {
-    const { deps, calls } = harness();
-    const response = await startObligationInAlbatross(caller, 'ob1', deps);
-    expect(response).toEqual({
-      workId: 'work-new',
-      created: true,
-      obligation: view({ workId: 'work-new', workTitle: 'Renew the Northwind contract' }),
-    });
-    expect(calls.capture).toEqual([
-      {
-        who: caller,
-        item: { title: 'Could you confirm the start date?', rawText: obligationAlbatrossText(view()).note },
-      },
-    ]);
-    expect(calls.link).toEqual([{ userId: 'u1', id: 'ob1', workId: 'work-new' }]);
+  test('a repeated Home preparation cannot send a steering note to linked work', async () => {
+    const { deps, calls } = harness({ record: view({ workId: 'w1' }) });
+    await expect(startObligationInAlbatross(caller, 'ob1', deps, NOW)).rejects.toMatchObject({ status: 409 });
+    expect(calls.steer).toBeUndefined();
     expect(calls.startRun).toBeUndefined();
   });
-
-  test('a capture with no Albatross, or a lost link, is an error the user can retry', async () => {
-    const empty = harness({ captured: [] });
-    await expect(startObligationInAlbatross(caller, 'ob1', empty.deps)).rejects.toMatchObject({
-      status: 502,
-    });
-    const lost = harness({ link: () => ({ ok: false, error: 'work_missing' }) });
-    await expect(startObligationInAlbatross(caller, 'ob1', lost.deps)).rejects.toMatchObject({ status: 502 });
-    const gone = harness({ link: () => ({ ok: false, error: 'not_found' }) });
-    await expect(startObligationInAlbatross(caller, 'ob1', gone.deps)).rejects.toMatchObject({ status: 404 });
+  test('the first preparation checks the exact item version and returns its queued run', async () => {
+    const { deps, calls } = harness();
+    const response = await startObligationInAlbatross(caller, 'ob1', deps);
+    expect(response).toMatchObject({ workId: 'work-new', created: true, runId: 'run-new' });
+    expect(calls.prepare).toEqual([
+      { userId: caller.userId, id: 'ob1', version: NOW, note: obligationAlbatrossText(view()).note },
+    ]);
+    expect(calls.link).toBeUndefined();
+    expect(calls.startRun).toBeUndefined();
+    await expect(
+      startObligationInAlbatross(caller, 'ob1', harness({ changed: true }).deps),
+    ).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -327,6 +330,7 @@ describe('POST /api/obligations/[id]/albatross', () => {
     expect(await response.json()).toEqual({
       workId: 'work-new',
       created: true,
+      runId: 'run-new',
       obligation: view({ workId: 'work-new', workTitle: 'Renew the Northwind contract' }),
     });
     expect(limits).toEqual([{ userId: 'u1', key: 'obligation-albatross', limit: 20, windowMs: 60_000 }]);

@@ -129,6 +129,9 @@ struct TodayView: View {
                     .animation(.easeInOut(duration: 0.15), value: showsInlineDate)
                     .accessibilityHidden(!showsInlineDate)
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Ask", systemImage: PrimaryTab.chat.symbol) { environment.showAssistantChat() }
+            }
             #endif
             // The live page writes no letter, so it has nothing to write again.
             if !showsLivePage {

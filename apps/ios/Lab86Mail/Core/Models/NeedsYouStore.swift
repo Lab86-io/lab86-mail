@@ -43,6 +43,8 @@ final class NeedsYouStore {
     private(set) var actionError: String?
     private var loadedAt: Date?
     private var revision = 0
+    // Loads may overlap a post. Only clearing the session invalidates its result.
+    private var ownerRevision = 0
     private var ownerID: String?
     private var cachedEnabled = false
     private var undoTimer: Task<Void, Never>?
@@ -71,6 +73,7 @@ final class NeedsYouStore {
     }
 
     func clear() {
+        ownerRevision += 1
         revision += 1
         snapshot = nil
         loaded = false
@@ -195,10 +198,12 @@ final class NeedsYouStore {
         transport: any BackendExchanging,
         now: Date = .now
     ) async -> Bool {
+        let session = ownerRevision
         let startedAt = Date.now
         guard let result = await post(id: id, body: action.body, transport: transport),
               let outcome = ObligationActionResult(json: result) else { return false }
         let followers = await postToOthers(others, body: action.body, transport: transport)
+        guard session == ownerRevision else { return false }
         replace(outcome.obligation)
         for follower in followers { replace(follower) }
         // The server's window keeps running while the other notices post, so
@@ -217,6 +222,7 @@ final class NeedsYouStore {
     /// that closed with it.
     @discardableResult
     func undoLast(transport: any BackendExchanging, now: Date = .now) async -> Bool {
+        let session = ownerRevision
         guard let undo else { return false }
         guard NeedsYouClock.millis(now) <= undo.until else {
             dismissUndo()
@@ -225,6 +231,7 @@ final class NeedsYouStore {
         guard let result = await post(id: undo.obligationID, body: ObligationAction.undo.body, transport: transport),
               let outcome = ObligationActionResult(json: result) else { return false }
         let followers = await postToOthers(undo.otherIDs, body: ObligationAction.undo.body, transport: transport)
+        guard session == ownerRevision else { return false }
         replace(outcome.obligation)
         for follower in followers { replace(follower) }
         dismissUndo()
@@ -238,9 +245,11 @@ final class NeedsYouStore {
         body: JSONValue,
         transport: any BackendExchanging
     ) async -> [ObligationView] {
+        let session = ownerRevision
         var rows: [ObligationView] = []
         var failure: String?
         for id in ids {
+            guard session == ownerRevision else { return [] }
             if let result = await post(id: id, body: body, transport: transport),
                let outcome = ObligationActionResult(json: result) {
                 rows.append(outcome.obligation)
@@ -248,7 +257,7 @@ final class NeedsYouStore {
                 failure = actionError
             }
         }
-        if let failure { actionError = failure }
+        if session == ownerRevision, let failure { actionError = failure }
         return rows
     }
 
@@ -292,8 +301,11 @@ final class NeedsYouStore {
     }
 
     /// Starts a run on the item's Albatross, or a new Albatross from it.
-    func startAlbatross(id: String, transport: any BackendExchanging) async -> ObligationAlbatrossResult? {
-        guard let result = await post(id: id, suffix: "albatross", body: .object([:]), transport: transport),
+    func startAlbatross(
+        id: String, transport: any BackendExchanging, homeVersion: ObligationMillis? = nil
+    ) async -> ObligationAlbatrossResult? {
+        let body: JSONValue = .object(homeVersion.map { ["homeVersion": .number($0)] } ?? [:])
+        guard let result = await post(id: id, suffix: "albatross", body: body, transport: transport),
               let outcome = ObligationAlbatrossResult(json: result) else { return nil }
         replace(outcome.obligation)
         return outcome
@@ -320,11 +332,13 @@ final class NeedsYouStore {
     ) async -> JSONValue? {
         let path = Self.actionPath(id: id, suffix: suffix)
         guard busyID == nil else { return nil }
+        let session = ownerRevision
         busyID = id
-        defer { busyID = nil }
+        defer { if session == ownerRevision { busyID = nil } }
         actionError = nil
         do {
             let exchange = try await transport.exchange(method: "POST", path: path, body: body)
+            guard session == ownerRevision else { return nil }
             guard exchange.isSuccess else {
                 actionError = Self.errorMessage(for: exchange)
                 return nil
@@ -335,6 +349,7 @@ final class NeedsYouStore {
             }
             return body
         } catch {
+            guard session == ownerRevision else { return nil }
             actionError = error.localizedDescription
             return nil
         }

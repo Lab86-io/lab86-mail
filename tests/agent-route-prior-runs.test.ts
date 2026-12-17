@@ -43,6 +43,20 @@ const send = (body: Record<string, unknown>) =>
 const user = (id: string, text: string) => ({ id, role: 'user', parts: [{ type: 'text', text }] });
 
 describe('each turn of a chat reads what earlier runs of the chat wrote', () => {
+  test('the live Home summary is global only, including for voice briefings', async () => {
+    const messages = [user('request', 'Brief me for today, aloud')];
+    await send({ sessionId: 'test', messages });
+    expect(runAgent.mock.calls[0][0].extraSystem).toContain('Live Home snapshot');
+    await send({
+      sessionId: 'doc',
+      messages,
+      contextAttachments: [{ kind: 'document', id: 'doc_1', provider: 'albatross' }],
+    });
+    await send({ sessionId: 'mail', messages, extraSystem: 'Currently focused thread id: abc' });
+    for (const index of [1, 2])
+      expect(runAgent.mock.calls[index][0].extraSystem).not.toContain('Live Home snapshot');
+  });
+
   test('a retype after a reload tells the model about the event that already exists', async () => {
     convexQuery.mockResolvedValue([
       {

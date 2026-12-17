@@ -183,6 +183,8 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
           query=""
           smartCategory="main"
           customLabels={[]}
+          areas={[{ _id: 'area-1', name: 'Offsite' }]}
+          onArea={(id) => opened.push(id)}
           onCategory={() => {}}
           onFolder={() => {}}
           onCompose={() => {}}
@@ -206,6 +208,14 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
   }
 
   describe('Mail, More', () => {
+    test('Area shortcuts open the chosen inbox from mail', async () => {
+      const opened: string[] = [];
+      await mount(<MailNavHarness opened={opened} />);
+      await openMenu(q<HTMLElement>('button[aria-label^="Area inboxes"]'));
+      await choose('Offsite');
+      expect(opened).toEqual(['area-1']);
+      expect(pageTakesClicks()).toBe(true);
+    });
     test('the menu takes the height below its trigger and scrolls, so every item is reachable', async () => {
       await mount(<MailNavHarness opened={[]} />);
       await openMenu(q<HTMLElement>('button[aria-label^="More mail views"]'));

@@ -70,6 +70,7 @@ final class AppEnvironment {
     let threadModels = WorkThreadModelCache()
     /// Sign-out: the thread rows, the drafts, and the warm thread models go.
     func clearThreadState() {
+        assistantChat = nil
         threads.clear()
         composerDrafts.removeAll()
         threadModels.removeAll()
@@ -78,7 +79,15 @@ final class AppEnvironment {
     // The current Albatross conversation. Held here so switching destinations
     // does not discard an in-flight exchange; the sidebar plus starts a fresh
     // one. Distinct from intent capture, which stays a form.
-    private(set) var assistantChat: AssistantChatModel?
+    private var chatOwner: String?
+    private var currentAssistantChat: AssistantChatModel?
+    private(set) var assistantChat: AssistantChatModel? {
+        get { chatOwner == sessionStore.ownerID ? currentAssistantChat : nil }
+        set {
+            chatOwner = sessionStore.ownerID
+            currentAssistantChat = newValue
+        }
+    }
 
     private static var installedImageAuthorization = false
 
@@ -258,6 +267,16 @@ final class AppEnvironment {
         }
     }
 
+    // Returning through Ask preserves a running conversation, including its Area.
+    func showAssistantChat() {
+        if assistantChat == nil { assistantChat = makeAssistantChat(scope: .global) }
+        #if os(macOS)
+        navigation.chatPanelPresented = true
+        #else
+        navigation.selectPrimary(.chat)
+        #endif
+    }
+
     func startAssistantChat(scope: AssistantChatScope = .global, route: BarRoute = .ask) {
         // A Work has one conversation: its thread. Open the Work instead of a
         // second chat about it.
@@ -291,7 +310,9 @@ final class AppEnvironment {
     func revealAssistantChat(sessionID: String) async {
         if assistantChat?.sessionID != sessionID {
             let model = makeAssistantChat(scope: .global)
+            let owner = sessionStore.ownerID
             await model.restore(sessionID: sessionID)
+            guard owner == sessionStore.ownerID else { return }
             assistantChat = model
         }
         #if os(macOS)
@@ -308,13 +329,10 @@ final class AppEnvironment {
         if navigation.chatPanelPresented {
             navigation.chatPanelPresented = false
         } else {
-            if assistantChat == nil {
-                assistantChat = makeAssistantChat(scope: .global)
-            }
-            navigation.chatPanelPresented = true
+            showAssistantChat()
         }
         #else
-        startAssistantChat()
+        showAssistantChat()
         #endif
     }
 

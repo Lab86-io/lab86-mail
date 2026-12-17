@@ -25,7 +25,7 @@ import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { groupNeedsYou, isClosedObligation, type LaterOption, laterOptions } from '@/lib/obligations/groups';
 import { canSendReply, closeReasonLabel } from '@/lib/obligations/labels';
 import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
-import { type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
+import { homeQueue, type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
 import {
   postObligationAlbatross,
   postObligationDraft,
@@ -247,29 +247,31 @@ export function TodayNeedsYou({
     },
     [drafts, sendReply, actions, leave],
   );
+  const [preparations, setPreparations] = useState<ReadonlyMap<string, 'pending' | 'failed'>>(
+    () => new Map(),
+  );
   const start = useCallback(
     async (obligation: ObligationView) => {
+      if (obligation.workId) return onOpenWork(obligation.workId);
+      const { id } = obligation;
+      if (preparations.get(id) === 'pending') return;
+      setPreparations((current) => new Map(current).set(id, 'pending'));
       const response = await startAlbatross(obligation).catch(() => null);
+      setPreparations((current) => {
+        const next = new Map(current);
+        if (response) next.delete(id);
+        else next.set(id, 'failed');
+        return next;
+      });
       if (!response) return;
       actions.override(response.obligation);
-      onOpenWork(response.workId);
+      if (!response.runId) onOpenWork(response.workId);
     },
-    [startAlbatross, actions, onOpenWork],
+    [startAlbatross, actions, onOpenWork, preparations],
   );
 
-  // Keep due items first, then give each kind of work a turn before
-  // filling the rest. A long run of reviews cannot crowd out every reply.
-  const rows = list.rows;
-  const queue: (TodayRow<NotificationItem> | HomeAction)[] = rows.filter((row) => row.urgent);
-  const sources = [
-    homeActions.filter((action) => action.kind === 'decision'),
-    homeActions.filter((action) => action.kind === 'handoff'),
-    rows.filter((row) => !row.urgent),
-  ];
-  for (let i = 0; i < Math.max(...sources.map((source) => source.length)); i++) {
-    for (const source of sources) if (source[i]) queue.push(source[i]);
-  }
-  const openCount = list.open + homeActions.length;
+  const queue = homeQueue(list.rows, homeActions);
+  const openCount = queue.length;
   const visible = queue.filter(
     (row, index) => expanded || index < TODAY_NEEDS_YOU_CAP || ('entry' in row && row.entry.id === replyId),
   );
@@ -290,9 +292,11 @@ export function TodayNeedsYou({
   if (!visible.length && !moreDecisions) return null;
   // A row answers for all of its notices, so a failure of any of them shows on it.
   const errorFor = (row: TodayRow<NotificationItem>) =>
-    actions.error && [row.entry.id, ...row.others.map((other) => other.id)].includes(actions.error.id)
-      ? actions.error.text
-      : null;
+    preparations.get(row.entry.id) === 'failed'
+      ? 'Couldn’t start work. Try again.'
+      : actions.error && [row.entry.id, ...row.others.map((other) => other.id)].includes(actions.error.id)
+        ? actions.error.text
+        : null;
 
   return (
     <section data-today-needs-you aria-label="Needs you" className="@container min-w-0">
@@ -367,7 +371,12 @@ export function TodayNeedsYou({
                     quiet={rowIndex > 0 && !row.urgent}
                     draftReady={obligation ? obligation.draftReady === true : false}
                     copied={copiedId === entry.id}
-                    busy={actions.busyId === entry.id || sending === entry.id}
+                    busy={
+                      actions.busyId === entry.id ||
+                      sending === entry.id ||
+                      preparations.get(entry.id) === 'pending' ||
+                      row.review?.disabled
+                    }
                     onOpen={() =>
                       entry.type === 'albatross'
                         ? entry.item.action && onAlbatrossAction(entry.item, entry.item.action)
@@ -386,7 +395,8 @@ export function TodayNeedsYou({
                         ? (response) => void close(open, { action: 'rsvp', response }, `Answered ${response}`)
                         : undefined
                     }
-                    onStartAlbatross={open?.workId ? () => void start(open) : undefined}
+                    onStartAlbatross={open && open.kind !== 'code' ? () => void start(open) : undefined}
+                    onReview={open && row.review && replyId !== entry.id ? row.review.act : undefined}
                     onReply={open && canSendReply(open) ? () => openReply(open) : undefined}
                     laterOptions={later}
                     onLater={
@@ -593,7 +603,9 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
             onOpenCalendar={onOpenCalendar}
             loadDraft={(obligation) => postObligationDraft(obligation.id)}
             sendReply={(obligation, body) => postObligationReply(obligation.id, body)}
-            startAlbatross={(obligation) => postObligationAlbatross(obligation.id)}
+            startAlbatross={(obligation) =>
+              postObligationAlbatross(obligation.id, fetch, obligation.updatedAt)
+            }
             onOpenItem={onOpenItem}
             onOpenMail={openHomeThread}
             onOpenWork={onOpenWork}

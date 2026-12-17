@@ -34,7 +34,12 @@ export interface TodayRows<T extends NeedsYouExtraLike = NeedsYouExtraLike> {
  */
 function senderKey(obligation: ObligationView): string {
   const domain = obligation.askerAddress?.split('@')[1]?.trim() ?? '';
-  return `${obligation.asker.trim()}|${domain}`.toLocaleLowerCase();
+  return JSON.stringify([
+    obligation.source,
+    obligation.accountId,
+    obligation.asker.trim().toLowerCase(),
+    domain.toLowerCase(),
+  ]);
 }
 
 /** Only a notice bundles. Two questions from one person are two things to answer. */
@@ -99,6 +104,66 @@ export function todayRows<T extends NeedsYouExtraLike>(
     open: rows.length,
     dueToday: marked.filter((row) => row.urgent).length,
   };
+}
+
+/** Join a prepared reply only to its exact source. One message may have
+ * several requests or decisions. Keep ambiguous matches independently actionable.
+ * Deadlines lead, then replies ready for review, then rotate through the rest. */
+export interface HomeReview {
+  kind: 'decision' | 'handoff';
+  replyTo?: { accountId: string; threadId: string; messageId: string };
+}
+
+export function homeQueue<T extends NeedsYouExtraLike, A extends HomeReview>(
+  rows: TodayRow<T>[],
+  actions: readonly A[],
+) {
+  type Row = TodayRow<T> & { review?: A };
+  const paired = new Set<A>();
+  const sourcesByMessage = new Map<string, number>();
+  const sourceKey = (item: ObligationView) => JSON.stringify([item.accountId, item.threadId, item.messageId]);
+  for (const { entry } of rows) {
+    if (
+      entry.type !== 'obligation' ||
+      entry.obligation.kind !== 'reply' ||
+      entry.obligation.source !== 'mail'
+    )
+      continue;
+    const key = sourceKey(entry.obligation);
+    sourcesByMessage.set(key, (sourcesByMessage.get(key) ?? 0) + 1);
+  }
+  const combined: Row[] = rows.map((row) => {
+    if (row.entry.type !== 'obligation') return row;
+    const item = row.entry.obligation;
+    if (
+      item.kind !== 'reply' ||
+      item.source !== 'mail' ||
+      !item.messageId ||
+      !item.accountId ||
+      !item.threadId ||
+      sourcesByMessage.get(sourceKey(item)) !== 1
+    )
+      return row;
+    const matches = actions.filter(
+      ({ replyTo }) =>
+        replyTo?.accountId === item.accountId &&
+        replyTo?.threadId === item.threadId &&
+        replyTo?.messageId === item.messageId,
+    );
+    if (matches.length !== 1) return row;
+    paired.add(matches[0]);
+    return { ...row, review: matches[0] };
+  });
+  const queue: (Row | A)[] = combined.filter((row) => row.urgent || row.review);
+  const sources = [
+    actions.filter((action) => action.kind === 'decision' && !paired.has(action)),
+    actions.filter((action) => action.kind === 'handoff'),
+    combined.filter((row) => !row.urgent && !row.review),
+  ];
+  for (let i = 0; i < Math.max(...sources.map((source) => source.length)); i++) {
+    for (const source of sources) if (source[i]) queue.push(source[i]);
+  }
+  return queue;
 }
 
 // ---- The schedule -----------------------------------------------------------

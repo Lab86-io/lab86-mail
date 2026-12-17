@@ -370,9 +370,8 @@ private struct SourceList: View {
     @ScaledMetric(relativeTo: .body) private var glyphWidth: CGFloat = 20
 
     private var primaries: [PrimaryTab] {
-        PrimaryTab.sourceList(showsFiles: environment.trust.showsFiles, showsNeedsYou: environment.needsYou.isEnabled)
+        PrimaryTab.sourceList
     }
-    private var needsYouNowCount: Int { environment.needsYou.nowCount() }
     private var areas: [AreaSummary] { environment.store.areas }
     private var labels: [MailLabelSummary] { environment.store.mailLabels }
 
@@ -395,6 +394,7 @@ private struct SourceList: View {
 
             // After an update, one quiet row above Settings until the notes
             // are read. The sidebar holds it so nothing covers a page.
+            secondaryActions
             whatsNewRow
 
             // Settings is outside the wheel deliberately — see SidebarDestination.
@@ -429,6 +429,36 @@ private struct SourceList: View {
         .onChange(of: areaIdentity) { _, _ in refresh() }
         .onChange(of: reduceMotion) { _, value in model.reduceMotion = value }
         .onDisappear { model.stop() }
+    }
+
+    // These are tools, outside the three pages on the wheel.
+    private var secondaryActions: some View {
+        HStack(spacing: 12) {
+            ForEach(PrimaryTab.shortcuts(showsFiles: environment.trust.showsFiles)) { destination in
+                Button {
+                    environment.navigation.selectPrimary(destination)
+                    onSelect()
+                } label: {
+                    Label(destination.title, systemImage: destination.symbol)
+                        .frame(minHeight: 44)
+                }
+            }
+            Spacer(minLength: 0)
+            Menu {
+                ForEach(PrimaryTab.tools(showsNeedsYou: environment.needsYou.isEnabled)) { destination in
+                    Button(destination.title, systemImage: destination.symbol) {
+                        environment.navigation.selectPrimary(destination)
+                        onSelect()
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("More tools")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
     }
 
     // MARK: - What's new
@@ -618,7 +648,6 @@ private struct SourceList: View {
             return .area(id: route.areaID, name: route.name ?? "")
         }
         switch navigation.selectedTab {
-        case .chat: return nil
         case .mail:
             if let labelID = navigation.mailLabelID {
                 let name = labels.first { $0.id == labelID }?.name ?? ""
@@ -658,6 +687,8 @@ private struct SourceList: View {
     private func show(_ destination: SidebarDestination) {
         let navigation = environment.navigation
         switch destination {
+        case .primary(.chat):
+            environment.showAssistantChat()
         case .primary(let tab):
             // Mail from a label goes back to Main, as on the Mac. Without it
             // the Mail row would load a page that still shows the label.
@@ -698,15 +729,6 @@ private struct SourceList: View {
                     restingWeight: selected ? .semibold : .regular
                 )
                 Spacer(minLength: 0)
-                if destination == .agents { MailAgentBadge().id(environment.sessionStore.ownerID) }
-                if destination == .needsYou, needsYouNowCount > 0 {
-                    Text("\(needsYouNowCount) now")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                }
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 12)

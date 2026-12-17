@@ -69,6 +69,7 @@ describe('quiet rail selection in both modes', () => {
   test('chat, surfaces and areas use the same static selection treatment', () => {
     const rail = read('components/shell/Rail.tsx');
     expect(rail).not.toContain('ShineBorder');
-    expect(rail.match(/className="rail-selection"/g)).toHaveLength(3);
+    // Main destinations (including Ask), shortcuts, more tools and Areas.
+    expect(rail.match(/className="rail-selection\b/g)).toHaveLength(4);
   });
 });

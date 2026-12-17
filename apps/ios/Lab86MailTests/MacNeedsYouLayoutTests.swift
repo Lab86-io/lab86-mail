@@ -216,8 +216,8 @@ struct MacNeedsYouLayoutTests {
     // MARK: - The sidebar and the split
 
     @Test func theSidebarRowShowsOnlyWhileTheFeatureIsOnAndIsSelectedOnItsTab() {
-        #expect(PrimaryTab.sourceList(showsFiles: false, showsNeedsYou: true) == [.today, .needsYou, .mail, .work, .calendar])
-        #expect(!PrimaryTab.sourceList(showsFiles: false, showsNeedsYou: false).contains(.needsYou))
+        #expect(PrimaryTab.tools(showsNeedsYou: true) == [.work, .needsYou, .agents])
+        #expect(!PrimaryTab.tools(showsNeedsYou: false).contains(.needsYou))
         #expect(MacSourceSelection.isPrimarySelected(.needsYou, selectedTab: .needsYou, areaID: nil, mailLabelID: nil))
         #expect(!MacSourceSelection.isPrimarySelected(.needsYou, selectedTab: .today, areaID: nil, mailLabelID: nil))
         // The row asks the mail list for nothing.
