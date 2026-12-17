@@ -702,6 +702,46 @@ describe('the Today list acts in place', () => {
     expect(menuAction(renderer, 'ob_sow', 'Open work')).toBeFunction();
   });
 
+  test('a later action replaces only its own preparation failure and leaves Undo clean', async () => {
+    const { props } = todayProps({
+      items: [byId('ob_flight'), byId('ob_sow')],
+      extras: [],
+      startAlbatross: async () => {
+        throw new Error('Offline');
+      },
+    });
+    const post = props.post!;
+    let shouldFail = true;
+    const renderer = await mount({
+      ...props,
+      post: async (item, action) => {
+        if (shouldFail) throw new Error('Could not mark done.');
+        return post(item, action);
+      },
+    });
+    const alerts = () =>
+      renderer.root
+        .findAll((node) => node.type === 'p' && node.props.role === 'alert')
+        .map((node) => node.props.children);
+    const check = () => button(renderer, 'ob_flight', 'Check impact').props.onClick({ stopPropagation() {} });
+    await act(async () => {
+      check();
+      menuAction(renderer, 'ob_sow', 'Prepare in background')();
+    });
+    const failed = 'Couldn’t start work. Try again.';
+    expect(alerts()).toEqual([failed, failed]);
+    await act(async () => menuAction(renderer, 'ob_flight', 'Done')());
+    expect(alerts()).toContain('Could not mark done.');
+    expect(alerts()).toContain(failed);
+    await act(async () => check());
+    shouldFail = false;
+    await act(async () => menuAction(renderer, 'ob_flight', 'Done')());
+    expect(alerts()).toEqual([failed]);
+    expect(
+      rowOf(renderer, 'ob_flight').findAll((node) => node.props['data-needs-you-undo'] !== undefined),
+    ).toHaveLength(1);
+  });
+
   test('an answer to an invitation closes with no Undo', async () => {
     const { props } = todayProps({ items: [byId('ob_rsvp')], extras: [] });
     const renderer = await mount(props);

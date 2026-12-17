@@ -32,6 +32,10 @@ export function useObligationActions(
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
 
+  const clearError = useCallback((id: string) => {
+    setError((current) => (current?.id === id ? null : current));
+  }, []);
+
   const override = useCallback((obligation: ObligationView) => {
     setOverrides((current) => new Map(current).set(obligation.id, obligation));
   }, []);
@@ -86,7 +90,7 @@ export function useObligationActions(
     [overrides],
   );
   return useMemo(
-    () => ({ act, undo, merge, override, overrides, undoUntil, busyId, error }),
-    [act, undo, merge, override, overrides, undoUntil, busyId, error],
+    () => ({ act, undo, merge, override, overrides, undoUntil, busyId, error, clearError }),
+    [act, undo, merge, override, overrides, undoUntil, busyId, error, clearError],
   );
 }

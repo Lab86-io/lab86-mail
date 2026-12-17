@@ -119,6 +119,90 @@ struct AssistantDraftArtifactTests {
     }
 
     @Test @MainActor
+    func switchingOwnersDuringChatOrWorkRestoreDiscardsTheDraft() async {
+        for work in [false, true] {
+            let server = StubBackendServer()
+            let fixture = Fixture()
+            defer {
+                server.tearDown()
+                fixture.tearDown()
+            }
+            let message: JSONValue = .object([
+                "id": .string("answer"), "role": .string("assistant"),
+                "parts": .array([.object([
+                    "type": .string("dynamic-tool"), "toolName": .string("show_message_draft"),
+                    "state": .string("output-available"), "toolCallId": .string("draft"),
+                    "input": .object([:]),
+                    "output": .object([
+                        "ok": .bool(true), "component": .string("message-draft"),
+                        "payload": .object([
+                            "to": .strings(["ari@example.com"]), "subject": .string("Trip"), "body": .string("Private"),
+                        ]),
+                    ]),
+                ])]),
+            ])
+            server.routes["/api/chats"] = .object(["session": .object(["messages": .array([message])])])
+            // The server records the request before returning the transcript.
+            let model = AssistantChatModel(
+                backend: server.backend, baseURL: nil, draftStore: fixture.store,
+                ownerIDProvider: { server.requests.isEmpty ? "first" : "second" }
+            )
+            if work {
+                await model.restoreWorkThread(workID: "w")
+            } else {
+                await model.restore(sessionID: "s")
+            }
+            let key = AssistantDraftKey(sessionID: work ? WorkThreadSession.id(for: "w") : "s", toolCallID: "draft")
+            #expect(server.requests.count == 1)
+            #expect(!model.isCurrentOwner)
+            #expect(model.messages.isEmpty)
+            #expect(fixture.store.record(for: key, ownerID: "first") == nil)
+            #expect(fixture.store.record(for: key, ownerID: "second") == nil)
+
+            // The same response must create an editable draft for a stable owner.
+            let sameOwner = AssistantChatModel(
+                backend: server.backend, baseURL: nil, draftStore: fixture.store, ownerIDProvider: { "first" }
+            )
+            if work {
+                await sameOwner.restoreWorkThread(workID: "w")
+            } else {
+                await sameOwner.restore(sessionID: "s")
+            }
+            #expect(fixture.store.record(for: key, ownerID: "first")?.body == "Private")
+        }
+    }
+
+    @Test @MainActor
+    func aStreamCannotIngestADraftAfterAnOwnerChange() {
+        let fixture = Fixture()
+        defer { fixture.tearDown() }
+        final class Owner { var id = "first" }
+        let owner = Owner()
+        let model = AssistantChatModel(
+            backend: BackendClient(baseURL: nil), baseURL: nil, sessionID: "s", draftStore: fixture.store,
+            ownerIDProvider: { owner.id }
+        )
+        let reply = model.appendAssistantReply()
+        model.apply(event: .object([
+            "type": .string("tool-input-available"), "toolCallId": .string("draft"),
+            "toolName": .string("show_message_draft"), "input": .object([:]),
+        ]), to: reply)
+        owner.id = "second"
+        model.apply(event: .object([
+            "type": .string("tool-output-available"), "toolCallId": .string("draft"),
+            "output": .object([
+                "ok": .bool(true), "component": .string("message-draft"),
+                "payload": .object([
+                    "to": .strings(["ari@example.com"]), "subject": .string("Trip"), "body": .string("Private"),
+                ]),
+            ]),
+        ]), to: reply)
+        let key = AssistantDraftKey(sessionID: "s", toolCallID: "draft")
+        #expect(fixture.store.record(for: key, ownerID: "first") == nil)
+        #expect(fixture.store.record(for: key, ownerID: "second") == nil)
+    }
+
+    @Test @MainActor
     func replayedAgentOutputNeverOverwritesTyping() {
         let fixture = Fixture()
         defer { fixture.tearDown() }

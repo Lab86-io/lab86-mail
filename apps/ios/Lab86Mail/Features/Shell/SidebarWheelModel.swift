@@ -123,6 +123,7 @@ final class SidebarWheelModel {
     // The row the last rest loaded, so a wheel that sits idle across several
     // frames loads its page once.
     @ObservationIgnored private var restLoadedDetent: Int?
+    @ObservationIgnored private var previewsEnabled = false
 
     func setMeasurement(centers: [CGFloat], total: CGFloat, sequence: Int? = nil) {
         if let sequence {
@@ -178,6 +179,7 @@ final class SidebarWheelModel {
         if !isGrabbed {
             guard !destinations.isEmpty else { return }
             isGrabbed = true
+            previewsEnabled = true
             grabTranslationY = translation.y
             suppressesRowTaps = true
             resetPageLoads()
@@ -252,7 +254,15 @@ final class SidebarWheelModel {
         onCommit?(destination)
     }
 
+    // A shortcut outside the wheel takes precedence over this gesture. Let
+    // the spring settle visually, but only a new grab can load another page.
+    func cancelPreview() {
+        previewsEnabled = false
+        engine.halt()
+    }
+
     func stop() {
+        cancelPreview()
         // Never leave taps suppressed behind us; a stuck flag would make every
         // row in the sidebar dead to a plain tap.
         suppressesRowTaps = false
@@ -335,7 +345,7 @@ final class SidebarWheelModel {
     }
 
     private func loadPage(at index: Int) {
-        guard destinations.indices.contains(index), index != currentIndex?() else { return }
+        guard previewsEnabled, destinations.indices.contains(index), index != currentIndex?() else { return }
         onPreview?(destinations[index])
     }
 

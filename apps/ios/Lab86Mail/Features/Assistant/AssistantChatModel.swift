@@ -349,7 +349,11 @@ final class AssistantChatModel {
     // Inline email drafts live in their own owner so they outlive this
     // conversation object, the chat tab, and a relaunch.
     private let draftStore: AssistantDraftStore?
+    // A conversation belongs to its original session. Never relabel a late
+    // restored or streamed draft with whoever is signed in when it arrives.
+    private let chatOwnerID: String?
     private let ownerIDProvider: @MainActor () -> String?
+    var isCurrentOwner: Bool { ownerIDProvider() == chatOwnerID }
     private var streamTask: Task<Void, Never>?
     private var activeReplyID: String?
     // toolCallId → toolName; the output chunk carries only the call id.
@@ -410,6 +414,7 @@ final class AssistantChatModel {
         self.session = session
         self.tokenProvider = tokenProvider
         self.draftStore = draftStore
+        self.chatOwnerID = ownerIDProvider()
         self.ownerIDProvider = ownerIDProvider
         self.sessionID = sessionID
             ?? "ios-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -593,7 +598,7 @@ final class AssistantChatModel {
                 throw BackendError.configuration
             }
             let token = try await tokenProvider()
-            guard !token.isEmpty else { throw BackendError.unauthorized }
+            guard isCurrentOwner, !token.isEmpty else { throw BackendError.unauthorized }
 
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
@@ -616,7 +621,7 @@ final class AssistantChatModel {
             }
 
             for try await line in bytes.lines {
-                guard !Task.isCancelled else { break }
+                guard isCurrentOwner, !Task.isCancelled else { break }
                 // Any line, a heartbeat or a blank keep-alive, feeds the watchdog.
                 lastStreamEventAt = clock()
                 guard line.hasPrefix("data:") else { continue }
@@ -653,7 +658,7 @@ final class AssistantChatModel {
         finishStreaming()
         activeReplyID = nil
         // A detached thread reply is the server's to save.
-        guard !needsServerCopy else { return }
+        guard isCurrentOwner, !needsServerCopy else { return }
         if endedEmpty, !retryEmptyReply(approvalID: approvalID) {
             errorMessage = Self.emptyReplyText
             if let approvalID {
@@ -742,6 +747,7 @@ final class AssistantChatModel {
     /// One UI-message stream event. The network reader is the only production
     /// caller; tests feed the same events to exercise the same transitions.
     func apply(event: JSONValue, to localReplyID: String) {
+        guard isCurrentOwner else { return }
         let replyID = currentReplyID(localReplyID)
         guard let type = event["type"]?.stringValue,
               activeReplyID == replyID,
@@ -1289,11 +1295,23 @@ final class AssistantChatModel {
         ])
     }
 
+    private func ingestDrafts(in restored: [AssistantChatMessage]) {
+        for message in restored {
+            for part in message.parts {
+                switch part {
+                case .card(_, let card, _): ingestDraft(card)
+                case .toolRow(let row): if let card = row.card { ingestDraft(card) }
+                default: continue
+                }
+            }
+        }
+    }
+
     /// Hands a drafted email to its owner. Idempotent: a replay of the same
     /// content changes nothing, and different content waits as a suggestion.
     private func ingestDraft(_ card: AssistantToolCard) {
         guard case .draft(let draft) = card, let toolCallID = draft.toolCallID,
-              let draftStore, let ownerID = ownerIDProvider() else { return }
+              let draftStore, let ownerID = chatOwnerID, isCurrentOwner else { return }
         draftStore.receive(
             draft.seed,
             key: AssistantDraftKey(sessionID: sessionID, toolCallID: toolCallID),
@@ -1368,6 +1386,7 @@ final class AssistantChatModel {
 
     // Best-effort history save; a failure never interrupts the conversation.
     private func persistTranscript() async {
+        guard isCurrentOwner else { return }
         guard case let .array(items) = transcriptJSON(includeDisplayParts: true), !items.isEmpty else { return }
         let title = messages.first(where: { $0.role == .user }).map { String($0.text.prefix(64)) }
         var body: [String: JSONValue] = [
@@ -1386,7 +1405,7 @@ final class AssistantChatModel {
         if WorkThreadSession.isThreadID(sessionID) {
             body["baseUpdatedAt"] = .number(baseUpdatedAt)
         }
-        guard let result = try? await backend.post(path: "/api/chats", body: .object(body)) else { return }
+        guard let result = try? await backend.post(path: "/api/chats", body: .object(body)), isCurrentOwner else { return }
         if let updated = Self.updatedAtMilliseconds(result["session"] ?? result) {
             baseUpdatedAt = updated
         }
@@ -1396,7 +1415,9 @@ final class AssistantChatModel {
         // message by id, so the merge never waits for the stream to end.
         if WorkThreadSession.isThreadID(sessionID),
            let merged = result["mergedMessages"]?.arrayValue, !merged.isEmpty {
+            let known = Set(messages.map(\.id))
             messages = Self.addingMergedMessages(merged.compactMap(Self.message(from:)), to: messages)
+            ingestDrafts(in: messages.filter { !known.contains($0.id) })
         }
     }
 
@@ -1441,11 +1462,12 @@ final class AssistantChatModel {
     /// server moves an older Work chat into it on the first read. An empty
     /// answer is a new thread; the composer still works.
     func restoreWorkThread(workID: String) async {
-        guard !isStreaming, !isUploading else { return }
+        guard isCurrentOwner, !isStreaming, !isUploading else { return }
         sessionID = WorkThreadSession.id(for: workID)
         let encoded = workID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? workID
         do {
             let result = try await backend.get(path: "/api/chats?workThread=\(encoded)")
+            guard isCurrentOwner, !Task.isCancelled else { return }
             let session = result["session"]
             let restored = (session?["messages"]?.arrayValue ?? []).compactMap(Self.message(from:))
             messages = restored
@@ -1457,16 +1479,9 @@ final class AssistantChatModel {
             canContinue = false
             threadLoaded = true
             needsServerCopy = false
-            for message in restored {
-                for part in message.parts {
-                    switch part {
-                    case .card(_, let card, _): ingestDraft(card)
-                    case .toolRow(let row): if let card = row.card { ingestDraft(card) }
-                    default: continue
-                    }
-                }
-            }
+            ingestDrafts(in: restored)
         } catch {
+            guard isCurrentOwner else { return }
             if !error.isCancellation { errorMessage = error.localizedDescription }
         }
     }
@@ -1709,10 +1724,11 @@ final class AssistantChatModel {
     }
 
     func restore(sessionID: String) async {
-        guard !isStreaming, !isUploading else { return }
+        guard isCurrentOwner, !isStreaming, !isUploading else { return }
         do {
             let encoded = sessionID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sessionID
             let result = try await backend.get(path: "/api/chats?id=\(encoded)&validateInbox=1")
+            guard isCurrentOwner, !Task.isCancelled else { return }
             guard let session = result["session"], session.objectValue != nil else { throw BackendError.invalidResponse }
             let savedScope = try AssistantChatScope.restored(from: session, inboxName: result["inboxName"]?.stringValue)
             guard !isStreaming, !isUploading, !Task.isCancelled else { return }
@@ -1725,16 +1741,9 @@ final class AssistantChatModel {
             lastFailedApprovalID = nil
             currentApprovalContinuationID = nil
             canContinue = false
-            for message in restored {
-                for part in message.parts {
-                    switch part {
-                    case .card(_, let card, _): ingestDraft(card)
-                    case .toolRow(let row): if let card = row.card { ingestDraft(card) }
-                    default: continue
-                    }
-                }
-            }
+            ingestDrafts(in: restored)
         } catch {
+            guard isCurrentOwner else { return }
             if !error.isCancellation { errorMessage = error.localizedDescription }
         }
     }

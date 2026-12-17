@@ -73,6 +73,49 @@ test('Home answers use one decision, linked mail, dated evidence, waiting and li
   expect(agendaContext(null, { ...desk, agents: [] }, null, now)).toContain('draft');
 });
 
+test('decision and work excerpts hide codes without a working Needs You snapshot', async () => {
+  const unsafe: AgentDesk = {
+    ...desk,
+    items: [
+      {
+        ...desk.items[0],
+        subject: 'Your code is 482913',
+        facts: [
+          { kind: 'deadline', quote: 'Use P8DX9F to sign in' },
+          { kind: 'change', quote: '835 421' },
+        ],
+      },
+    ],
+    recentWork: [{ workId: 'w', status: 'running', title: 'Check 236795', summary: 'PIN: 8721' }],
+  };
+  const read: typeof convexQuery = async (fn) => {
+    if (getFunctionName(fn).endsWith(':attention')) return unsafe as never;
+    throw new Error('No snapshot');
+  };
+  for (const enabled of [false, true]) {
+    const text = await readAgenda('owner', enabled, read);
+    expect(text).not.toMatch(/482913|P8DX9F|835 421|236795|8721/);
+    expect(JSON.parse(text.split('\n')[1]).attention[0].decision).toBe('draft');
+  }
+});
+
+test('ordinary budgets and dated commitments retain their meaning', () => {
+  const title = 'Keep the event under $5000 by 2027-01-14';
+  const text = agendaContext({ ...snapshot, items: [{ ...source, title }] }, null, null, now);
+  expect(JSON.parse(text.split('\n')[1]).attention[0].title).toBe(title);
+});
+
+test('known code values cannot corrupt a date or an identifier containing the same digits', () => {
+  const dueAt = 1793432109000;
+  const item = { ...source, dueAt, threadId: 'thread432109' };
+  const text = agendaContext({ ...snapshot, items: [item, code] }, null, null, now);
+  expect(JSON.parse(text.split('\n')[1]).attention[0]).toMatchObject({
+    due: dueAt,
+    threadId: 'thread432109',
+    evidence: 'Confirm [hidden] by Friday',
+  });
+});
+
 test('broad priority questions and voice briefings opt in, unrelated chat stays out', () => {
   for (const prompt of [
     'Brief me for today, aloud',

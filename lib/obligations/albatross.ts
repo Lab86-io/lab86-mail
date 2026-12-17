@@ -119,7 +119,8 @@ export async function preparationVersion(request: Request): Promise<number | und
     const data = JSON.parse(body);
     if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
       if (Object.keys(data).length === 0) return undefined;
-      if (Number.isSafeInteger(data.homeVersion) && data.homeVersion >= 0) return data.homeVersion;
+      if (Object.keys(data).length === 1 && Number.isSafeInteger(data.homeVersion) && data.homeVersion >= 0)
+        return data.homeVersion;
     }
   } catch {
     // Invalid JSON and invalid versions both fail before any writes.

@@ -431,13 +431,18 @@ private struct SourceList: View {
         .onDisappear { model.stop() }
     }
 
+    private func openShortcut(_ destination: PrimaryTab) {
+        model.cancelPreview()
+        environment.navigation.selectPrimary(destination)
+        onSelect()
+    }
+
     // These are tools, outside the three pages on the wheel.
     private var secondaryActions: some View {
         HStack(spacing: 12) {
             ForEach(PrimaryTab.shortcuts(showsFiles: environment.trust.showsFiles)) { destination in
                 Button {
-                    environment.navigation.selectPrimary(destination)
-                    onSelect()
+                    openShortcut(destination)
                 } label: {
                     Label(destination.title, systemImage: destination.symbol)
                         .frame(minHeight: 44)
@@ -447,8 +452,7 @@ private struct SourceList: View {
             Menu {
                 ForEach(PrimaryTab.tools(showsNeedsYou: environment.needsYou.isEnabled)) { destination in
                     Button(destination.title, systemImage: destination.symbol) {
-                        environment.navigation.selectPrimary(destination)
-                        onSelect()
+                        openShortcut(destination)
                     }
                 }
             } label: {

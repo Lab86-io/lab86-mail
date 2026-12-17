@@ -313,10 +313,12 @@ export function mobileOpenAPIV1() {
               'application/json': {
                 schema: {
                   type: 'object',
+                  additionalProperties: false,
                   properties: {
                     homeVersion: {
                       type: 'integer',
                       minimum: 0,
+                      maximum: Number.MAX_SAFE_INTEGER,
                       description:
                         'Set to the displayed updatedAt when preparing a new item from Home. Stale or linked items return 409.',
                     },

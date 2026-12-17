@@ -451,7 +451,7 @@ export function Rail({
 
           <SidebarGroup>
             <RailDivider />
-            <SidebarGroupLabel asChild className="text-[12px]">
+            <SidebarGroupLabel asChild className="text-[12px] group-data-[collapsible=icon]:hidden">
               <button
                 type="button"
                 className="w-full justify-between hover:text-[var(--color-text)]"

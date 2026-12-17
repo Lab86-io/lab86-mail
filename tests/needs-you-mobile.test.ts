@@ -378,7 +378,13 @@ describe('POST /api/mobile/v1/needs-you/[id]/draft and /reply', () => {
 describe('POST /api/mobile/v1/needs-you/[id]/albatross', () => {
   test('a stale Home item cannot start a different investigation', async () => {
     const run = createMobileNeedsYouAlbatrossPost(harness().deps);
-    for (const body of [{ homeVersion: 'bad' }, 'not-json', null])
+    for (const body of [
+      { homeVersion: 'bad' },
+      { other: 1 },
+      { homeVersion: view().updatedAt, other: 1 },
+      'not-json',
+      null,
+    ])
       expect((await run(post('/albatross', body), context)).status).toBe(400);
     expect((await run(post('/albatross', { homeVersion: 1 }), context)).status).toBe(409);
     expect((await run(post('/albatross', {}), context)).status).toBe(200);
@@ -513,6 +519,7 @@ describe('the routes and the OpenAPI document', () => {
         );
       else if (operationId === 'postMobileNeedsYouAlbatross') {
         expect(operation.requestBody.required).toBe(false);
+        expect(operation.requestBody.content['application/json'].schema.additionalProperties).toBe(false);
         expect(operation.requestBody.content['application/json'].schema.properties.homeVersion).toMatchObject(
           { type: 'integer', minimum: 0 },
         );
