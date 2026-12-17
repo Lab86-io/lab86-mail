@@ -7,7 +7,7 @@ import {
   useMutation as useConvexMutation,
   useQuery_experimental as useConvexQuery,
 } from 'convex/react';
-import { History, Settings } from 'lucide-react';
+import { ChevronDown, Ellipsis, History, Settings } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ThreadListKeeper } from '@/components/albatross/ThreadListKeeper';
@@ -51,7 +51,7 @@ import { useClientStore } from '@/lib/client-state';
 import { mailSearchShortcutLabel } from '@/lib/mail/search/focus-contract';
 import { categoricalColor } from '@/lib/shared/format';
 import { normalizePrimaryView, type PrimaryView } from '@/lib/shared/types';
-import { type RailSurfaceView, railSurfaces } from '@/lib/shell/rail-surfaces';
+import { primarySurfaces, type RailSurfaceView, railSurfaces } from '@/lib/shell/rail-surfaces';
 import { NotificationCenter } from './NotificationCenter';
 import { RAIL_SURFACE_ICONS } from './navigation-icons';
 import { RailPrimaryActions } from './ShellActions';
@@ -143,6 +143,8 @@ export function Rail({
     ...surface,
     Icon: SURFACE_ICONS[surface.view],
   }));
+  const [showTools, setShowTools] = useState(false);
+  const [showAreas, setShowAreas] = useState(true);
   const selectedAreaId = useClientStore((s) => s.selectedAreaId);
   const setSelectedAreaId = useClientStore((s) => s.setSelectedAreaId);
   const setSelectedWorkId = useClientStore((s) => s.setSelectedWorkId);
@@ -217,9 +219,7 @@ export function Rail({
   // Mailboxes whose sign-in expired or was removed (SYNC-2). Sync stops for
   // them until the user reconnects in Settings.
   const reconnectAccounts = accounts.filter((a) => !a.authed);
-  // Live areas — one rail row per active area, so areas behave like first-class
-  // places instead of hiding behind one door. Auth-gated: a first-paint query
-  // before the Clerk token lands would error.
+  // The same active Area shortcuts as Inbox. Wait for the Clerk token.
   const { isAuthenticated: convexAuthed } = useConvexAuth();
   const areasResult = useConvexQuery({
     query: api.albatross.railAreas,
@@ -323,80 +323,145 @@ export function Rail({
           </div>
 
           <RailPrimaryActions searchShortcut={searchShortcut} onSearch={() => setPaletteOpen(true)} />
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                className="rail-selection"
-                tooltip="Ask Albatross"
-                isActive={chatActive}
-                data-rail-target="chat"
-                onClick={() => {
-                  setPrimaryView('chat');
-                  closeMobileSidebar();
-                }}
-              >
-                <SURFACE_ICONS.chat />
-                <span>Ask Albatross</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
         </SidebarHeader>
 
         <SidebarContent>
           <SidebarGroup>
             <SidebarGroupContent>
-              <SidebarMenu>
-                <RailNeedsYouRow
-                  active={!chatActive && visiblePrimaryView === 'notifications'}
-                  onSelect={() => {
-                    setPrimaryView('notifications');
-                    closeMobileSidebar();
-                  }}
-                />
-                {SURFACES.map(({ view, label, Icon }) => (
-                  <SidebarMenuItem key={view}>
+              <SidebarMenu aria-label="Main">
+                {primarySurfaces.map(({ view, label }) => {
+                  const Icon = SURFACE_ICONS[view];
+                  return (
+                    <SidebarMenuItem key={view}>
+                      <SidebarMenuButton
+                        isActive={view === 'chat' ? chatActive : !chatActive && visiblePrimaryView === view}
+                        aria-label={label}
+                        tooltip={view === 'chat' ? 'Ask Albatross' : label}
+                        data-rail-target={view}
+                        onPointerEnter={() => preloadSurface(view)}
+                        onFocus={() => preloadSurface(view)}
+                        onClick={() => {
+                          setPrimaryView(view);
+                          closeMobileSidebar();
+                        }}
+                        className="rail-selection min-h-10 text-[15px]"
+                      >
+                        <Icon />
+                        <span>{label}</span>
+                        {view === 'today' && agentCount.status === 'success' && agentCount.data > 0 ? (
+                          <span className="ml-auto text-[11px] font-medium text-[var(--color-accent)] group-data-[collapsible=icon]:hidden">
+                            {agentCount.data === 100 ? '99+' : agentCount.data} to review
+                          </span>
+                        ) : null}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+              <nav
+                aria-label="Shortcuts"
+                className="mt-2 flex items-center gap-1 border-t border-[var(--color-list-divider)] pt-2 text-[var(--color-text-muted)] group-data-[collapsible=icon]:flex-col"
+              >
+                {SURFACES.filter(({ view }) => view === 'calendar' || view === 'files').map(
+                  ({ view, label, Icon }) => (
                     <SidebarMenuButton
-                      isActive={
-                        !chatActive &&
-                        (visiblePrimaryView === view ||
-                          (view === 'albatrosses' && visiblePrimaryView === 'agents'))
-                      }
+                      key={view}
+                      isActive={!chatActive && visiblePrimaryView === view}
                       tooltip={label}
+                      aria-label={label}
                       data-rail-target={view}
-                      onPointerEnter={() => preloadSurface(view)}
-                      onFocus={() => preloadSurface(view)}
                       onClick={() => {
-                        if (view === 'albatrosses') setSelectedWorkId(null);
                         setPrimaryView(view);
                         closeMobileSidebar();
                       }}
-                      className="rail-selection"
+                      className="rail-selection w-auto flex-1 gap-1.5 text-[13px]"
                     >
                       <Icon />
                       <span>{label}</span>
-                      {view === 'today' && agentCount.status === 'success' && agentCount.data > 0 ? (
-                        <span className="ml-auto text-[11px] font-medium text-[var(--color-accent)] group-data-[collapsible=icon]:hidden">
-                          {agentCount.data === 100 ? '99+' : agentCount.data} to review
-                        </span>
-                      ) : null}
-                      {/* Words, never a count. A number here would be a tally of
+                    </SidebarMenuButton>
+                  ),
+                )}
+                <SidebarMenuButton
+                  tooltip="More tools"
+                  aria-label="More tools"
+                  aria-expanded={showTools}
+                  onClick={() => setShowTools(!showTools)}
+                  className="w-auto shrink-0 justify-center"
+                >
+                  <Ellipsis />
+                </SidebarMenuButton>
+              </nav>
+              <div hidden={!showTools}>
+                <SidebarMenu aria-label="More tools">
+                  <RailNeedsYouRow
+                    active={!chatActive && visiblePrimaryView === 'notifications'}
+                    onSelect={() => {
+                      setPrimaryView('notifications');
+                      closeMobileSidebar();
+                    }}
+                  />
+                  {SURFACES.filter(({ view }) => view !== 'calendar' && view !== 'files').map(
+                    ({ view, label, Icon }) => (
+                      <SidebarMenuItem key={view}>
+                        <SidebarMenuButton
+                          isActive={!chatActive && visiblePrimaryView === view}
+                          tooltip={label}
+                          aria-label={label}
+                          data-rail-target={view}
+                          onPointerEnter={() => preloadSurface(view)}
+                          onFocus={() => preloadSurface(view)}
+                          onClick={() => {
+                            if (view === 'albatrosses') setSelectedWorkId(null);
+                            setPrimaryView(view);
+                            closeMobileSidebar();
+                          }}
+                          className="rail-selection"
+                        >
+                          <Icon />
+                          <span>{label}</span>
+                          {/* Words, never a count. A number here would be a tally of
                         everything the user is still carrying. */}
-                      {view === 'albatrosses' && workBadge ? (
-                        <span className="ml-auto whitespace-nowrap text-[10.5px] text-[var(--color-text-muted)] group-data-[collapsible=icon]:hidden">
-                          {workBadge}
-                        </span>
-                      ) : null}
+                          {view === 'albatrosses' && workBadge ? (
+                            <span className="ml-auto whitespace-nowrap text-[10.5px] text-[var(--color-text-muted)] group-data-[collapsible=icon]:hidden">
+                              {workBadge}
+                            </span>
+                          ) : null}
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    ),
+                  )}
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      aria-label="Activity"
+                      isActive={visiblePrimaryView === 'activity'}
+                      tooltip="Activity"
+                      onClick={() => {
+                        setPrimaryView('activity');
+                        closeMobileSidebar();
+                      }}
+                    >
+                      <History className="size-4 shrink-0" aria-hidden />
+                      <span>Activity</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
+                </SidebarMenu>
+              </div>
             </SidebarGroupContent>
           </SidebarGroup>
 
           <SidebarGroup>
             <RailDivider />
-            <SidebarGroupLabel className="text-[11px]">Areas</SidebarGroupLabel>
-            <SidebarGroupContent>
+            <SidebarGroupLabel asChild className="text-[12px] group-data-[collapsible=icon]:hidden">
+              <button
+                type="button"
+                className="w-full justify-between hover:text-[var(--color-text)]"
+                aria-expanded={showAreas}
+                onClick={() => setShowAreas(!showAreas)}
+              >
+                Areas <ChevronDown className={showAreas ? 'size-3' : 'size-3 -rotate-90'} aria-hidden />
+              </button>
+            </SidebarGroupLabel>
+            <SidebarGroupContent className={showAreas ? '' : 'hidden group-data-[collapsible=icon]:block'}>
               <SidebarMenu>
                 {areaRows.map((area) => {
                   const active = visiblePrimaryView === 'areas' && selectedAreaId === area._id;
@@ -405,6 +470,7 @@ export function Rail({
                       <SidebarMenuButton
                         isActive={active}
                         tooltip={area.name}
+                        aria-label={area.name}
                         onClick={() => openArea(area._id)}
                         className="rail-selection"
                       >
@@ -481,27 +547,6 @@ export function Rail({
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ) : null}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-
-          <SidebarGroup>
-            <RailDivider />
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={visiblePrimaryView === 'activity'}
-                    tooltip="Activity"
-                    onClick={() => {
-                      setPrimaryView('activity');
-                      closeMobileSidebar();
-                    }}
-                  >
-                    <History className="size-4 shrink-0" aria-hidden />
-                    <span>Activity</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>

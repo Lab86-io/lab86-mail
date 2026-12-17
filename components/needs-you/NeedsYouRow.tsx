@@ -4,6 +4,7 @@ import {
   CalendarDays,
   ChevronDown,
   CircleCheck,
+  Ellipsis,
   FileText,
   GitBranch,
   GitPullRequest,
@@ -216,6 +217,7 @@ export interface NeedsYouRowProps {
   onCopy?: () => void;
   onRsvp?: (response: 'yes' | 'no' | 'maybe') => void;
   onStartAlbatross?: () => void;
+  onReview?: () => void;
   /** The Later menu on the row, beside Done. Without options the row has no Later pill. */
   laterOptions?: readonly LaterOption[];
   onLater?: (option: LaterOption) => void;
@@ -335,6 +337,7 @@ export function NeedsYouRow({
   onCopy,
   onRsvp,
   onStartAlbatross,
+  onReview,
   laterOptions,
   onLater,
   onAlbatrossAction,
@@ -363,18 +366,38 @@ export function NeedsYouRow({
       : [];
   // The Today list: each row says where to start, so a row with no other first action opens.
   if (actionsInline && obligation && !closed) {
+    if (onReview) pills.unshift({ label: 'Review reply', onClick: onReview, primary: true });
+    if (obligation.kind === 'change' && !obligation.workId && onStartAlbatross && bundled === 0)
+      pills.unshift({ label: 'Check impact', onClick: onStartAlbatross, primary: true });
     if (!pills.some((pill) => pill.primary))
       pills.unshift({ label: firstActionWord(obligation), onClick: onOpen, primary: true });
     for (const pill of pills)
       pill.label =
-        pill.label === 'Yes'
-          ? 'Accept'
-          : pill.label === 'No'
-            ? 'Decline'
-            : pill.label === 'Reply' && draftReady
-              ? 'Open draft'
-              : pill.label;
+        pill.label === 'Start in Albatross'
+          ? 'Open work'
+          : pill.label === 'Yes'
+            ? 'Accept'
+            : pill.label === 'No'
+              ? 'Decline'
+              : pill.label === 'Reply' && draftReady
+                ? 'Open draft'
+                : pill.label;
   }
+  const mainPills = actionsInline ? pills.slice(0, 1) : pills;
+  const otherPills = actionsInline ? pills.slice(1) : [];
+  if (
+    actionsInline &&
+    onStartAlbatross &&
+    !closed &&
+    !pills.some((pill) => pill.onClick === onStartAlbatross) &&
+    !bundled
+  )
+    otherPills.push({
+      label: obligation?.workId ? 'Open work' : 'Prepare in background',
+      onClick: onStartAlbatross,
+    });
+  const reason =
+    actionsInline && lead && !closed && obligation?.kind !== 'code' ? obligation?.why?.trim() : '';
   const later = obligation && !closed && obligation.kind !== 'code' && onLater && laterOptions?.length;
   const [laterOpen, setLaterOpen] = useState(false);
   const undo = Boolean(onUndo) && (closed || Boolean(undoWord));
@@ -423,7 +446,10 @@ export function NeedsYouRow({
         className={cn(
           'grid w-full items-start gap-x-3 text-left transition-colors hover:bg-[var(--color-hover-soft)] focus-visible:rounded-ui focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)]',
           actionsInline
-            ? 'grid-cols-[32px_minmax(0,1fr)] pb-1.5 pt-2.5 @[560px]:py-2.5 @[560px]:pr-[232px]'
+            ? cn(
+                'grid-cols-[32px_minmax(0,1fr)] pb-1.5 pt-2.5 @[560px]:py-2.5',
+                approvalView?.canDecide ? '@[560px]:pr-[232px]' : '@[560px]:pr-[180px]',
+              )
             : 'grid-cols-[28px_minmax(0,1fr)_auto] py-[11px]',
           flush ? 'px-0' : 'px-5',
           selected && 'bg-[var(--color-selected-soft)]',
@@ -527,6 +553,11 @@ export function NeedsYouRow({
               {actionsInline ? todayRowLine(words.line) : words.line}
             </span>
           )}
+          {reason && reason !== words.line && reason !== obligation?.title ? (
+            <span className="mt-0.5 line-clamp-2 text-[13px] leading-[18px] text-[var(--color-text-muted)]">
+              {reason}
+            </span>
+          ) : null}
           {actionsInline ? null : (
             <span className="mt-1 block text-[11px] leading-[14px] text-[var(--color-text-faint)]">
               {words.meta}
@@ -594,8 +625,7 @@ export function NeedsYouRow({
         <span
           className={cn(
             actionsInline
-              ? // Three fixed columns, so the actions line up from row to row.
-                'grid grid-cols-[92px_64px_56px] gap-1 pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:-translate-y-1/2 @[560px]:pb-0 @[560px]:pl-0'
+              ? 'grid grid-cols-[minmax(0,120px)_44px] gap-1 pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:-translate-y-1/2 @[560px]:pb-0 @[560px]:pl-0'
               : cn(
                   'absolute top-[9px] gap-1',
                   flush ? 'right-0' : 'right-3',
@@ -604,7 +634,7 @@ export function NeedsYouRow({
                 ),
           )}
         >
-          {pills.map((pill) => (
+          {mainPills.map((pill) => (
             <button
               key={pill.label}
               type="button"
@@ -619,26 +649,39 @@ export function NeedsYouRow({
               {pill.label}
             </button>
           ))}
-          {later ? (
+          {later || otherPills.length ? (
             <DropdownMenu open={laterOpen} onOpenChange={setLaterOpen}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   data-needs-you-later
+                  aria-label={
+                    actionsInline
+                      ? `More actions for ${obligation?.kind === 'code' ? 'sign-in code' : words.line}`
+                      : undefined
+                  }
                   tabIndex={pillsAlways ? 0 : -1}
                   disabled={busy}
                   onClick={(event) => event.stopPropagation()}
                   className={pillClass()}
                 >
-                  Later
+                  {actionsInline ? <Ellipsis aria-hidden className="mx-auto size-4" /> : 'Later'}
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {laterOptions.map((option) => (
-                  <DropdownMenuItem key={option.id} onSelect={() => onLater(option)}>
-                    {option.label}
+                {otherPills.map((pill) => (
+                  <DropdownMenuItem key={pill.label} onSelect={pill.onClick}>
+                    {pill.label}
                   </DropdownMenuItem>
                 ))}
+                {later
+                  ? laterOptions.map((option) => (
+                      <DropdownMenuItem key={option.id} onSelect={() => onLater(option)}>
+                        {actionsInline ? 'Later · ' : ''}
+                        {option.label}
+                      </DropdownMenuItem>
+                    ))
+                  : null}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}

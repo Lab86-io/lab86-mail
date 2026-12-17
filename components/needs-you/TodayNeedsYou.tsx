@@ -25,7 +25,7 @@ import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { groupNeedsYou, isClosedObligation, type LaterOption, laterOptions } from '@/lib/obligations/groups';
 import { canSendReply, closeReasonLabel } from '@/lib/obligations/labels';
 import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
-import { type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
+import { homeQueue, type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
 import {
   postObligationAlbatross,
   postObligationDraft,
@@ -98,6 +98,17 @@ export function TodayNeedsYou({
       { index: number; until: number; word?: string; undoable: boolean; others: ObligationView[] }
     >
   >(() => new Map());
+  const [preparations, setPreparations] = useState<ReadonlyMap<string, 'pending' | 'failed'>>(
+    () => new Map(),
+  );
+  const clearPreparationFailure = useCallback((id: string) => {
+    setPreparations((current) => {
+      if (current.get(id) !== 'failed') return current;
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
   const [replyId, setReplyId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<string, DraftState>>(() => new Map());
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -151,6 +162,7 @@ export function TodayNeedsYou({
       word?: string,
       others: ObligationView[] = [],
     ) => {
+      clearPreparationFailure(obligation.id);
       // The server starts the Undo window when the lead closes, so the row's window
       // starts no later than that, however long the other notices take.
       const index = orderRef.current.indexOf(obligation.id);
@@ -167,10 +179,11 @@ export function TodayNeedsYou({
       );
       if (replyId === obligation.id) setReplyId(null);
     },
-    [actions, leave, replyId],
+    [actions, leave, replyId, clearPreparationFailure],
   );
   const undo = useCallback(
     async (obligation: ObligationView) => {
+      clearPreparationFailure(obligation.id);
       const others = leaving.get(obligation.id)?.others ?? [];
       const results = await Promise.all([obligation, ...others].map((member) => actions.undo(member)));
       if (!results[0]) return;
@@ -188,7 +201,7 @@ export function TodayNeedsYou({
         return next;
       });
     },
-    [actions, leaving],
+    [actions, leaving, clearPreparationFailure],
   );
   const copy = useCallback(
     (obligation: ObligationView) => {
@@ -210,6 +223,7 @@ export function TodayNeedsYou({
   );
   const openReply = useCallback(
     (obligation: ObligationView) => {
+      clearPreparationFailure(obligation.id);
       setReplyId((current) => (current === obligation.id ? null : obligation.id));
       if (drafts.has(obligation.id)) return;
       setDrafts((current) => new Map(current).set(obligation.id, { status: 'loading', body: '' }));
@@ -221,7 +235,7 @@ export function TodayNeedsYou({
         () => setDrafts((current) => new Map(current).set(obligation.id, { status: 'error', body: '' })),
       );
     },
-    [drafts, loadDraft],
+    [drafts, loadDraft, clearPreparationFailure],
   );
   const [sending, setSending] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -229,6 +243,7 @@ export function TodayNeedsYou({
     async (obligation: ObligationView) => {
       const body = drafts.get(obligation.id)?.body.trim();
       if (!body) return;
+      clearPreparationFailure(obligation.id);
       const index = orderRef.current.indexOf(obligation.id);
       setSending(obligation.id);
       setSendError(null);
@@ -245,31 +260,34 @@ export function TodayNeedsYou({
         setSending(null);
       }
     },
-    [drafts, sendReply, actions, leave],
+    [drafts, sendReply, actions, leave, clearPreparationFailure],
   );
   const start = useCallback(
     async (obligation: ObligationView) => {
+      if (obligation.workId) {
+        clearPreparationFailure(obligation.id);
+        return onOpenWork(obligation.workId);
+      }
+      const { id } = obligation;
+      if (preparations.get(id) === 'pending') return;
+      actions.clearError(id);
+      setPreparations((current) => new Map(current).set(id, 'pending'));
       const response = await startAlbatross(obligation).catch(() => null);
+      setPreparations((current) => {
+        const next = new Map(current);
+        if (response) next.delete(id);
+        else next.set(id, 'failed');
+        return next;
+      });
       if (!response) return;
       actions.override(response.obligation);
-      onOpenWork(response.workId);
+      if (!response.runId) onOpenWork(response.workId);
     },
-    [startAlbatross, actions, onOpenWork],
+    [startAlbatross, actions, onOpenWork, preparations, clearPreparationFailure],
   );
 
-  // Keep due items first, then give each kind of work a turn before
-  // filling the rest. A long run of reviews cannot crowd out every reply.
-  const rows = list.rows;
-  const queue: (TodayRow<NotificationItem> | HomeAction)[] = rows.filter((row) => row.urgent);
-  const sources = [
-    homeActions.filter((action) => action.kind === 'decision'),
-    homeActions.filter((action) => action.kind === 'handoff'),
-    rows.filter((row) => !row.urgent),
-  ];
-  for (let i = 0; i < Math.max(...sources.map((source) => source.length)); i++) {
-    for (const source of sources) if (source[i]) queue.push(source[i]);
-  }
-  const openCount = list.open + homeActions.length;
+  const queue = homeQueue(list.rows, homeActions);
+  const openCount = queue.length;
   const visible = queue.filter(
     (row, index) => expanded || index < TODAY_NEEDS_YOU_CAP || ('entry' in row && row.entry.id === replyId),
   );
@@ -290,9 +308,11 @@ export function TodayNeedsYou({
   if (!visible.length && !moreDecisions) return null;
   // A row answers for all of its notices, so a failure of any of them shows on it.
   const errorFor = (row: TodayRow<NotificationItem>) =>
-    actions.error && [row.entry.id, ...row.others.map((other) => other.id)].includes(actions.error.id)
-      ? actions.error.text
-      : null;
+    preparations.get(row.entry.id) === 'failed'
+      ? 'Couldn’t start work. Try again.'
+      : actions.error && [row.entry.id, ...row.others.map((other) => other.id)].includes(actions.error.id)
+        ? actions.error.text
+        : null;
 
   return (
     <section data-today-needs-you aria-label="Needs you" className="@container min-w-0">
@@ -367,7 +387,12 @@ export function TodayNeedsYou({
                     quiet={rowIndex > 0 && !row.urgent}
                     draftReady={obligation ? obligation.draftReady === true : false}
                     copied={copiedId === entry.id}
-                    busy={actions.busyId === entry.id || sending === entry.id}
+                    busy={
+                      actions.busyId === entry.id ||
+                      sending === entry.id ||
+                      preparations.get(entry.id) === 'pending' ||
+                      row.review?.disabled
+                    }
                     onOpen={() =>
                       entry.type === 'albatross'
                         ? entry.item.action && onAlbatrossAction(entry.item, entry.item.action)
@@ -386,7 +411,15 @@ export function TodayNeedsYou({
                         ? (response) => void close(open, { action: 'rsvp', response }, `Answered ${response}`)
                         : undefined
                     }
-                    onStartAlbatross={open?.workId ? () => void start(open) : undefined}
+                    onStartAlbatross={open && open.kind !== 'code' ? () => void start(open) : undefined}
+                    onReview={
+                      open && row.review && replyId !== entry.id
+                        ? () => {
+                            clearPreparationFailure(entry.id);
+                            row.review?.act();
+                          }
+                        : undefined
+                    }
                     onReply={open && canSendReply(open) ? () => openReply(open) : undefined}
                     laterOptions={later}
                     onLater={
@@ -593,7 +626,9 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
             onOpenCalendar={onOpenCalendar}
             loadDraft={(obligation) => postObligationDraft(obligation.id)}
             sendReply={(obligation, body) => postObligationReply(obligation.id, body)}
-            startAlbatross={(obligation) => postObligationAlbatross(obligation.id)}
+            startAlbatross={(obligation) =>
+              postObligationAlbatross(obligation.id, fetch, obligation.updatedAt)
+            }
             onOpenItem={onOpenItem}
             onOpenMail={openHomeThread}
             onOpenWork={onOpenWork}

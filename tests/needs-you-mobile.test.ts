@@ -132,7 +132,12 @@ function harness(
     runs: async () => [],
     steer: async () => true,
     startRun: async () => ({ runId: 'run-1' }),
-    capture: async () => ({ workIds: ['work-new'] }),
+    prepare: async () => ({
+      workId: 'work-new',
+      created: true,
+      runId: 'run-1',
+      obligation: view({ workId: 'work-new', workTitle: 'SOW' }),
+    }),
   };
   const deps: MobileNeedsYouDependencies = {
     requireCurrentUser: (options.user ??
@@ -371,6 +376,20 @@ describe('POST /api/mobile/v1/needs-you/[id]/draft and /reply', () => {
 });
 
 describe('POST /api/mobile/v1/needs-you/[id]/albatross', () => {
+  test('a stale Home item cannot start a different investigation', async () => {
+    const run = createMobileNeedsYouAlbatrossPost(harness().deps);
+    for (const body of [
+      { homeVersion: 'bad' },
+      { other: 1 },
+      { homeVersion: view().updatedAt, other: 1 },
+      'not-json',
+      null,
+    ])
+      expect((await run(post('/albatross', body), context)).status).toBe(400);
+    expect((await run(post('/albatross', { homeVersion: 1 }), context)).status).toBe(409);
+    expect((await run(post('/albatross', {}), context)).status).toBe(200);
+    expect((await run(post('/albatross', { homeVersion: view().updatedAt }), context)).status).toBe(200);
+  });
   test('gives ObligationAlbatrossResponse; outside the flag is 404', async () => {
     const { deps } = harness();
     const { status, json } = await read(
@@ -380,6 +399,7 @@ describe('POST /api/mobile/v1/needs-you/[id]/albatross', () => {
     expect(json).toEqual({
       workId: 'work-new',
       created: true,
+      runId: 'run-1',
       obligation: view({ workId: 'work-new', workTitle: 'SOW' }),
     });
     const off = harness({ flag: false });
@@ -497,7 +517,13 @@ describe('the routes and the OpenAPI document', () => {
         expect(operation.requestBody.content['application/json'].schema.$ref).toBe(
           `#/components/schemas/${request}`,
         );
-      else expect(operation.requestBody).toBeUndefined();
+      else if (operationId === 'postMobileNeedsYouAlbatross') {
+        expect(operation.requestBody.required).toBe(false);
+        expect(operation.requestBody.content['application/json'].schema.additionalProperties).toBe(false);
+        expect(operation.requestBody.content['application/json'].schema.properties.homeVersion).toMatchObject(
+          { type: 'integer', minimum: 0 },
+        );
+      } else expect(operation.requestBody).toBeUndefined();
     }
     for (const name of ['NeedsYouSnapshot', 'ObligationView', 'ObligationAlbatrossResponse'])
       expect(document.components.schemas[name]).toBeDefined();

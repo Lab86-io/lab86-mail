@@ -111,12 +111,10 @@ struct ThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    Task { await summarize() }
-                } label: {
-                    if isSummarizing { ProgressView() } else { Label("Summarize", systemImage: "text.append") }
+                Button("Ask about this email", systemImage: PrimaryTab.chat.symbol) {
+                    environment.startAssistantChat(scope: .mail(route, subject: pageTitle))
                 }
-                .disabled(detail == nil || isSummarizing)
+                .disabled(detail == nil)
             }
             // The thread's actions live in a native bottom bar with proper
             // safe-area handling — Reply is the primary verb, Reply All and
@@ -403,6 +401,10 @@ struct ThreadView: View {
 
     private var moreMenu: some View {
         Menu {
+            Button(isSummarizing ? "Summarizing…" : "Summarize", systemImage: "text.append") {
+                Task { await summarize() }
+            }
+            .disabled(detail == nil || isSummarizing)
             Button("Add to Calendar", systemImage: "calendar.badge.plus") { showsEventReview = true }
             if let summary {
                 Divider()

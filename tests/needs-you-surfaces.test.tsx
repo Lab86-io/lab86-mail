@@ -20,6 +20,7 @@ import { projectNotifications } from '../components/notifications/model';
 import { BriefCanvas } from '../components/report/brief-canvas/BriefCanvas';
 import { BriefLiveLayer } from '../components/report/live-layer';
 import { SHORTCUTS } from '../components/shell/ShortcutsSheet';
+import { DropdownMenuContent, DropdownMenuItem } from '../components/ui/dropdown-menu';
 import { stepRunFixtures } from '../lib/albatross/step-run-fixtures';
 import { interleaveThreadExtras, type ThreadTimelineItem } from '../lib/albatross/thread-contract';
 import { applyObligationsToThreadRows, THREAD_ROW_ITEM_WORD } from '../lib/albatross/thread-list-view';
@@ -517,8 +518,11 @@ describe('the Today list', () => {
     expect(head).toBe('Needs you');
     expect(page.querySelectorAll('[data-needs-you-row]').length).toBe(TODAY_NEEDS_YOU_CAP);
     const texts = [...page.querySelectorAll('[data-needs-you-row] button')].map((node) => node.textContent);
-    expect(texts).toContain('Done');
-    expect(texts).toContain('Later');
+    expect(texts).not.toContain('Done');
+    expect(texts).not.toContain('Later');
+    expect(page.querySelector('[data-needs-you-later]')?.getAttribute('aria-label')).toContain(
+      'More actions',
+    );
     expect(texts).toContain('Copy');
     expect(page.querySelector('[data-today-more]')?.textContent).toBe('View all');
     // No group labels, no code value outside the code row.
@@ -594,6 +598,149 @@ describe('the Today list acts in place', () => {
     renderer.root.findAll((node) => node.type === 'li' && node.props['data-needs-you-row'] === id)[0];
   const button = (renderer: ReactTestRenderer, id: string, label: string) =>
     rowOf(renderer, id).findAll((node) => node.type === 'button' && node.props.children === label)[0];
+
+  // Radix portals are closed under the test renderer. Exercise the actual
+  // menu entries supplied by the row, including their selection handlers.
+  const menuAction = (renderer: ReactTestRenderer, id: string, label: string) => {
+    const content = rowOf(renderer, id).findByType(DropdownMenuContent);
+    return content.props.children
+      .flat(Infinity)
+      .find((item: any) => item?.type === DropdownMenuItem && item.props.children === label)?.props.onSelect;
+  };
+
+  test('one prepared reply replaces the duplicate action and leaves manual reply and the source available', async () => {
+    let opened = 0;
+    const replyTo = { accountId: 'acct', threadId: 't1', messageId: 'm1' };
+    const { props } = todayProps({
+      items: [{ ...byId('ob_sow'), draftReady: true, ...replyTo }],
+      extras: [],
+      homeActions: [
+        {
+          id: 'd',
+          kind: 'decision',
+          title: 'Draft',
+          detail: '',
+          replyTo,
+          verb: 'Review reply',
+          open: () => {},
+          act: () => {
+            opened++;
+          },
+        },
+      ],
+    });
+    const renderer = await mount(props);
+    expect(
+      renderer.root.findAll((node) => node.type === 'div' && node.props['data-home-action']),
+    ).toHaveLength(0);
+    button(renderer, 'ob_sow', 'Review reply').props.onClick({ stopPropagation() {} });
+    expect(opened).toBe(1);
+    expect(menuAction(renderer, 'ob_sow', 'Open draft')).toBeFunction();
+    expect(menuAction(renderer, 'ob_sow', 'Prepare in background')).toBeFunction();
+  });
+
+  test('Check impact stays on Home after queuing and opens the existing Work on the next tap', async () => {
+    const opened: string[] = [];
+    let starts = 0;
+    const { props } = todayProps({
+      items: [byId('ob_flight')],
+      extras: [],
+      startAlbatross: async (item) => {
+        starts++;
+        return {
+          workId: 'w',
+          created: true,
+          runId: 'run',
+          obligation: { ...item, workId: 'w', updatedAt: NOW + 1000 },
+        };
+      },
+      onOpenWork: (id) => opened.push(id),
+    });
+    const renderer = await mount(props);
+    await act(async () => {
+      button(renderer, 'ob_flight', 'Check impact').props.onClick({ stopPropagation() {} });
+    });
+    expect(starts).toBe(1);
+    expect(opened).toEqual([]);
+    await act(async () => {
+      button(renderer, 'ob_flight', 'Open work').props.onClick({ stopPropagation() {} });
+    });
+    expect(opened).toEqual(['w']);
+    expect(starts).toBe(1);
+  });
+
+  test('preparing one item does not swallow the next action or move its error', async () => {
+    const started: string[] = [];
+    const pending = Promise.withResolvers<never>();
+    const { props } = todayProps({
+      items: [byId('ob_flight'), byId('ob_sow')],
+      extras: [],
+      startAlbatross: async (item) => {
+        started.push(item.id);
+        if (item.id === 'ob_flight') return pending.promise;
+        return {
+          workId: 'w',
+          created: true,
+          runId: 'run',
+          obligation: { ...item, workId: 'w', updatedAt: NOW + 1000 },
+        };
+      },
+    });
+    const renderer = await mount(props);
+    await act(async () => {
+      button(renderer, 'ob_flight', 'Check impact').props.onClick({ stopPropagation() {} });
+    });
+    expect(button(renderer, 'ob_flight', 'Check impact').props.disabled).toBe(true);
+    await act(async () => {
+      menuAction(renderer, 'ob_sow', 'Prepare in background')();
+    });
+    expect(started).toEqual(['ob_flight', 'ob_sow']);
+    await act(async () => pending.reject(new Error('Could not queue the flight')));
+    const alerts = renderer.root.findAll((node) => node.type === 'p' && node.props.role === 'alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].parent?.findByProps({ 'data-needs-you-row': 'ob_flight' })).toBeDefined();
+    expect(menuAction(renderer, 'ob_sow', 'Open work')).toBeFunction();
+  });
+
+  test('a later action replaces only its own preparation failure and leaves Undo clean', async () => {
+    const { props } = todayProps({
+      items: [byId('ob_flight'), byId('ob_sow')],
+      extras: [],
+      startAlbatross: async () => {
+        throw new Error('Offline');
+      },
+    });
+    const post = props.post!;
+    let shouldFail = true;
+    const renderer = await mount({
+      ...props,
+      post: async (item, action) => {
+        if (shouldFail) throw new Error('Could not mark done.');
+        return post(item, action);
+      },
+    });
+    const alerts = () =>
+      renderer.root
+        .findAll((node) => node.type === 'p' && node.props.role === 'alert')
+        .map((node) => node.props.children);
+    const check = () => button(renderer, 'ob_flight', 'Check impact').props.onClick({ stopPropagation() {} });
+    await act(async () => {
+      check();
+      menuAction(renderer, 'ob_sow', 'Prepare in background')();
+    });
+    const failed = 'Couldn’t start work. Try again.';
+    expect(alerts()).toEqual([failed, failed]);
+    await act(async () => menuAction(renderer, 'ob_flight', 'Done')());
+    expect(alerts()).toContain('Could not mark done.');
+    expect(alerts()).toContain(failed);
+    await act(async () => check());
+    shouldFail = false;
+    await act(async () => menuAction(renderer, 'ob_flight', 'Done')());
+    expect(alerts()).toEqual([failed]);
+    expect(
+      rowOf(renderer, 'ob_flight').findAll((node) => node.props['data-needs-you-undo'] !== undefined),
+    ).toHaveLength(1);
+  });
 
   test('an answer to an invitation closes with no Undo', async () => {
     const { props } = todayProps({ items: [byId('ob_rsvp')], extras: [] });
@@ -674,7 +821,7 @@ describe('the Today list acts in place', () => {
       renderer.root.findAll((node) => node.type === 'li' && node.props['data-needs-you-row']),
     ).toHaveLength(1);
     await act(async () => {
-      button(renderer, 'n1', 'Done').props.onClick({ stopPropagation() {} });
+      menuAction(renderer, 'n1', 'Done')();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(logged.sort()).toEqual(['done:n1', 'done:n2', 'done:n3']);
@@ -711,7 +858,7 @@ describe('the Today list acts in place', () => {
     });
     const renderer = await mount(props);
     await act(async () => {
-      button(renderer, 'n1', 'Done').props.onClick({ stopPropagation() {} });
+      menuAction(renderer, 'n1', 'Done')();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(logged).toEqual(['n1']);
@@ -723,7 +870,7 @@ describe('the Today list acts in place', () => {
     const { props, actions } = todayProps({ items: few, extras: [] });
     const renderer = await mount(props);
     await act(async () => {
-      button(renderer, 'ob_review', 'Done').props.onClick({ stopPropagation() {} });
+      menuAction(renderer, 'ob_review', 'Done')();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(actions).toEqual([{ id: 'ob_review', action: { action: 'done' } }]);
@@ -740,7 +887,7 @@ describe('the Today list acts in place', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(actions.at(-1)).toEqual({ id: 'ob_review', action: { action: 'undo' } });
-    expect(button(renderer, 'ob_review', 'Done')).toBeDefined();
+    expect(menuAction(renderer, 'ob_review', 'Done')).toBeDefined();
   });
 
   test('Later puts the row off through the row menu and says Later with Undo', async () => {

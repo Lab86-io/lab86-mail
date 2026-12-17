@@ -13,7 +13,8 @@ import {
   needsReview,
 } from '../lib/mail/agents';
 import { bodyPartHash, storedBodyText } from '../lib/mail/corpus-body';
-import { detectSecretShapes } from '../lib/secure/redact';
+import { isClosedWork, isOpenObligation } from '../lib/obligations/views';
+import { detectSecretShapes, redactSecretShapes } from '../lib/secure/redact';
 import { truncateText } from '../lib/shared/text';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -31,6 +32,8 @@ import { enqueueWorkNotice, scheduleMailNotice } from './albatrossNotifications'
 import { watchesPaused } from './albatrossReplies';
 import { enqueueStepRun } from './albatrossStepRuns';
 import { fanOutInternalPost, requireInternalSecret } from './lib';
+
+import { viewOf } from './obligations';
 
 const auth = { internalSecret: v.optional(v.string()), userId: v.string() };
 type Agent = Doc<'mailAgents'>;
@@ -662,6 +665,7 @@ export const startWork = mutation({
     ...auth,
     op: v.union(v.literal('delegate'), v.literal('work')),
     requestId: v.optional(v.string()),
+    home: v.optional(v.object({ id: v.id('obligations'), version: v.number() })),
     selection: v.optional(
       v.object({
         areaId: v.string(),
@@ -676,7 +680,7 @@ export const startWork = mutation({
     text: v.string(),
     goal: v.boolean(),
   },
-  handler: async (ctx, { internalSecret, userId, decision, selection, requestId, text, op, goal }) => {
+  handler: async (ctx, { internalSecret, userId, decision, selection, requestId, home, text, op, goal }) => {
     requireInternalSecret(internalSecret);
     const research = op === 'delegate';
     const request = text.trim();
@@ -684,7 +688,11 @@ export const startWork = mutation({
       !request ||
       request.length > 2000 ||
       detectSecretShapes(request).length ||
-      (research ? !decision : !requestId || !/^[a-f0-9-]{36}$/i.test(requestId))
+      (home
+        ? !!(research || decision || selection || requestId)
+        : research
+          ? !decision
+          : !requestId || !/^[a-f0-9-]{36}$/i.test(requestId))
     )
       throw new ConvexError('Check the request before starting work.');
     if (
@@ -697,13 +705,31 @@ export const startWork = mutation({
     )
       throw new ConvexError('Choose the conversations and a valid monitoring limit.');
     const ref = decision ? `${decision.itemId}:${decision.version}` : 'global';
-    const externalId = decision
-      ? `agent-research:${ref}${research ? '' : `:${requestId}`}`
-      : `agent-work:${requestId}`;
+    const externalId = home
+      ? `home:${home.id}:${home.version}`
+      : decision
+        ? `agent-research:${ref}${research ? '' : `:${requestId}`}`
+        : `agent-work:${requestId}`;
     const prior = await ctx.db
       .query('albatrossIntents')
       .withIndex('by_user_external', (q) => q.eq('userId', userId).eq('externalId', externalId))
       .unique();
+    const obligation = home ? await ctx.db.get(home.id) : null;
+    if (home) {
+      if (
+        !obligation ||
+        obligation.userId !== userId ||
+        obligation.kind === 'code' ||
+        !isOpenObligation(obligation)
+      )
+        return { changed: true as const };
+      if (prior && obligation.workId === prior._id && !isClosedWork(prior))
+        return { workId: prior._id, created: false, obligation: await viewOf(ctx, obligation) };
+      if (prior || obligation.updatedAt !== home.version) return { changed: true as const };
+      const linkedId = obligation.workId && ctx.db.normalizeId('albatrossIntents', obligation.workId);
+      const linked = linkedId ? await ctx.db.get(linkedId) : null;
+      if (linked && linked.userId === userId && !isClosedWork(linked)) return { changed: true as const };
+    }
     if (prior) {
       const original = prior.agentAssignment?.selection;
       if (
@@ -747,7 +773,23 @@ export const startWork = mutation({
     }
 
     const ts = Date.now();
-    const title = truncateText(request.replace(/\s+/g, ' '), 140);
+    const title = truncateText(
+      obligation ? redactSecretShapes(obligation.title).text : request.replace(/\s+/g, ' '),
+      140,
+    );
+    const origin = obligation ? await viewOf(ctx, obligation) : null;
+    const sourceMail =
+      item ??
+      (origin?.source === 'mail' && origin.accountId && origin.threadId
+        ? {
+            accountId: origin.accountId,
+            threadId: origin.threadId,
+            messageId: origin.messageId,
+            subject: title,
+            sender: origin.asker,
+            receivedAt: origin.createdAt,
+          }
+        : null);
     const workId = await ctx.db.insert('albatrossIntents', {
       userId,
       externalId,
@@ -756,7 +798,7 @@ export const startWork = mutation({
       primaryAreaId: resolved?.areaId,
       nextSelectionCheck: selection?.limit ? ts + checkInterval : undefined,
       agentAssignment: {
-        mode: item || selection ? 'research' : 'work',
+        mode: item || selection || home ? 'research' : 'work',
         selection:
           selection && resolved
             ? {
@@ -767,8 +809,8 @@ export const startWork = mutation({
               }
             : undefined,
         startedAt: ts,
-        mail: item
-          ? { account: item.accountId, threadId: item.threadId, messageId: item.messageId }
+        mail: sourceMail?.messageId
+          ? { account: sourceMail.accountId, threadId: sourceMail.threadId, messageId: sourceMail.messageId }
           : undefined,
       },
       source: 'chat',
@@ -781,8 +823,8 @@ export const startWork = mutation({
       updatedAt: ts,
     });
     const action = {
-      key: item || selection ? 'investigate' : 'assignment',
-      kind: item || selection ? 'research' : 'task',
+      key: item || selection || home ? 'investigate' : 'assignment',
+      kind: item || selection || home ? 'research' : 'task',
       title,
       stepMode: 'agent_does',
       doneWhen: 'Bring back the requested result with sources and flag what is still uncertain.',
@@ -796,33 +838,34 @@ export const startWork = mutation({
       outcome: title,
       assumptions: [],
       sourceRefs: (
-        resolved?.threads ?? (item ? [{ account: item.accountId, threadId: item.threadId }] : [])
+        resolved?.threads ??
+        (sourceMail ? [{ account: sourceMail.accountId, threadId: sourceMail.threadId }] : [])
       ).map((row) => ({ kind: 'mail_thread', accountId: row.account, id: row.threadId })),
       createdAt: ts,
       updatedAt: ts,
     });
     await ctx.db.patch(workId, { latestPlanId, conversationId: `work_${workId}` });
-    if (item) {
+    if (sourceMail) {
       await ctx.db.insert('albatrossEvidence', {
         userId,
         targetKind: 'work',
         targetId: workId,
         sourceKind: 'mail_thread',
-        sourceId: item.threadId,
-        accountId: item.accountId,
-        title: item.subject || 'Linked email',
-        claim: `Linked email from ${item.sender}`,
+        sourceId: sourceMail.threadId,
+        accountId: sourceMail.accountId,
+        title: sourceMail.subject || 'Linked email',
+        claim: `Linked email from ${sourceMail.sender}`,
         limits: 'Source for this investigation. Check the thread for later replies.',
         trust: 'observed',
         weight: 1,
         confidence: 1,
-        occurredAt: item.receivedAt,
+        occurredAt: sourceMail.receivedAt,
         dedupeKey: `agent-source:${workId}`,
         searchText: title,
         createdAt: ts,
         updatedAt: ts,
       });
-      if (research)
+      if (research && item)
         await change(ctx, item, 'done', { text: request, workId, receipt: 'Investigation started' });
     }
     for (const row of resolved?.rows ?? []) {
@@ -858,6 +901,16 @@ export const startWork = mutation({
       resumeNote: request,
     });
     if (!result.created) throw new ConvexError('Too much work is open. Try again when a run finishes.');
+    if (obligation) {
+      const patch = { workId, workTitle: title, updatedAt: ts };
+      await ctx.db.patch(obligation._id, patch);
+      return {
+        workId,
+        created: true,
+        runId: result.runId,
+        obligation: await viewOf(ctx, { ...obligation, ...patch }),
+      };
+    }
     return { workId, receipt: research ? 'Investigation started' : 'Work started' };
   },
 });

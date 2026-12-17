@@ -7,6 +7,21 @@ import Testing
 // control. The fixtures use the tour's neutral names.
 @MainActor
 struct ChatRefreshTests {
+    @Test func askingAboutMailCarriesOnlyTheThreadReferenceAndUsesMailSuggestions() throws {
+        let route = ThreadRoute(accountID: "work", threadID: "thread-a", messageID: "message-b")
+        let scope = AssistantChatScope.mail(route, subject: "Untrusted subject")
+        let chat = AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil, scope: scope)
+        let body = try chat.requestBody()
+        let context = try #require(body["extraSystem"]?.stringValue)
+        #expect(context.contains("thread-a") && context.contains("message-b") && context.contains("work"))
+        #expect(!context.contains("Untrusted subject"))
+        #expect(ComposerCopy.scopeLine(scope) == "Untrusted subject")
+        #expect(ChatDesk.forInbox(scope)?.rows.count == 4)
+        #expect(ChatDesk.forInbox(.global) == nil)
+        let area = AssistantChatScope(kind: .area, contextID: "area", label: "Offsite", inboxLinkIDs: [])
+        #expect(ChatDesk.forInbox(area)?.sentence == "Offsite")
+    }
+
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt

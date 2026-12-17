@@ -12,6 +12,7 @@ import type { z } from 'zod';
 import type { requireCurrentUser } from '@/lib/auth/current-user';
 import {
   type ObligationAlbatrossDependencies,
+  preparationVersion,
   startObligationInAlbatross,
 } from '@/lib/obligations/albatross';
 import type { NeedsYouSnapshot } from '@/lib/obligations/contract';
@@ -147,7 +148,7 @@ export function createMobileNeedsYouActionPost(deps: MobileNeedsYouDependencies)
   );
 }
 
-/** POST [id]/draft: the prepared reply of a mail `reply` item. No body. */
+/** POST [id]/draft: the prepared reply of a mail `reply` item. Home can pass the version it displayed. */
 export function createMobileNeedsYouDraftPost(deps: MobileNeedsYouDependencies) {
   return post(
     deps,
@@ -175,6 +176,7 @@ export function createMobileNeedsYouAlbatrossPost(deps: MobileNeedsYouDependenci
       schema: ObligationAlbatrossResponseSchema,
       label: 'albatross',
     },
-    (caller, id) => startObligationInAlbatross(caller, id, deps.albatross),
+    async (caller, id, request) =>
+      startObligationInAlbatross(caller, id, deps.albatross, await preparationVersion(request)),
   );
 }

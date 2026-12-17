@@ -384,12 +384,14 @@ enum ComposerCopy {
     /// "In Team offsite" over the field of a scoped chat. Nil for the
     /// global chat.
     static func scopeLine(_ scope: AssistantChatScope) -> String? {
+        if scope.mailThread != nil { return scope.label?.nilIfBlank ?? "Selected email" }
         guard scope.kind != .global else { return nil }
         return "In \(scope.label ?? (scope.kind == .work ? "this Albatross" : "this area"))"
     }
 
     static func scopeAccessibilityLabel(_ scope: AssistantChatScope) -> String {
-        "Attached \(scope.kind == .work ? "Work" : "Area") context: \(scope.label ?? "Current context")"
+        if scope.mailThread != nil { return "Selected email, \(scope.label ?? "Mail")" }
+        return "Attached \(scope.kind == .work ? "Work" : "Area") context: \(scope.label ?? "Current context")"
     }
 }
 

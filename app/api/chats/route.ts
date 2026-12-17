@@ -85,6 +85,8 @@ export async function POST(req: NextRequest) {
     id?: string;
     title?: string;
     messages?: unknown[];
+    /** Only a precondition. Authentication always determines the destination. */
+    expectedOwnerId?: string;
     scope?: ChatSessionScope;
     scopeKind?: string;
     areaId?: string;
@@ -134,6 +136,9 @@ export async function POST(req: NextRequest) {
   }
   try {
     const user = await requireCurrentUser();
+    if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== user.userId) {
+      return NextResponse.json({ ok: false, error: 'Chat account changed.' }, { status: 409 });
+    }
     await enforceUserRateLimit({ userId: user.userId, key: 'chat-save', limit: 120, windowMs: 60_000 });
     const session = await runWithAiRequestContext(
       { userId: user.userId, userEmail: user.email, userName: user.name, agent: 'user' },

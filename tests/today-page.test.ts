@@ -9,6 +9,7 @@ import { TODAY_PREVIEW_EVENTS, TODAY_PREVIEW_ITEMS } from '../lib/obligations/to
 import {
   allDayEvents,
   clockLabel,
+  homeQueue,
   scheduleLines,
   type TodayNoteLines,
   type TodayScheduleEvent,
@@ -35,6 +36,24 @@ const item = (overrides: Partial<ObligationView> & { id: string }): ObligationVi
   ...overrides,
 });
 const rowsOf = (items: ObligationView[], cap?: number) => todayRows(groupNeedsYou(items, [], NOW, TZ), cap);
+test('Home only pairs an unambiguous reply for the same mailbox, conversation and message', () => {
+  const replyTo = { accountId: 'a', threadId: 't', messageId: 'm' };
+  const draft = { kind: 'decision' as const, replyTo };
+  const handoff = { kind: 'handoff' as const };
+  const { rows } = rowsOf([item({ id: 'r', ...replyTo })]);
+  expect(homeQueue(rows, [draft, handoff])).toEqual([{ ...rows[0], review: draft }, handoff]);
+  expect(homeQueue(rows, [draft, draft])).toHaveLength(3);
+  const ambiguous = rowsOf([item({ id: 'one', ...replyTo }), item({ id: 'two', ...replyTo })]).rows;
+  expect(homeQueue(ambiguous, [draft])).toHaveLength(3);
+  for (const field of Object.keys(replyTo)) {
+    const different = { ...draft, replyTo: { ...replyTo, [field]: 'elsewhere' } };
+    expect(homeQueue(rows, [different])).toEqual([different, rows[0]]);
+  }
+  expect(rowsOf(['a', 'b'].map((accountId) => item({ id: accountId, accountId, kind: 'change' }))).open).toBe(
+    2,
+  );
+});
+
 const event = (id: string, from: number, to: number, extra: Partial<TodayScheduleEvent> = {}) => ({
   id,
   title: id,

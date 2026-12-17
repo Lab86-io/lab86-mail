@@ -17,6 +17,8 @@ const modules = {
   '../convex/_generated/api.js': () => import('../convex/_generated/api.js'),
   '../convex/mailCorpus.ts': () => import('../convex/mailCorpus'),
   '../convex/jev.ts': () => import('../convex/jev'),
+  '../convex/albatrossStepRuns.ts': () => import('../convex/albatrossStepRuns'),
+  '../convex/mailAgents.ts': () => import('../convex/mailAgents'),
   '../convex/obligations.ts': () => import('../convex/obligations'),
   '../convex/mailOneTimeCodes.ts': () => import('../convex/mailOneTimeCodes'),
   '../convex/dailyReports.ts': () => import('../convex/dailyReports'),
@@ -253,6 +255,36 @@ async function sync(t: TestConvex<typeof schema>, patch: Partial<ThreadSync> = {
     }),
   );
 }
+
+test('preparing from Home links the exact mail, creates one read-only run and rejects stale or foreign items', async () => {
+  const t = harness();
+  const [id] = await sync(t);
+  const [row] = await rows(t);
+  const home = { id: row._id, version: row.updatedAt };
+  const command = {
+    ...scope,
+    home,
+    op: 'work' as const,
+    text: 'Prepare a recommendation for review.',
+    goal: false,
+  };
+  const start = (patch: Partial<typeof command> = {}) =>
+    t.mutation(api.mailAgents.startWork, { ...command, ...patch });
+  expect(await start({ userId: 'another' })).toMatchObject({ changed: true });
+  expect(await start({ home: { ...home, version: home.version - 1 } })).toMatchObject({ changed: true });
+  const result = await start();
+  expect(result).toMatchObject({ created: true, obligation: { id } });
+  if (!result.workId) throw new Error('no assignment');
+  const workId = result.workId;
+  expect(await start()).toMatchObject({ created: false, workId });
+  expect((await rows(t))[0].workId).toBe(workId);
+  expect(await t.run((ctx) => ctx.db.get(workId))).toMatchObject({
+    agentAssignment: { mode: 'research', mail: { account: ACCOUNT, threadId: THREAD, messageId: 'm1' } },
+  });
+  expect(await t.run((ctx) => ctx.db.query('albatrossStepRuns').collect())).toMatchObject([
+    { workId, state: 'queued' },
+  ]);
+});
 
 describe('syncThread lifecycle', () => {
   test('open, then a change updates the same row without a second push', async () => {

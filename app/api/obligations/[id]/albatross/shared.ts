@@ -1,8 +1,8 @@
-import { captureWork } from '@/lib/albatross/capture-work';
+import { goalRunsEnabled } from '@/lib/albatross/goal-run-contract';
 import { startStepRun } from '@/lib/albatross/step-run-start';
 import { api, convexMutation, convexQuery } from '@/lib/hosted/convex';
 import type { ObligationAlbatrossDependencies, ObligationLinkResult } from '@/lib/obligations/albatross';
-import { needsYouFlagFor } from '@/lib/obligations/contract';
+import { needsYouFlagFor, type ObligationAlbatrossResponse } from '@/lib/obligations/contract';
 import type { ObligationRecord } from '@/lib/obligations/service';
 
 // The real dependencies of "Start in Albatross"
@@ -29,9 +29,12 @@ export const obligationAlbatrossDefaults: ObligationAlbatrossDependencies = {
     }),
   startRun: (input) =>
     startStepRun({ userId: input.userId, workId: input.workId, trigger: 'user', note: input.note }),
-  capture: (caller, item) =>
-    captureWork(
-      { rawText: item.rawText, source: 'text', reviewedItems: [item] },
-      { userId: caller.userId, email: caller.email ?? '', name: caller.name ?? '', source: 'clerk' },
-    ),
+  prepare: ({ userId, id, version, note }) =>
+    convexMutation<ObligationAlbatrossResponse | { changed: true }>(api.mailAgents.startWork, {
+      userId,
+      op: 'work',
+      home: { id, version },
+      text: note,
+      goal: goalRunsEnabled(userId),
+    }).then((result) => ('changed' in result ? null : result)),
 };

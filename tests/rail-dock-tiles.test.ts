@@ -66,9 +66,18 @@ describe('quiet rail selection in both modes', () => {
     expect(read('app/globals.css')).toContain('.rail-wash .rail-selection[data-active="true"]');
   });
 
+  test('the Areas disclosure leaves the tab order in icon mode while shortcuts remain available', () => {
+    const rail = read('components/shell/Rail.tsx');
+    expect(rail).toMatch(
+      /<SidebarGroupLabel asChild className="[^"]*group-data-\[collapsible=icon\]:hidden[^"]*">\s*<button[^>]*aria-expanded=\{showAreas\}/,
+    );
+    expect(rail).toContain("showAreas ? '' : 'hidden group-data-[collapsible=icon]:block'");
+  });
+
   test('chat, surfaces and areas use the same static selection treatment', () => {
     const rail = read('components/shell/Rail.tsx');
     expect(rail).not.toContain('ShineBorder');
-    expect(rail.match(/className="rail-selection"/g)).toHaveLength(3);
+    // Main destinations (including Ask), shortcuts, more tools and Areas.
+    expect(rail.match(/className="rail-selection\b/g)).toHaveLength(4);
   });
 });

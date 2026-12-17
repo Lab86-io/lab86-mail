@@ -90,8 +90,14 @@ export function postObligationReply(
 export function postObligationAlbatross(
   id: string,
   fetcher: Fetch = fetch,
+  homeVersion?: number,
 ): Promise<ObligationAlbatrossResponse> {
-  return post(`${obligationPath(id)}/albatross`, {}, 'Could not start this in Albatross.', fetcher);
+  return post(
+    `${obligationPath(id)}/albatross`,
+    { homeVersion },
+    'Could not start this in Albatross.',
+    fetcher,
+  );
 }
 
 /* A one-shot request to open one item on the page. The arrival toast sets

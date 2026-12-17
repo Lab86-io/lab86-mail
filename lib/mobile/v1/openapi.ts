@@ -307,6 +307,26 @@ export function mobileOpenAPIV1() {
       '/api/mobile/v1/needs-you/{id}/albatross': {
         post: {
           operationId: 'postMobileNeedsYouAlbatross',
+          requestBody: {
+            required: false,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    homeVersion: {
+                      type: 'integer',
+                      minimum: 0,
+                      maximum: Number.MAX_SAFE_INTEGER,
+                      description:
+                        'Set to the displayed updatedAt when preparing a new item from Home. Stale or linked items return 409.',
+                    },
+                  },
+                },
+              },
+            },
+          },
           description:
             'Start in Albatross: the item goes into its Albatross and reaches a run, or a new Albatross starts from it.',
           parameters: [obligationIdParameter],

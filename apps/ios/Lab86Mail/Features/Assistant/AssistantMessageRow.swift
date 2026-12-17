@@ -25,11 +25,13 @@ struct AssistantMessageRow: View {
     static let shareLabel = "Share"
 
     var body: some View {
-        switch message.role {
-        case .user:
-            userTurn
-        case .assistant:
-            replyWithMenu
+        if model.isCurrentOwner {
+            switch message.role {
+            case .user:
+                userTurn
+            case .assistant:
+                replyWithMenu
+            }
         }
     }
 

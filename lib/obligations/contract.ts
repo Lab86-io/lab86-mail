@@ -213,8 +213,7 @@ export interface ObligationAlbatrossResponse {
   obligation: ObligationView;
   /**
    * Set when the item reached a run of that Albatross: a run that works now
-   * got it as a note, or a new run started with it. A new Albatross makes its
-   * plan first and has no run yet.
+   * got it as a note, or a new run started with it.
    */
   runId?: string;
 }

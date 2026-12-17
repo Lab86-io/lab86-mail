@@ -12,6 +12,7 @@ import { nextBehaviour, type ReadyForYouRow, type StepRunHandoffItem } from '@/l
 import { type AgentDesk, needsReview } from '@/lib/mail/agents';
 
 export interface HomeAction {
+  replyTo?: { accountId: string; threadId: string; messageId: string };
   id: string;
   kind: 'decision' | 'handoff';
   title: string;
@@ -32,6 +33,10 @@ export function decisionActions(desk: AgentDesk, review: (id: string) => void, b
       return {
         id: `decision:${item._id}`,
         kind: 'decision',
+        replyTo:
+          agent?.action === 'reply' && item.status === 'ready'
+            ? { accountId: item.accountId, threadId: item.threadId, messageId: item.messageId }
+            : undefined,
         title: item.subject.trim() || item.sender,
         detail: item.summary?.trim() || agent?.name || item.sender,
         verb:
@@ -89,13 +94,13 @@ export function HomeActionRow({ action }: { action: HomeAction }) {
           </span>
         </span>
       </button>
-      <div className="pl-[44px] @[560px]:w-[220px] @[560px]:shrink-0 @[560px]:pl-0">
+      <div className="pl-[44px] @[560px]:w-[168px] @[560px]:shrink-0 @[560px]:pl-0">
         <button
           type="button"
           disabled={action.disabled}
           onClick={action.act}
           aria-label={`${action.verb} · ${action.title}`}
-          className="min-h-11 min-w-[92px] max-w-full [overflow-wrap:anywhere] rounded-[var(--radius-control)] bg-[var(--color-accent-soft)] px-2 text-[13px] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-foreground)] @[560px]:min-h-8"
+          className="min-h-11 min-w-[120px] max-w-full [overflow-wrap:anywhere] rounded-[var(--radius-control)] bg-[var(--color-accent-soft)] px-2 text-[13px] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-foreground)] @[560px]:min-h-8"
         >
           {action.verb}
         </button>
@@ -153,7 +158,9 @@ export function HomeActions({
       {includeDrafts ? <PreparedWork compact /> : null}
       {working.length > 0 ? (
         <details>
-          <summary className="cursor-pointer py-3">{working.length} in progress</summary>
+          <summary className="cursor-pointer truncate py-3">
+            {working.length} in progress · {working[0].workTitle}
+          </summary>
           {working.map((row) => (
             <button
               key={row.runId}

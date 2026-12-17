@@ -8,13 +8,14 @@ test('the rail row says what needs the user now, else how many are open, else no
   expect(railNeedsYouBadge({ now: 0, open: 0 })).toBeNull();
 });
 
-test('the rail shows Needs you first, above the surfaces, and it opens the Needs you page', () => {
+test('the secondary tools still link to Needs you after the three main destinations', () => {
   const rail = readFileSync('components/shell/Rail.tsx', 'utf8');
   const row = rail.indexOf('<RailNeedsYouRow');
-  const surfaces = rail.indexOf('{SURFACES.map(');
-  expect(row).toBeGreaterThan(-1);
-  expect(row).toBeLessThan(surfaces);
-  expect(rail.slice(row, surfaces)).toContain("setPrimaryView('notifications')");
+  const tools = rail.indexOf('hidden={!showTools}');
+  expect(rail.indexOf('{primarySurfaces.map(')).toBeGreaterThan(-1);
+  expect(tools).toBeGreaterThan(rail.indexOf('{primarySurfaces.map('));
+  expect(row).toBeGreaterThan(tools);
+  expect(rail.slice(row)).toContain("setPrimaryView('notifications')");
 });
 
 test('count-only callers skip the current-move read; the hook skips it and its timer when asked', () => {

@@ -25,6 +25,37 @@ struct TodayPageTests {
         #expect(TodayPage.buttons(for: checkin).first?.title == "Check in")
     }
 
+    @Test func preparedReplyUsesOneRowOnlyForAnExactMatch() throws {
+        var source = item("reply")
+        source.accountID = "a"
+        source.threadID = "t"
+        source.messageID = "m"
+        let json = #"""
+        {"_id":"d","accountId":"a","agentId":"agent","threadId":"t","messageId":"m","sender":"Ada","subject":"Confirm","status":"ready","updatedAt":123,"receivedAt":100}
+        """#
+        let draft = try JSONDecoder().decode(MailAgentDesk.Item.self, from: Data(json.utf8))
+        func queue(_ source: ObligationView, _ agents: Set<String> = ["agent"]) -> [TodayAction] {
+            TodayPage.actions(rows: [TodayRow(entry: .obligation(source))], decisions: [draft], steps: [], replyAgentIDs: agents)
+        }
+        #expect(queue(source).map(\.id) == ["reply"])
+        if case .row(let row) = queue(source).first { #expect(row.reviewID == "d") }
+        #expect(queue(source, []).count == 2)
+        var other = item("other")
+        other.accountID = "a"
+        other.threadID = "t"
+        other.messageID = "m"
+        let ambiguous = TodayPage.actions(
+            rows: [source, other].map { TodayRow(entry: .obligation($0)) },
+            decisions: [draft], steps: [], replyAgentIDs: ["agent"]
+        )
+        #expect(ambiguous.count == 3)
+        source.messageID = "new"
+        #expect(queue(source).count == 2)
+        source.messageID = "m"
+        source.accountID = "another"
+        #expect(queue(source).count == 2)
+    }
+
     private func item(
         _ id: String,
         kind: ObligationKind = .reply,
@@ -351,11 +382,11 @@ struct TodayPageTests {
         #expect(titles(item("c", kind: .rsvp, source: .calendar)) == ["Accept", "Decline"])
         #expect(titles(item("d", kind: .code)) == ["Copy", "Done"])
         #expect(titles(item("e", kind: .action, source: .github, title: "Review: Move the export")) == ["Review", "Done"])
-        #expect(titles(item("f", kind: .change, title: "Flight moved.")) == ["Open", "Done"])
+        #expect(titles(item("f", kind: .change, title: "Flight moved.")) == ["Check impact", "Done"])
         #expect(titles(item("g", kind: .action, source: .slack, title: "Send the numbers.")) == ["Open", "Done"])
-        #expect(titles(item("h", kind: .action, source: .slack, workID: "w1")) == ["Start in Albatross", "Done"])
+        #expect(titles(item("h", kind: .action, source: .slack, workID: "w1")) == ["Open work", "Done"])
         // "Reviewer" is not a word of its own.
-        #expect(titles(item("i", kind: .change, title: "Reviewer changed.")) == ["Open", "Done"])
+        #expect(titles(item("i", kind: .change, title: "Reviewer changed.")) == ["Check impact", "Done"])
         #expect(TodayPage.buttons(for: .obligation(item("j", kind: .code)), copied: true).first?.title == "Copied")
     }
 

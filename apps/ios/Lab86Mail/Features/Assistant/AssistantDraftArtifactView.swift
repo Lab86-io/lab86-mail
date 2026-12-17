@@ -67,9 +67,9 @@ struct AssistantDraftArtifactContent: View {
             }
         }
         .task(id: ownerID) {
-            guard let ownerID else { return }
-            // Idempotent: the same seed changes nothing on a re-render.
-            store.receive(seed, key: key, ownerID: ownerID)
+            // Only the owner-bound chat model may ingest a seed. SwiftUI can
+            // restart this task for another account while the old row exits.
+            guard let ownerID, store.record(for: key, ownerID: ownerID) != nil else { return }
             store.resolveAccountIfNeeded(key, ownerID: ownerID, accounts: accounts)
             await store.syncPendingDelivery(key, ownerID: ownerID, pendingSends: pendingSends)
             await loadSendingPreferences()

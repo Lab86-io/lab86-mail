@@ -35,6 +35,7 @@ import { AuthRequiredError, requireCurrentUser } from '@/lib/auth/current-user';
 import { type BriefResponseRef, briefResponseRefSchema } from '@/lib/brief/response';
 import { BriefResponseContextError, readBriefResponseContext } from '@/lib/brief/response-context';
 import { captureNarrativeTurn, narrativeEnabled } from '@/lib/narrative/service';
+import { asksForAgenda, readAgenda } from '@/lib/obligations/agenda';
 import { needsYouFlagFor } from '@/lib/obligations/contract';
 import { enforceUserRateLimit, RateLimitError, rateLimitResponse } from '@/lib/rate-limit';
 import { redactUserMessages } from '@/lib/secure/redact';
@@ -268,7 +269,15 @@ export async function POST(req: NextRequest) {
         console.warn('[agent-route] prior run read failed', describeModelError(error));
         return '';
       });
-    const [areaContext, attachedContexts, modelMessages, recovery, priorRuns] = await Promise.all([
+    const wantsAgenda =
+      !briefContext &&
+      !body.areaDiscovery &&
+      !allAttachments.length &&
+      !body.extraSystem?.includes('Currently focused thread id:') &&
+      !pageContextToolGroups(body.extraSystem).includes('documents') &&
+      latestUser &&
+      asksForAgenda(messageText(latestUser));
+    const [areaContext, attachedContexts, modelMessages, recovery, priorRuns, agenda] = await Promise.all([
       verifiedInbox
         ? verifiedInbox
         : !briefContext && body.areaDiscovery
@@ -298,6 +307,7 @@ export async function POST(req: NextRequest) {
       // Each turn reads what the earlier runs of this chat wrote. A reload loses
       // the reply and a new message starts a new run, so the model cannot see them.
       readPriorRuns(),
+      wantsAgenda ? readAgenda(user.userId, needsYouFlagFor(user.userId)).catch(() => '') : '',
     ]);
     const threadWorkId = threadReplyWorkId(
       body.sessionId,
@@ -336,6 +346,7 @@ export async function POST(req: NextRequest) {
           compactionNote,
           recovery,
           priorRunsNow,
+          agenda,
           clientToolFailureNote(body.clientToolFailures),
         ]
           .filter(Boolean)
@@ -361,6 +372,7 @@ export async function POST(req: NextRequest) {
           needsYou: needsYouFlagFor(user.userId),
         }),
         ...pageContextToolGroups(body.extraSystem),
+        ...(wantsAgenda ? (['mail_follow_up', 'work_progress'] as const) : []),
         ...(documentAttachment ? (['documents'] as const) : []),
       ],
       signal: replyAbort ? replyAbort.signal : req.signal,

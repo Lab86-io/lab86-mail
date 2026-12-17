@@ -276,6 +276,24 @@ struct SidebarWheelScrollTests {
     }
 
     @Test
+    func selectingAShortcutDuringCoastCancelsOnlyThatPreview() {
+        let recorder = Recorder()
+        let model = makeModel(current: 3, recorder: recorder)
+        drag(model, by: -20)
+        model.handleEnd(velocity: CGPoint(x: 0, y: -1_500), completed: true)
+        tick(model, 3)
+        #expect(model.phase == .coasting)
+        model.cancelPreview()
+        runToRest(model)
+        tick(model, 8)
+        #expect(recorder.previews.isEmpty)
+
+        drag(model, by: -120)
+        tick(model, 40)
+        #expect(recorder.previews == [model.destinations[model.detent]])
+    }
+
+    @Test
     func aTapOnACoastingListCatchesItAndSelectsNothing() {
         let recorder = Recorder()
         let model = makeModel(current: 3, recorder: recorder)
