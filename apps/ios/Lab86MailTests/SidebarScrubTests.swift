@@ -13,6 +13,47 @@ struct SidebarScrubTests {
         "area": CGRect(x: 8, y: 160, width: 280, height: 90),
     ]
 
+    @Test func glideBeginsWithoutAHoldWhenTheListFits() throws {
+        let contact = try #require(SidebarContact(at: home, row: frames["home"], scrollable: false, rightToLeft: false))
+        #expect(contact.motion(to: CGPoint(x: 121, y: 35)) == .wait)
+        #expect(contact.motion(to: CGPoint(x: 121, y: 38)) == .glide)
+        #expect(contact.motion(to: CGPoint(x: 133, y: 34)) == .yieldToSystem)
+    }
+
+    @Test func longListsReserveTheIconColumnForImmediateGlidesInBothDirections() throws {
+        for rtl in [false, true] {
+            let icon = CGPoint(x: rtl ? 255 : 32, y: 80)
+            let contact = try #require(SidebarContact(at: icon, row: frames["inbox"], scrollable: true, rightToLeft: rtl))
+            #expect(contact.motion(to: CGPoint(x: icon.x, y: 55)) == .glide)
+            #expect(contact.motion(to: CGPoint(x: icon.x, y: 95)) == .glide)
+            let text = try #require(SidebarContact(at: inbox, row: frames["inbox"], scrollable: true, rightToLeft: rtl))
+            #expect(text.motion(to: home) == .yieldToSystem)
+            #expect(text.motion(to: area) == .yieldToSystem)
+        }
+        #expect(SidebarContact(at: home, row: nil, scrollable: false, rightToLeft: false) == nil)
+    }
+
+    @Test func immediateGlideTicksOnceInEachDirectionAndAllowsReturningToTheStart() {
+        var scrub = SidebarScrub<String>()
+        scrub.begin(at: home, frames: frames, trigger: .glide)
+        let moves = [CGPoint(x: 120, y: 40), inbox, inbox, area, nil, area, inbox, home]
+        let ticks = moves.map { scrub.move(to: $0, frames: frames) }
+        #expect(ticks == [false, true, false, true, false, false, true, true])
+        #expect(scrub.end(at: home, frames: frames) == "home")
+    }
+
+    @Test func swipingWithinARowOrSlidingOutsideDoesNotNavigate() {
+        var scrub = SidebarScrub<String>()
+        scrub.begin(at: area, frames: frames, trigger: .glide)
+        let shifted = CGPoint(x: 121, y: 225)
+        scrub.move(to: shifted, frames: frames)
+        #expect(scrub.end(at: shifted, frames: frames) == nil)
+        scrub.begin(at: home, frames: frames, trigger: .glide)
+        scrub.move(to: inbox, frames: frames)
+        scrub.move(to: nil, frames: frames)
+        #expect(scrub.end(at: nil, frames: frames) == nil)
+    }
+
     @Test func ordinaryMovementDoesNotStartAHold() {
         var scrub = SidebarScrub<String>()
         scrub.move(to: home, frames: frames)

@@ -2,7 +2,7 @@ import XCTest
 
 final class Lab86MailUITests: XCTestCase {
     @MainActor
-    func testCompactSidebarTapAndHold() throws {
+    func testCompactSidebarTapGlideAndHold() throws {
         let app = XCUIApplication()
         app.launch()
         let navigation = app.buttons["Open navigation"]
@@ -29,6 +29,17 @@ final class Lab86MailUITests: XCTestCase {
         navigation.tap()
         XCTAssertTrue(home.waitForExistence(timeout: 3))
         XCTAssertTrue(home.isSelected)
+
+        // Glide from the icon before the long-press threshold, including
+        // when the list is tall enough to scroll.
+        let icon = CGVector(dx: 0.09, dy: 0.5)
+        home.coordinate(withNormalizedOffset: icon).press(
+            forDuration: 0.04, thenDragTo: inbox.coordinate(withNormalizedOffset: icon)
+        )
+        XCTAssertTrue(navigation.waitForExistence(timeout: 3))
+        navigation.tap()
+        XCTAssertTrue(inbox.waitForExistence(timeout: 3))
+        XCTAssertTrue(inbox.isSelected)
     }
 
     @MainActor

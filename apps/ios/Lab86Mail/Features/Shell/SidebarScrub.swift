@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 #if os(iOS)
-// Only destinations participate in a hold. Creation, Settings, and other
+// Only destinations participate in a glide. Creation, Settings, and other
 // commands are separate buttons, never targets on the way past a row.
 enum SidebarDestination: Hashable, Identifiable {
     case primary(PrimaryTab)
@@ -19,10 +19,36 @@ enum SidebarDestination: Hashable, Identifiable {
 }
 #endif
 
-/// Only the long press enters this state machine. A normal tap and the
-/// scroll view's pan never depend on it. Geometry is in scroll content space.
+/// Decide once from the touch-down row. Crossing the icon column during
+/// an ordinary scroll must never turn it into a selection.
+struct SidebarContact {
+    enum Motion { case wait, glide, yieldToSystem }
+
+    let origin: CGPoint
+    private let allowsGlide: Bool
+
+    init?(at point: CGPoint, row: CGRect?, scrollable: Bool, rightToLeft: Bool) {
+        guard let row, row.contains(point) else { return nil }
+        origin = point
+        let leadingDistance = rightToLeft ? row.maxX - point.x : point.x - row.minX
+        allowsGlide = !scrollable || leadingDistance <= 48
+    }
+
+    func motion(to point: CGPoint) -> Motion {
+        let dx = abs(point.x - origin.x)
+        let dy = abs(point.y - origin.y)
+        guard max(dx, dy) >= 6 else { return .wait }
+        return allowsGlide && dy > dx ? .glide : .yieldToSystem
+    }
+}
+
+/// Only an intentional glide or a long press enters this state machine.
+/// All hit tests use scroll content coordinates.
 struct SidebarScrub<Row: Hashable> {
     private var origin: CGPoint?
+    enum Trigger { case glide, hold }
+
+    private var trigger: Trigger = .hold
     private var moved = false
     private(set) var point: CGPoint?
     private(set) var target: Row?
@@ -30,9 +56,10 @@ struct SidebarScrub<Row: Hashable> {
 
     var isHolding: Bool { origin != nil }
 
-    mutating func begin(at location: CGPoint, frames: [Row: CGRect]) {
+    mutating func begin(at location: CGPoint, frames: [Row: CGRect], trigger: Trigger = .hold) {
         cancel()
         guard let row = hit(location, frames) else { return }
+        self.trigger = trigger
         origin = location
         point = location
         target = row
@@ -48,9 +75,12 @@ struct SidebarScrub<Row: Hashable> {
             target = nil
             return false
         }
-        if hypot(location.x - origin.x, location.y - origin.y) >= 6 { moved = true }
+        // A small swipe within a single row must not accidentally open it.
+        // A deliberate hold can still pick its original row after moving.
+        if trigger == .hold, hypot(location.x - origin.x, location.y - origin.y) >= 6 { moved = true }
         target = hit(location, frames)
         guard let target, target != lastRow else { return false }
+        moved = true
         lastRow = target
         return true
     }

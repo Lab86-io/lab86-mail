@@ -22,19 +22,25 @@ final class SidebarLight {
     private(set) var flash: SidebarDestination?
     private(set) var consumesTouch = false
     private var fade: Task<Void, Never>?
-    private let tick = UISelectionFeedbackGenerator()
+    private let tick = UIImpactFeedbackGenerator(style: .rigid)
 
-    func begin(at point: CGPoint) {
-        scrub.begin(at: point, frames: frames)
+    func prepareTick() {
+        tick.prepare()
+    }
+
+    func begin(at point: CGPoint, trigger: SidebarScrub<SidebarDestination>.Trigger) {
+        scrub.begin(at: point, frames: frames, trigger: trigger)
         guard scrub.isHolding else { return }
         consumesTouch = true
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
+        if trigger == .hold {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
+        }
         tick.prepare()
     }
 
     func move(to point: CGPoint?) {
         if scrub.move(to: point, frames: frames) {
-            tick.selectionChanged()
+            tick.impactOccurred(intensity: 0.65)
             tick.prepare()
         }
     }
@@ -42,7 +48,7 @@ final class SidebarLight {
     func finishTouch() {
         guard consumesTouch else { return }
         // The originating Button may receive touch-up in the same event as
-        // the long press. Only the recognizer can commit this particular lift.
+        // the glide. Only the recognizer can commit this particular lift.
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.scrub.isHolding else { return }
             self.consumesTouch = false
@@ -67,33 +73,120 @@ final class SidebarLight {
     }
 }
 
-// The scroll view owns flicks and deceleration. The only extra recognizer
-// waits for a stationary finger, then tracks that touch until it lifts.
-private struct SidebarHold: UIGestureRecognizerRepresentable {
+// Stay possible until the user moves vertically or holds still. Failing
+// early on a text swipe leaves native scrolling and its momentum untouched.
+private final class SidebarGlideRecognizer: UIGestureRecognizer {
+    var contactAt: ((CGPoint) -> SidebarContact?)?
+    private(set) var contact: SidebarContact?
+    private(set) var trigger = SidebarScrub<SidebarDestination>.Trigger.hold
+    private var hold: Task<Void, Never>?
+    private var finger: UITouch?
+    private(set) var windowPoint = CGPoint.zero
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard finger == nil, touches.count == 1, let touch = touches.first else {
+            state = state == .possible ? .failed : .cancelled
+            return
+        }
+        windowPoint = touch.location(in: nil)
+        guard let start = contactAt?(windowPoint) else {
+            state = .failed
+            return
+        }
+        contact = start
+        finger = touch
+        hold = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(480))
+            guard !Task.isCancelled, let self, self.state == .possible, self.finger != nil else { return }
+            self.trigger = .hold
+            self.state = .began
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let finger, touches.contains(finger), let contact else { return }
+        windowPoint = finger.location(in: nil)
+        switch state {
+        case .possible:
+            switch contact.motion(to: windowPoint) {
+            case .wait: return
+            case .yieldToSystem:
+                hold?.cancel()
+                state = .failed
+            case .glide:
+                hold?.cancel()
+                trigger = .glide
+                state = .began
+            }
+        case .began, .changed:
+            state = .changed
+        default: break
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        guard let finger, touches.contains(finger) else { return }
+        hold?.cancel()
+        windowPoint = finger.location(in: nil)
+        state = state == .possible ? .failed : .ended
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        hold?.cancel()
+        state = state == .possible ? .failed : .cancelled
+    }
+
+    override func reset() {
+        hold?.cancel()
+        hold = nil
+        finger = nil
+        contact = nil
+        super.reset()
+    }
+}
+
+private struct SidebarGlide: UIGestureRecognizerRepresentable {
     let light: SidebarLight
     let enabled: Bool
+    let scrollable: Bool
+    let rightToLeft: Bool
     let viewport: CGRect
     let open: (SidebarDestination) -> Void
 
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let press = UILongPressGestureRecognizer()
-        press.minimumPressDuration = 0.48
-        press.allowableMovement = 8
-        press.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        press.isEnabled = enabled
-        return press
+    func makeUIGestureRecognizer(context: Context) -> SidebarGlideRecognizer {
+        let gesture = SidebarGlideRecognizer()
+        gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        updateUIGestureRecognizer(gesture, context: context)
+        return gesture
     }
 
-    func updateUIGestureRecognizer(_ press: UILongPressGestureRecognizer, context: Context) {
-        if press.isEnabled != enabled { press.isEnabled = enabled }
+    func updateUIGestureRecognizer(_ gesture: SidebarGlideRecognizer, context: Context) {
+        if gesture.isEnabled != enabled { gesture.isEnabled = enabled }
+        let converter = context.converter
+        gesture.contactAt = { [light, scrollable, rightToLeft] windowPoint in
+            let point = converter.convert(globalPoint: windowPoint)
+            guard let frame = light.frames.values.first(where: { $0.contains(point) }) else { return nil }
+            light.prepareTick()
+            // Use window coordinates for motion so an offset change cannot
+            // masquerade as a finger movement on a stationary touch.
+            let windowFrame = frame.offsetBy(dx: windowPoint.x - point.x, dy: windowPoint.y - point.y)
+            return SidebarContact(at: windowPoint, row: windowFrame, scrollable: scrollable, rightToLeft: rightToLeft)
+        }
     }
 
-    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
-        let visible = viewport.contains(context.converter.location(in: .named(SidebarSpace.viewport)))
-        let point = visible ? context.converter.localLocation : nil
-        switch press.state {
+    func handleUIGestureRecognizerAction(_ gesture: SidebarGlideRecognizer, context: Context) {
+        let converter = context.converter
+        let visible = viewport.contains(converter.convert(globalPoint: gesture.windowPoint, to: .named(SidebarSpace.viewport)))
+        let point = visible ? converter.convert(globalPoint: gesture.windowPoint) : nil
+        switch gesture.state {
         case .began:
-            if let point, enabled { light.begin(at: point) }
+            guard enabled, let contact = gesture.contact else { return }
+            light.begin(at: converter.convert(globalPoint: contact.origin), trigger: gesture.trigger)
+            light.move(to: point)
         case .changed:
             light.move(to: point)
         case .ended:
@@ -109,6 +202,8 @@ private struct SidebarHold: UIGestureRecognizerRepresentable {
 struct SidebarScroll<Content: View>: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var scrollable = true
     let light: SidebarLight
     let active: Bool
     let open: (SidebarDestination) -> Void
@@ -128,12 +223,18 @@ struct SidebarScroll<Content: View>: View {
                         light.cancel()
                         light.frames = frames
                     }
-                    .gesture(SidebarHold(
+                    .gesture(SidebarGlide(
                         light: light, enabled: enabled,
+                        scrollable: scrollable, rightToLeft: layoutDirection == .rightToLeft,
                         viewport: CGRect(origin: .zero, size: viewport.size), open: open
                     ))
             }
             .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height > geometry.containerSize.height + 0.5
+            } action: { _, overflows in
+                scrollable = overflows
+            }
             .coordinateSpace(name: SidebarSpace.viewport)
             .mask {
                 VStack(spacing: 0) {
