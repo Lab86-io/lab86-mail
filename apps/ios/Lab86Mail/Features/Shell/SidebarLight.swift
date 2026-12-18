@@ -73,15 +73,27 @@ final class SidebarLight {
     }
 }
 
-// Stay possible until the user moves vertically or holds still. Failing
-// early on a text swipe leaves native scrolling and its momentum untouched.
-private final class SidebarGlideRecognizer: UIGestureRecognizer {
+final class SidebarGlideRecognizer: UIGestureRecognizer {
     var contactAt: ((CGPoint) -> SidebarContact?)?
-    private(set) var contact: SidebarContact?
+    private var contact: SidebarContact?
+    private(set) var startPoint = CGPoint.zero
     private(set) var trigger = SidebarScrub<SidebarDestination>.Trigger.hold
     private var hold: Task<Void, Never>?
     private var finger: UITouch?
+    private var downTime: TimeInterval = 0
     private(set) var windowPoint = CGPoint.zero
+
+    // Ask UIKit to make the native pan wait for this recognizer to fail.
+    // This is decided before either gesture starts, even when the very first
+    // touch sample crosses both thresholds. A recognized glide owns the
+    // entire touch, including when it crosses from an icon onto the text.
+    override func shouldBeRequiredToFail(by otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let scroll = otherGestureRecognizer.view as? UIScrollView,
+           otherGestureRecognizer === scroll.panGestureRecognizer {
+            return true
+        }
+        return super.shouldBeRequiredToFail(by: otherGestureRecognizer)
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
@@ -95,11 +107,14 @@ private final class SidebarGlideRecognizer: UIGestureRecognizer {
             return
         }
         contact = start
+        startPoint = start.origin
         finger = touch
+        downTime = touch.timestamp
         hold = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(480))
+            try? await Task.sleep(for: .seconds(SidebarContact.holdDelay))
             guard !Task.isCancelled, let self, self.state == .possible, self.finger != nil else { return }
             self.trigger = .hold
+            self.startPoint = self.windowPoint
             self.state = .began
         }
     }
@@ -107,17 +122,22 @@ private final class SidebarGlideRecognizer: UIGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
         guard let finger, touches.contains(finger), let contact else { return }
+        let previousPoint = windowPoint
         windowPoint = finger.location(in: nil)
         switch state {
         case .possible:
-            switch contact.motion(to: windowPoint) {
+            let motion = contact.motion(to: windowPoint, elapsed: finger.timestamp - downTime)
+            switch motion {
             case .wait: return
             case .yieldToSystem:
                 hold?.cancel()
                 state = .failed
-            case .glide:
+            case .glide, .hold:
                 hold?.cancel()
-                trigger = .glide
+                trigger = motion == .hold ? .hold : .glide
+                // If the hold timer ran late, keep the first crossing but
+                // discard any small drift from before the hold.
+                startPoint = motion == .hold ? previousPoint : contact.origin
                 state = .began
             }
         case .began, .changed:
@@ -184,8 +204,8 @@ private struct SidebarGlide: UIGestureRecognizerRepresentable {
         let point = visible ? converter.convert(globalPoint: gesture.windowPoint) : nil
         switch gesture.state {
         case .began:
-            guard enabled, let contact = gesture.contact else { return }
-            light.begin(at: converter.convert(globalPoint: contact.origin), trigger: gesture.trigger)
+            guard enabled else { return }
+            light.begin(at: converter.convert(globalPoint: gesture.startPoint), trigger: gesture.trigger)
             light.move(to: point)
         case .changed:
             light.move(to: point)

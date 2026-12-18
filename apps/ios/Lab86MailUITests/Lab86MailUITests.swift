@@ -24,7 +24,7 @@ final class Lab86MailUITests: XCTestCase {
         // commits exactly the destination beneath the lift.
         home.press(forDuration: 0.7)
         XCTAssertTrue(inbox.isSelected)
-        inbox.press(forDuration: 0.7, thenDragTo: home)
+        inbox.press(forDuration: 0.36, thenDragTo: home, withVelocity: .fast, thenHoldForDuration: 0.1)
         XCTAssertTrue(navigation.waitForExistence(timeout: 3))
         navigation.tap()
         XCTAssertTrue(home.waitForExistence(timeout: 3))
@@ -40,6 +40,20 @@ final class Lab86MailUITests: XCTestCase {
         navigation.tap()
         XCTAssertTrue(inbox.waitForExistence(timeout: 3))
         XCTAssertTrue(inbox.isSelected)
+
+        // Drag upward, in the direction that would normally scroll the
+        // sidebar. Finish beyond the icon column without moving the list.
+        let initialY = home.frame.midY
+        inbox.coordinate(withNormalizedOffset: icon).press(
+            forDuration: 0.04,
+            thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.19, dy: 0.5)),
+            withVelocity: .fast, thenHoldForDuration: 0.12
+        )
+        XCTAssertTrue(navigation.waitForExistence(timeout: 3))
+        navigation.tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 3))
+        XCTAssertTrue(home.isSelected)
+        XCTAssertEqual(home.frame.midY, initialY, accuracy: 2)
     }
 
     @MainActor

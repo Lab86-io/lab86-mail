@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Lab86Mail
 
 struct SidebarScrubTests {
@@ -31,6 +34,29 @@ struct SidebarScrubTests {
             #expect(text.motion(to: area) == .yieldToSystem)
         }
         #expect(SidebarContact(at: home, row: nil, scrollable: false, rightToLeft: false) == nil)
+    }
+
+    @Test func fingerDriftDoesNotReleaseScrollingBeforeTheHold() throws {
+        let text = try #require(SidebarContact(at: inbox, row: frames["inbox"], scrollable: true, rightToLeft: false))
+        let drift = CGPoint(x: 123, y: 89)
+        #expect(text.motion(to: drift, elapsed: 0.24) == .wait)
+        #expect(text.motion(to: drift, elapsed: 0.30) == .hold)
+        // The first big movement can reach UIKit before the timer fires.
+        #expect(text.motion(to: home, elapsed: 0.32) == .hold)
+        #expect(text.motion(to: home, elapsed: 0.08) == .yieldToSystem)
+    }
+
+    @Test func fastFirstSampleStillGlidesWhenStartingOnAnIcon() throws {
+        let start = CGPoint(x: 34, y: 80)
+        let icon = try #require(SidebarContact(at: start, row: frames["inbox"], scrollable: true, rightToLeft: false))
+        let end = CGPoint(x: 62, y: 32)
+        #expect(icon.motion(to: end, elapsed: 0.04) == .glide)
+        var scrub = SidebarScrub<String>()
+        scrub.begin(at: start, frames: frames, trigger: .glide)
+        let tick = scrub.move(to: end, frames: frames)
+        #expect(tick)
+        scrub.move(to: home, frames: frames)
+        #expect(scrub.end(at: home, frames: frames) == "home")
     }
 
     @Test func immediateGlideTicksOnceInEachDirectionAndAllowsReturningToTheStart() {
@@ -113,6 +139,19 @@ struct SidebarScrubTests {
     }
 
     #if os(iOS)
+    @MainActor @Test func onlyTheNativeScrollPanMustWaitForTheGlide() {
+        let scroll = UIScrollView()
+        let glide = SidebarGlideRecognizer()
+        let tap = UITapGestureRecognizer()
+        let otherPan = UIPanGestureRecognizer()
+        scroll.addGestureRecognizer(glide)
+        scroll.addGestureRecognizer(tap)
+        scroll.addGestureRecognizer(otherPan)
+        #expect(glide.shouldBeRequiredToFail(by: scroll.panGestureRecognizer))
+        #expect(!glide.shouldBeRequiredToFail(by: tap))
+        #expect(!glide.shouldBeRequiredToFail(by: otherPan))
+    }
+
     @Test func selectionUsesTheStableIDAcrossRenamesAndNamespaces() {
         let area = SidebarDestination.area(id: "1", name: "House")
         #expect(area.id == SidebarDestination.area(id: "1", name: "").id)

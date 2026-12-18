@@ -22,7 +22,9 @@ enum SidebarDestination: Hashable, Identifiable {
 /// Decide once from the touch-down row. Crossing the icon column during
 /// an ordinary scroll must never turn it into a selection.
 struct SidebarContact {
-    enum Motion { case wait, glide, yieldToSystem }
+    enum Motion { case wait, glide, hold, yieldToSystem }
+
+    static let holdDelay: TimeInterval = 0.30
 
     let origin: CGPoint
     private let allowsGlide: Bool
@@ -34,11 +36,16 @@ struct SidebarContact {
         allowsGlide = !scrollable || leadingDistance <= 48
     }
 
-    func motion(to point: CGPoint) -> Motion {
+    func motion(to point: CGPoint, elapsed: TimeInterval = 0) -> Motion {
+        // A move can be delivered before the hold timer on a busy main thread.
+        // Use the actual touch timestamps to give both paths the same cutoff.
+        if elapsed >= Self.holdDelay { return .hold }
         let dx = abs(point.x - origin.x)
         let dy = abs(point.y - origin.y)
-        guard max(dx, dy) >= 6 else { return .wait }
-        return allowsGlide && dy > dx ? .glide : .yieldToSystem
+        if allowsGlide, dy >= 6, dy > dx { return .glide }
+        // Allow a little finger drift while settling into a hold. A regular
+        // swipe still releases the scroll view as soon as it crosses this slop.
+        return max(dx, dy) < 12 ? .wait : .yieldToSystem
     }
 }
 
