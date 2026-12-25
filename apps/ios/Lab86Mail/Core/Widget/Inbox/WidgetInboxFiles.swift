@@ -23,6 +23,11 @@ struct WidgetInboxFiles: Sendable {
         write(Choices(accounts: page.accounts, areas: page.areas), to: "choices.json")
     }
 
+    /// The rows of another person, and the names of that person's accounts.
+    func removePage(_ scope: WidgetInboxScope) {
+        for name in [pageName(scope), "choices.json"] { remove(name) }
+    }
+
     struct Choices: Codable, Equatable, Sendable {
         var accounts: [WidgetInboxPage.Choice] = []
         var areas: [WidgetInboxPage.Choice] = []
@@ -59,9 +64,7 @@ struct WidgetInboxFiles: Sendable {
         guard let folder,
               let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
         else { return }
-        for name in names where name != "palette.json" {
-            try? FileManager.default.removeItem(at: folder.appending(path: name))
-        }
+        for name in names where name != "palette.json" { remove(name) }
     }
 
     // MARK: Plumbing
@@ -72,6 +75,11 @@ struct WidgetInboxFiles: Sendable {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         return "page-\(safe.prefix(180)).json"
+    }
+
+    private func remove(_ name: String) {
+        guard let folder else { return }
+        try? FileManager.default.removeItem(at: folder.appending(path: name))
     }
 
     private func read<Value: Decodable>(_ name: String) -> Value? {

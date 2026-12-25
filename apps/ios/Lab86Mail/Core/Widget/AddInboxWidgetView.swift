@@ -16,7 +16,9 @@ struct AddInboxWidgetView: View {
     @State private var showsSteps = false
 
     var body: some View {
-        Group {
+        // SwiftUI runs no task on a view with no content, so one empty line stays.
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 0)
             if isAdded == false, !isClosed { invitation }
         }
         // The person adds the widget outside the app and then comes back.

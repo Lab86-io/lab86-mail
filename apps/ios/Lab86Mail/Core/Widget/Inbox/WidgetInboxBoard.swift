@@ -85,7 +85,7 @@ struct WidgetInboxBoard: Equatable, Sendable {
         calendar: Calendar = .current
     ) -> [WidgetInboxBoard] {
         let make = { (date: Date) in
-            board(page: page, scope: scope, closes: closes, hiddenByApp: hiddenByApp, palette: palette, date: date)
+            board(page: page, scope: scope, closes: closes, hiddenByApp: hiddenByApp, palette: palette, date: date, calendar: calendar)
         }
         // The board changes by itself when an Undo ends, when a due time
         // passes, at midnight ("Due today" is no longer true), and when the
@@ -116,11 +116,16 @@ struct WidgetInboxBoard: Equatable, Sendable {
 
     private static func board(
         page: WidgetInboxPage, scope: WidgetInboxScope, closes: [WidgetInboxClose],
-        hiddenByApp: Set<String>, palette: WidgetPalette, date: Date
+        hiddenByApp: Set<String>, palette: WidgetPalette, date: Date, calendar: Calendar
     ) -> WidgetInboxBoard {
         var items: [Item] = []
         var gone = 0
-        for row in page.rows {
+        for var row in page.rows {
+            // "Today" was true on the day of the answer, and it can be another day now.
+            if row.due == .today, row.dueAt == nil {
+                let setAt = row.dueSetAt.map { Date(timeIntervalSince1970: $0 / 1000) } ?? page.readAt
+                if !calendar.isDate(setAt, inSameDayAs: date) { row.due = .soon }
+            }
             // The server has the same guard. A saved page can be older than the rule.
             if OneTimeCodeText.hasCode(row.sender, row.title, row.detail) { continue }
             let phase = closes.last { $0.covers(row) }.map { phase(of: $0, at: date) }
@@ -171,6 +176,54 @@ extension WidgetInboxScope {
 }
 
 // MARK: - Words
+
+extension WidgetInboxBoard {
+    /// One line for the Lock Screen and for VoiceOver.
+    var lockLine: String {
+        switch status {
+        case .signIn: return "Open Albatross"
+        case .gone: return "Choose again"
+        case .unreachable: return "No connection"
+        case .clear:
+            // An old "nothing" is not a promise.
+            if isStale, let checkedText { return checkedText }
+            return clearTitle
+        case .items:
+            if !items.contains(where: { $0.phase != .closed }) { return clearTitle }
+            if isStale, count > 0, let whenRead {
+                return scope == .main ? "\(countText) unread in Main \(whenRead)" : "\(countText) needed a reply \(whenRead)"
+            }
+            if scope == .main { return "\(countText) unread in Main" }
+            if count == 0 { return "New mail in \(newMailPlace)" }
+            return count == 1 && !more ? "1 needs a reply" : "\(countText) need a reply"
+        }
+    }
+
+    /// The words when there is nothing to show. Older mail in Main can still be
+    /// unread, so they speak only about new mail.
+    var clearTitle: String {
+        switch scope {
+        case .main: isStale ? "Main had no new mail" : "No new mail in Main"
+        default: isStale ? "Nothing needed a reply" : "Nothing needs a reply"
+        }
+    }
+
+    /// "at 8:05 AM" for a read of today, and "yesterday" for an older one.
+    private var whenRead: String? {
+        guard let readAt, let readText else { return nil }
+        return Calendar.current.isDate(readAt, inSameDayAs: date) ? "at \(readText)" : readText
+    }
+
+    var checkedText: String? { whenRead.map { "Checked \($0)" } }
+
+    /// VoiceOver says the account also when there is no room to show it.
+    func spokenName(of row: WidgetInboxRow) -> String {
+        accountNames[row.accountId].map { "\(row.sender), in \($0)" } ?? row.sender
+    }
+
+    var countNoun: String { scope == .main ? "unread" : count == 1 && !more ? "reply" : "replies" }
+    var newMailPlace: String { scope == .needsReply ? "Main" : title }
+}
 
 extension WidgetInboxRow {
     func isDue(onDayOf date: Date, calendar: Calendar = .current) -> Bool {

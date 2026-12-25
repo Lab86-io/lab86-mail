@@ -56,12 +56,14 @@ actor WidgetInboxService {
         for close in files.closes(at: start) { await settle(close.row.id, with: credential) }
         do {
             let page = try await client(credential).page(scope)
+            // Sign-out during the read wins, and so does the next person. The
+            // app removes the token first and the files second, so the check
+            // after the write finds each case that the first one misses.
+            guard isSignedIn(credential.ownerID) else { return await afterSignOut(scope, mayRenew: mayRenew) }
             files.save(page, for: scope)
-            // Sign-out during the read wins. The app removes the token first
-            // and the files second, so this check after the write is safe.
-            guard credentials.read()?.ownerID == credential.ownerID else {
-                files.removeMail()
-                return withoutToken(scope, at: now())
+            guard isSignedIn(credential.ownerID) else {
+                files.removePage(scope)
+                return await afterSignOut(scope, mayRenew: mayRenew)
             }
             return Plan(boards: boards(page, scope, at: now()), reloadAt: nextRead(after: now()))
         } catch .signIn {
@@ -80,10 +82,26 @@ actor WidgetInboxService {
         }
     }
 
-    /// The last rows, with their time. After three days they say nothing useful.
+    private func isSignedIn(_ ownerID: String) -> Bool { credentials.read()?.ownerID == ownerID }
+
+    /// Another person can be signed in now. That person's rows and presses stay.
+    private func afterSignOut(_ scope: WidgetInboxScope, mayRenew: Bool) async -> Plan {
+        guard credentials.read() != nil else {
+            files.removeMail()
+            return withoutToken(scope, at: now())
+        }
+        return mayRenew ? await plan(for: scope, mayRenew: false) : offline(scope)
+    }
+
+    /// The last rows, while they still say something useful.
+    private func savedPage(_ scope: WidgetInboxScope, at date: Date) -> WidgetInboxPage? {
+        files.page(for: scope).flatMap { date.timeIntervalSince($0.readAt) < Self.keepFor ? $0 : nil }
+    }
+
+    /// The last rows, with their time.
     private func offline(_ scope: WidgetInboxScope) -> Plan {
         let at = now()
-        let page = files.page(for: scope).flatMap { at.timeIntervalSince($0.readAt) < Self.keepFor ? $0 : nil }
+        let page = savedPage(scope, at: at)
         // One bad moment gets a quick second try. A long fault must not use up the reloads of the day.
         let isRecent = page.map { at.timeIntervalSince($0.readAt) < 60 * 60 } ?? false
         let retry = at.addingTimeInterval((isRecent ? 12 : 40) * 60)
@@ -101,8 +119,9 @@ actor WidgetInboxService {
 
     /// The last rows, with no network. The gallery and the first draw use it.
     func snapshot(for scope: WidgetInboxScope) -> WidgetInboxBoard? {
-        guard credentials.read() != nil, let page = files.page(for: scope) else { return nil }
-        return boards(page, scope, at: now()).first
+        let at = now()
+        guard credentials.read()?.isUsable(at: at) == true, let page = savedPage(scope, at: at) else { return nil }
+        return boards(page, scope, at: at).first
     }
 
     /// The rows come from the app when there is no token yet (an older server,
@@ -177,18 +196,29 @@ actor WidgetInboxService {
         defer { inFlight.remove(rowID) }
         while let close = files.closes(at: now()).first(where: { $0.row.id == rowID }) {
             switch (close.state, close.wantsUndo) {
-            case (.sending, true):
+            case (.sending, true) where !close.wasTried:
                 // Undo before the first send: there is nothing to reverse.
                 forget(close)
-            case (.sending, false):
+            case (.sending, true):
+                // The answer was lost, and the server can have the change.
                 do {
-                    let result = try await client(credential).close(close.row)
+                    try await client(credential).undo(close)
+                    forget(close)
+                } catch .refused {
+                    // The change did not arrive, or its Undo ended. The next read shows which one.
+                    forget(close)
+                } catch {
+                    return
+                }
+            case (.sending, false):
+                change(close) { $0.wasTried = true }
+                do {
+                    let result = try await client(credential).close(close)
                     let at = now()
                     change(close) {
                         $0.state = .sent
                         $0.answeredAt = at
-                        $0.undoOperationID = result.operationID
-                        if $0.row.action == .archive, result.operationID == nil {
+                        if $0.row.action == .archive, !result.canUndo {
                             // It was archived before, so there is nothing to undo.
                             $0.undoUntil = $0.startedAt
                         } else if at.timeIntervalSince($0.startedAt) < 3 {
@@ -218,16 +248,16 @@ actor WidgetInboxService {
         }
     }
 
-    /// Changes only this press. A newer press on the same row has its own start.
+    /// Changes only this press. A newer press on the same row has its own id.
     private func change(_ close: WidgetInboxClose, _ edit: (inout WidgetInboxClose) -> Void) {
         var closes = files.closes(at: now())
-        guard let index = closes.firstIndex(where: { $0.row.id == close.row.id && $0.startedAt == close.startedAt }) else { return }
+        guard let index = closes.firstIndex(where: { $0.id == close.id }) else { return }
         edit(&closes[index])
         files.save(closes)
     }
 
     private func forget(_ close: WidgetInboxClose) {
-        files.save(files.closes(at: now()).filter { $0.row.id != close.row.id || $0.startedAt != close.startedAt })
+        files.save(files.closes(at: now()).filter { $0.id != close.id })
     }
 }
 

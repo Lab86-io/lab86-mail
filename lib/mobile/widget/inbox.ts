@@ -38,6 +38,8 @@ export interface WidgetInboxRow {
   date: number;
   unread: boolean;
   due?: 'today' | 'soon' | 'later';
+  /** When `due` was decided. "Today" is the day of this time, in the time zone of the phone. */
+  dueSetAt?: number;
   dueAt?: number;
   /** What the button does: close the open item, or archive the conversation. */
   action: 'done' | 'archive';
@@ -96,12 +98,14 @@ interface ThreadRow {
   labels: string[];
   needsReply: boolean;
   due?: 'today' | 'soon';
+  dueSetAt?: number;
   categories: string[];
 }
 
 /**
- * The due answer of the mail reader, while it is still true. "Today" is a fact
- * about the day of the answer, and "soon" is the three days after it.
+ * The due answer of the mail reader, while it can still be true. "Today" is a
+ * fact about the day of the answer, and "soon" is the three days after it. The
+ * server does not know the time zone, so the phone checks the day (`dueSetAt`).
  */
 function currentDue(jev: any, at: number): ThreadRow['due'] {
   const age = at - (Number(jev?.evaluatedAt) || 0);
@@ -126,7 +130,7 @@ function threadRow(item: any, at: number): ThreadRow {
       item?.needsReply === true ||
       (Array.isArray(item?.jev?.obligations) &&
         item.jev.obligations.some((entry: any) => entry?.kind === 'reply')),
-    ...(due ? { due } : {}),
+    ...(due ? { due, dueSetAt: Number(item.jev.evaluatedAt) } : {}),
     categories: [smart?.primary, ...(Array.isArray(smart?.secondary) ? smart.secondary : [])].filter(
       (entry): entry is string => typeof entry === 'string',
     ),
@@ -136,7 +140,13 @@ function threadRow(item: any, at: number): ThreadRow {
 const CODE_WORDS =
   /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor|otp|pass\s?code|pin)\b/gi;
 const CODE_NOUN = /\bcodes?\b/gi;
-const DIGITS = /(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)/;
+const DIGITS = /(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3}|\d(?:[-\s]\d){3,7})(?![\d/]|[.,]\d)/;
+// "#4821" is most times an order or a ticket, so it needs the words of a code:
+// "verification code", "your code", or "code: #482913".
+const HASH_DIGITS = /#\s?(?:\d{4,8}|\d{3}[-\s]\d{3})\b/;
+const CODE_PHRASE =
+  /\b(?:(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor)\s+codes?|your\s+(?:\w+\s+)?codes?(?!\s+(?:review|change))|otp|pass\s?codes?|one[-\s]?time\s+(?:pin|password))\b/gi;
+const CODE_IS_HASH = /\bcodes?\s*(?:is|are|:|-|–)?\s*#\s?\d{3,8}|#\s?\d{4,8}\s+is\s+your\b/i;
 // "Enter 482910 to confirm your identity" has no word for a code.
 const CODE_ASK =
   /\b(?:confirm|verify|validate)\s+(?:that\s+)?(?:your\s+(?:identity|account|e-?mail|address|device|phone|number)|you\b|it['’]?s\s+you|this\s+is\s+you)/gi;
@@ -145,6 +155,12 @@ const ONLY_DIGITS = /^\W*(?:\d{4,8}|\d{3}[-\s]\d{3})\W*$/m;
 // "G7K2Q9", "KTX-RWM", or "G-482913". Capitals only, so ordinary words do not match.
 const LETTER_CODE =
   /\b(?:[A-Z]{1,3}-\d{4,8}|(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b/;
+
+// "Your code is KXRTWM", "KXRTWM is your code", and "your code: a7k2q9". A word
+// in capitals is a code only in these places, so "Dress code: FORMAL" also hides.
+const CODE_IS_WORD =
+  /\b(?:[Cc]odes?|CODES?|OTP|PIN|[Pp]ass\s?code)\s*(?:is|are|:|-|–)?\s*["“]?(?:[A-Z]{5,8}|(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{4,10})\b|\b[A-Z]{5,8}\s+is\s+your\b/;
+const TYPED_WORD = /\b(?:[Ee]nter|[Tt]ype|[Uu]se)\s+["“]?[A-Z]{5,8}\b/;
 
 // "Booking confirmation for 14 March 2026" has a year, and not a code.
 const YEAR =
@@ -165,8 +181,11 @@ function isNear(text: string, words: RegExp, shape: RegExp): boolean {
  */
 export function mayShowOneTimeCode(text: { title: string; detail?: string; from?: string }): boolean {
   const visible = `${text.from || ''}\n${text.title}\n${text.detail || ''}`.replace(YEAR, ' ');
-  if (DIGITS.test(visible) && visible.match(CODE_WORDS)) return true;
+  if (DIGITS.test(visible) && (visible.match(CODE_WORDS) || visible.match(CODE_PHRASE))) return true;
   if (TYPED_CODE.test(visible) || ONLY_DIGITS.test(visible)) return true;
+  if (CODE_IS_HASH.test(visible) || CODE_IS_WORD.test(visible)) return true;
+  if (isNear(visible, CODE_PHRASE, HASH_DIGITS)) return true;
+  if (isNear(visible, CODE_WORDS, TYPED_WORD) || isNear(visible, CODE_ASK, TYPED_WORD)) return true;
   if (isNear(visible, CODE_NOUN, DIGITS) || isNear(visible, CODE_ASK, DIGITS)) return true;
   if (isNear(visible, CODE_NOUN, LETTER_CODE) || isNear(visible, CODE_WORDS, LETTER_CODE)) return true;
   return Boolean(
@@ -206,7 +225,7 @@ function rowFromThread(row: ThreadRow, group: 'reply' | 'new'): WidgetInboxRow {
     ...(detail ? { detail } : {}),
     date: row.date,
     unread: row.unread,
-    ...(group === 'reply' && row.due ? { due: row.due } : {}),
+    ...(group === 'reply' && row.due ? { due: row.due, dueSetAt: row.dueSetAt } : {}),
     action: 'archive',
   };
 }
@@ -224,7 +243,8 @@ function rowFromObligation(item: ObligationView, thread?: ThreadRow): WidgetInbo
     ...(detail ? { detail } : {}),
     date: thread?.date || item.createdAt,
     unread: thread?.unread ?? false,
-    ...(item.due !== 'none' ? { due: item.due } : {}),
+    // The item is read again when a new message comes, and not each day.
+    ...(item.due !== 'none' ? { due: item.due, dueSetAt: Math.max(item.createdAt, thread?.date ?? 0) } : {}),
     ...(item.dueAt ? { dueAt: item.dueAt } : {}),
     action: 'done',
     obligationId: item.id,

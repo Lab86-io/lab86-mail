@@ -16,12 +16,12 @@ private func ms(_ date: Date) -> Double { date.timeIntervalSince1970 * 1000 }
 
 private func letter(
     _ id: String, group: WidgetInboxRow.Group = .reply, title: String = "Confirm the delivery", detail: String? = nil,
-    account: String = "work", age: TimeInterval = hour, due: WidgetInboxRow.Due? = nil, dueAt: Date? = nil,
+    account: String = "work", age: TimeInterval = hour, due: WidgetInboxRow.Due? = nil, dueSetAt: Date? = nil, dueAt: Date? = nil,
     action: WidgetInboxRow.Action? = .done
 ) -> WidgetInboxRow {
     WidgetInboxRow(
         id: "\(account):\(id)", accountId: account, threadId: id, group: group, sender: "Nadia Fields", title: title,
-        detail: detail, date: ms(start.addingTimeInterval(-age)), due: due, dueAt: dueAt.map(ms),
+        detail: detail, date: ms(start.addingTimeInterval(-age)), due: due, dueSetAt: dueSetAt.map(ms), dueAt: dueAt.map(ms),
         action: action, obligationId: action == .done ? "ob-\(id)" : nil
     )
 }
@@ -151,13 +151,19 @@ struct InboxWidgetBoardTests {
         ]
         #expect(boards(page(rows))[0].items.map(\.row.threadId) == ["order"])
         for text in ["Your code is 482913", "Login code: G7K2Q9", "KTX-RWM is your confirmation code", "Use 4821 as your passcode",
-                     "G-482913 is your verification code", "MFA 482913", "Enter 482910 to confirm your identity", "482 910 to verify it's you", "482910"] {
+                     "G-482913 is your verification code", "MFA 482913", "Enter 482910 to confirm your identity", "482 910 to verify it's you", "482910",
+                     "Your verification code is #482913", "Your code is #482913", "Northwind sign-in code: # 482 913", "#482913 is your code",
+                     "Your code: 4 8 2 9 1 3", "Your code is KXRTWM", "KXRTWM is your Northwind code", "Enter KXRTWM to confirm your identity",
+                     "Your code is a7k2q9",
+                     "Your Northwind code. Thank you for the visit today, and here is the number that you asked for: 482913"] {
             #expect(OneTimeCodeText.hasCode("Harbor Bank", text, nil), "\(text)")
         }
         // Some senders put the code in the name.
         #expect(OneTimeCodeText.hasCode("Harbor code 482913", "Sign in", nil))
         for text in ["Invoice 2041 is ready", "Review the code for the kitchen page", "Gate #4821 opens at 9",
-                     "Confirm order 48213 for Friday", "Use the 2026 plan", "Booking confirmation for 14 March 2026"] {
+                     "Confirm order 48213 for Friday", "Use the 2026 plan", "Booking confirmation for 14 March 2026",
+                     "Code review for the garden plan (#4821)", "Order confirmation #48213", "Ticket #4821: the sign-in page is slow",
+                     "The code is LIVE now, order #48213", "PLEASE confirm your address for the tiles"] {
             #expect(!OneTimeCodeText.hasCode("Owen Marsh", text, nil), "\(text)")
         }
     }
@@ -178,6 +184,26 @@ struct InboxWidgetBoardTests {
         #expect(timeline.contains { $0.date == utc.startOfDay(for: start.addingTimeInterval(24 * hour)) })
         #expect(!timeline[0].isStale)
         #expect(timeline.first { $0.date == start.addingTimeInterval(2 * hour) }?.isStale == true)
+    }
+
+    @Test
+    func dueTodayIsTrueOnlyOnTheDayOfTheAnswer() {
+        func due(_ setAt: Date?, now: Date = start) -> WidgetInboxRow.Due? {
+            boards(page([letter("a", due: .today, dueSetAt: setAt)], readAt: now), now: now)[0].items[0].row.due
+        }
+        #expect(due(start.addingTimeInterval(-hour)) == .today)
+        // 11 PM yesterday, eleven hours ago.
+        #expect(due(start.addingTimeInterval(-11 * hour)) == .soon)
+        // An older server sends no time, so the day of the read counts.
+        #expect(due(nil) == .today)
+        // At midnight, the same timeline stops the words.
+        let timeline = boards(page([letter("a", due: .today, dueSetAt: start)]))
+        let midnight = timeline.first { $0.date == utc.startOfDay(for: start.addingTimeInterval(24 * hour)) }
+        #expect(midnight?.items[0].row.due == .soon)
+        #expect(midnight?.relevance == 40)
+        // A real time stays, so a late row can say when it was due.
+        let timed = boards(page([letter("a", due: .today, dueAt: start.addingTimeInterval(-24 * hour))]))[0]
+        #expect(timed.items[0].row.dueText(at: start, calendar: utc, locale: english) == "Was due yesterday")
     }
 
     @Test
@@ -212,6 +238,8 @@ struct InboxWidgetBoardTests {
         #expect(boards(page([letter("a", group: .new)]))[0].lockLine == "New mail in Main")
         #expect(boards(page([letter("a", group: .new)], scope: .main), scope: .main)[0].lockLine == "1 unread in Main")
         #expect(boards(page([]))[0].lockLine == "Nothing needs a reply")
+        // The read stops at thirty conversations, so older mail in Main can be unread.
+        #expect(boards(page([], scope: .main, more: true), scope: .main)[0].lockLine == "No new mail in Main")
         #expect(WidgetInboxBoard.message(.signIn, scope: .main, date: start).lockLine == "Open Albatross")
         #expect(boards(page([letter("a")]), closes: [pressed(letter("a"))])[0].lockLine == "Nothing needs a reply")
     }
@@ -224,7 +252,9 @@ struct InboxWidgetBoardTests {
         #expect(clear.isStale)
         #expect(clear.readText?.contains(":") == false)
         #expect(clear.lockLine.hasPrefix("Checked "))
+        #expect(clear.clearTitle == "Nothing needed a reply")
         #expect(boards(page([letter("a")], readAt: old))[0].lockLine.hasPrefix("1 needed a reply "))
+        #expect(boards(page([letter("a", group: .new)], scope: .main, readAt: old), scope: .main)[0].lockLine.hasPrefix("1 unread in Main "))
         #expect(boards(page([letter("a", account: "home")]))[0].spokenName(of: letter("a", account: "home")) == "Nadia Fields, in Home")
     }
 }
@@ -243,10 +273,12 @@ private final class FakeKeychain: WidgetCredentialStoring, @unchecked Sendable {
 private final class FakeServer: @unchecked Sendable {
     private let lock = NSLock()
     private var calls: [String] = []
+    private var sent: [[String: String]] = []
     private var answers: [String: (Int, Data)] = [:]
     private var hook: (@Sendable () -> Void)?
     private var delay: Duration = .zero
     var log: [String] { lock.withLock { calls } }
+    var bodies: [[String: String]] { lock.withLock { sent } }
 
     func answer(_ key: String, _ status: Int, _ body: Data = Data("{\"ok\":true}".utf8)) {
         lock.withLock { answers[key] = (status, body) }
@@ -262,6 +294,7 @@ private final class FakeServer: @unchecked Sendable {
             var key = "\(request.httpMethod ?? "") \(request.url?.lastPathComponent ?? "")"
             if let body = request.httpBody, let fields = try? JSONDecoder().decode([String: String].self, from: body) {
                 key += " \(fields["action"] ?? "")"
+                lock.withLock { sent.append(fields) }
             }
             let token = request.value(forHTTPHeaderField: "x-lab86-widget-token") ?? ""
             let (answer, work, pause) = lock.withLock {
@@ -376,11 +409,11 @@ struct InboxWidgetServiceTests {
 
         bench.clock.move(19 * minute)
         try bench.serve([mail])
-        bench.server.answer("POST action archive", 200, Data("{\"ok\":true,\"undo\":{\"operationId\":\"op-1\"}}".utf8))
+        bench.server.answer("POST action archive", 200, Data("{\"ok\":true,\"undo\":{\"pressId\":\"p\"}}".utf8))
         let later = await bench.service.plan(for: .needsReply)
         #expect(later.boards[0].status == .clear)
         #expect(bench.server.log.suffix(2) == ["POST action archive", "GET inbox"])
-        #expect(bench.files.closes(at: bench.clock.now).first?.undoOperationID == "op-1")
+        #expect(bench.files.closes(at: bench.clock.now).first?.state == .sent)
         // The mail index follows some minutes later. Until then the row stays away.
         bench.clock.move(5 * minute)
         #expect(await bench.service.plan(for: .needsReply).boards[0].status == .clear)
@@ -389,19 +422,48 @@ struct InboxWidgetServiceTests {
     }
 
     @Test
-    func aRefusalPutsTheRowBackAndAnUndoBeforeTheSendSendsNothing() async throws {
+    func aRefusalPutsTheRowBack() async throws {
         let bench = Bench()
         try bench.serve([letter("a"), letter("b")])
         _ = await bench.service.plan(for: .needsReply)
         bench.server.answer("POST action done", 404)
         await bench.service.close("work:a", in: .needsReply)
         #expect(await bench.service.plan(for: .needsReply).boards[0].items.map(\.phase) == [.refused, .open])
+    }
 
-        bench.server.answer("POST action done", 0)
-        await bench.service.close("work:b", in: .needsReply)
-        await bench.service.undo("work:b")
-        #expect(!bench.server.log.contains("POST action undo"))
-        #expect(!bench.files.closes(at: start).contains { $0.row.threadId == "b" })
+    @Test
+    func undoReachesTheServerWhenTheAnswerWasLost() async throws {
+        let bench = Bench()
+        let mail = letter("a", group: .new, action: .archive)
+        try bench.serve([mail])
+        _ = await bench.service.plan(for: .needsReply)
+        // The server archives, and the connection ends before the answer.
+        bench.server.answer("POST action archive", 0)
+        await bench.service.close("work:a", in: .needsReply)
+        #expect(bench.files.closes(at: start).map(\.wasTried) == [true])
+        bench.server.answer("POST action undo", 200)
+        await bench.service.undo("work:a")
+        #expect(bench.server.log.suffix(2) == ["POST action archive", "POST action undo"])
+        #expect(bench.files.closes(at: start).isEmpty)
+
+        // The change never arrived: the server refuses the Undo, and the row is open.
+        bench.server.answer("POST action undo", 404)
+        await bench.service.close("work:a", in: .needsReply)
+        await bench.service.undo("work:a")
+        #expect(bench.files.closes(at: start).isEmpty)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].items.map(\.phase) == [.open])
+    }
+
+    @Test
+    func undoOfAPressThatNeverWentOutSendsNothing() async throws {
+        let bench = Bench()
+        try bench.serve([letter("a")])
+        _ = await bench.service.plan(for: .needsReply)
+        // iOS ended the widget before the request began.
+        bench.files.save([pressed(letter("a"))])
+        await bench.service.undo("work:a")
+        #expect(bench.server.log == ["GET inbox"])
+        #expect(bench.files.closes(at: start).isEmpty)
     }
 
     @Test
@@ -438,6 +500,40 @@ struct InboxWidgetServiceTests {
         bench.server.during { keychain.remove() }
         #expect(await bench.service.plan(for: .needsReply).boards[0].status == .signIn)
         #expect(bench.files.page(for: .needsReply) == nil)
+    }
+
+    @Test
+    func aLateReadOfTheLastPersonDoesNotTouchTheNextPerson() async throws {
+        let bench = Bench()
+        bench.server.answer("token-1 GET inbox", 200, try JSONEncoder().encode(page([letter("old")])))
+        bench.server.answer("token-2 GET inbox", 200, try JSONEncoder().encode(page([letter("next")])))
+        let (keychain, files) = (bench.keychain, bench.files)
+        bench.server.during {
+            _ = keychain.save(credential(owner: "owner-2", token: "token-2"))
+            files.save(page([letter("main", group: .new)], scope: .main), for: .main)
+            files.save([pressed(letter("press"))])
+        }
+        let plan = await bench.service.plan(for: .needsReply)
+        #expect(plan.boards[0].items.map(\.row.threadId).contains("old") == false)
+        #expect(bench.files.page(for: .main)?.rows.map(\.threadId) == ["main"])
+        #expect(bench.files.closes(at: start).map(\.row.threadId) == ["press"])
+        bench.clock.move(minute)
+        bench.server.answer("POST action done", 200)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].items.map(\.row.threadId) == ["next"])
+    }
+
+    @Test
+    func theFirstPictureFollowsTheSameLimitsAsTheTimeline() async throws {
+        let bench = Bench()
+        try bench.serve([letter("a")])
+        _ = await bench.service.plan(for: .needsReply)
+        #expect(await bench.service.snapshot(for: .needsReply)?.items.count == 1)
+        bench.clock.move(3 * 24 * hour + minute)
+        #expect(await bench.service.snapshot(for: .needsReply) == nil)
+        // The token ends after thirty days, also when the rows are new.
+        bench.clock.move(28 * 24 * hour)
+        bench.files.save(page([letter("a")], readAt: bench.clock.now), for: .needsReply)
+        #expect(await bench.service.snapshot(for: .needsReply) == nil)
     }
 
     @Test
@@ -509,16 +605,18 @@ struct InboxWidgetServiceTests {
 
     @Test
     func theClientSendsOnlyWhatOneActionNeeds() async throws {
-        let bodies = FakeServer()
-        bodies.answer("POST action archive", 500)
-        let client = WidgetInboxClient(credential: credential(), send: bodies.send)
-        await #expect(throws: WidgetInboxClient.Failure.unreachable) {
-            _ = try await client.close(letter("a", group: .new, action: .archive))
-        }
-        await #expect(throws: WidgetInboxClient.Failure.refused) {
-            try await client.undo(pressed(letter("a", group: .new, action: .archive)))
-        }
-        #expect(bodies.log == ["POST action archive"])
+        let server = FakeServer()
+        server.answer("POST action archive", 500)
+        server.answer("POST action undo", 200)
+        let client = WidgetInboxClient(credential: credential(), send: server.send)
+        let press = pressed(letter("a", group: .new, action: .archive))
+        await #expect(throws: WidgetInboxClient.Failure.unreachable) { _ = try await client.close(press) }
+        try await client.undo(press)
+        #expect(server.log == ["POST action archive", "POST action undo"])
+        // The two requests have the same id, so the server can find the change.
+        #expect(server.bodies.map { $0["pressId"] } == [press.id.uuidString, press.id.uuidString])
+        #expect(server.bodies[0].keys.sorted() == ["accountId", "action", "pressId", "threadId"])
+        #expect(server.bodies[1].keys.sorted() == ["action", "pressId"])
     }
 }
 
@@ -609,6 +707,16 @@ struct WidgetSignInTests {
     }
 
     @Test
+    func theWidgetEndsWithTheSessionAndNotWithTheNetwork() {
+        #expect(InboxWidgetBridge.ends(.signedOut))
+        // The sign-in service refused the session, so the app shows no mail.
+        #expect(InboxWidgetBridge.ends(.failed(message: "Sign in again")))
+        for state in [SessionStore.State.loading, .activating, .validating(ownerID: "owner-1"), .ready(ownerID: "owner-1")] {
+            #expect(!InboxWidgetBridge.ends(state))
+        }
+    }
+
+    @Test
     func aPushReloadsTheWidgetAtMostOnceInFourMinutes() {
         let first = Date.now.addingTimeInterval(1_000_000)
         let mail = RemoteWakePayload(category: "LAB86_MAIL")
@@ -655,6 +763,11 @@ struct WidgetSignInTests {
         #expect(!navigation.takeWidgetReply(for: route))
         navigation.openReply(accountID: "work", threadID: "t 1&2", now: start)
         #expect(!navigation.takeWidgetReply(for: route, now: start.addingTimeInterval(121)))
+        // The reply goes to the message that the widget shows.
+        var named = letter("t 1&2")
+        named.messageId = "m-1"
+        navigation.open(try #require(named.link(reply: true)))
+        #expect(navigation.threadRoute?.messageID == "m-1")
         navigation.open(try #require(WidgetInboxScope.area("area-1").link))
         #expect(navigation.areaRoute != nil)
     }

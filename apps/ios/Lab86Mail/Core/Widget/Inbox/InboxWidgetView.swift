@@ -53,7 +53,7 @@ struct InboxWidgetView: View {
             switch board.status {
             case .items: pile
             case .clear:
-                WidgetNotice(title: clearTitle, text: clearText, bird: board.isStale ? .rest : .done, single: rendering != .fullColor)
+                WidgetNotice(title: board.clearTitle, text: clearText, bird: board.isStale ? .rest : .done, single: rendering != .fullColor)
             case .signIn:
                 WidgetNotice(title: "Open Albatross", text: "Open the app once, and your inbox shows here.", bird: .rest, single: rendering != .fullColor)
             case .gone:
@@ -69,19 +69,14 @@ struct InboxWidgetView: View {
         family == .systemSmall && !board.isStale ? nil : board.checkedText.map { $0 + "." }
     }
 
-    private var clearTitle: String {
-        switch board.scope {
-        case .main: board.isStale ? "Main was read" : "Main is read"
-        default: board.isStale ? "Nothing needed a reply" : "Nothing needs a reply"
-        }
-    }
-
     @ViewBuilder private var pile: some View {
         if family == .systemSmall {
             if let lead = board.lead {
                 ViewThatFits(in: .vertical) {
                     SmallLetter(item: lead, board: board, lines: 2)
                     SmallLetter(item: lead, board: board, lines: 1)
+                    // With large text, the button matters more than the subject.
+                    SmallLetter(item: lead, board: board, lines: 0)
                     SmallLetter(item: lead, board: board, lines: 2, showsButton: false)
                     SmallLetter(item: lead, board: board, lines: 1, showsButton: false)
                 }
@@ -124,7 +119,8 @@ struct InboxWidgetView: View {
     private var circular: some View {
         ZStack {
             AccessoryWidgetBackground()
-            if isHidden || board.status != .items || board.count == 0 {
+            // An old number looks like a new one, and there is no room for its time.
+            if isHidden || board.status != .items || board.count == 0 || board.isStale {
                 WidgetBird(pose: board.status == .clear && !board.isStale && !isHidden ? .done : .rest, ink: ink, single: true)
                     .padding(12)
                     .unredacted()
@@ -148,6 +144,9 @@ struct InboxWidgetView: View {
                 Text("Inbox").font(type.name(15)).unredacted()
                 Text("Unlock to see what needs you.").font(type.body(13)).unredacted()
             } else if board.status == .items, let lead = board.items.first(where: { $0.phase != .closed }) {
+                if board.isStale, let readText = board.readText {
+                    Text("As of \(readText)").font(type.body(12)).lineLimit(1)
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(lead.row.sender).font(type.name(15)).widgetAccentable()
@@ -166,7 +165,7 @@ struct InboxWidgetView: View {
                     }
                 }
                 .font(type.body(13))
-                .lineLimit(2)
+                .lineLimit(board.isStale ? 1 : 2)
             } else {
                 Text(board.lockLine).font(type.name(15))
             }
@@ -176,43 +175,6 @@ struct InboxWidgetView: View {
         .widgetURL(isHidden ? board.scope.link : board.items.first { $0.phase != .closed }?.row.link() ?? board.scope.link)
         .containerBackground(.clear, for: .widget)
     }
-}
-
-extension WidgetInboxBoard {
-    /// One line for the Lock Screen and for VoiceOver.
-    var lockLine: String {
-        switch status {
-        case .signIn: return "Open Albatross"
-        case .gone: return "Choose again"
-        case .unreachable: return "No connection"
-        case .clear:
-            // An old "nothing" is not a promise.
-            if isStale, let checkedText { return checkedText }
-            return scope == .main ? "Main is read" : "Nothing needs a reply"
-        case .items:
-            if !items.contains(where: { $0.phase != .closed }) { return scope == .main ? "Main is read" : "Nothing needs a reply" }
-            if isStale, count > 0, scope != .main, let whenRead { return "\(countText) needed a reply \(whenRead)" }
-            if scope == .main { return "\(countText) unread in Main" }
-            if count == 0 { return "New mail in \(newMailPlace)" }
-            return count == 1 && !more ? "1 needs a reply" : "\(countText) need a reply"
-        }
-    }
-
-    /// "at 8:05 AM" for a read of today, and "yesterday" for an older one.
-    private var whenRead: String? {
-        guard let readAt, let readText else { return nil }
-        return Calendar.current.isDate(readAt, inSameDayAs: date) ? "at \(readText)" : readText
-    }
-
-    var checkedText: String? { whenRead.map { "Checked \($0)" } }
-
-    /// VoiceOver says the account also when there is no room to show it.
-    func spokenName(of row: WidgetInboxRow) -> String {
-        accountNames[row.accountId].map { "\(row.sender), in \($0)" } ?? row.sender
-    }
-
-    var countNoun: String { scope == .main ? "unread" : count == 1 && !more ? "reply" : "replies" }
-    var newMailPlace: String { scope == .needsReply ? "Main" : title }
 }
 
 // MARK: - Parts
@@ -289,8 +251,10 @@ private struct SmallLetter: View {
             .lineLimit(1)
             Spacer(minLength: 0)
             Text(item.row.sender).font(type.name(18)).lineLimit(1).privacySensitive()
-                .accessibilityLabel(board.spokenName(of: item.row))
-            Text(item.row.title).font(type.body(14)).lineLimit(lines).padding(.top, 2).privacySensitive()
+                .accessibilityLabel(board.spokenName(of: item.row) + (lines > 0 ? "" : ". \(item.row.title)"))
+            if lines > 0 {
+                Text(item.row.title).font(type.body(14)).lineLimit(lines).padding(.top, 2).privacySensitive()
+            }
             if showsButton || isClosed {
                 Group {
                     if isClosed { UndoButton(rowID: item.id, fills: true) } else { CloseButton(item: item, scope: board.scope, fills: true) }
@@ -460,11 +424,12 @@ private struct PileLetter: View {
             LetterLink(item.row.link()) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(item.row.sender).font(type.name(14)).layoutPriority(1)
+                        .accessibilityLabel(showsAccount ? item.row.sender : board.spokenName(of: item.row))
                     Text(item.row.title).font(type.body(14)).foregroundStyle(ink.soft)
                     Spacer(minLength: 4)
                     Group {
                         // One word group fits here: the due date, or the account, or the age.
-                        if item.phase == .open, item.row.dueText(at: board.date) == nil, board.accountNames[item.row.accountId] != nil {
+                        if showsAccount {
                             AccountName(row: item.row, board: board)
                         } else {
                             WhenLine(item: item, board: board)
@@ -476,6 +441,10 @@ private struct PileLetter: View {
             }
             .privacySensitive()
         }
+    }
+
+    private var showsAccount: Bool {
+        item.phase == .open && item.row.dueText(at: board.date) == nil && board.accountNames[item.row.accountId] != nil
     }
 
     private func nameLine(withAccount: Bool) -> some View {

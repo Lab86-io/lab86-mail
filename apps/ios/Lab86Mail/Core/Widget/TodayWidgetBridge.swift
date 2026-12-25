@@ -88,6 +88,16 @@ enum InboxWidgetBridge {
         reload()
     }
 
+    /// The app shows no mail after a sign-out, and also after the sign-in
+    /// service refuses the session. The widget follows it in both cases. A
+    /// phone with no network keeps its session, and so its widget.
+    static func ends(_ state: SessionStore.State) -> Bool {
+        switch state {
+        case .signedOut, .failed: true
+        case .loading, .activating, .validating, .ready: false
+        }
+    }
+
     /// Each way that a session ends: no row, no token, and no name stays.
     static func signedOut() {
         update(nil)

@@ -164,7 +164,7 @@ struct ThreadView: View {
             }
         }
         .task(id: route) { await load() }
-        .opensWidgetReply(for: route, isLoaded: detail != nil) { openComposer(mode: "reply") }
+        .opensWidgetReply(for: route, isLoaded: detail != nil) { openComposer(mode: "reply", to: route.messageID) }
         .task(id: "live:\(route.accountID):\(route.threadID)") { await followLiveThread() }
         .sheet(item: $watchTarget) { target in ReplyWatchSheet(target: target) }
         .sheet(isPresented: $showsEventReview) {
@@ -556,8 +556,9 @@ struct ThreadView: View {
         proofCandidates = matches
     }
 
-    private func openComposer(mode: String, replyAll: Bool = false) {
-        guard let message = detail?.messages.last else { return }
+    /// `messageID` is the message that the widget names. A later message can be from another person.
+    private func openComposer(mode: String, replyAll: Bool = false, to messageID: String? = nil) {
+        guard let message = detail?.messages.first(where: { $0.id == messageID }) ?? detail?.messages.last else { return }
         let originalSubject = detail?.subject ?? summary?.subject ?? ""
         let subject: String
         if mode == "forward" {
