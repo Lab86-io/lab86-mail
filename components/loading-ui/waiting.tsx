@@ -97,7 +97,7 @@ export function HomeListShape() {
               Needs you
             </span>
           </div>
-          {rowsOf(5).map(({ key, title }) => (
+          {rowsOf(6).map(({ key, title }) => (
             <div key={key} data-frame-row className="border-b border-[var(--color-border)]">
               <div className="waiting__row flex min-h-[112px] items-start gap-4 pt-3 @[560px]:min-h-[63px]">
                 <WaitingBar className="size-7 shrink-0" />
@@ -106,7 +106,8 @@ export function HomeListShape() {
                     <WaitingBar className="h-2.5 w-28" />
                     <WaitingBar className={cn('h-3', title)} />
                   </div>
-                  <div className="waiting__words -mt-0.5 pb-2.5 text-[13px] leading-[18px] text-[var(--color-text-muted)] @[560px]:pr-[180px]">
+                  {/* On a phone the buttons of the row stand below the words. */}
+                  <div className="waiting__words -mt-0.5 pb-[60px] text-[13px] leading-[18px] text-[var(--color-text-muted)] @[560px]:pb-2.5 @[560px]:pr-[180px]">
                     <Word
                       name="lead"
                       className="block truncate font-medium text-[color-mix(in_oklab,var(--color-text)_82%,var(--color-content))]"
@@ -181,7 +182,7 @@ export function MailRowsWaiting({
             <div>
               <WaitingBar className="waiting__bars h-2 w-10" />
               {last ? (
-                <span className="waiting__words text-[11px] tabular-nums text-[var(--color-text-faint)]">
+                <span className="waiting__words text-[11px] tabular-nums text-[var(--color-text-muted)]">
                   <Word name="side" />
                 </span>
               ) : null}
