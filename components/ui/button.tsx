@@ -23,12 +23,13 @@ const buttonVariants = cva(
       },
       size: {
         default: 'h-9 px-4 py-2 has-[>svg]:px-3',
-        xs: "h-6 gap-1 px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: 'h-8 gap-1.5 px-3 has-[>svg]:px-2.5',
+        // Small controls take the item radius, so a 24px square stays a square.
+        xs: "h-6 gap-1 rounded-item px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: 'h-8 rounded-item gap-1.5 px-3 has-[>svg]:px-2.5',
         lg: 'h-10 px-6 has-[>svg]:px-4',
         icon: 'size-9',
-        'icon-xs': "size-6 [&_svg:not([class*='size-'])]:size-3",
-        'icon-sm': 'size-8',
+        'icon-xs': "size-6 rounded-item [&_svg:not([class*='size-'])]:size-3",
+        'icon-sm': 'size-8 rounded-item',
         'icon-lg': 'size-10',
       },
     },
