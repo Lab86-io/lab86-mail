@@ -20,9 +20,12 @@ export function restoreLastVisit(client: QueryClient, userId: string | null | un
   bindBriefEditionCache(client, userId)();
 }
 
-/** The session ended after the server answered. Nothing of the last visit may stay on the page. */
+/**
+ * Nobody is signed in. Nothing of the last visit may stay on the page or on the
+ * disk, also when the session ended while the browser was closed.
+ */
 export function dropLastVisit(client: QueryClient) {
-  if (!lastSeenOwner()) return;
+  const shown = lastSeenOwner();
   forgetLastSeen();
-  client.removeQueries({ queryKey: EDITION_KEY });
+  if (shown) client.removeQueries({ queryKey: EDITION_KEY });
 }

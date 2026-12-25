@@ -478,6 +478,21 @@ describe('the content of the last visit', () => {
     client.clear();
   });
 
+  test('leaves the disk when the session ended while the browser was closed', () => {
+    const client = new QueryClient();
+    restoreLastVisit(client, 'user_a');
+    rememberSeen('list', ['one'], keep);
+    saveLastSeen();
+    const kept = new Map(disk.values);
+    dropLastVisit(client);
+    // A new page: the copies are on the disk again, and no user is in memory.
+    for (const [key, value] of kept) disk.values.set(key, value);
+    expect([...disk.values.keys()].some((key) => key.startsWith('lab86-seen'))).toBe(true);
+    dropLastVisit(client);
+    expect([...disk.values.keys()].filter((key) => key.startsWith('lab86-seen'))).toEqual([]);
+    client.clear();
+  });
+
   test('goes away when the session ended after the server answered', () => {
     writeBriefEditionCache('user_a', { report: edition, revision: '1', pending: null }, disk as any);
     const client = new QueryClient();
