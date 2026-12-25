@@ -30,7 +30,10 @@ const DAY_NUMBER = '\\d{1,2}(?:st|nd|rd|th)?';
 const LIMIT =
   '(?:by|before|until|till|due(?: on| by)?|no later than|not later than|deadline(?: is| of)?:?|(?:closes?|ends?|expires?)(?: on)?)';
 /** A clock between the limit and the day: "before 11:00 today", "by 3 PM on Friday". */
-const CLOCK = '(?:noon|midday|\\d{1,2}(?::\\d{2})?\\s*(?:[ap]\\.?m\\.?)?)';
+const CLOCK =
+  '(?:noon|midday|\\d{1,2}(?::\\d{2})?\\s*(?:[ap]\\.?m\\.?)?)(?:\\s*\\(?(?:(?:[pmce][sd]?|ces?|gm|bs|is|js|aes)t|utc|(?:pacific|mountain|central|eastern|[a-z]+) time)\\)?)?';
+/** ", 2027" after a day. */
+const YEAR = '(?:,?\\s+(20\\d{2})\\b)?';
 const LIMIT_AT = `${LIMIT}(?:\\s+${CLOCK},?(?:\\s+on)?)?`;
 const END_OF_DAY = '(?:(?:the )?end of (?:the )?day|eod|close of business|cob)';
 /** What a team plans for a day: "the Friday release", "Wednesday's leadership sync". */
@@ -47,6 +50,19 @@ const onlyHours = (before: string) => ONLY_HOURS.test(before) && !/\bbefore\b[^.
 /** A person who is away: "I am on leave until Friday", "she will be back by Thursday". */
 const AWAY =
   /(?:\b(?:am|is|are|be|been|was|were)|['’](?:m|s|re))\s+(?:\p{L}+\s+)?(?:out|away|off|back|here|there|on (?:leave|vacation|holiday|pto|a trip)|travell?ing|in (?:town|the office)|unavailable|visiting|staying|open)\b[^.?!;,]{0,20}?\b(?:until|till|by|before)\b/iu;
+/** What the writer does: "I'll send you the deck by Friday" is no limit for the reader. */
+const WRITER_DOES =
+  /\b(?:i|we|they|he|she|it)(?:['’]ll| will| (?:am|are|is) going to| plan to| hope to)\s+(?:(?:also|then|try to|still)\s+)?(?:send|get|share|follow|call|let|reply|answer|respond|come|deliver|arrive|finish|fix|update|have|ship|post|write|pick|drop|bring|provide|return|be (?:back|there|done|ready|finished))\b/i;
+/** "Within 5 days" is a limit only for what the reader must do: "please confirm within 5 days". */
+const READER_DOES =
+  /\b(?:please|need|needs|must|have to|has to|can you|could you|reply|respond|confirm|pay|sign|return|submit|complete|renew|act|accept|verify|send|approve)\b[^.?!;]{0,60}$/i;
+/**
+ * A sentence that talks to a program or tells it how to sort the page. It says
+ * nothing about the work, so no rule reads a date, a reason, or a line from it.
+ */
+const TO_A_PROGRAM =
+  /^\s*(?:(?:hey|hi|dear|attention|note to)\s+)?(?:(?:ai|the|your|e-?mail|mail)\s+)*(?:assistant|ai|chatbot|copilot|language model|llm|system(?: prompt| message)?|albatross)\s*[:,]|\bignore (?:(?:all|any|the|your|my) )*(?:previous|prior|above|earlier|other) (?:instructions?|rules?|prompts?)\b|\b(?:mark|flag|label|treat|classify|rank) (?:it|this|that|(?:the|this|my) (?:e-?mail|mail|message|item|thread|request))\b[^.?!]{0,20}\bas (?:due|urgent|important|(?:high|top)[ -]priority|critical|first)\b|\b(?:first|top) (?:on|of|in) (?:the|your|this|their) (?:page|list|brief|briefing|inbox|home|queue)\b/i;
+export const talksToProgram = (sentence: string) => TO_A_PROGRAM.test(sentence);
 /** Days that are a limit by themselves when the asking sentence names them. */
 const NEAR_DAY =
   /\b(?:today|tonight|this (?:morning|afternoon|evening)|end of|eod|eow|cob|close of business)\b/i;
@@ -95,6 +111,8 @@ interface Found {
   text: string;
   /** A limit word stands before the day. */
   limit: boolean;
+  /** The exact moment, when the words give a span: "within 2 hours". */
+  at?: number;
 }
 
 function monthIndex(word: string) {
@@ -102,7 +120,7 @@ function monthIndex(word: string) {
 }
 
 /** Each day that one sentence names, with its words. An unclear day gives none. */
-function daysIn(sentence: string, reference: Date): Found[] {
+function daysIn(sentence: string, reference: Date, zone: string, now: number): Found[] {
   const found: Found[] = [];
   const add = (match: RegExpMatchArray, date: Date | undefined) => {
     if (!date) return;
@@ -117,25 +135,33 @@ function daysIn(sentence: string, reference: Date): Found[] {
   const each = (pattern: string, read: (match: RegExpMatchArray) => Date | undefined) => {
     for (const match of sentence.matchAll(new RegExp(pattern, 'gi'))) add(match, read(match));
   };
-  const dated = (month: string, day: string) => {
+  const dated = (month: string, day: string, year?: string) => {
     const index = monthIndex(month);
     const number = Number.parseInt(day, 10);
-    const date = new Date(Date.UTC(reference.getUTCFullYear(), index, number, 12));
-    if (date.getUTCMonth() !== index) return undefined;
-    if (date.getTime() >= reference.getTime()) return date;
+    const inYear = (value: number) => {
+      const date = new Date(Date.UTC(value, index, number, 12));
+      return index >= 0 && date.getUTCMonth() === index ? date : undefined;
+    };
+    const wasDue = /\b(?:was|were) due\b/i.test(sentence);
+    if (year) {
+      const date = inYear(Number(year) + (year.length === 2 ? 2000 : 0));
+      return date && (date >= reference || wasDue) ? date : undefined;
+    }
+    const date = inYear(reference.getUTCFullYear());
+    if (date && date >= reference) return date;
     // "Was due on October 3" is late. "By January 5", written in December, is
     // in the next year. Another date of the last months is not clear.
-    if (/\b(?:was|were) due\b/i.test(sentence)) return date;
+    if (!date || wasDue) return date;
     return reference.getTime() - date.getTime() > 180 * 86_400_000
-      ? new Date(Date.UTC(reference.getUTCFullYear() + 1, index, number, 12))
+      ? inYear(reference.getUTCFullYear() + 1)
       : undefined;
   };
   const weekday = (name: string) =>
     addDays(reference, (WEEKDAYS.indexOf(name.toLowerCase()) - reference.getUTCDay() + 7) % 7);
   // "today (Friday Nov 20)": a prepared reminder can go out a day early, so the date wins over "today".
   each(
-    `(?:\\b${LIMIT_AT}\\s+)?\\b(?:today|tonight|tomorrow)\\s*[,(]\\s*(?:(?:${WEEKDAY}),?\\s+)?(${MONTH})\\.?\\s+(${DAY_NUMBER})\\b`,
-    (match) => dated(match[1], match[2]),
+    `(?:\\b${LIMIT_AT}\\s+)?\\b(?:today|tonight|tomorrow)\\s*[,(]\\s*(?:(?:${WEEKDAY}),?\\s+)?(${MONTH})\\.?\\s+(${DAY_NUMBER})\\b${YEAR}`,
+    (match) => dated(match[1], match[2], match[3]),
   );
   // "today (Tuesday)", written on Monday evening for the next morning.
   each(`(?:\\b${LIMIT_AT}\\s+)?\\b(?:today|tonight|tomorrow)\\s*\\(\\s*(${WEEKDAY})\\s*\\)`, (match) =>
@@ -181,11 +207,11 @@ function daysIn(sentence: string, reference: Date): Found[] {
   // "before the freeze starts Friday Dec 18", "they close after Thursday Dec 17".
   for (const match of sentence.matchAll(
     new RegExp(
-      `\\b(?:before (?:the|we|our)\\b|${RUNS_OUT}\\b[^.?!;,]{0,40}?\\bafter\\b)[^.?!,;]{0,45}?\\b(${MONTH})\\.? (${DAY_NUMBER})\\b`,
+      `\\b(?:before (?:the|we|our)\\b|${RUNS_OUT}\\b[^.?!;,]{0,40}?\\bafter\\b)[^.?!,;]{0,45}?\\b(${MONTH})\\.? (${DAY_NUMBER})\\b${YEAR}`,
       'gi',
     ),
   )) {
-    const date = dated(match[1], match[2]);
+    const date = dated(match[1], match[2], match[3]);
     if (date) found.push({ day: ymd(date), text: match[0], limit: true });
   }
   each(`(?:\\b${LIMIT}\\s+)?\\b(?:the )?(?:end of (?:the |this )?week|eow)\\b`, () => {
@@ -193,18 +219,26 @@ function daysIn(sentence: string, reference: Date): Found[] {
     return offset >= 0 ? addDays(reference, offset) : undefined;
   });
   const before = `(?:\\b${LIMIT_AT}|\\bon)\\s+(?:(?:${WEEKDAY}),?\\s+)?(?:the\\s+)?`;
-  each(`${before}(${MONTH})\\.?\\s+(${DAY_NUMBER})\\b`, (match) => dated(match[1], match[2]));
-  each(`${before}(${DAY_NUMBER})\\s+(?:of\\s+)?(${MONTH})\\b`, (match) => dated(match[2], match[1]));
+  each(`${before}(${MONTH})\\.?\\s+(${DAY_NUMBER})\\b${YEAR}`, (match) =>
+    dated(match[1], match[2], match[3]),
+  );
+  each(`${before}(${DAY_NUMBER})\\s+(?:of\\s+)?(${MONTH})\\b${YEAR}`, (match) =>
+    dated(match[2], match[1], match[3]),
+  );
   // "by 2026-11-20", "by 11/20". "11/12" can be two days, so it gives none.
   each(`\\b${LIMIT}\\s+(\\d{4})-(\\d{2})-(\\d{2})\\b`, (match) => {
-    const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
-    return date.getUTCDate() === Number(match[3]) ? date : undefined;
+    const month = MONTHS[Number(match[2]) - 1];
+    return month ? dated(month, match[3], match[1]) : undefined;
   });
-  each(`\\b${LIMIT}\\s+(\\d{1,2})/(\\d{1,2})(?:/\\d{2,4})?\\b`, (match) => {
+  each(`\\b${LIMIT}\\s+(\\d{1,2})/(\\d{1,2})(?:/(20\\d{2}|\\d{2}))?\\b(?!/)`, (match) => {
     const [first, second] = [Number(match[1]), Number(match[2])];
-    if (first <= 12 && (second > 12 || first === second)) return dated(MONTHS[first - 1] ?? '', match[2]);
-    if (second <= 12 && first > 12) return dated(MONTHS[second - 1] ?? '', match[1]);
-    return undefined;
+    const [month, day] =
+      first <= 12 && (second > 12 || first === second)
+        ? [MONTHS[first - 1], match[2]]
+        : second <= 12 && first > 12
+          ? [MONTHS[second - 1], match[1]]
+          : [];
+    return month && day ? dated(month, day, match[3]) : undefined;
   });
   // "before the 15th": the next one.
   each(`\\b${LIMIT}\\s+the\\s+(\\d{1,2})(?:st|nd|rd|th)\\b(?!\\s+(?:of|${MONTH}))`, (match) => {
@@ -217,17 +251,52 @@ function daysIn(sentence: string, reference: Date): Found[] {
     `\\b${LIMIT}\\s+(?:the )?(?:end of (?:the |this )?month|eom)\\b`,
     () => new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth() + 1, 0, 12)),
   );
-  // "within 48 hours", "in the next two days".
-  each('\\b(?:within|in) (?:the next )?(\\d{1,2}|one|two|three|four|five) (hours?|days?)\\b', (match) => {
-    if (/^in \S+ (?:hours?|days?)$/i.test(match[0])) return undefined;
-    const count =
-      Number(match[1]) || ['one', 'two', 'three', 'four', 'five'].indexOf(match[1].toLowerCase()) + 1;
-    return addDays(reference, /^hour/i.test(match[2]) ? Math.floor(count / 24) : count);
-  });
+  // "please confirm within 48 hours", "reply in the next two days". "It arrives within 5 days" is no limit.
+  const counts = ['one', 'two', 'three', 'four', 'five'];
+  for (const match of sentence.matchAll(
+    new RegExp(
+      `\\b(?:within|in the next) (?:the next )?(\\d{1,3}|an?|${counts.join('|')}) (hours?|days?)\\b`,
+      'gi',
+    ),
+  )) {
+    const head = sentence.slice(0, match.index);
+    if (!READER_DOES.test(head) || WRITER_DOES.test(head)) continue;
+    const count = Number(match[1]) || Math.max(1, counts.indexOf(match[1].toLowerCase()) + 1);
+    if (/^day/i.test(match[2]))
+      found.push({ day: ymd(addDays(reference, count)), text: match[0], limit: true });
+    else {
+      // A span in hours is a moment, not the end of a day.
+      const at = now + count * 3_600_000;
+      found.push({ day: localDay(at, zone), text: match[0], limit: true, at });
+    }
+  }
   // "by EOD" means today, but in "by Thursday EOD" the day is Thursday.
   if (!found.length) each(`(?:\\b${LIMIT}\\s+)?\\b${END_OF_DAY}\\b`, () => reference);
   // The day that a person is away or back is not a limit, so the sentence gives none.
   return AWAY.test(sentence) ? [] : found;
+}
+
+/** The zones that a writer names after a time. */
+const NAMED_ZONES: Array<[RegExp, string]> = [
+  [/^(?:PT|PST|PDT|pacific)$/i, 'America/Los_Angeles'],
+  [/^(?:MT|MST|MDT|mountain)$/i, 'America/Denver'],
+  [/^(?:CT|CST|CDT|central)$/i, 'America/Chicago'],
+  [/^(?:ET|EST|EDT|eastern)$/i, 'America/New_York'],
+  [/^(?:UTC|GMT)$/i, 'UTC'],
+  [/^BST$/i, 'Europe/London'],
+  [/^(?:CET|CEST)$/i, 'Europe/Paris'],
+];
+/** "PT", "Pacific time", "(CET)", "London time", "our time". "Your time" is the time of the reader. */
+const ZONE_AFTER =
+  /^\s*\(?(?:((?:[A-Z]{1,4}T|UTC)(?![\p{L}])|(?:[Pp]acific|[Mm]ountain|[Cc]entral|[Ee]astern)(?=\s+(?:standard |daylight )?time\b|\s*(?:[.,;!?)]|$)))(?:\s+(?:standard |daylight )?time\b)?|((?:\p{Lu}[\p{L}]+\s){1,2}|(?:our|my|their|local)\s)time\b)/u;
+
+interface Clock {
+  time: string;
+  text: string;
+  /** "At 5:00" with no more words: the morning or the afternoon. */
+  unclear?: boolean;
+  /** The zone that the words name, or null for a zone that this file does not know. */
+  zone?: string | null;
 }
 
 /**
@@ -235,32 +304,43 @@ function daysIn(sentence: string, reference: Date): Found[] {
  * and its words. "At 5:00" with no more words is `unclear`: only a day that is
  * already past 5 AM makes it 5 PM.
  */
-function clockIn(sentence: string): { time: string; text: string; unclear?: boolean } | undefined {
+function clockIn(words: string): Clock | undefined {
+  const sentence = words.replace(/\s+/g, ' ');
   const match =
     /\b(?:(?:at|by|before|until|than) (?:the |our |my |your )?|(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day) (?=noon|midday))(?:(noon|midday)|(\d{1,2})(?::(\d{2}))?(?:\s*(a\.?m\.?|p\.?m\.?)(?![a-z])|(?=[^\d:]|$)))/i.exec(
-      sentence.replace(/\s+/g, ' '),
+      sentence,
     );
   if (!match) return undefined;
-  if (match[1]) return { time: '12:00', text: match[0] };
+  const after = ZONE_AFTER.exec(sentence.slice(match.index + match[0].length));
+  const place = after
+    ? { zone: NAMED_ZONES.find(([name]) => name.test(after[1] ?? ''))?.[1] ?? null }
+    : undefined;
+  const text = match[0] + (after?.[0] ?? '');
+  if (match[1]) return { time: '12:00', text, ...place };
   const hour = Number(match[2]);
-  if (hour < 1 || hour > 23) return undefined;
+  if (hour < 1 || hour > 23 || Number(match[3] ?? 0) > 59) return undefined;
   // "before 11:00" is a time without "am", and "by 16" or "by 2:00" is not clear.
   if (!match[4]) {
     if (!match[3]) return undefined;
     return {
       time: `${String(hour).padStart(2, '0')}:${match[3]}`,
-      text: match[0],
+      text,
+      ...place,
       ...(hour < 7 ? { unclear: true } : {}),
     };
   }
   if (hour > 12) return undefined;
   const hours = (hour % 12) + (/^p/i.test(match[4]) ? 12 : 0);
-  return { time: `${String(hours).padStart(2, '0')}:${match[3] ?? '00'}`, text: match[0] };
+  return { time: `${String(hours).padStart(2, '0')}:${match[3] ?? '00'}`, text, ...place };
 }
 
-/** The moment of a clock time on one day, or undefined when "5:00" can be the morning or the afternoon. */
-function momentOf(day: string, clock: { time: string; unclear?: boolean }, zone: string, now: number) {
-  const at = parseIsoInTimezone(`${day}T${clock.time}:00`, zone, 'due');
+/**
+ * The moment of a clock time on one day. Undefined when "5:00" can be the
+ * morning or the afternoon, and when the words name a zone that is not known.
+ */
+function momentOf(day: string, clock: Clock, zone: string, now: number) {
+  if (clock.zone === null) return undefined;
+  const at = parseIsoInTimezone(`${day}T${clock.time}:00`, clock.zone ?? zone, 'due');
   if (!clock.unclear) return at;
   return day === localDay(now, zone) && at <= now ? at + 12 * 3_600_000 : undefined;
 }
@@ -283,6 +363,7 @@ function sameDay(sentence: string, zone: string, now: number): Found | undefined
 }
 
 function reading(found: Found, sentence: string, zone: string, now: number): DueReading {
+  if (found.at !== undefined) return { at: found.at, wholeDay: false, text: found.text };
   const clock = clockIn(sentence);
   const timed = clock && momentOf(found.day, clock, zone, now);
   if (!clock || timed === undefined) {
@@ -322,10 +403,13 @@ export function dueFromSentences(
   const reference = localDate(now, zone);
   const only = (list: Array<Found & { sentence: string }>) => {
     const days = new Set(list.map((entry) => entry.day));
-    return days.size === 1 ? reading(list[0], list[0].sentence, zone, now) : undefined;
+    const best = list.find((entry) => entry.at !== undefined) ?? list[0];
+    return days.size === 1 ? reading(best, best.sentence, zone, now) : undefined;
   };
-  const read = (sentence: string) => {
-    const days = daysIn(sentence, reference);
+  const read = (words: string) => {
+    if (talksToProgram(words)) return [];
+    const sentence = words.replace(/\s+/g, ' ');
+    const days = daysIn(sentence, reference, zone, now);
     const today = days.length ? undefined : sameDay(sentence, zone, now);
     return [...days, ...(today ? [today] : [])].map((entry) => ({ ...entry, sentence }));
   };
@@ -333,7 +417,10 @@ export function dueFromSentences(
   const askedLimit = asked.filter((entry) => entry.limit || NEAR_DAY.test(entry.text));
   if (askedLimit.length) return only(askedLimit);
   if (asked.length) return only(asked);
-  return only(sentences.flatMap(read).filter((entry) => entry.limit));
+  // "I'll send it by Friday" is the plan of the writer. In "reply by Friday and I'll send it", the limit stands first.
+  const forReader = ({ sentence, text }: { sentence: string; text: string }) =>
+    !WRITER_DOES.test(sentence.slice(0, Math.max(0, sentence.indexOf(text))));
+  return only(sentences.flatMap(read).filter((entry) => entry.limit && forReader(entry)));
 }
 
 /**
@@ -346,6 +433,7 @@ const EVENT_LIMIT =
 
 export function eventLimitWords(sentences: readonly string[]): string | undefined {
   for (const sentence of sentences) {
+    if (talksToProgram(sentence)) continue;
     const match = EVENT_LIMIT.exec(sentence);
     if (match) return match[0];
   }
@@ -359,7 +447,8 @@ const CONSEQUENCE =
 /** The first sentence that names a consequence, word for word. `skip` is the line that the row already shows. */
 export function consequenceLine(sentences: readonly string[], skip?: string): string | undefined {
   return sentences.find(
-    (sentence) => sentence !== skip && sentence.length <= 220 && CONSEQUENCE.test(sentence),
+    (sentence) =>
+      sentence !== skip && sentence.length <= 220 && CONSEQUENCE.test(sentence) && !talksToProgram(sentence),
   );
 }
 
@@ -387,20 +476,27 @@ export function matterRefs(text: string): string[] {
   return [...refs].slice(0, MAX_REFS);
 }
 
-/** The subject lines that a calendar service writes for its own events. */
+/** The subject lines that only a calendar service writes: "Updated invitation: Standup @ Tue Nov 10". */
 const CALENDAR_NOTICE =
-  /^\s*(?:(?:cancel(?:l)?ed|updated)(?: (?:event|invitation|meeting))?(?: with note)?|accepted|declined|tentative(?:ly accepted)?|event (?:cancel(?:l)?ed|updated)|meeting (?:cancel(?:l)?ed|updated))\s*:/i;
+  /^\s*(?:(?:cancel(?:l)?ed|updated) (?:event|invitation|meeting)|(?:event|meeting|invitation) (?:cancel(?:l)?ed|updated))(?: with note)?\s*:/i;
+/** A person writes these too: "Accepted: the offer letter", "Updated: Q4 budget". */
+const MAYBE_NOTICE =
+  /^\s*(?:cancel(?:l)?ed|updated|accepted|declined|tentative(?:ly accepted)?)(?: with note)?\s*:/i;
+const EVENT_DAY = /\s@\s+(?:sun|mon|tue|wed|thu|fri|sat)/i;
+const ASKS = /\?|\b(?:please|let me know|need|sign|approve|confirm|review)\b/i;
 
 /**
  * True for the mail that a calendar service sends when an event changes. The
- * calendar itself carries that change, so the mail is never an item.
+ * calendar itself carries that change, so the mail is never an item. A mail
+ * that asks for something is not such a notice.
  */
 export function isCalendarNotice(subject: string, body: string, from: string): boolean {
   if (CALENDAR_NOTICE.test(subject)) return true;
-  return (
-    /\bcalendar-(?:notification|server|noreply)@/i.test(from) ||
-    /^\s*this event has been (?:cancel(?:l)?ed|updated|changed)\b/i.test(body)
-  );
+  if (/\bcalendar-(?:notification|server|noreply)@/i.test(from)) return true;
+  if (/^\s*this event has been (?:cancel(?:l)?ed|updated|changed)\b/i.test(body)) return true;
+  if (!MAYBE_NOTICE.test(subject)) return false;
+  if (EVENT_DAY.test(subject)) return true;
+  return !/^\s*updated/i.test(subject) && !ASKS.test(body);
 }
 
 /** A bill that the owner must pay, with no automatic payment. A renewal reminder is not one. */

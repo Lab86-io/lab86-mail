@@ -164,6 +164,9 @@ function words(at: number, zone: string, options: Intl.DateTimeFormatOptions) {
 
 const clock = (at: number, zone: string) =>
   words(at, zone, { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
+const hourOf = (at: number, zone: string) =>
+  Number(words(at, zone, { hour: 'numeric', hourCycle: 'h23' })) +
+  Number(words(at, zone, { minute: 'numeric' })) / 60;
 const longDay = (at: number, zone: string) => words(at, zone, { month: 'long', day: 'numeric' });
 
 interface Days {
@@ -375,7 +378,7 @@ function judge(
       due = {
         at: view.dueAt,
         wholeDay: evidence.dueWholeDay !== false,
-        fact: quoteFact(base, evidence.dueText),
+        fact: quoteFact(base, evidence.dueText, evidence.dueSaidAt, evidence.dueMessageId),
       };
   }
   const dueAt = due?.at ?? view.dueAt;
@@ -480,7 +483,11 @@ function pressureOf(judged: Judged, days: Days): number {
       const hours = timed ? (dueAt - now) / HOUR_MS : 10;
       // On one day the clock decides, and the weight only splits a tie.
       pressure = 0.15 + hours / 48 + weight * (timed ? 0.1 : 0.3) + answer;
-    } else pressure = distance + 0.3 + weight;
+    } else {
+      // On a later day the clock decides too. A limit without a time is the end of the work day.
+      const hour = judged.due && !judged.due.wholeDay ? hourOf(dueAt, days.zone) : 17;
+      pressure = distance + hour / 48 + weight * 0.1;
+    }
   } else if (view.kind === 'change') {
     pressure = !evidence.problem && view.pushLevel === 'none' ? 8 : evidence.problem === 'booking' ? 2 : 0.9;
   } else if (consequence) pressure = 3.6 - 0.1 * Math.min(age, 5);
@@ -520,37 +527,48 @@ function shared(a: Set<string>, b: Set<string>) {
   return [...a].filter((word) => b.has(word)).length;
 }
 
-/** The keys that tie an item to other items about the same matter. */
-function matterKeys(
-  judged: Judged,
-  ownUrls: ReadonlySet<string>,
+/** What an item is, and what its text names. */
+interface MatterNames {
+  /** Two items with one of these are the same item, or notices of one sender. */
+  own: string[];
+  /** The names that other items can point to. */
+  known: string[];
+  /** The names in the text of this item. */
+  named: string[];
+}
+
+function matterNames(
+  { view, evidence }: Judged,
   pulls: ReadonlyMap<string, number>,
-): string[] {
-  const { view, evidence } = judged;
-  if (view.kind === 'code') return [];
-  const keys = view.source === 'calendar' ? [] : [`source:${view.sourceKey}`];
+  ownUrls: ReadonlySet<string>,
+): MatterNames {
+  if (view.kind === 'code') return { own: [], known: [], named: [] };
+  const own = view.source === 'calendar' ? [] : [`source:${view.sourceKey}`];
+  const known: string[] = [];
   const domain = view.askerAddress?.split('@')[1]?.toLowerCase() ?? '';
   // The notices of one sender: the same name at the same domain.
   if (view.kind === 'change')
-    keys.push(`sender:${view.accountId}:${view.asker.trim().toLowerCase()}:${domain}`);
-  if (view.kind === 'rsvp' && view.sourceLabel) keys.push(`event:${view.sourceLabel.toLowerCase()}`);
-  if (view.url && ownUrls.has(view.url)) keys.push(`url:${view.url}`);
+    own.push(`sender:${view.accountId}:${view.asker.trim().toLowerCase()}:${domain}`);
+  if (view.url) own.push(`url:${view.url}`);
+  const issue =
+    view.source === 'atlassian' ? /^[A-Z][A-Z0-9]*-\d+/.exec(view.sourceLabel ?? '')?.[0] : undefined;
+  if (issue) own.push(`key:${issue}`);
   // Two repositories can have the same number, and then "PR 412" is not clear.
   const pull = pullNumber(view);
-  if (pull && pulls.get(pull) === 1) keys.push(`pr:${pull}`);
-  for (const ref of evidence.refs ?? []) {
-    if (ref.startsWith('pr:')) {
-      if (!pull && pulls.get(ref.slice(3)) === 1) keys.push(ref);
-    } else if (ref.startsWith('url:')) {
-      // A link joins only to the item that it opens, never to another mention.
-      if (ownUrls.has(ref.slice(4))) keys.push(ref);
-    } else if (ref.startsWith('key:')) {
-      if (!NOT_A_KEY.test(ref)) keys.push(ref);
-    } else if (ref.startsWith('event:')) keys.push(ref);
+  if (pull && pulls.get(pull) === 1) own.push(`pr:${pull}`);
+  // Two events can have one title, so a title is a name to point to and no identity.
+  if (view.kind === 'rsvp' && view.sourceLabel) known.push(`event:${view.sourceLabel.toLowerCase()}`);
+  const named = (evidence.refs ?? []).flatMap((ref) => {
+    // An issue that names another issue is still its own work, and so is a pull request.
+    if (ref.startsWith('key:')) return issue || NOT_A_KEY.test(ref) ? [] : [ref];
+    if (ref.startsWith('pr:')) return pull || pulls.get(ref.slice(3)) !== 1 ? [] : [ref];
+    // A link joins only to the item that it opens, never to another mention.
+    if (ref.startsWith('url:')) return ownUrls.has(ref.slice(4)) ? [ref] : [];
+    if (ref.startsWith('event:')) return [ref];
     // An invoice or order number means something only at its own company.
-    else if (domain) keys.push(`${ref}@${domain}`);
-  }
-  return keys;
+    return domain ? [`${ref}@${domain}`] : [];
+  });
+  return { own, known: [...own, ...known], named: named.filter((ref) => !own.includes(ref)) };
 }
 
 /** Words that each message can hold, so two messages that share them are not about one thing. */
@@ -613,21 +631,66 @@ function groupMatters(all: Judged[]): Judged[][] {
     while (parent[at] !== at) at = parent[at] = parent[parent[at]];
     return at;
   };
-  const byKey = new Map<string, number>();
+  const join = (index: number, other: number) => {
+    parent[find(index)] = find(other);
+  };
   const pulls = new Map<string, number>();
   for (const { view } of all) {
     const number = pullNumber(view);
     if (number) pulls.set(number, (pulls.get(number) ?? 0) + 1);
   }
   const ownUrls = new Set(all.flatMap(({ view }) => (view.url ? [view.url] : [])));
-  all.forEach((judged, index) => {
-    for (const key of matterKeys(judged, ownUrls, pulls)) {
-      const other = byKey.get(key);
-      if (other === undefined) byKey.set(key, index);
-      else parent[find(index)] = find(other);
+  const names = all.map((judged) => matterNames(judged, pulls, ownUrls));
+  const byOwn = new Map<string, number>();
+  const known = new Map<string, number[]>();
+  names.forEach((entry, index) => {
+    for (const key of entry.own) {
+      const other = byOwn.get(key);
+      if (other === undefined) byOwn.set(key, index);
+      else join(index, other);
     }
+    for (const key of entry.known) known.set(key, [...(known.get(key) ?? []), index]);
   });
-  // Work for a meeting joins the preparation of that meeting when both name the same thing.
+  // Done on a row closes each item of it, so an item joins only when its words
+  // point to one matter. "Can you compare OPS-101 and OPS-202?" stays alone.
+  const byName = new Map<string, number[]>();
+  const pointTo = (index: number) => {
+    const { named } = names[index];
+    const targets = new Set(
+      named
+        .flatMap((ref) => known.get(ref) ?? [])
+        .map(find)
+        .filter((root) => root !== find(index)),
+    );
+    if (targets.size === 1) join(index, [...targets][0]);
+    if (targets.size) return;
+    // No open item has the name: two messages that give the same single name are one matter.
+    const kinds = named.map((ref) => ref.slice(0, ref.indexOf(':')));
+    for (const [at, ref] of named.entries())
+      if (
+        kinds.filter((kind) => kind === kinds[at]).length === 1 &&
+        !known.has(ref) &&
+        !ref.startsWith('event:')
+      )
+        byName.set(ref, [...(byName.get(ref) ?? []), index]);
+  };
+  const isPull = (index: number) => Boolean(pullNumber(all[index].view));
+  // A pull request joins its issue first, so a message that names both sees one
+  // matter. Two pull requests for one issue are two reviews.
+  const pullsOf = new Map<string, number>();
+  names.forEach(({ named }, index) => {
+    if (isPull(index)) for (const ref of named) pullsOf.set(ref, (pullsOf.get(ref) ?? 0) + 1);
+  });
+  all.forEach((_, index) => {
+    if (isPull(index) && names[index].named.every((ref) => pullsOf.get(ref) === 1)) pointTo(index);
+  });
+  all.forEach((_, index) => {
+    if (!isPull(index)) pointTo(index);
+  });
+  for (const [first, ...others] of byName.values()) for (const other of others) join(other, first);
+  // Work for a meeting joins the preparation of that meeting when both name the
+  // same thing. Two requests for one meeting are two pieces of work, so neither joins.
+  const forMeeting = new Map<number, number[]>();
   all.forEach((judged, index) => {
     if (!judged.limitEvent) return;
     const prepare = all.findIndex(
@@ -640,15 +703,16 @@ function groupMatters(all: Judged[]): Judged[][] {
     if (prepare < 0) return;
     const other = all[prepare].view;
     if (shared(tokens(judged.view.title), tokens(`${other.title} ${other.excerpt ?? ''}`)) >= 2)
-      parent[find(index)] = find(prepare);
+      forMeeting.set(prepare, [...(forMeeting.get(prepare) ?? []), index]);
   });
+  for (const [prepare, work] of forMeeting) if (new Set(work.map(find)).size === 1) join(work[0], prepare);
   // A chat message about a mail or a document of the same person is one matter with it.
   all.forEach((judged, index) => {
     const target = pointsTo(judged, all);
     if (target < 0) return;
     // The mail leads the message about it. The person who asks leads the document.
     (all[target].view.source === 'mail' ? judged : all[target]).pointer = true;
-    parent[find(index)] = find(target);
+    join(index, target);
   });
   const groups = new Map<number, Judged[]>();
   all.forEach((judged, index) => {
@@ -758,7 +822,10 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   else if (evidence.state === 'review_requested')
     add(`${view.asker} waits for your review.`, stateFact(view, 'Review requested', sourceAt));
   else if (view.source === 'atlassian')
-    add('This issue is assigned to you.', stateFact(view, 'Assigned to you', sourceAt));
+    if (evidence.named)
+      // The tracker names the user as the assignee, or this is only an issue that asks for work.
+      add('This issue is assigned to you.', stateFact(view, 'Assigned to you', sourceAt));
+    else add(`Changed in Jira ${ago(sourceAt, days)}.`, stateFact(view, 'Changed', sourceAt));
   else if (view.source === 'granola')
     add(
       `From the notes of “${clip(view.sourceLabel || 'your meeting', 60)}”, ${ago(sourceAt, days)}.`,

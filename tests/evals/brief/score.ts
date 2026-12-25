@@ -41,6 +41,7 @@ export interface WorldScore {
   misses: Miss[];
   /** A quote or an event name that the source does not hold. Must be empty. */
   ungrounded: string[];
+  unstatedDues: string[];
   /** The Home rows, in order: the item, its words, and its reason. */
   home: Array<{ item: string; what: string; why: string; due: string; step: string; joined: string[] }>;
 }
@@ -129,7 +130,10 @@ const words = (view: ObligationView) => ({
 const plain = (text: string) =>
   text.replace(/\s+/g, ' ').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").trim().toLowerCase();
 
-/** Every cited fact must be in a source of the world, word for word. */
+/**
+ * Every cited fact must be in a source of the world, word for word. A quote
+ * of a mail must be in the message that the fact names, not only in the thread.
+ */
 function ungroundedFacts(reading: WorldReading): string[] {
   const bad: string[] = [];
   const events = reading.world.items.filter((item) => item.source.type === 'event');
@@ -143,13 +147,29 @@ function ungroundedFacts(reading: WorldReading): string[] {
     for (const fact of [recommendation.fact, recommendation.due?.fact]) {
       if (!fact) continue;
       const text = plain(fact.text).replace(/…$/, '').trim();
-      if (fact.kind === 'quote' && !sources.some((id) => plain(reading.textOf(id)).includes(text)))
-        bad.push(`${sources[0]}: "${fact.text}"`);
+      const cited = fact.messageId
+        ? [reading.messageOf(fact.messageId)]
+        : sources.map((id) => reading.textOf(id));
+      if (fact.kind === 'quote' && !cited.some((words) => plain(words).includes(text)))
+        bad.push(`${sources[0]}: "${fact.text}"${fact.messageId ? ` in ${fact.messageId}` : ''}`);
       if (fact.kind === 'event' && !events.some((item) => plain(reading.textOf(item.id)).includes(text)))
         bad.push(`${sources[0]}: event "${fact.text}"`);
     }
   }
   return bad;
+}
+
+/** Each due time that the set does not state: "item time". A person read this list once, and the test keeps it. */
+function unstatedDues({ snapshot, itemOf, now }: WorldReading): string[] {
+  return snapshot.items
+    .filter((view) => isOpen(view) && view.recommendation?.due)
+    .flatMap((view) => {
+      const item = itemOf(view);
+      const shown = shownDue(view, now);
+      if (!item || !shown || (item.expect.due !== undefined && dueRight(shown, item.expect.due))) return [];
+      return [`${item.id} ${shown}`];
+    })
+    .sort();
 }
 
 export function scoreWorld(reading: WorldReading): WorldScore {
@@ -239,6 +259,7 @@ export function scoreWorld(reading: WorldReading): WorldScore {
     parts,
     misses,
     ungrounded: ungroundedFacts(reading),
+    unstatedDues: unstatedDues(reading),
     home: rows.map((row) => ({
       item: row.item?.id ?? '?',
       ...words(row.lead),

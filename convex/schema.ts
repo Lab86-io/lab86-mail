@@ -3446,6 +3446,8 @@ export default defineSchema({
         dueText: v.optional(v.string()),
         dueWholeDay: v.optional(v.boolean()),
         dueField: v.optional(v.boolean()),
+        dueSaidAt: v.optional(v.number()),
+        dueMessageId: v.optional(v.string()),
         eventLimit: v.optional(v.string()),
         reason: v.optional(v.string()),
         reasonAt: v.optional(v.number()),
@@ -3515,6 +3517,8 @@ export default defineSchema({
         previousCorrection: v.optional(v.any()),
         // A reply that waits in the outbox: Undo cancels the send first.
         pendingId: v.optional(v.string()),
+        // This answer changed the count of its sender, so Undo takes one back.
+        counted: v.optional(v.boolean()),
       }),
     ),
     createdAt: v.number(),

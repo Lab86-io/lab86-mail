@@ -10,6 +10,7 @@ import {
 import schema from '../convex/schema';
 import type { JevAssessment } from '../lib/jev/contract';
 import type { NeedsYouSnapshot } from '../lib/obligations/contract';
+import type { SenderSignals } from '../lib/obligations/recommend';
 import { assessment } from './fixtures/jev';
 
 // The recommendations on the Convex side (docs/recommendations.md): the
@@ -115,7 +116,13 @@ const small = (t: T, kind: string) =>
       .unique(),
   );
 const agenda = async (t: T) => (await small(t, 'needsYouAgenda'))?.doc?.events ?? [];
-const senders = async (t: T) => (await small(t, 'needsYouSignals'))?.doc?.senders ?? {};
+const senders = async (t: T): Promise<Record<string, unknown>> =>
+  Object.fromEntries(
+    ((await small(t, 'needsYouSignals'))?.doc?.senders ?? []).map(({ key, ...entry }: { key: string }) => [
+      key,
+      entry,
+    ]),
+  );
 const snapshot = (t: T) =>
   t.withIdentity({ subject: USER }).query(ob.needsYou, {}) as Promise<NeedsYouSnapshot>;
 
@@ -299,5 +306,42 @@ describe('what the user did with a sender', () => {
     await t.mutation((internal as any).obligations.sweep, {});
     await t.mutation(ob.act, { ...scope, id: String(code), action: 'done' });
     expect(await senders(t)).toEqual({ 'news@shop.test': { ignored: 1, at: NOW } });
+  });
+
+  test('one tap on two notices counts once, and its Undo takes back one; any name is a sender', async () => {
+    const t = await harness();
+    const add = (id: string) =>
+      t.run((ctx) =>
+        ctx.db.insert('obligations', {
+          userId: USER,
+          kind: 'action',
+          source: 'slack',
+          sourceKey: `slack:${id}`,
+          title: 'Can you look at the draft?',
+          asker: 'José Díaz',
+          why: 'José Díaz asks.',
+          due: 'none',
+          probability: 0.9,
+          state: 'open',
+          pushLevel: 'none',
+          openedAt: NOW - HOUR,
+          createdAt: NOW - HOUR,
+          updatedAt: NOW - HOUR,
+        } as any),
+      );
+    const [old, first, second] = [await add('0'), await add('1'), await add('2')];
+    const act = (id: unknown, action: string) => t.mutation(ob.act, { ...scope, id: String(id), action });
+    const handled = async () => ((await senders(t))['slack:josé díaz'] as SenderSignals | undefined)?.handled;
+    expect(await act(old, 'done')).toMatchObject({ ok: true });
+    setSystemTime(new Date(NOW + 60_000));
+    await act(first, 'done');
+    await act(second, 'done');
+    expect(await handled()).toBe(2);
+    setSystemTime(new Date(NOW + 65_000));
+    await act(first, 'undo');
+    await act(second, 'undo');
+    expect(await handled()).toBe(1);
+    // The snapshot reads the saved list again.
+    expect((await snapshot(t)).items.filter((item) => item.state === 'open')).toHaveLength(2);
   });
 });

@@ -27,6 +27,7 @@ import {
   isOpenBill,
   localDate,
   matterRefs,
+  talksToProgram,
   usableZone,
   ymd,
 } from './evidence';
@@ -82,6 +83,9 @@ export interface RowEvidence {
   dueWholeDay?: boolean;
   /** The due time is a field of the source system, not words of its text. */
   dueField?: boolean;
+  /** The time and the message of `dueText`, when a later message of the thread gives it. */
+  dueSaidAt?: number;
+  dueMessageId?: string;
   /** The words that name an event as the limit: "before the board call". */
   eventLimit?: string;
   /** The sentence that says what stops, ends, or costs. */
@@ -391,7 +395,8 @@ function promiseClause(sentence: string): string | undefined {
 
 /** The sentence of the evidence that says what is owed, or undefined. */
 function askOf(all: readonly string[], kind: ObligationKind): Ask | undefined {
-  const find = (test: (sentence: string) => boolean) => all.findIndex(test);
+  const find = (test: (sentence: string) => boolean) =>
+    all.findIndex((sentence) => !talksToProgram(sentence) && test(sentence));
   const first = (...tests: Array<(sentence: string) => boolean>) => {
     for (const test of tests) {
       const index = find(test);
@@ -549,10 +554,14 @@ function mailEvidence(
     })),
   ].reverse();
   let due: DueReading | undefined;
+  let dueSource: { at: number; id?: string } | undefined;
   let eventLimit: string | undefined;
   let reason: { text: string; at: number; id?: string } | undefined;
   for (const source of sources) {
-    due ??= dueFromSentences(source.lines, source.ask, timezone, source.at);
+    if (!due) {
+      due = dueFromSentences(source.lines, source.ask, timezone, source.at);
+      if (due) dueSource = source;
+    }
     eventLimit ??= kind === 'change' ? undefined : eventLimitWords(source.lines);
     const line = reason ? undefined : consequenceLine(source.lines, ask?.sentence);
     if (line) reason = { text: line, at: source.at, ...(source.id ? { id: source.id } : {}) };
@@ -575,6 +584,9 @@ function mailEvidence(
     ...(due ? { due } : {}),
     evidence: {
       ...(due ? { dueText: due.text, dueWholeDay: due.wholeDay } : {}),
+      ...(dueSource?.id && dueSource.id !== message?.id
+        ? { dueSaidAt: dueSource.at, dueMessageId: dueSource.id }
+        : {}),
       ...(eventLimit ? { eventLimit } : {}),
       ...(reason
         ? { reason: reason.text, reasonAt: reason.at, ...(reason.id ? { reasonMessageId: reason.id } : {}) }

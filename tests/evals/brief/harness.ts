@@ -183,6 +183,8 @@ export interface WorldReading {
   itemOf: (view: ObligationView) => EvalItem | undefined;
   /** The full source text of an eval item, for the check that a quote is real. */
   textOf: (id: string) => string;
+  /** The subject and the words of one mail message, by its id. */
+  messageOf: (messageId: string) => string;
 }
 
 const ownerAddress = (item: EvalItem) =>
@@ -504,6 +506,16 @@ export async function runWorld(world: EvalWorld, book: AnswerBook): Promise<Worl
       .withIdentity({ subject: USER })
       .query((api as any).obligations.needsYou, {})) as NeedsYouSnapshot;
     const texts = new Map(world.items.map((item) => [item.id, sourceText(item)]));
+    const messages = new Map(
+      world.items.flatMap(({ id, source }) =>
+        source.type === 'mail'
+          ? source.messages.map((entry, index): [string, string] => [
+              `${id}-m${index + 1}`,
+              `${source.subject}\n${entry.body}`,
+            ])
+          : [],
+      ),
+    );
     return {
       world,
       snapshot,
@@ -516,6 +528,7 @@ export async function runWorld(world: EvalWorld, book: AnswerBook): Promise<Worl
             (view.url ? urlOf(item) === view.url : false),
         ),
       textOf: (id) => texts.get(id) ?? '',
+      messageOf: (messageId) => messages.get(messageId) ?? '',
     };
   } finally {
     clock.restore();

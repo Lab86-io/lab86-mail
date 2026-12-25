@@ -68,6 +68,8 @@ for (const [name, worlds] of Object.entries(EVAL_SETS)) {
     for (const miss of score.misses)
       console.log(`  miss ${miss.part}: ${miss.item} (${miss.about}): ${miss.got}, wanted ${miss.wanted}`);
     for (const fact of score.ungrounded) console.log(`  NOT IN THE SOURCE: ${fact}`);
+    if (!has('--quiet'))
+      for (const due of score.unstatedDues) console.log(`  due time that the set does not state: ${due}`);
   }
   if (!scores.length) continue;
   reports[name] = totalScore(scores);
