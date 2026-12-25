@@ -51,7 +51,7 @@ struct NativeWorkbookPreview: View {
                                     .font(cell.isFormula ? .body.monospaced() : .body)
                                     .textSelection(.enabled)
                                 if cell.isFormula {
-                                    Text("Formula · not calculated in this preview")
+                                    Text("Formula, not calculated in this preview")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -64,7 +64,7 @@ struct NativeWorkbookPreview: View {
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("\(sheet.name) · \(sheet.rowCount) rows × \(sheet.columnCount) columns")
+                    Text("\(sheet.name), \(sheet.rowCount) rows × \(sheet.columnCount) columns")
                 } footer: {
                     if sheet.cells.count > 500 {
                         Text("Showing the first 500 populated cells. The full workbook is available in the web editor.")

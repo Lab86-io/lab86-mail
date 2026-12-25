@@ -161,7 +161,7 @@ struct AISettingsView: View {
             if fastModel.isEmpty, let first = fastOptions.first { fastModel = first.id }
             if let plan = result["entitlement"]?["plan"]?.stringValue {
                 let status = result["entitlement"]?["status"]?.stringValue
-                planLabel = [plan.capitalized, status].compactMap { $0 }.joined(separator: " · ")
+                planLabel = [plan.capitalized, status].compactMap { $0 }.joined(separator: ", ")
             }
             if let status = result["usage"]?["status"]?.stringValue {
                 usageLabel = status.replacingOccurrences(of: "_", with: " ").capitalized

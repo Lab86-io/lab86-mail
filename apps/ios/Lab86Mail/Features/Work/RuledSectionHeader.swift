@@ -21,7 +21,7 @@ struct RuledSectionHeader: View {
                     headingRow
                     Text(hint)
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
@@ -30,7 +30,7 @@ struct RuledSectionHeader: View {
                     if let hint {
                         Text(hint)
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)

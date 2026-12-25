@@ -217,11 +217,11 @@ struct FormQuestionCard: View {
         case .dismissed:
             Text(Self.dismissedLine)
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         case .skipped:
             Text(Self.skippedLine)
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
     }
 

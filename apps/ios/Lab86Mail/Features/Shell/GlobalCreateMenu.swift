@@ -64,12 +64,12 @@ enum GlobalCreateMenuPolicy {
             // system search field; a floating copy would double the control
             // and overlap the search bar.
             return false
-        case .chat, .files, .needsYou, .agents:
-            // Chat's composer and Files' native toolbar own their create
-            // controls. Needs you is a list of things to answer, and its
+        case .chat, .files, .needsYou, .agents, .calendar:
+            // Chat's composer and the bars of Files and Calendar own their
+            // create controls. Needs you is a list of things to answer, and its
             // Undo notice sits at the foot of the page.
             return false
-        case .today, .tasks, .calendar, .work:
+        case .today, .tasks, .work:
             return true
         }
     }

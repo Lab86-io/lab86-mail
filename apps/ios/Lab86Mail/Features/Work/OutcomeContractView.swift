@@ -52,7 +52,7 @@ struct OutcomeContractView: View {
                                 if let satisfiedBy = proof.satisfiedBy {
                                     Text(satisfiedBy)
                                         .font(.caption2)
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                             Spacer(minLength: 0)
@@ -70,7 +70,7 @@ struct OutcomeContractView: View {
                         .padding(.bottom, 6)
                     Text("Albatross may close this")
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                     Text(contract.closeWhenLabel)
                         .font(.caption.weight(.medium))
                 }
@@ -106,7 +106,7 @@ struct ProofTimelineView: View {
                 Text("Proof").font(.footnote.weight(.semibold))
                 Text("What Albatross has seen that bears on whether this is done.")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
 
             Text(standing.label)
@@ -152,7 +152,7 @@ struct ProofTimelineView: View {
                             }
                             Text(footnote(for: row))
                                 .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                         }
                         .padding(.bottom, 12)
                         .opacity(row.isRejected ? 0.6 : 1)

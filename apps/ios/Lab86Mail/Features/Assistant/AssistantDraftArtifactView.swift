@@ -340,7 +340,7 @@ struct AssistantDraftArtifactContent: View {
                                 Task { await store.removeAttachment(at: offset, from: key, ownerID: ownerID) }
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(.secondary)
                                     .frame(width: 44, height: 44)
                                     .contentShape(.rect)
                             }

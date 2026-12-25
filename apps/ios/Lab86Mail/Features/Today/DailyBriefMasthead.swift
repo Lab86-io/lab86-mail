@@ -266,7 +266,7 @@ struct DailyBriefServiceFooter: View {
                     Label(service.label, systemImage: service.symbol)
                         .labelStyle(.iconOnly)
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }

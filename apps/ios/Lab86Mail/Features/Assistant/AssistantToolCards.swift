@@ -676,7 +676,7 @@ struct AssistantToolCardView: View {
                                     if let date = email.date {
                                         Text(date.formatted(date: .abbreviated, time: .shortened))
                                             .font(.caption2)
-                                            .foregroundStyle(.tertiary)
+                                            .foregroundStyle(.secondary)
                                     }
                                 }
                                 Text(email.subject)
@@ -707,7 +707,7 @@ struct AssistantToolCardView: View {
                                 .foregroundStyle(environment.theme.accentColor)
                         }
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .padding(13)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -838,7 +838,7 @@ struct AssistantToolCardView: View {
                             Spacer(minLength: 0)
                             Text(post.network == "x" ? "X" : post.network.capitalized)
                                 .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                         }
                         if let text = post.text {
                             Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)

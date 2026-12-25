@@ -91,7 +91,7 @@ struct RunBlockView: View {
             if continues {
                 Text(RunBlockCopy.continuedLine(at: run.createdAt))
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             header
             switch state {
@@ -136,14 +136,14 @@ struct RunBlockView: View {
                 if showsBlanks {
                     Text(StepRunCopy.triggerLine(run))
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(RunBlockCopy.headline(run))
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(headlineColor)
                     Text("· \(StepRunCopy.triggerLine(run))")
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             // A goal run never repeats the Work title; at work, while the
@@ -631,7 +631,7 @@ struct RunBlockView: View {
                         .foregroundStyle(.secondary)
                     Text("\(run.log.count)")
                         .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

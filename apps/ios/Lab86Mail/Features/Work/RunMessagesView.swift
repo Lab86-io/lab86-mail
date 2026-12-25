@@ -49,7 +49,7 @@ struct RunMessagesView: View {
                     .foregroundStyle(.secondary)
                 Text("\(messages.count)")
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         }
     }

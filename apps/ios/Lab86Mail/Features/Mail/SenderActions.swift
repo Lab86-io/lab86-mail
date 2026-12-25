@@ -291,7 +291,7 @@ struct SenderCleanupView: View {
                 if !row.reason.isEmpty {
                     Text(row.reason)
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
             }
