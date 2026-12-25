@@ -841,6 +841,43 @@ export const ObligationDueSchema = z.enum(OBLIGATION_DUES);
 export const ObligationPushLevelSchema = z.enum(PUSH_LEVELS);
 export const ObligationCloseReasonSchema = z.enum(OBLIGATION_CLOSE_REASONS);
 
+// The recommendation of an open item (docs/recommendations.md). The kinds and
+// the place are plain strings: a build that does not know a new value reads it
+// and falls back to the item itself.
+export const RecommendationFactSchema = z.object({
+  kind: z.string().min(1),
+  text: z.string(),
+  source: z.string().min(1),
+  sourceKey: z.string().min(1),
+  messageId: z.string().min(1).optional(),
+  eventId: z.string().min(1).optional(),
+  at: epochMs.optional(),
+});
+
+export const RecommendedStepSchema = z.object({
+  kind: z.string().min(1),
+  label: z.string().min(1),
+  prepared: z.boolean(),
+  accountId: optionalIdentifier,
+  threadId: z.string().min(1).optional(),
+  messageId: z.string().min(1).optional(),
+  eventId: z.string().min(1).optional(),
+  workId: optionalIdentifier,
+  url: z.string().optional(),
+});
+
+export const RecommendationSchema = z.object({
+  what: z.string(),
+  why: z.string().optional(),
+  fact: RecommendationFactSchema.optional(),
+  due: z.object({ at: epochMs, wholeDay: z.boolean(), fact: RecommendationFactSchema }).optional(),
+  confidence: z.number(),
+  place: z.string().min(1),
+  rank: z.number().int(),
+  step: RecommendedStepSchema,
+  related: z.array(identifier),
+});
+
 export const ObligationViewSchema = z.object({
   id: identifier,
   kind: ObligationKindSchema,
@@ -874,6 +911,7 @@ export const ObligationViewSchema = z.object({
     .optional(),
   snoozedUntil: epochMs.optional(),
   draftReady: z.boolean().optional(),
+  recommendation: RecommendationSchema.optional(),
   createdAt: epochMs,
   updatedAt: epochMs,
   closedAt: epochMs.optional(),

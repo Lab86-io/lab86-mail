@@ -6,6 +6,7 @@
 import type { ObligationView } from './contract';
 import type { NeedsYouEntry, NeedsYouExtraLike, NeedsYouGroup } from './groups';
 import { isClosedObligation } from './groups';
+import { pickedRows } from './picks';
 import { TODAY_NEEDS_YOU_CAP } from './surfaces';
 
 // ---- The rows of the list ---------------------------------------------------
@@ -67,6 +68,15 @@ export function todayRows<T extends NeedsYouExtraLike>(
   groups: readonly NeedsYouGroup<T>[],
   cap = TODAY_NEEDS_YOU_CAP,
 ): TodayRows<T> {
+  // The server chose the rows and their order (docs/recommendations.md).
+  const picked = pickedRows(groups);
+  if (picked)
+    return {
+      rows: picked.rows.slice(0, cap),
+      more: Math.max(0, picked.rows.length - cap) + picked.rest,
+      open: picked.rows.length + picked.rest,
+      dueToday: picked.rows.filter((row) => row.urgent).length,
+    };
   const active = groups.filter((group) => group.id !== 'closed_today' && group.id !== 'waiting');
   const urgent = active.filter((group) => group.id === 'now' || group.id === 'today');
   const later = active.filter((group) => group.id !== 'now' && group.id !== 'today');
