@@ -172,8 +172,9 @@ export async function startObligationInAlbatross(
   if (view.kind === 'code') throw new ObligationApiError('A sign-in code cannot start an Albatross.', 400);
   if (!isOpenObligation(view)) throw new ObligationApiError('This item is already closed.', 409);
   // A retry from Home must not accidentally steer a run that the first tap
-  // already started. Other entry points explicitly ask to continue existing work.
-  if (homeVersion !== undefined && (view.updatedAt !== homeVersion || view.workId))
+  // already started. An instruction is different: the user wrote it for the item
+  // that they saw, and its work can already exist.
+  if (homeVersion !== undefined && (view.updatedAt !== homeVersion || (view.workId && !instruction)))
     throw new ObligationApiError('This item changed. Refresh before starting work.', 409);
   const text = obligationAlbatrossText(view, instruction);
 

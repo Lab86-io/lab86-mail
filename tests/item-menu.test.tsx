@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import type { DurablePendingSend } from '../components/compose/PendingSendProvider';
+import { PendingSendToast } from '../components/compose/PendingSendToast';
 import { appItemActionDeps } from '../components/item-actions/deps';
 import { ItemActionBar } from '../components/item-actions/ItemActionBar';
 import { ItemDialogHost } from '../components/item-actions/ItemDialogs';
@@ -12,6 +14,7 @@ import { scheduleSubject, TodaySchedule } from '../components/needs-you/TodaySch
 import { factSubject, WorthKnowing } from '../components/needs-you/WorthKnowing';
 import { TaskActions, taskHandlers, taskSubject } from '../components/tasks/TaskActions';
 import { DropdownMenu } from '../components/ui/dropdown-menu';
+import { useClientStore } from '../lib/client-state';
 import { itemActions } from '../lib/item-actions/rules';
 import type { ItemActionDeps } from '../lib/item-actions/run';
 import { SAMPLE_ITEMS, SAMPLE_NOW, SAMPLE_ZONE } from '../lib/item-actions/samples';
@@ -294,17 +297,52 @@ describe('a task', () => {
     expect(taskSubject({ ...card, completedAt: 7 }).facts?.completed).toBe(true);
   });
 
-  test('the card shows Done with Undo; a viewer can only open it and ask', async () => {
+  test('a finished card moves to Done and takes its buttons away; Undo is in the toast and puts it back', async () => {
+    const answer = Promise.withResolvers<unknown>();
+    const moves: unknown[] = [];
+    const { told, notify } = notifier();
+    const own = await render(
+      <TaskActions
+        card={{ ...card, columnId: 'doing', order: 2048 }}
+        canEdit
+        save={() => answer.promise}
+        move={async (to) => moves.push(to)}
+        onOpen={() => undefined}
+        menuOnly={false}
+        notify={notify}
+      />,
+    );
+    await press(own, 'Mark done');
+    expect(told.at(-1)).toMatchObject({ kind: 'success', text: 'Done' });
+    // The live board draws the card in the other column before the answer comes.
+    await act(async () => own.unmount());
+    await act(async () => answer.resolve({ card: { columnId: 'done' } }));
+    expect(told.at(-1)?.action?.label).toBe('Undo');
+    await act(async () => told.at(-1)?.action?.onClick());
+    // The same column and the same place, and not the first open column.
+    expect(moves).toEqual([{ columnId: 'doing', beforeOrder: 2047.5, afterOrder: 2048.5 }]);
+    expect(told.at(-1)?.text).toBe('Undone');
+  });
+
+  test('a board with no Done column opens the card again; a viewer can only open it and ask', async () => {
     const saves: unknown[] = [];
     let opened = 0;
+    const { told, notify } = notifier();
     const save = async (patch: unknown) => saves.push(patch);
     const own = await render(
-      <TaskActions card={card} canEdit save={save} onOpen={() => (opened += 1)} menuOnly={false} />,
+      <TaskActions
+        card={card}
+        canEdit
+        save={save}
+        onOpen={() => (opened += 1)}
+        menuOnly={false}
+        notify={notify}
+      />,
     );
     expect(buttons(own)[0]).toBe('Mark done');
     await press(own, 'Mark done');
     expect(saves).toHaveLength(1);
-    await press(own, 'Undo');
+    await act(async () => told.at(-1)?.action?.onClick());
     expect(saves.at(-1)).toEqual({ completedAt: null });
 
     const viewer = await render(
@@ -383,5 +421,46 @@ describe('a Needs you item outside its list', () => {
     handlers.open_draft?.({});
     expect(replies).toEqual([item.id, item.id]);
     expect(ledgerHandlers(item, ledger).reply).toBeUndefined();
+  });
+});
+
+describe('a message that waits to go out', () => {
+  const draft = { subject: 'Offer for Northwind', to: 'dana@example.com', account: 'acct_alex' };
+  const toast = (status: DurablePendingSend['status'], now = SAMPLE_NOW) =>
+    render(
+      <PendingSendToast
+        record={
+          {
+            id: 'outbox:1',
+            fireAt: SAMPLE_NOW,
+            undoSeconds: 10,
+            status,
+            draft,
+          } as unknown as DurablePendingSend
+        }
+        now={now}
+        cancelling={false}
+        onUndo={() => undefined}
+        onRestore={() => undefined}
+      />,
+    );
+
+  test('a send that nobody can confirm leads to Sent, and never to a second send', async () => {
+    const shown = await toast('unknown');
+    expect(textOf(shown.root)).toContain('Not confirmed. It can be sent already.');
+    expect(buttons(shown)).toContain('Check Sent');
+    expect(buttons(shown)).not.toContain('Undo send');
+    const menu = shown.root.findByType(ItemMenu).props;
+    expect(menu.item.facts.outcome).toBe('uncertain');
+    expect(menu.exclude).toContain('send_again');
+    await press(shown, 'Check Sent');
+    expect(useClientStore.getState()).toMatchObject({ primaryView: 'mail', query: 'in:sent' });
+  });
+
+  test('before its time, and after a failure, the buttons stay as they were', async () => {
+    expect(buttons(await toast('unknown', SAMPLE_NOW - 5_000))).toContain('Undo send');
+    expect(buttons(await toast('failed'))).toContain('Restore draft');
+    const cancelled = await toast('cancelled');
+    expect(cancelled.root.findAllByType(ItemMenu)).toHaveLength(0);
   });
 });

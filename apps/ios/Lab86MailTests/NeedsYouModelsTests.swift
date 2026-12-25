@@ -145,6 +145,10 @@ struct NeedsYouModelsTests {
         ]))
         #expect(ObligationAction.notMine.body == .object(["action": .string("not_mine")]))
         #expect(ObligationAction.undo.body == .object(["action": .string("undo")]))
+        #expect(
+            ObligationAction.rsvp(.yes, version: 12).body
+                == .object(["action": .string("rsvp"), "response": .string("yes"), "version": .number(12)])
+        )
         #expect(ObligationAction.rsvp(.maybe).body == .object(["action": .string("rsvp"), "response": .string("maybe")]))
         #expect(ObligationAction.done.noticeWord == "Done")
         #expect(ObligationAction.notMine.noticeWord == "Not mine")

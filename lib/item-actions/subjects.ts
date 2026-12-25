@@ -2,6 +2,7 @@
 // keeps its own data: it only names what the actions need.
 
 import type { ItemSubject } from './contract';
+import { holdsSignInCode } from './rules';
 
 /** Only a link that a browser can open safely becomes an action. */
 function httpsLink(raw: string | undefined): string | undefined {
@@ -15,7 +16,19 @@ function httpsLink(raw: string | undefined): string | undefined {
 /** A row of a mail list, or the mail that is open. */
 export function mailSubject(
   kind: 'mail_row' | 'mail_open',
-  mail: { accountId: string; threadId: string; messageId?: string; subject?: string; from?: string },
+  mail: {
+    accountId: string;
+    threadId: string;
+    messageId?: string;
+    subject?: string;
+    from?: string;
+    /** The first words of the mail: a sign-in code is often there, and not in the subject. */
+    preview?: string;
+    /** The smart category of the thread. */
+    category?: string;
+    /** The reader read the whole thread, and a message of it holds a code. */
+    signInCode?: boolean;
+  },
 ): ItemSubject {
   return {
     kind,
@@ -26,6 +39,9 @@ export function mailSubject(
     accountId: mail.accountId,
     threadId: mail.threadId,
     ...(mail.messageId ? { messageId: mail.messageId } : {}),
+    ...(mail.signInCode || mail.category === 'codes' || holdsSignInCode(mail.subject, mail.preview)
+      ? { facts: { signInCode: true } }
+      : {}),
   };
 }
 
@@ -45,12 +61,14 @@ export function fileSubject(file: { id: string; name: string; webUrl?: string },
   return { kind: 'file', id: file.id, title: file.name, place, ...(url ? { url } : {}) };
 }
 
-/** A send that did not go out. */
+/** A send that did not go out, or that nobody can confirm. */
 export function failedSendSubject(send: {
   id: string;
   subject?: string;
   to?: string;
   account?: string;
+  /** The provider got it, and then no answer came back: it can be out already. */
+  uncertain?: boolean;
 }): ItemSubject {
   return {
     kind: 'failed_send',
@@ -58,7 +76,7 @@ export function failedSendSubject(send: {
     title: send.subject?.trim() || send.to?.trim() || 'Your message',
     ...(send.to ? { from: send.to } : {}),
     ...(send.account ? { accountId: send.account } : {}),
-    facts: { outcome: 'failed' },
+    facts: { outcome: send.uncertain ? 'uncertain' : 'failed' },
   };
 }
 

@@ -1,11 +1,12 @@
 // The item that the user gave to Ask. The first message of a conversation
 // carries it, and it stays with that conversation, so "it" keeps its meaning in
-// the next message. It is memory only: a reload starts without it, and the
-// message itself still names the item.
+// the next message. It is memory only: a reload starts without it. The message
+// holds no title, because the title is the word of another person.
 
 import { useClientStore } from '../client-state';
 import type { ItemSubject } from './contract';
 import { askContext, askMessage } from './delegation';
+import { isSecretItem } from './rules';
 
 interface Waiting {
   item: ItemSubject;
@@ -23,6 +24,7 @@ export function askAboutItem(
   instruction: string,
   ask: (prompt: string) => boolean = (prompt) => useClientStore.getState().askAssistant(prompt),
 ): boolean {
+  if (isSecretItem(item)) return false;
   const message = askMessage(item, instruction);
   if (!ask(message)) return false;
   waiting = { item, message };

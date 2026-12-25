@@ -43,6 +43,59 @@ export function shortName(from: string | undefined): string {
   return words.length === 2 && words.every((word) => /^\p{Lu}[\p{Ll}'’-]+$/u.test(word)) ? words[0] : name;
 }
 
+/**
+ * The name for an instruction. A sender chooses the display name, so only a
+ * short, plain name goes in. Anything else could be read as an order.
+ */
+export function plainName(from: string | undefined): string {
+  const name = shortName(from);
+  const plain = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’.&-]*(?: [\p{L}\p{M}\p{N}'’.&-]+){0,2}$/u;
+  return name.length <= 32 && plain.test(name) ? name : '';
+}
+
+const CODE_NOUN = String.raw`(?:(?:one[-\s]?time|verification|security|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor)\s+(?:code|passcode|password|pin)|passcode|otp)`;
+// Four to eight letters and digits with a digit in it, and not a year.
+const CODE_VALUE = String.raw`(?!(?:19|20)\d\d\b)(?=[a-z]*\d)[a-z0-9]{4,8}`;
+const NAMES_CODE = new RegExp(String.raw`\b${CODE_NOUN}\b`, 'i');
+const SHOWS_CODE = [
+  new RegExp(String.raw`\b${CODE_NOUN}\b[\s\S]{0,60}?\b${CODE_VALUE}\b`, 'i'),
+  new RegExp(String.raw`\b${CODE_VALUE}\b[^.\n]{0,40}\b${CODE_NOUN}\b`, 'i'),
+  /\b(?:your|the) (?:[\w'’.-]+ ){0,3}code(?: is|:)?\s+\d{4,8}\b/i,
+  /\b\d{4,8} is your (?:[\w'’.-]+ ){0,3}code\b/i,
+  /\b(?:enter|use) (?:code )?\d{4,8}\b[^.\n]{0,60}\b(?:sign|log|verif)/i,
+];
+
+/**
+ * True when a mail holds a sign-in code. The subject only has to name one. The
+ * text must show it, because each bank writes "never share your security code".
+ * This errs on the safe side: a wrong yes takes "Make a task" and "Ask" from
+ * one mail, and a wrong no gives a secret away.
+ */
+export function holdsSignInCode(subject: string | undefined, text?: string): boolean {
+  if (subject && NAMES_CODE.test(subject)) return true;
+  const words = `${subject || ''}\n${text || ''}`.replace(/\b(\d{3})[ -](\d{3})\b/g, '$1$2');
+  return SHOWS_CODE.some((pattern) => pattern.test(words));
+}
+
+const MAIL_KINDS: ReadonlySet<ItemKind> = new Set(['mail_row', 'mail_open', 'snoozed_mail', 'agent_result']);
+
+/** A sign-in code, or the mail that holds one, in any place that shows it. */
+export function isSecretItem(item: ItemSubject): boolean {
+  return (
+    item.kind === 'code' ||
+    Boolean(item.facts?.signInCode) ||
+    (MAIL_KINDS.has(item.kind) && holdsSignInCode(item.title))
+  );
+}
+
+/** What gives an item to Albatross or copies its words into a task. A secret item has none of these. */
+export const SHARES_ITEM: ReadonlySet<ItemActionId> = new Set([
+  'ask',
+  'prepare',
+  'check_impact',
+  'make_task',
+]);
+
 // The first word of the title names the work: "Pay the August invoice".
 const VERBS: Array<[RegExp, ItemVerb]> = [
   [/^(?:pay|settle)\b/i, 'pay'],
@@ -156,7 +209,7 @@ function weekday(ms: number, timezone: string | undefined) {
  * The times that "Remind me" offers. Each one is a whole label, so the menu
  * needs no second level: "Remind me later today", "Remind me tomorrow",
  * "Remind me Friday", "Remind me next week". A time after the due time is left
- * out: it would be too late.
+ * out, because it would be too late. So an event that starts soon has none.
  */
 export function remindOptions(clock: ItemClock, dueAt?: number, verb = 'Remind me'): RemindOption[] {
   const zone = safeTimeZone(clock.timezone) ?? 'UTC';
@@ -176,15 +229,15 @@ export function remindOptions(clock: ItemClock, dueAt?: number, verb = 'Remind m
     options.push({ id: 'friday', label: `${verb} ${weekday(friday, zone)}`, until: friday });
   }
   if (next) options.push({ id: next.id, label: `${verb} next week`, until: next.until });
-  const inTime = dueAt && dueAt > clock.now ? options.filter((option) => option.until < dueAt) : options;
-  return inTime.length ? inTime : options.slice(0, 1);
+  return dueAt && dueAt > clock.now ? options.filter((option) => option.until < dueAt) : options;
 }
 
 /** The menu shows three times at most: a fourth makes the menu longer than its use. */
 const REMIND_MAX = 3;
 
-function remind(clock: ItemClock, dueAt?: number): ItemAction {
-  return action('remind', { options: remindOptions(clock, dueAt).slice(0, REMIND_MAX) });
+function remind(clock: ItemClock, dueAt?: number): ItemAction | null {
+  const options = remindOptions(clock, dueAt).slice(0, REMIND_MAX);
+  return options.length ? action('remind', { options }) : null;
 }
 
 // ---- The rules of each kind -----------------------------------------------------
@@ -429,12 +482,13 @@ const LAST: ReadonlySet<ItemActionId> = new Set(['not_mine', 'dismiss', 'trash',
  */
 export function itemActions(item: ItemSubject, clock: ItemClock): ItemAction[] {
   const seen = new Set<ItemActionId>();
+  const secret = isSecretItem(item);
   const list = RULES[item.kind](item, clock).filter((entry): entry is ItemAction => {
-    if (!entry || seen.has(entry.id)) return false;
+    if (!entry || seen.has(entry.id) || (secret && SHARES_ITEM.has(entry.id))) return false;
     seen.add(entry.id);
     return true;
   });
-  if (!list.length) return item.kind === 'code' ? [] : [action('ask')];
+  if (!list.length) return secret ? [] : [action('ask')];
   const [best, ...rest] = list;
   return [
     best,

@@ -6,7 +6,7 @@
 import { redactSecretShapes } from '../secure/redact';
 import { truncateText } from '../shared/text';
 import type { ItemKind, ItemSubject } from './contract';
-import { shortName } from './rules';
+import { plainName } from './rules';
 
 /** The longest instruction that the user can write for one item. */
 export const INSTRUCTION_MAX = 600;
@@ -76,13 +76,15 @@ const FIRST_ASK: Record<ItemKind, (item: ItemSubject, who: string) => string> = 
 
 /** The instruction that the dialog proposes. The user can change it. */
 export function proposedInstruction(item: ItemSubject): string {
-  return FIRST_ASK[item.kind](item, shortName(item.from));
+  return FIRST_ASK[item.kind](item, plainName(item.from));
 }
 
 /** The item as data: the ids that the tools need, and the words that the user sees. */
 export function itemReference(item: ItemSubject): string {
   const reference = {
     kind: item.kind,
+    // Two files can have the same name, and a send that failed has no thread.
+    itemId: oneLine(item.id, 200) || undefined,
     title: oneLine(item.title, 240),
     from: oneLine(item.from, 120) || undefined,
     email: oneLine(item.email, 160) || undefined,
@@ -100,12 +102,39 @@ export function itemReference(item: ItemSubject): string {
   return JSON.stringify(reference);
 }
 
-/** The chat message, as the user reads it in Ask. The ids go with it as context (attach.ts). */
+const THING: Record<ItemKind, string> = {
+  needs_you: 'item',
+  code: 'item',
+  waiting: 'item',
+  mail_row: 'mail',
+  mail_open: 'mail',
+  draft: 'draft',
+  failed_send: 'message',
+  scheduled_send: 'message',
+  snoozed_mail: 'mail',
+  event: 'event',
+  schedule_line: 'event',
+  meeting: 'meeting',
+  task: 'task',
+  file: 'file',
+  agent_result: 'result',
+  approval: 'request',
+  question: 'question',
+  jira: 'issue',
+  slack: 'message',
+  github: 'change',
+  contact: 'person',
+  fact: 'note',
+};
+
+/**
+ * The chat message, as the user reads it in Ask. It is the user's own words, so
+ * no words of another person go in: a subject can hold an order. The title and
+ * the ids go with it as data (attach.ts).
+ */
 export function askMessage(item: ItemSubject, instruction: string): string {
-  const title = oneLine(item.title, 180);
-  const from = oneLine(item.from, 80);
-  const about = from && !title.includes(from) ? `About “${title}”, from ${from}.` : `About “${title}”.`;
-  return `${oneLine(instruction, INSTRUCTION_MAX)}\n\n${about}`;
+  const who = plainName(item.from);
+  return `${oneLine(instruction, INSTRUCTION_MAX)}\n\nAbout the attached ${THING[item.kind]}${who ? `, from ${who}` : ''}.`;
 }
 
 /** The context line that goes to Ask with the message. */

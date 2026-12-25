@@ -100,9 +100,10 @@ describe('each action uses the route that already does it', () => {
   });
 
   test('an answer to an invitation goes to the ledger, or to the calendar', async () => {
-    const ledger = { ...SAMPLE_ITEMS.meeting, facts: { owes: 'rsvp' as const } };
+    const ledger = { ...SAMPLE_ITEMS.meeting, version: 12, facts: { owes: 'rsvp' as const } };
+    // The answer carries the version of the event that the user saw.
     expect((await run(ledger, 'maybe', { confirmed: true })).calls).toEqual([
-      ['obligation', 'ob_prepare', { action: 'rsvp', response: 'maybe' }],
+      ['obligation', 'ob_prepare', { action: 'rsvp', response: 'maybe', version: 12 }],
     ]);
     const { calls, outcome } = await run(SAMPLE_ITEMS.event, 'decline', { confirmed: true });
     expect(calls).toEqual([

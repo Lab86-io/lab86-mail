@@ -79,7 +79,8 @@ struct ObligationDetailView: View {
     private func run(_ action: ItemAction, on obligation: ObligationView) async {
         // The whole event is on this screen, so the button here is the approval.
         if let response = action.rsvp {
-            if await store.act(.rsvp(response), on: obligation.id, transport: environment.backend) { dismiss() }
+            let answer = ObligationAction.rsvp(response, version: obligation.updatedAt)
+            if await store.act(answer, on: obligation.id, transport: environment.backend) { dismiss() }
             return
         }
         if await runner.run(action, on: obligation, environment: environment, openURL: openURL, openReply: {}) {

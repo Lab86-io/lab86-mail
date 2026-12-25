@@ -7,6 +7,7 @@ import type { ObligationAction } from '../obligations/contract';
 import { UNDO_WINDOW_MS } from '../obligations/contract';
 import type { ItemAction, ItemActionId, ItemSubject, RemindOption } from './contract';
 import { proposedInstruction, workText } from './delegation';
+import { isSecretItem, SHARES_ITEM } from './rules';
 
 export interface ItemActionDeps {
   /** `callTool` (lib/api-client.ts): the registry that Ask uses too. */
@@ -52,22 +53,6 @@ export interface ItemOutcome {
   /** The Albatross that works on the item now. */
   workId?: string;
 }
-
-/** The actions that take an item out of its list. The others leave it in place. */
-export const LEAVES_LIST: ReadonlySet<ItemActionId> = new Set([
-  'done',
-  'not_mine',
-  'remind',
-  'archive',
-  'trash',
-  'dismiss',
-  'cancel_send',
-  'back_to_inbox',
-  'discard',
-  'accept',
-  'maybe',
-  'decline',
-]);
 
 const RSVP: Partial<Record<ItemActionId, 'yes' | 'no' | 'maybe'>> = {
   accept: 'yes',
@@ -226,6 +211,7 @@ export async function runItemAction(
   if (action.approval === 'confirm' && !input.confirmed)
     throw new Error('Read it and confirm first. Nothing was sent.');
   if (!canRunItemAction(item, action.id)) throw new Error('This item changed. Open it to continue.');
+  if (SHARES_ITEM.has(action.id) && isSecretItem(item)) throw new Error('A sign-in code stays in your mail.');
   const mail = { account: item.accountId, threadId: item.threadId };
   switch (action.id) {
     case 'reply':
@@ -245,7 +231,12 @@ export async function runItemAction(
     case 'maybe':
     case 'decline': {
       const response = RSVP[action.id] as 'yes' | 'no' | 'maybe';
-      if (item.obligationId) return ledger(item, action, deps, { action: 'rsvp', response });
+      if (item.obligationId)
+        return ledger(item, action, deps, {
+          action: 'rsvp',
+          response,
+          ...(item.version === undefined ? {} : { version: item.version }),
+        });
       await deps.tool('calendar_rsvp_event', {
         account: item.accountId,
         calendarId: item.calendarId,

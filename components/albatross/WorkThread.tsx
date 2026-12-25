@@ -34,6 +34,7 @@ import { ShapePicker } from '@/components/albatross/shapes/ShapePicker';
 import {
   postObligationAction,
   postObligationAlbatross,
+  postSeenObligationAction,
   requestNeedsYouItem,
   useWorkObligations,
 } from '@/components/needs-you/data';
@@ -1220,7 +1221,7 @@ export function WorkThread({ workId }: { workId: string }) {
     async (obligation: ObligationView, action: ObligationAction) => {
       setObligationBusy({ id: obligation.id, error: null });
       try {
-        const response = await postObligationAction(obligation.id, action);
+        const response = await postSeenObligationAction(obligation, action);
         overrideObligation(response.obligation);
         setObligationBusy({ id: null, error: null });
         const title = actionToastTitle(action);

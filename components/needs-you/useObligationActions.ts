@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ObligationAction, ObligationActionResponse, ObligationView } from '@/lib/obligations/contract';
 import { withObligationOverrides } from '@/lib/obligations/groups';
 import { actionToastTitle, canSendReply } from '@/lib/obligations/labels';
-import { postObligationAction } from './data';
+import { postSeenObligationAction } from './data';
 import type { NeedsYouNotifier } from './NeedsYouView';
 import { sonnerNeedsYouNotifier } from './NeedsYouView';
 
@@ -13,7 +13,7 @@ export type ObligationPost = (
   action: ObligationAction,
 ) => Promise<ObligationActionResponse>;
 
-const defaultPost: ObligationPost = (obligation, action) => postObligationAction(obligation.id, action);
+const defaultPost: ObligationPost = (obligation, action) => postSeenObligationAction(obligation, action);
 
 /**
  * What a private change makes of the item, before the server answers. An

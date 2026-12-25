@@ -40,14 +40,7 @@ import { ProgressTracker } from '@/components/tool-ui/progress-tracker';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
@@ -1420,6 +1413,8 @@ function AreaInbox({
                             threadId: row.providerThreadId,
                             subject: row.subject,
                             from: inboxRow.senderName || shortFrom(row.fromAddress || ''),
+                            preview: inboxRow.snippet,
+                            category: inboxRow.smartCategory?.primary,
                           })}
                           exclude={ROW_BUTTONS}
                           className="max-h-96 w-64 overflow-y-auto"

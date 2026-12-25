@@ -175,6 +175,9 @@ export function TodayNeedsYou({
       }),
     [],
   );
+  // The last close of each row. An Undo before the lead answers stops the
+  // other notices, because their requests did not start yet.
+  const closing = useRef(new Map<string, { undone: boolean; followed: boolean }>());
   // A bundled row acts on all of its notices. It leaves only when the lead
   // closes, so a failed notice stays on the list under its own row.
   const close = useCallback(
@@ -187,6 +190,8 @@ export function TodayNeedsYou({
       clearPreparationFailure(obligation.id);
       const index = orderRef.current.indexOf(obligation.id);
       const answer = action.action === 'rsvp';
+      const run = { undone: false, followed: false };
+      closing.current.set(obligation.id, run);
       // A private change shows at once, with its Undo. The row's window starts no
       // later than the one of the server, however long the other notices take.
       if (!answer) leave(obligation.id, index, Date.now() + UNDO_WINDOW_MS, word, others);
@@ -195,6 +200,8 @@ export function TodayNeedsYou({
         stay(obligation.id);
         return false;
       }
+      if (run.undone) return true;
+      run.followed = true;
       const results = await Promise.all(others.map((member) => actions.act(member, action)));
       if (answer) leave(obligation.id, index, undefined, word);
       else if (results.includes(false))
@@ -214,7 +221,9 @@ export function TodayNeedsYou({
   const undo = useCallback(
     async (obligation: ObligationView) => {
       clearPreparationFailure(obligation.id);
-      const others = leaving.get(obligation.id)?.others ?? [];
+      const run = closing.current.get(obligation.id);
+      if (run) run.undone = true;
+      const others = run && !run.followed ? [] : (leaving.get(obligation.id)?.others ?? []);
       const results = await Promise.all([obligation, ...others].map((member) => actions.undo(member)));
       if (!results[0]) return;
       const put = leaving.get(obligation.id)?.word === PUT_OFF;

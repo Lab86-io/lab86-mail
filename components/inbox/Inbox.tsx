@@ -50,15 +50,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
@@ -1633,6 +1630,8 @@ function QuickFixMenu({
         threadId: item._id,
         subject: item.subject,
         from: item.senderName || shortFrom(item.from || item.fromAddress || ''),
+        preview: item.snippet,
+        category: item.smartCategory?.primary,
       })}
       exclude={ROW_BUTTONS}
       onChanged={() => void queryClient.invalidateQueries({ queryKey: ['search'] })}

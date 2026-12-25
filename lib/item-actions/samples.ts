@@ -98,6 +98,7 @@ export const SAMPLE_ITEMS: Record<ItemKind, ItemSubject> = {
     title: 'Prepare for the pilot review',
     from: 'Dana Reyes',
     ...event,
+    startAt: SAMPLE_NOW + 27 * 60 * 60_000,
     facts: { owes: 'prepare' },
   },
   task: { kind: 'task', id: 'card_1', cardId: 'card_1', title: 'Send the August numbers', place: 'Tasks' },

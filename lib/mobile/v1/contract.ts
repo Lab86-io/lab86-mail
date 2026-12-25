@@ -887,12 +887,14 @@ export const NeedsYouSnapshotSchema = z.object({
 });
 
 // The body of POST /api/mobile/v1/needs-you/{id}. `later` needs `until`;
-// `rsvp` (calendar invitations) needs `response`.
+// `rsvp` (calendar invitations) needs `response`. Its `version` is the
+// `updatedAt` that the user saw: a changed event answers 409.
 export const ObligationActionRequestSchema = z
   .object({
     action: z.enum(['done', 'later', 'not_mine', 'undo', 'rsvp']),
     until: epochMs.optional(),
     response: z.enum(['yes', 'no', 'maybe']).optional(),
+    version: epochMs.optional(),
   })
   .strict();
 

@@ -169,7 +169,8 @@ enum ItemActions {
 
     private static let morningHour: ObligationMillis = 9
 
-    /// Three times at most, each a whole label, and never after the event starts.
+    /// Three times at most, each a whole label, and never after the event
+    /// starts. So an event that starts soon has none.
     static func remindActions(
         now: ObligationMillis, timezone: String?, before start: ObligationMillis?
     ) -> [ItemAction] {
@@ -195,8 +196,7 @@ enum ItemActions {
             option(.nextWeek, "Remind me next week"),
         ].compactMap(\.self)
         guard let start, start > now else { return Array(all.prefix(3)) }
-        let inTime = all.filter { ($0.until ?? 0) < start }
-        return Array((inTime.isEmpty ? Array(all.prefix(1)) : inTime).prefix(3))
+        return Array(all.filter { ($0.until ?? 0) < start }.prefix(3))
     }
 
     /// The exact event of an answer: the day, the time, and who gets it.
@@ -218,13 +218,14 @@ enum ItemActions {
 
     /// The proposed instruction. The user can change each word of it.
     static func instruction(for item: ObligationView) -> String {
-        let who = shortName(item.asker)
+        let who = plainName(item.asker) ?? "them"
         switch item.kind {
         case .reply: return "Draft a reply to \(who). Check my calendar and earlier mail first."
         case .rsvp:
             return "Check my calendar around this event, and tell me if I can go. If I cannot, propose another time."
         case .change: return "Check what this changes in my calendar and my plans, and propose what to do."
-        case .waiting: return "Check if \(who) answered in another place. If not, draft a short follow-up."
+        case .waiting:
+            return "Check if \(plainName(item.asker) ?? "they") answered in another place. If not, draft a short follow-up."
         case .prepare: return "Prepare me for this meeting: the people, the open questions, and the documents."
         case .code: return ""
         case .action, .unknown: break
@@ -244,6 +245,14 @@ enum ItemActions {
         guard words.count == 2, words.allSatisfy({ matches(String($0), #"^\p{Lu}[\p{Ll}'’-]+$"#, caseless: false) })
         else { return name }
         return String(words[0])
+    }
+
+    /// The name for an instruction. A sender chooses the display name, so only
+    /// a short, plain name goes in. Anything else could be read as an order.
+    static func plainName(_ name: String) -> String? {
+        let short = shortName(name.trimmingCharacters(in: .whitespacesAndNewlines))
+        let plain = #"^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’.&-]*(?: [\p{L}\p{M}\p{N}'’.&-]+){0,2}$"#
+        return short.count <= 32 && matches(short, plain) ? short : nil
     }
 
     // MARK: - Words
