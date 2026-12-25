@@ -898,6 +898,19 @@ describe('the bell and the toast', () => {
     expect(code).toContain('482 913');
     expect(code).toContain('Copy code');
     expect(code).not.toContain('>Later<');
+    // An invitation that starts in one hour has no later time that is still in time.
+    const soon = renderToStaticMarkup(
+      <NeedsYouToast
+        obligation={{ ...byId('ob_sow'), kind: 'rsvp', eventStart: NOW + 60 * 60_000 }}
+        now={NOW}
+        timezone={TZ}
+        onOpen={noop}
+        onLater={noop}
+        onCopy={noop}
+      />,
+    );
+    expect(soon).toContain('>Open<');
+    expect(soon).not.toContain('>Later<');
   });
 
   test('the source thread comes from the fields, or from the source key', () => {

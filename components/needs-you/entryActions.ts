@@ -7,6 +7,7 @@ import { type ItemClock, itemActions, obligationSubject, remindDeadline } from '
 import { canRunItemAction } from '@/lib/item-actions/run';
 import type { ObligationView } from '@/lib/obligations/contract';
 import { isClosedObligation, type LaterOption, laterOptions } from '@/lib/obligations/groups';
+import { safeTimeZone } from '@/lib/obligations/labels';
 import type { NeedsYouListEntry } from './NeedsYouRow';
 
 /** The item behind a row, or null for the daily check-in: it is the user's own page, not an item. */
@@ -58,5 +59,6 @@ export function laterFor(
   { now, timezone }: ItemClock,
 ): LaterOption[] {
   const deadline = remindDeadline(obligation.kind, obligation.eventStart, now);
-  return laterOptions(now, timezone).filter((option) => deadline === undefined || option.until < deadline);
+  const options = laterOptions(now, safeTimeZone(timezone) ?? 'UTC');
+  return deadline === undefined ? options : options.filter((option) => option.until < deadline);
 }
