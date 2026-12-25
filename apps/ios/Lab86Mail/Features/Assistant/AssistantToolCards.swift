@@ -755,7 +755,7 @@ struct AssistantToolCardView: View {
                         Button(media.isVideo ? "Play video" : "Play audio") { openURL(media.url) }
                             .font(.caption.weight(.medium))
                             .buttonStyle(.bordered)
-                            .buttonBorderShape(.roundedRectangle(radius: 8))
+                            .actionShape()
                             .controlSize(.small)
                     }
                 }

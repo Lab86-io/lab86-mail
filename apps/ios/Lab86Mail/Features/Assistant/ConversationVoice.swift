@@ -171,6 +171,15 @@ struct DictationButton: View {
 enum VoiceTurn: Equatable {
     case ready, listening, waiting, speaking, paused, review
 
+    /// The bird bends to listen, glides while Albatross works, and else rests.
+    var companionPose: CompanionPose {
+        switch self {
+        case .listening: .listen
+        case .waiting: .think
+        case .ready, .speaking, .paused, .review: .rest
+        }
+    }
+
     var title: String {
         switch self {
         case .ready: "Talk to Albatross"
@@ -236,13 +245,8 @@ struct VoiceConversationView: View {
         NavigationStack {
             VStack(spacing: 20) {
                 Spacer(minLength: 6)
-                Image(systemName: turn == .waiting ? "ellipsis.circle" : turn == .review ? "hand.raised" : "waveform")
-                    .font(.system(size: 46, weight: .medium))
-                    .symbolEffect(.variableColor.iterative, isActive: turn == .listening || turn == .speaking)
-                    .foregroundStyle(environment.theme.accentColor)
-                    .frame(width: 108, height: 108)
-                    .background(environment.theme.accentColor.opacity(0.10), in: Circle())
-                    .accessibilityHidden(true)
+                CompanionView(pose: turn.companionPose, size: 132)
+                    .frame(height: 150)
                 Text(turn.title).font(.title2.bold()).accessibilityAddTraits(.updatesFrequently)
                 ScrollView {
                     VStack(spacing: 16) {

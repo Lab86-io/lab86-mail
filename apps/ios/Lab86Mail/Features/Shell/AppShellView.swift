@@ -247,9 +247,25 @@ struct AppShellView: View {
     }
 
     private func destinationStack(showsNavigationButton: Bool) -> some View {
-        NavigationStack {
+        let selected = environment.navigation.selectedTab
+        let showsPlaces = PlaceSwitchPolicy.shows(
+            selectedTab: selected,
+            hasNestedDestination: environment.navigation.hasNestedDestination,
+            isCompact: showsNavigationButton
+        )
+        return NavigationStack {
             rootDestination
+                .environment(\.showsPlaceSwitch, showsPlaces)
                 .toolbar {
+                    if showsPlaces {
+                        ToolbarItem(placement: .principal) {
+                            PlaceSwitch(
+                                selected: selected,
+                                needsAttention: environment.decisionsWait,
+                                onSelect: openPlace
+                            )
+                        }
+                    }
                     if showsNavigationButton && !environment.navigation.hasNestedDestination {
                         ToolbarItem(placement: .topBarLeading) {
                             Button {
@@ -263,15 +279,22 @@ struct AppShellView: View {
                     }
                 }
         }
+        .overlay(alignment: .bottom) {
+            // Home on the phone: write to Albatross, or make something.
+            if showsPlaces, selected == .today {
+                HomeAskBar()
+                    .padding(.bottom, 24)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             // The create surface floats over root pages as a liquid-glass
             // button. Mail hides the floating copy because it mounts the same
             // menu in its bottom toolbar beside the system search field; chat
             // hides it because its composer owns that corner.
             if GlobalCreateMenuPolicy.showsFloatingButton(
-                selectedTab: environment.navigation.selectedTab,
+                selectedTab: selected,
                 hasNestedDestination: environment.navigation.hasNestedDestination
-            ) {
+            ), !(showsPlaces && selected == .today) {
                 GlobalCreateMenu {
                     Image(systemName: "plus")
                         .font(.system(size: 22, weight: .medium))
@@ -288,6 +311,14 @@ struct AppShellView: View {
 
     private var rootDestination: some View {
         RootDestinationView()
+    }
+
+    private func openPlace(_ place: PrimaryTab) {
+        if place == .chat {
+            environment.showAssistantChat()
+        } else {
+            environment.navigation.selectPrimary(place)
+        }
     }
 
     private func dismissSourceList() {
@@ -348,11 +379,12 @@ struct AppShellView: View {
     }
 }
 
-/// Keep both shortcuts in reach without taking height away from the wheel.
+/// Keep both shortcuts in reach without taking height away from the list.
 /// Pick a single presentation for the whole row using its actual width.
 struct SidebarShortcutBar: View {
     let showsFiles: Bool
     let showsNeedsYou: Bool
+    var onActivity: (() -> Void)? = nil
     let onSelect: (PrimaryTab) -> Void
 
     var body: some View {
@@ -368,6 +400,9 @@ struct SidebarShortcutBar: View {
                     Button(destination.title, systemImage: destination.symbol) {
                         onSelect(destination)
                     }
+                }
+                if let onActivity {
+                    Button("Activity", systemImage: "bell", action: onActivity)
                 }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44)
@@ -402,21 +437,15 @@ struct SidebarShortcutBar: View {
 
 private struct SourceList: View {
     @Environment(AppEnvironment.self) private var environment
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // The wheel's recognizer lives on the window, so the sidebar being merely
-    // laid out is not enough — while the page covers it, vertical drags on the
-    // page sit inside the sidebar's rectangle and are not the wheel's.
     let isActive: Bool
     let onSelect: () -> Void
 
-    @State private var model = SidebarWheelModel()
+    @State private var light = SidebarLight()
     @State private var showsNewArea = false
     @State private var newAreaName = ""
     @State private var isCreatingArea = false
     @State private var showsWhatsNew = false
 
-    @State private var measurementSequence = SidebarMeasurementSequence()
-    @State private var wheelFrame: CGRect = .zero
     // The row glyph column grows with the text, so a large text size cannot
     // push the glyph into its label.
     @ScaledMetric(relativeTo: .body) private var glyphWidth: CGFloat = 20
@@ -429,8 +458,6 @@ private struct SourceList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The masthead sits outside the wheel: it is the sidebar's title,
-            // not a place you can go, so it neither turns nor fans.
             HStack {
                 Text("Albatross")
                     .font(environment.theme.displayType.displayFont(size: 23))
@@ -440,13 +467,20 @@ private struct SourceList: View {
             .padding(.top, 10)
             .padding(.bottom, 4)
 
-            wheel
+            SidebarScroll(light: light, active: isActive, open: open) {
+                rows
+            }
 
             Divider()
 
             SidebarShortcutBar(
                 showsFiles: environment.trust.showsFiles,
                 showsNeedsYou: environment.needsYou.isEnabled,
+                onActivity: {
+                    light.cancel()
+                    environment.navigation.sheet = .activity
+                    onSelect()
+                },
                 onSelect: openShortcut
             )
 
@@ -454,7 +488,6 @@ private struct SourceList: View {
             // are read. The sidebar holds it so nothing covers a page.
             whatsNewRow
 
-            // Settings is outside the wheel deliberately — see SidebarDestination.
             Button {
                 environment.navigation.sheet = .settings
                 onSelect()
@@ -482,14 +515,13 @@ private struct SourceList: View {
                     }
             }
         }
-        .onAppear { refresh() }
-        .onChange(of: areaIdentity) { _, _ in refresh() }
-        .onChange(of: reduceMotion) { _, value in model.reduceMotion = value }
-        .onDisappear { model.stop() }
+        .onChange(of: environment.sessionStore.ownerID) { _, _ in
+            light.cancel()
+        }
     }
 
     private func openShortcut(_ destination: PrimaryTab) {
-        model.cancelPreview()
+        light.cancel()
         environment.navigation.selectPrimary(destination)
         onSelect()
     }
@@ -521,120 +553,27 @@ private struct SourceList: View {
         }
     }
 
-    // MARK: - The wheel
-
-    private var wheel: some View {
-        SidebarWheelLayout(
-            position: model.position,
-            slotY: model.slotY,
-            engagement: model.engagement,
-            restOffset: model.restOffset,
-            spacing: 4,
-            onMeasure: { [measurementSequence] centers, total in
-                // Layout may measure off the main actor; the model is
-                // main-actor state, so hand the measurement over rather than
-                // assume. The sequence lets the model drop a measurement that
-                // arrives after a newer one, since task order is not promised.
-                let sequence = measurementSequence.next()
-                Task { @MainActor in
-                    model.setMeasurement(centers: centers, total: total, sequence: sequence)
-                }
-            }
-        ) {
-            rows
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.horizontal, 8)
-        .clipped()
-        // Rows that run past either edge fade out, so a cut row reads as
-        // more list rather than as a broken one.
-        .mask { SidebarWheelEdgeFade() }
-        .coordinateSpace(name: SidebarWheelSpace.name)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            wheelFrame = frame
-            model.activeRect = frame
-            model.viewportHeight = frame.height
-        }
-        .background {
-            SidebarWheelGestureAttachment(
-                isEnabled: isActive,
-                activeRect: wheelFrame,
-                onChange: { start, translation, velocity in
-                    model.handleChange(start: start, translation: translation, velocity: velocity)
-                },
-                onEnd: { velocity, completed in
-                    model.handleEnd(velocity: velocity, completed: completed)
-                }
-            )
-            .allowsHitTesting(false)
-        }
-        // The wheel is the sidebar's scroll, so the whole hierarchy is
-        // realised up front. Twenty rows do not need laziness, and lazy
-        // instantiation mid-fling is its own source of pop-in.
-        .accessibilityElement(children: .contain)
-    }
-
     @ViewBuilder private var rows: some View {
-        let engagement = model.engagement
-        let focus = model.focusY
-
-        // Room above the first row, so the top fade only touches rows that
-        // the list has scrolled past.
-        Color.clear
-            .frame(height: SidebarWheelEdgeFade.top)
-            .accessibilityHidden(true)
-
-        ForEach(Array(primaries.enumerated()), id: \.element) { offset, destination in
-            sourceButton(destination)
-                .sidebarWheelDetent(offset)
-                .sidebarPage(engagement: engagement, focusY: focus)
+        ForEach(primaries) { destination in
+            sourceButton(.primary(destination), symbol: destination.symbol, title: destination.title)
         }
 
-        // Custom labels the user shows in the sidebar (NAT-4). Mail a
-        // label-move rule files leaves Main, so its view must be reachable.
         if !labels.isEmpty {
-            Divider()
-                .padding(.vertical, 12)
-                .sidebarPage(engagement: engagement, focusY: focus)
-
+            Divider().padding(.vertical, 12)
             sectionHeader("Labels")
-                .sidebarPage(engagement: engagement, focusY: focus)
-
-            ForEach(Array(labels.enumerated()), id: \.element.id) { offset, label in
-                labelButton(label)
-                    .sidebarWheelDetent(primaries.count + offset)
-                    .sidebarPage(engagement: engagement, focusY: focus)
+            ForEach(labels) { label in
+                sourceButton(.mailLabel(id: label.id, name: label.name), symbol: "tag", title: label.name)
             }
         }
 
-        Divider()
-            .padding(.vertical, 12)
-            .sidebarPage(engagement: engagement, focusY: focus)
-
+        Divider().padding(.vertical, 12)
         sectionHeader("Your areas")
-            .sidebarPage(engagement: engagement, focusY: focus)
-
         if areas.isEmpty {
             areaState
-                .sidebarPage(engagement: engagement, focusY: focus)
         } else {
-            ForEach(Array(areas.enumerated()), id: \.element.id) { offset, area in
-                areaButton(area)
-                    .sidebarWheelDetent(primaries.count + labels.count + offset)
-                    .sidebarPage(engagement: engagement, focusY: focus)
-            }
+            ForEach(areas) { area in areaButton(area) }
         }
-
         newAreaButton
-            .sidebarPage(engagement: engagement, focusY: focus)
-
-        // Room under the last row, so a list scrolled to its end lifts that
-        // row clear of the bottom fade.
-        Color.clear
-            .frame(height: SidebarWheelEdgeFade.bottom)
-            .accessibilityHidden(true)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -648,31 +587,6 @@ private struct SourceList: View {
     }
 
     // MARK: - Wiring
-
-    private var areaIdentity: [String] {
-        areas.map { "\($0.id):\($0.name)" } + labels.map { "label:\($0.id):\($0.name)" }
-            + ["needs-you:\(environment.needsYou.isEnabled)"]
-    }
-
-    private func refresh() {
-        model.destinations = primaries.map(SidebarDestination.primary)
-            + labels.map { SidebarDestination.mailLabel(id: $0.id, name: $0.name) }
-            + areas.map { SidebarDestination.area(id: $0.id, name: $0.name) }
-        // The seams between product sources, labels, and the user's
-        // contextual hierarchy.
-        model.boundaryIndices = [primaries.count, primaries.count + labels.count]
-        model.reduceMotion = reduceMotion
-        model.currentIndex = { [weak model] in
-            guard let model else { return nil }
-            return SidebarDestination.index(of: currentDestination, in: model.destinations)
-        }
-        model.onCommit = { destination in
-            tap(destination)
-        }
-        model.onPreview = { destination in
-            load(destination)
-        }
-    }
 
     // The page that shows beside the sidebar now.
     private var currentDestination: SidebarDestination? {
@@ -691,33 +605,15 @@ private struct SourceList: View {
         }
     }
 
-    // A tap on a row. A first tap loads the row's page beside the sidebar and
-    // the sidebar stays open; a tap on the row whose page already shows goes
-    // to it. Rows reach this only through the wheel model's `activate`, which
-    // refuses a tap while the wheel is held or travelling.
     private func tap(_ destination: SidebarDestination) {
-        switch SidebarRowTap.outcome(
-            for: destination,
-            showing: currentDestination,
-            voiceOver: UIAccessibility.isVoiceOverRunning
-        ) {
-        case .load:
-            load(destination)
-        case .open:
-            show(destination)
-            onSelect()
-        }
+        guard !light.consumesTouch else { return }
+        open(destination)
     }
 
-    // The riffle's resting pick and a first tap: the page beside the sidebar
-    // changes, and the sidebar stays open.
-    private func load(_ destination: SidebarDestination) {
-        guard currentDestination?.id != destination.id else { return }
-        show(destination)
-        SidebarPageLoadFeedback.play()
-    }
-
-    private func show(_ destination: SidebarDestination) {
+    private func open(_ destination: SidebarDestination) {
+        guard isActive, !light.scrub.isHolding else { return }
+        light.confirm(destination)
+        defer { onSelect() }
         let navigation = environment.navigation
         switch destination {
         case .primary(.chat):
@@ -730,86 +626,44 @@ private struct SourceList: View {
             if leavesLabel {
                 navigation.pendingMailCategory = MailCategoryScope.main.rawValue
             }
-        case .mail(let scope):
-            navigation.selectPrimary(.mail)
-            navigation.pendingMailCategory = scope.rawValue
         case .mailLabel(let id, _):
             navigation.selectPrimary(.mail)
             navigation.pendingMailCategory = "custom:\(id)"
         case .area(let id, let name):
             navigation.openArea(id: id, name: name)
-        case .settings:
-            navigation.sheet = .settings
         }
     }
 
     // MARK: - Rows
 
-    private func sourceButton(_ destination: PrimaryTab) -> some View {
-        let selected = currentDestination == .primary(destination)
-        return Button {
-            model.activate(.primary(destination))
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: destination.symbol)
-                    .font(.body)
-                    .frame(width: glyphWidth)
-                SidebarRowTitle(
-                    text: destination.title,
-                    font: .body,
-                    model: model,
-                    destination: .primary(destination),
-                    restingWeight: selected ? .semibold : .regular
-                )
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(.rect)
-            .background {
-                SidebarRowBackground(selected: selected, model: model)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    private func labelButton(_ label: MailLabelSummary) -> some View {
-        let destination = SidebarDestination.mailLabel(id: label.id, name: label.name)
+    private func sourceButton(_ destination: SidebarDestination, symbol: String, title: String) -> some View {
         let selected = currentDestination?.id == destination.id
-        return Button {
-            model.activate(destination)
-        } label: {
+        let tint = environment.theme.accentColor
+        return Button { tap(destination) } label: {
             HStack(spacing: 12) {
-                Image(systemName: "tag")
+                Image(systemName: symbol)
                     .font(.body)
                     .frame(width: glyphWidth)
-                SidebarRowTitle(
-                    text: label.name,
-                    font: .body,
-                    model: model,
-                    destination: destination,
-                    restingWeight: .regular
-                )
+                    .modifier(SidebarIconLight(light: light, row: destination, tint: tint))
+                Text(title)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(.rect)
-            .background {
-                SidebarRowBackground(selected: selected, model: model)
-            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarRowStyle(light: light, row: destination, tint: tint, selected: selected))
+        .accessibilityIdentifier("sidebar.\(destination.id)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
     // NAT-9: an Area can be created from the sidebar, as on the web.
     private var newAreaButton: some View {
         Button {
-            guard model.acceptsRowTap() else { return }
             newAreaName = ""
             showsNewArea = true
         } label: {
@@ -847,9 +701,8 @@ private struct SourceList: View {
 
     private func areaButton(_ area: AreaSummary) -> some View {
         let destination = SidebarDestination.area(id: area.id, name: area.name)
-        return Button {
-            model.activate(destination)
-        } label: {
+        let tint = environment.theme.avatarColor(seed: area.id)
+        return Button { tap(destination) } label: {
             HStack(spacing: 10) {
                 AreaIdentityMark(
                     name: area.name,
@@ -858,25 +711,21 @@ private struct SourceList: View {
                     faviconURL: area.faviconURL,
                     size: 30
                 )
+                .modifier(SidebarIconLight(light: light, row: destination, tint: tint))
                 VStack(alignment: .leading, spacing: 2) {
-                    SidebarRowTitle(
-                        text: area.name,
-                        font: .body,
-                        model: model,
-                        destination: destination,
-                        restingWeight: .regular
-                    )
-                    // The open page has room the closed ones do not, so it is
-                    // the one allowed to run to a second line.
-                    SidebarRowDetail(
-                        line: area.overview?.statusLine ?? area.detail,
-                        model: model,
-                        destination: destination
-                    )
+                    Text(area.name)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    if let line = area.overview?.statusLine ?? area.detail, !line.isEmpty {
+                        Text(line)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
-                // Clearance for the picked title, which renders 12% wider than
-                // the width it reserves.
-                Spacer(minLength: 14)
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 6)
                 if area.overview?.needsAttention == true {
                     Circle()
                         .fill(environment.theme.accent2Color)
@@ -887,11 +736,8 @@ private struct SourceList: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
             .contentShape(.rect)
-            .background {
-                SidebarRowBackground(selected: isSelected(area), model: model)
-            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarRowStyle(light: light, row: destination, tint: tint, selected: isSelected(area)))
         .accessibilityLabel(areaAccessibilityLabel(area))
         .accessibilityAddTraits(isSelected(area) ? [.isButton, .isSelected] : .isButton)
     }
@@ -939,117 +785,6 @@ private struct SourceList: View {
         if let status = area.overview?.statusLine { parts.append(status) }
         if area.overview?.needsAttention == true { parts.append("needs attention") }
         return parts.joined(separator: ", ")
-    }
-}
-
-// MARK: - Row pieces that follow the pick
-
-// These read `detent` and nothing else, so the pick can move without dragging
-// whole rows — avatars, icons, backgrounds — through a rebuild with it.
-
-private struct SidebarRowTitle: View {
-    let text: String
-    let font: Font
-    let model: SidebarWheelModel
-    let destination: SidebarDestination
-    let restingWeight: Font.Weight
-
-    @Environment(AppEnvironment.self) private var environment
-
-    var body: some View {
-        let picked = model.isPicked(destination)
-        let accent = environment.theme.accentColor
-        // Neither font size nor weight interpolates, so either one flipped on
-        // pick would snap. The size comes from `scaleEffect`, which does
-        // animate, anchored leading so the word grows out from the spine like
-        // everything else. The two weights crossfade underneath it, and the
-        // glow rides in on the same curve.
-        Text(text)
-            .font(font.weight(.semibold))
-            .lineLimit(1)
-            .hidden()
-            .overlay(alignment: .leading) {
-                ZStack(alignment: .leading) {
-                    Text(text)
-                        .font(font.weight(restingWeight))
-                        .foregroundStyle(.primary)
-                        .opacity(picked ? 0 : 1)
-                    Text(text)
-                        .font(font.weight(.semibold))
-                        // Accent-tinted rather than a dark halo: on warm paper a
-                        // grey shadow reads as a smudge, where a chromatic one
-                        // reads as light.
-                        .foregroundStyle(accent)
-                        .shadow(color: accent.opacity(0.55), radius: 4)
-                        .shadow(color: accent.opacity(0.32), radius: 11)
-                        .shadow(color: accent.opacity(0.18), radius: 22)
-                        .opacity(picked ? 1 : 0)
-                }
-                .lineLimit(1)
-                .scaleEffect(picked ? 1.12 : 1, anchor: .leading)
-                .animation(.smooth(duration: 0.26), value: picked)
-            }
-    }
-}
-
-private struct SidebarRowDetail: View {
-    let line: String?
-    let model: SidebarWheelModel
-    let destination: SidebarDestination
-
-    var body: some View {
-        let picked = model.isPicked(destination)
-        if let line, !line.isEmpty {
-            Text(line)
-                .font(.caption)
-                .foregroundStyle(picked ? .primary : .secondary)
-                .lineLimit(picked ? 2 : 1)
-        }
-    }
-}
-
-// The page you are on keeps its block while the wheel turns. The riffle only
-// looks, so the row that says where you are must stay marked under the pick.
-private struct SidebarRowBackground: View {
-    let selected: Bool
-    let model: SidebarWheelModel
-
-    var body: some View {
-        if selected {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(
-                    SidebarSelectionMark.opacity(selected: true, engagement: model.engagement)
-                ))
-        }
-    }
-}
-
-// MARK: - Sidebar edges and feedback
-
-// The wheel's viewport fades at its top and bottom edges. A row cut by an
-// edge then reads as more list, not as a broken one.
-private struct SidebarWheelEdgeFade: View {
-    static let top: CGFloat = 10
-    static let bottom: CGFloat = 28
-
-    var body: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: Self.top)
-            Rectangle()
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: Self.bottom)
-        }
-    }
-}
-
-// One soft tap as a page loads beside the sidebar. The wheel's own ticks
-// mark the rows; this marks the page.
-@MainActor
-private enum SidebarPageLoadFeedback {
-    static func play() {
-        let generator = UIImpactFeedbackGenerator(style: .soft)
-        generator.impactOccurred(intensity: 0.7)
     }
 }
 

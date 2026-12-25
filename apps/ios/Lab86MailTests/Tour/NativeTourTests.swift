@@ -175,9 +175,9 @@ final class NativeTourTests: XCTestCase {
     }
 
     func testTour18bChatDesk() async throws {
-        // The desk (docs/research/ios-refresh-design-2026-10-24.md): the
-        // dateline, one sentence from the fixture day, and four asks with
-        // their sources, before the first message.
+        // The desk (docs/research/ios-duet-design-2026-12-25.md): the bird,
+        // the dateline, one question, and three offers from the fixture day,
+        // before the first message.
         var screen = Screen(id: "chat-desk", title: "Chat before the first message", section: "Chat", tab: .chat)
         screen.setUp = { environment in
             environment.startAssistantChat()

@@ -53,7 +53,9 @@ struct ThreadView: View {
                                         accountID: route.accountID,
                                         expandedMessageID: $expandedMessageID
                                     )
-                                    if index < detail.messages.count - 1 {
+                                    // A closed message ends with the line of
+                                    // its own header.
+                                    if index < detail.messages.count - 1, expandedMessageID == message.id {
                                         Divider()
                                             .padding(.horizontal, 16)
                                             .padding(.vertical, 2)
@@ -110,61 +112,15 @@ struct ThreadView: View {
         #endif
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Ask about this email", systemImage: PrimaryTab.chat.symbol) {
-                    environment.startAssistantChat(scope: .mail(route, subject: pageTitle))
-                }
-                .disabled(detail == nil)
-            }
-            // The thread's actions live in a native bottom bar with proper
-            // safe-area handling — Reply is the primary verb, Reply All and
-            // Forward sit one menu away, Archive keeps its own button, and
-            // everything else is under More.
-            ToolbarItem(placement: .bottomBar) {
-                Button {
-                    openComposer(mode: "reply")
-                } label: {
-                    Label("Reply", systemImage: "arrowshape.turn.up.left")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(detail == nil)
-            }
-            ToolbarItem(placement: .bottomBar) {
-                Menu {
-                    Button("Reply All", systemImage: "arrowshape.turn.up.left.2") {
-                        openComposer(mode: "reply", replyAll: true)
-                    }
-                    Button("Forward", systemImage: "arrowshape.turn.up.right") {
-                        openComposer(mode: "forward")
-                    }
-                } label: {
-                    Label("Reply options", systemImage: "ellipsis.bubble")
-                }
-                .disabled(detail == nil)
-            }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Button("Watch for reply", systemImage: "bell") {
-                    watchTarget = ReplyWatchTarget(route: route, subject: pageTitle, areaID: areaID)
-                }
-                .disabled(detail == nil)
-            }
-            if let summary {
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Archive", systemImage: "archivebox") {
-                        Task {
-                            await environment.store.archive(summary)
-                            environment.navigation.threadRoute = nil
-                        }
-                    }
-                }
-            }
-            ToolbarItem(placement: .bottomBar) {
-                moreMenu
-            }
+            #if os(iOS)
+            readerActions
+            #else
+            macReaderActions
+            #endif
         }
         .task(id: route) { await load() }
         .task(id: "live:\(route.accountID):\(route.threadID)") { await followLiveThread() }
+        .onChange(of: environment.navigation.pendingReplyThreadID) { _, _ in openPendingReply() }
         .sheet(item: $watchTarget) { target in ReplyWatchSheet(target: target) }
         .sheet(isPresented: $showsEventReview) {
             CommitmentReviewView(route: route, suggestedTitle: detail?.subject ?? summary?.subject ?? "New event")
@@ -174,6 +130,96 @@ struct ThreadView: View {
             environment.navigation.threadRoute = nil
         })
     }
+
+    #if os(iOS)
+    // Two words and two glyphs: Reply is the filled control, Ask starts a
+    // conversation about this email, then Archive and the rest.
+    @ToolbarContentBuilder private var readerActions: some ToolbarContent {
+        ToolbarItem(placement: .bottomBar) {
+            Button("Reply") { openComposer(mode: "reply") }
+                .buttonStyle(.borderedProminent)
+                .fontWeight(.semibold)
+                .disabled(detail == nil)
+        }
+        ToolbarItem(placement: .bottomBar) {
+            Button(PrimaryTab.chat.title) {
+                environment.navigation.requestComposerFocus()
+                environment.startAssistantChat(scope: .mail(route, subject: pageTitle))
+            }
+            .disabled(detail == nil)
+            .accessibilityLabel("Ask about this email")
+        }
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        if let summary {
+            ToolbarItem(placement: .bottomBar) {
+                Button("Archive", systemImage: "archivebox") {
+                    Task {
+                        await environment.store.archive(summary)
+                        environment.navigation.threadRoute = nil
+                    }
+                }
+            }
+        }
+        ToolbarItem(placement: .bottomBar) {
+            moreMenu
+        }
+    }
+    #else
+    @ToolbarContentBuilder private var macReaderActions: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button("Ask about this email", systemImage: PrimaryTab.chat.symbol) {
+                environment.startAssistantChat(scope: .mail(route, subject: pageTitle))
+            }
+            .disabled(detail == nil)
+        }
+        // The thread's actions live in a native bottom bar with proper
+        // safe-area handling — Reply is the primary verb, Reply All and
+        // Forward sit one menu away, Archive keeps its own button, and
+        // everything else is under More.
+        ToolbarItem(placement: .bottomBar) {
+            Button {
+                openComposer(mode: "reply")
+            } label: {
+                Label("Reply", systemImage: "arrowshape.turn.up.left")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(detail == nil)
+        }
+        ToolbarItem(placement: .bottomBar) {
+            Menu {
+                Button("Reply All", systemImage: "arrowshape.turn.up.left.2") {
+                    openComposer(mode: "reply", replyAll: true)
+                }
+                Button("Forward", systemImage: "arrowshape.turn.up.right") {
+                    openComposer(mode: "forward")
+                }
+            } label: {
+                Label("Reply options", systemImage: "ellipsis.bubble")
+            }
+            .disabled(detail == nil)
+        }
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            Button("Watch for reply", systemImage: "bell") {
+                watchTarget = ReplyWatchTarget(route: route, subject: pageTitle, areaID: areaID)
+            }
+            .disabled(detail == nil)
+        }
+        if let summary {
+            ToolbarItem(placement: .bottomBar) {
+                Button("Archive", systemImage: "archivebox") {
+                    Task {
+                        await environment.store.archive(summary)
+                        environment.navigation.threadRoute = nil
+                    }
+                }
+            }
+        }
+        ToolbarItem(placement: .bottomBar) {
+            moreMenu
+        }
+    }
+    #endif
 
     private var senderTarget: SenderTarget {
         SenderTarget(
@@ -401,6 +447,38 @@ struct ThreadView: View {
 
     private var moreMenu: some View {
         Menu {
+            #if os(iOS)
+            Section {
+                Button("Reply all", systemImage: "arrowshape.turn.up.left.2") {
+                    openComposer(mode: "reply", replyAll: true)
+                }
+                Button("Forward", systemImage: "arrowshape.turn.up.right") {
+                    openComposer(mode: "forward")
+                }
+                Button(ItemWords.handOff) {
+                    environment.handOff(
+                        ItemRequest.openMail(from: summary?.senderDisplayName ?? ""),
+                        about: .mail(route, subject: pageTitle)
+                    )
+                }
+            }
+            .disabled(detail == nil)
+            if let summary {
+                Section {
+                    ForEach(RemindTimes.options(now: .now, timezone: environment.needsYou.timezone)) { option in
+                        Button(option.label) {
+                            Task {
+                                await environment.store.snooze(summary, until: option.date)
+                                environment.navigation.threadRoute = nil
+                            }
+                        }
+                    }
+                    Button("Watch for reply") {
+                        watchTarget = ReplyWatchTarget(route: route, subject: pageTitle, areaID: areaID)
+                    }
+                }
+            }
+            #endif
             Button(isSummarizing ? "Summarizing…" : "Summarize", systemImage: "text.append") {
                 Task { await summarize() }
             }
@@ -408,7 +486,7 @@ struct ThreadView: View {
             Button("Add to Calendar", systemImage: "calendar.badge.plus") { showsEventReview = true }
             if let summary {
                 Divider()
-                Button(summary.unread ? "Mark Read" : "Mark Unread", systemImage: summary.unread ? "envelope.open" : "envelope.badge") {
+                Button(summary.unread ? "Mark as read" : "Mark as unread", systemImage: summary.unread ? "envelope.open" : "envelope.badge") {
                     Task {
                         if summary.unread { await environment.store.markRead(summary) }
                         else { await environment.store.markUnread(summary) }
@@ -417,7 +495,7 @@ struct ThreadView: View {
                 Button(summary.starred ? "Unstar" : "Star", systemImage: summary.starred ? "star.slash" : "star") {
                     Task { await environment.store.setStarred(!summary.starred, thread: summary) }
                 }
-                Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
                     Task {
                         await environment.store.trash(summary)
                         environment.navigation.threadRoute = nil
@@ -438,7 +516,11 @@ struct ThreadView: View {
                 }
             }
         } label: {
+            #if os(iOS)
+            Label("More", systemImage: "ellipsis")
+            #else
             Label("More", systemImage: "ellipsis.circle")
+            #endif
         }
     }
 
@@ -450,6 +532,7 @@ struct ThreadView: View {
         do {
             detail = try await environment.store.loadThread(route)
             if let detail, expandedMessageID == nil { expandedMessageID = route.matchedMessage(in: detail) ?? detail.messages.last?.id }
+            openPendingReply()
             if let summary, summary.unread { await environment.store.markRead(summary) }
             linkedTasks = await environment.store.tasksForThread(route.threadID)
             if let detail { await refreshProofCandidates(for: detail) }
@@ -555,6 +638,12 @@ struct ThreadView: View {
         proofCandidates = matches
     }
 
+    // "Reply" on a list row: the composer needs the message that it answers.
+    private func openPendingReply() {
+        guard detail != nil, environment.navigation.consumeReply(for: route.threadID) else { return }
+        openComposer(mode: "reply")
+    }
+
     private func openComposer(mode: String, replyAll: Bool = false) {
         guard let message = detail?.messages.last else { return }
         let originalSubject = detail?.subject ?? summary?.subject ?? ""
@@ -618,10 +707,17 @@ private struct MessageSenderHeader: View {
                 SenderAvatar(name: message.sender, email: message.fromEmail, baseSize: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(senderName)
-                        .font(environment.theme.displayType.displayFont(size: 15))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(stacksMeta ? 2 : 1)
-                    if !message.recipients.isEmpty {
+                    if !isExpanded {
+                        // A closed message is one short row: who, and how it
+                        // starts.
+                        Text(message.snippet.isEmpty ? message.body : message.snippet)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(stacksMeta ? 2 : 1)
+                    } else if !message.recipients.isEmpty {
                         Text("to \(RecipientNames.line(from: message.recipients))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -633,7 +729,7 @@ private struct MessageSenderHeader: View {
                 if !stacksMeta { dateText }
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 16)
@@ -744,16 +840,6 @@ private struct MessageView: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 14)
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(message.snippet.isEmpty ? message.body : message.snippet)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
             }
         }
         .padding(.top, isExpanded ? 8 : 0)

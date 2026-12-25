@@ -251,12 +251,10 @@ struct ShellToolbarModifier: ViewModifier {
                     ToolbarOverflowMenu {
                         activityButton
                     }
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        activityButton
-                    }
-                    .visibilityPriority(.low)
                 }
+                // On the phone, Activity is in the menu of Home and in "More
+                // tools" of the sidebar. A bell on each page took a place in
+                // the bar and said nothing most of the time.
                 #else
                 ToolbarItem(placement: .primaryAction) {
                     activityButton
@@ -282,11 +280,16 @@ struct ShellToolbarModifier: ViewModifier {
         .accessibilityLabel(activityNeedsAttention ? "Activity, decisions waiting" : "Activity")
     }
 
-    private var activityNeedsAttention: Bool {
+    private var activityNeedsAttention: Bool { environment.decisionsWait }
+}
+
+extension AppEnvironment {
+    /// An approval, a suggestion, or a question waits for the user.
+    var decisionsWait: Bool {
         ActivityInbox.needsAttention(
-            approvals: environment.store.approvals.count,
-            suggestions: environment.store.suggestions.count,
-            questions: environment.store.pendingQuestions.count
+            approvals: store.approvals.count,
+            suggestions: store.suggestions.count,
+            questions: store.pendingQuestions.count
         )
     }
 }

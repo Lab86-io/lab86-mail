@@ -410,7 +410,7 @@ struct SubmitButton: View {
             Spacer(minLength: 0)
             Button(label, action: action)
                 .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 8))
+                .actionShape()
                 .tint(environment.theme.accentColor)
                 .disabled(!enabled)
                 .keyboardShortcut(shortcut)

@@ -108,19 +108,34 @@ struct AssistantMessageRow: View {
             if !message.sources.isEmpty {
                 AssistantSourcesLine(sources: message.sources)
             }
-            if isStreamingReply, message.parts.isEmpty {
-                WorkLineView(line: AssistantWorkLine.Line(text: AssistantWorkLine.workingText, tone: .live))
-            }
-            if showsActions {
+            if isLatestReply { foot }
+        }
+        .environment(\.openURL, linkAction)
+    }
+
+    /// The bird stands at the foot of the newest reply. It glides while the
+    /// reply comes, lands when the reply ends, and then the two actions show.
+    private var foot: some View {
+        HStack(alignment: .center, spacing: 12) {
+            ConversationCompanion(working: isStreamingReply, size: 34)
+            if isStreamingReply {
+                if message.parts.isEmpty {
+                    Text(AssistantWorkLine.workingText)
+                        .font(environment.theme.displayType.displayItalicFont(size: 15))
+                        .foregroundStyle(.secondary)
+                }
+            } else if showsActions {
                 ReplyActions(
                     isHeld: isHeld,
                     isHolding: model.holdingMessageID == message.id,
                     onCopy: copy,
                     onHold: hold
                 )
+                .transition(.opacity)
             }
         }
-        .environment(\.openURL, linkAction)
+        .frame(minHeight: 44)
+        .animation(.easeOut(duration: 0.2), value: isStreamingReply)
     }
 
     @ViewBuilder private func blockView(_ block: AssistantTranscriptBlock) -> some View {
@@ -200,7 +215,7 @@ extension AssistantChatModel {
     }
 }
 
-/// "Copy" and "Hold this" under the newest reply, as footnote text. Copy
+/// "Copy" and "Hold this" beside the bird, as text. Copy
 /// reads "Copied" for a moment; Hold this becomes "Kept".
 struct ReplyActions: View {
     let isHeld: Bool
@@ -222,6 +237,8 @@ struct ReplyActions: View {
                     copied = false
                 }
             }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
             .accessibilityHint("Copies the reply")
             if isHolding {
                 ProgressView().controlSize(.mini)
@@ -230,13 +247,14 @@ struct ReplyActions: View {
                 guard !isHeld else { return }
                 onHold()
             }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
             .disabled(isHeld || isHolding)
             .accessibilityHint("Keeps this reply as Work")
         }
         .buttonStyle(.plain)
-        .font(.footnote)
+        .font(.subheadline)
         .foregroundStyle(.secondary)
-        .padding(.top, 2)
     }
 }
 
@@ -370,10 +388,10 @@ struct AssistantApprovalCard: View {
                 HStack {
                     Button(approval.denyLabel) { onDecision(false) }
                         .buttonStyle(.bordered)
-                        .buttonBorderShape(.roundedRectangle(radius: 8))
+                        .actionShape()
                     Button(approval.confirmLabel) { onDecision(true) }
                         .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.roundedRectangle(radius: 8))
+                        .actionShape()
                         .tint(approval.destructive ? .red : .accentColor)
                 }
             }

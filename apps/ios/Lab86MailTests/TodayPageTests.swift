@@ -380,7 +380,7 @@ struct TodayPageTests {
         #expect(titles(item("a")) == ["Reply", "Done"])
         #expect(titles(item("b", draftReady: true)) == ["Open draft", "Done"])
         #expect(titles(item("c", kind: .rsvp, source: .calendar)) == ["Accept", "Decline"])
-        #expect(titles(item("d", kind: .code)) == ["Copy", "Done"])
+        #expect(titles(item("d", kind: .code)) == ["Copy code", "Done"])
         #expect(titles(item("e", kind: .action, source: .github, title: "Review: Move the export")) == ["Review", "Done"])
         #expect(titles(item("f", kind: .change, title: "Flight moved.")) == ["Check impact", "Done"])
         #expect(titles(item("g", kind: .action, source: .slack, title: "Send the numbers.")) == ["Open", "Done"])
@@ -398,6 +398,44 @@ struct TodayPageTests {
         let extra = NeedsYouEntry.albatross(NeedsYouExtra(id: "question:1", kind: .question))
         #expect(!TodayPage.showsLater(extra))
         #expect(TodayPage.buttons(for: extra).map(\.title) == ["Answer"])
+    }
+
+    // An answer to an invitation goes to other people, so it asks first.
+    @Test func anInvitationAnswerNamesTheTimeAndWhoGetsIt() {
+        var invitation = item("rsvp", kind: .rsvp, source: .calendar, asker: "Dana Osei")
+        let row = TodayRow(entry: .obligation(invitation))
+        let yes = TodayInvitationAnswer(row: row, index: 0, response: .yes)
+        #expect(yes.verb == "Accept")
+        #expect(yes.message(timezone: Self.tz) == "Dana gets your answer. You cannot undo it.")
+        invitation.eventStart = Self.now
+        let timed = TodayInvitationAnswer(row: TodayRow(entry: .obligation(invitation)), index: 0, response: .no)
+        #expect(timed.verb == "Decline")
+        #expect(timed.word == "Declined")
+        #expect(timed.message(timezone: Self.tz).contains(" at \(TodayPage.clockLabel(Self.now, timezone: Self.tz)). Dana"))
+        #expect(TodayLeavingRow(row: row, index: 0, word: "Done").canUndo)
+    }
+
+    @Test func anEmptyDayHasNoScheduleOnHome() {
+        #expect(!TodayPage.showsSchedule([], didLoad: true))
+        #expect(TodayPage.showsSchedule([], didLoad: false))
+        let event = TodayScheduleEvent(id: "e", title: "Standup", startAt: Self.now, endAt: Self.now + Self.hour)
+        #expect(TodayPage.showsSchedule([event], didLoad: true))
+        let gone = TodayScheduleEvent(id: "x", title: "Retro", startAt: Self.now, endAt: Self.now + Self.hour, status: "cancelled")
+        #expect(!TodayPage.showsSchedule([gone], didLoad: true))
+    }
+
+    @Test func aScheduleLineShowsItsCallOrItsPreparation() throws {
+        let call = try #require(URL(string: "https://meet.example/room"))
+        let plain = try #require(URL(string: "http://meet.example/room"))
+        let soon = 5 * NeedsYouClock.minuteMillis
+        let later = 2 * NeedsYouClock.hourMillis
+        #expect(TodayPage.scheduleAction(state: .now, callURL: call, startsIn: -soon) == .join)
+        #expect(TodayPage.scheduleAction(state: .now, callURL: nil, startsIn: -soon) == nil)
+        #expect(TodayPage.scheduleAction(state: .next, callURL: call, startsIn: soon) == .join)
+        #expect(TodayPage.scheduleAction(state: .next, callURL: call, startsIn: later) == .prepare)
+        #expect(TodayPage.scheduleAction(state: .next, callURL: plain, startsIn: soon) == .prepare)
+        #expect(TodayPage.scheduleAction(state: .later, callURL: call, startsIn: later) == nil)
+        #expect(TodayPage.scheduleAction(state: .past, callURL: call, startsIn: -later) == nil)
     }
 
     @Test func aDueWordReadsAsASentence() {

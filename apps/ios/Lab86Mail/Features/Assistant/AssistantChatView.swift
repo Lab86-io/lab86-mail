@@ -9,10 +9,11 @@ enum ChatLayout {
 }
 
 // A full-page conversation with Albatross. Before the first message, the
-// desk: the user's day as one sentence and four asks. After it, the
+// desk: the bird and three offers from the user's own day. After it, the
 // transcript: user turns in the accent-soft tint, replies as plain text with
-// their work line and their inserts, and one glass composer. The message row
-// and the composer are shared with the Albatross thread.
+// their work line and their inserts, the bird at the foot of the newest one,
+// and one glass composer. The message row and the composer are shared with
+// the Albatross thread.
 struct AssistantChatView: View {
     @Environment(AppEnvironment.self) private var environment
     @Bindable var model: AssistantChatModel
@@ -21,6 +22,7 @@ struct AssistantChatView: View {
     @State private var attachRequest: ComposerAttachSource?
     @State private var showsHistory = false
     @FocusState private var composerFocused: Bool
+    @Environment(\.showsPlaceSwitch) private var showsPlaceSwitch
 
     static let newChatLabel = "New chat"
     static let historyLabel = "History"
@@ -31,12 +33,16 @@ struct AssistantChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarItems }
             .onAppear {
-                if !model.hasStarted && !model.presentsVoice { composerFocused = true }
+                // The offers show first. The keyboard comes only when the
+                // person asked to write (the Ask bar of Home, Command-K).
+                takeRequest()
             }
             .onChange(of: model.sessionID) { _, _ in
-                // Another conversation took the page: its bar starts empty.
+                // Another conversation took the page: its bar starts empty,
+                // or with the words that an item proposed.
                 draft = ""
                 pendingFiles = []
+                takeRequest()
             }
             .sheet(isPresented: $model.presentsVoice) {
                 VoiceConversationView(model: model)
@@ -49,6 +55,11 @@ struct AssistantChatView: View {
                 }
             }
             .composerAttachmentSources(request: $attachRequest, files: $pendingFiles)
+    }
+
+    private func takeRequest() {
+        if let words = environment.navigation.consumeComposerWords() { draft = words }
+        if environment.navigation.consumeComposerFocus(), !model.presentsVoice { composerFocused = true }
     }
 
     private var page: some View {
@@ -70,25 +81,23 @@ struct AssistantChatView: View {
     }
 
     @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Text(model.conversationTitle)
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 240)
+        // On the phone the place switch stands here; the title is in History.
+        if !showsPlaceSwitch {
+            ToolbarItem(placement: .principal) {
+                Text(model.conversationTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 240)
+            }
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                composerFocused = false
-                model.presentsVoice = true
-            } label: {
-                Label("Talk to Albatross", systemImage: "waveform")
-            }
-            .disabled(model.isStreaming || model.isUploading || model.isHolding || !draft.isEmpty || !pendingFiles.isEmpty)
-            Button {
-                environment.startAssistantChat()
-            } label: {
-                Label(Self.newChatLabel, systemImage: "square.and.pencil")
+            if model.hasStarted {
+                Button {
+                    environment.startAssistantChat()
+                } label: {
+                    Label(Self.newChatLabel, systemImage: "square.and.pencil")
+                }
             }
             Button {
                 showsHistory = true
@@ -103,7 +112,8 @@ struct AssistantChatView: View {
     private var desk: some View {
         ChatDeskView(desk: ChatDesk.forInbox(model.scope) ?? ChatDesk.make(
             input: ChatDesk.Input(store: environment.store), now: .now
-        )) { ask in
+        ), listening: !draft.isEmpty, progress: Double(draft.count) / 60) { ask in
+            composerFocused = false
             model.send(ask)
         }
     }
@@ -163,12 +173,12 @@ struct AssistantChatView: View {
                     if model.canRetry {
                         Button("Retry", action: model.retryLastTurn)
                             .buttonStyle(.bordered)
-                            .buttonBorderShape(.roundedRectangle(radius: 8))
+                            .actionShape()
                     }
                     if model.canContinue {
                         Button("Continue", action: model.continueResponse)
                             .buttonStyle(.bordered)
-                            .buttonBorderShape(.roundedRectangle(radius: 8))
+                            .actionShape()
                     }
                 }
             }
@@ -183,6 +193,10 @@ struct AssistantChatView: View {
             draft: $draft,
             pendingFiles: $pendingFiles,
             focus: $composerFocused,
+            onTalk: {
+                composerFocused = false
+                model.presentsVoice = true
+            },
             onSubmit: submitDraft,
             onAttach: { attachRequest = $0 }
         )

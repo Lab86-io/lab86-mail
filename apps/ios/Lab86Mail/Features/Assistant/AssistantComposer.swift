@@ -1,12 +1,16 @@
 import SwiftUI
 
-// The glass composer of every Albatross conversation, in two rows: the field
-// with the full width, then the attach control, the route words, and send
-// or stop. The Chat tab and the Albatross thread share it. The host owns
-// the draft, the pending files, the file importer, and what a submit does.
+// The glass composer of every Albatross conversation. At rest it is one line:
+// attach, the field, dictation, and talk. Once the person writes, it opens to
+// two rows: the field with the full width, then the attach control, the route
+// words, and send or stop. The Ask page and the Albatross thread share it.
+// The host owns the draft, the pending files, the file importer, and what a
+// submit does.
 struct AssistantComposer: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var voice = ConversationVoice()
     @State private var showVoice = false
     @Bindable var model: AssistantChatModel
@@ -24,6 +28,9 @@ struct AssistantComposer: View {
     var armed: ComposerArmedNotice? = nil
     /// A reply runs on the server: an Ask waits until it ends.
     var sendDisabled = false
+    /// Starts a spoken conversation. It takes the place of send while the
+    /// field is empty.
+    var onTalk: (() -> Void)? = nil
     let onSubmit: () -> Void
     /// The host presents the picker for the source the person chose.
     let onAttach: (ComposerAttachSource) -> Void
@@ -48,12 +55,20 @@ struct AssistantComposer: View {
             if !pendingFiles.isEmpty {
                 filesStrip
             }
-            field
-            controls
+            // One row at rest. The field keeps its place in both forms, so
+            // the keyboard and the cursor stay when the composer opens.
+            HStack(spacing: 4) {
+                if !isOpen { attachButton }
+                field
+                if !isOpen { trailingControls }
+            }
+            .padding(.horizontal, isOpen ? 0 : ComposerShape.gap)
+            if isOpen { controls }
         }
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+        .padding(.top, isOpen ? 4 : ComposerShape.gap)
+        .padding(.bottom, ComposerShape.gap)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: ComposerShape.radius))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: isOpen)
         .frame(maxWidth: ChatLayout.composerMeasure)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
@@ -84,6 +99,18 @@ struct AssistantComposer: View {
             .macFormSheet()
             #endif
         }
+    }
+
+    private var isOpen: Bool {
+        ComposerShape.isOpen(
+            focused: focus.wrappedValue,
+            hasContent: !draft.isEmpty || !pendingFiles.isEmpty,
+            route: model.route,
+            routePinned: model.routePinned,
+            runAvailable: model.runRouteAvailable,
+            speaking: showVoice,
+            largeText: dynamicTypeSize.isAccessibilitySize
+        )
     }
 
     private func endVoice() {
@@ -176,7 +203,7 @@ struct AssistantComposer: View {
                             .lineLimit(1)
                     }
                     .buttonStyle(.bordered)
-                    .buttonBorderShape(.roundedRectangle(radius: 8))
+                    .actionShape()
                 }
             }
             .padding(.horizontal, 12)
@@ -192,9 +219,9 @@ struct AssistantComposer: View {
             .frame(maxWidth: .infinity)
             .lineLimit(1...6)
             .focused(focus)
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+            .padding(.horizontal, isOpen ? 16 : 4)
+            .padding(.top, isOpen ? 10 : 0)
+            .padding(.bottom, isOpen ? 4 : 0)
             .disabled(voice.input.isCapturing)
             .onSubmit(submit)
             .onChange(of: draft) { _, next in
@@ -227,6 +254,15 @@ struct AssistantComposer: View {
                 onFlip: model.flipRoute
             )
             Spacer(minLength: 8)
+            trailingControls
+        }
+        .padding(.horizontal, ComposerShape.gap)
+    }
+
+    /// Stop while Albatross works. Else dictation, then send, or talk while
+    /// there is nothing to send.
+    private var trailingControls: some View {
+        HStack(spacing: 4) {
             if model.isStreaming {
                 stopButton
             } else {
@@ -235,10 +271,13 @@ struct AssistantComposer: View {
                     focus.wrappedValue = false
                 }
                 .disabled(model.isUploading)
-                sendButton
+                if let onTalk, draft.isEmpty, pendingFiles.isEmpty, !voice.input.isCapturing {
+                    talkButton(onTalk)
+                } else {
+                    sendButton
+                }
             }
         }
-        .padding(.horizontal, 8)
     }
 
     /// Files, Photos, and the camera on iOS, behind one glyph.
@@ -249,8 +288,8 @@ struct AssistantComposer: View {
             }
         } label: {
             Image(systemName: "paperclip")
-                .frame(width: 34, height: 34)
-                .contentShape(.rect)
+                .frame(width: ComposerShape.control, height: ComposerShape.control)
+                .contentShape(ComposerShape.touch)
         }
         // Plain everywhere: AppKit's default bordered control painted a
         // grey field behind every glyph in the composer.
@@ -266,12 +305,27 @@ struct AssistantComposer: View {
             Image(systemName: "stop.fill")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color(uiColor: .systemBackground))
-                .frame(width: 34, height: 34)
+                .frame(width: ComposerShape.control, height: ComposerShape.control)
                 .background(Circle().fill(Color.primary))
-                .contentShape(Circle())
+                .contentShape(ComposerShape.touch)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Stop responding")
+    }
+
+    /// A spoken conversation. Quiet, because send is the filled control.
+    private func talkButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "waveform")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(environment.theme.accentColor)
+                .frame(width: ComposerShape.control, height: ComposerShape.control)
+                .background(Circle().fill(environment.theme.accentSoftColor))
+                .contentShape(ComposerShape.touch)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isUploading || model.isHolding)
+        .accessibilityLabel("Talk to Albatross")
     }
 
     /// The one filled color of the screen: accent on Ask, the Hold accent on
@@ -281,9 +335,9 @@ struct AssistantComposer: View {
             Image(systemName: "arrow.up")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
+                .frame(width: ComposerShape.control, height: ComposerShape.control)
                 .background(Circle().fill(canSend ? routeTint : Color.secondary.opacity(0.4)))
-                .contentShape(Circle())
+                .contentShape(ComposerShape.touch)
         }
         .buttonStyle(.plain)
         .disabled(!canSend || sendDisabled)
@@ -365,6 +419,34 @@ struct AssistantComposer: View {
 
     private var routeTint: Color {
         model.route == .ask ? environment.theme.accentColor : environment.theme.accent2Color
+    }
+}
+
+/// The geometry of the composer. The corner is the control radius plus the
+/// gap around it, so the round controls follow the edge.
+enum ComposerShape {
+    static let control: CGFloat = 36
+    static let gap: CGFloat = 8
+    static let radius: CGFloat = control / 2 + gap
+    /// Each 36 pt control takes a 44 pt touch.
+    static var touch: some Shape { Circle().inset(by: -4) }
+
+    /// One line while nobody writes. The two-row form shows as soon as the
+    /// route words or a wide field are useful.
+    static func isOpen(
+        focused: Bool,
+        hasContent: Bool,
+        route: BarRoute,
+        routePinned: Bool,
+        runAvailable: Bool,
+        speaking: Bool,
+        largeText: Bool
+    ) -> Bool {
+        #if os(macOS)
+        return true
+        #else
+        return focused || hasContent || route != .ask || routePinned || runAvailable || speaking || largeText
+        #endif
     }
 }
 

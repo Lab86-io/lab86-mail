@@ -72,13 +72,13 @@ struct RouteControl: View {
                 .padding(.vertical, 6)
                 .background(
                     selected ? tint.opacity(0.14) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    in: Capsule()
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    Capsule()
                         .strokeBorder(tint.opacity(selected && isPinned ? 0.45 : 0), lineWidth: 1)
                 )
-                .contentShape(.rect)
+                .contentShape(Rectangle().inset(by: -7))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.word)
