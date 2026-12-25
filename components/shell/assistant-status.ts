@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { APPROVAL_GATED_TOOLS, isToolApprovalPart } from '@/lib/ai/approval';
+import { APPROVAL_GATED_TOOLS, isToolApprovalPart, toolNeedsApproval } from '@/lib/ai/approval';
 import { isHitlToolName, toolActivityLine, toolActivityState, toolPartName } from '@/lib/albatross/teach-ui';
 
 // What Albatross does now, read from the conversation and never guessed. The
@@ -70,8 +70,11 @@ export function assistantStatus({
   const runningId = runningToolCallId(parts);
   if (runningId) {
     const part = parts.find((row) => (row as { toolCallId?: string }).toolCallId === runningId) as StatusPart;
-    // This call can still stop to ask. Until it runs, only the request takes shape.
-    if (part.state === 'input-streaming' && APPROVAL_GATED_TOOLS.has(toolPartName(part)))
+    // This call asks first, and the request comes after its input. Nothing runs before the answer.
+    const name = toolPartName(part);
+    if (
+      part.state === 'input-streaming' ? APPROVAL_GATED_TOOLS.has(name) : toolNeedsApproval(name, part.input)
+    )
       return { phase: 'thinking', text: 'Preparing this for you to check…' };
     return {
       phase: 'tool',

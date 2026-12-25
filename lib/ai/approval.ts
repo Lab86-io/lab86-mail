@@ -191,21 +191,30 @@ function row(label: string, value: string) {
   return value ? [{ label, value }] : [];
 }
 
-/** The words that go out. HTML goes out in place of the plain body, so the card shows its text. */
+/**
+ * The words that go out. The sender takes the HTML when there is any, also when
+ * it has no words, so the card shows the same one. A link shows its address.
+ */
 function messageOf(args: Rec): { message?: string } {
-  const words =
-    text(args.html)
-      .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
-      .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&amp;/g, '&')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim() || text(args.body);
+  const html = typeof args.html === 'string' ? args.html : '';
+  if (!html) return text(args.body) ? { message: text(args.body) } : {};
+  const words = html
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<a\b[^>]*?href\s*=\s*["']?([^"'\s>]+)[^>]*>([\s\S]*?)<\/a>/gi, (_, href, label) => {
+      const address = String(href).replace(/^mailto:/i, '');
+      return String(label).includes(address) ? label : `${label} (${address})`;
+    })
+    .replace(/<img\b[^>]*>/gi, '[picture]')
+    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   return words ? { message: words } : {};
 }
 
@@ -251,6 +260,7 @@ export function approvalSummary(
     case 'schedule_send': {
       const to = text(args.to);
       const when = whenText(args.scheduledFor, timeZone);
+      const outgoing = messageOf(args);
       return {
         title: `Schedule this email to ${to || 'the recipient'}`,
         description: 'It goes out at that time with no further check.',
@@ -262,8 +272,14 @@ export function approvalSummary(
           ...row('Send at', when),
           ...row('From', text(args.from) || text(args.account)),
           ...row('Files', attachmentNames(args.attachments)),
+          // The sender adds it below the words. The card cannot know if it is on.
+          ...row(
+            'Signature',
+            args.includeSignature === false ? 'Left off' : 'Added below, if this mailbox has one',
+          ),
+          ...row('Message', outgoing.message ? '' : 'It has no words'),
         ],
-        ...messageOf(args),
+        ...outgoing,
         confirmLabel: 'Schedule',
         denyLabel: 'Cancel',
         intent: 'default',

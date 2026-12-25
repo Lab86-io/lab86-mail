@@ -367,6 +367,33 @@ describe('server-enforced approval for tools that reach another person', () => {
     expect(approvalSummary('schedule_send', { to: 'a' }).message).toBeUndefined();
   });
 
+  test('the card never shows words that the sender leaves out', () => {
+    const card = (args: Record<string, unknown>) =>
+      approvalSummary('schedule_send', { to: 'maya@example.test', ...args });
+    const noWords = { label: 'Message', value: 'It has no words' };
+    // The sender takes the HTML, so the plain words do not go out.
+    for (const html of [' ', '<p></p>', '<style>p{}</style>']) {
+      const empty = card({ body: 'These words stay behind', html });
+      expect(empty.message).toBeUndefined();
+      expect(empty.metadata).toContainEqual(noWords);
+    }
+    expect(card({ body: 'Plain', html: '' }).message).toBe('Plain');
+    // A link shows where it goes, and a picture is not silent.
+    expect(
+      card({
+        html: '<p>See <a class="x" href="https://example.test/pay">the invoice</a></p><img src="x.png">',
+      }).message,
+    ).toBe('See the invoice (https://example.test/pay)\n[picture]');
+    expect(card({ html: '<a href="mailto:lee@example.test">lee@example.test</a>' }).message).toBe(
+      'lee@example.test',
+    );
+    const signature = (args: Record<string, unknown>) =>
+      card({ body: 'Hi', ...args }).metadata.find((entry) => entry.label === 'Signature')?.value;
+    expect(signature({})).toBe('Added below, if this mailbox has one');
+    expect(signature({ includeSignature: false })).toBe('Left off');
+    expect(card({ body: 'Hi' }).metadata).not.toContainEqual(noWords);
+  });
+
   test('each gated call has a plain approval card', () => {
     const invite = approvalSummary(
       'calendar_create_event',

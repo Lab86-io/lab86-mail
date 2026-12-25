@@ -1,4 +1,5 @@
 import type { ShapeAction, ToolShape } from '@/lib/ai/tool-shapes';
+import { toolActivityState } from '@/lib/albatross/teach-ui';
 import { useClientStore } from '@/lib/client-state';
 import type { PrimaryView } from '@/lib/shared/types';
 import { ASSISTANT_SPLIT_MIN_WIDTH_PX } from './assistant-geometry';
@@ -53,13 +54,15 @@ const SUBJECT_ACTIONS: Partial<Record<ToolShape['kind'], ShapeAction['kind']>> =
 
 /**
  * The one mail, event, or file that a reply is about, as the action that opens
- * it. A reply about several items has no single subject, so nothing opens.
+ * it. A reply about several items has no single subject, so nothing opens. A
+ * reply with a failed step keeps the chat in view, because it says what failed.
  */
 export function conversationSubject(message: { role?: string; parts?: unknown[] } | undefined) {
   if (message?.role !== 'assistant') return null;
   const found = new Map<string, ShapeAction>();
   for (const value of message.parts ?? []) {
-    const part = value as { type?: string; data?: ToolShape };
+    const part = value as { type?: string; state?: string; output?: unknown; data?: ToolShape };
+    if (part?.state && toolActivityState(part.state, part.output) === 'failed') return null;
     const shape = part?.type === 'data-tool-shape' ? part.data : undefined;
     const wanted = shape ? SUBJECT_ACTIONS[shape.kind] : undefined;
     if (!shape || !wanted) continue;

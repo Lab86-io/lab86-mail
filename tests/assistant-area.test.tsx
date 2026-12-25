@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ConvexProvider, type ConvexReactClient } from 'convex/react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { generalCapabilities } from '../components/capabilities/use-capabilities';
-import { hasVisibleContent, MessageView } from '../components/shell/AIBar';
+import { hasVisibleContent, MessageView, OpenRequestContext } from '../components/shell/AIBar';
 import { AssistantEmptyAbove, AssistantEmptyBelow } from '../components/shell/AssistantEmpty';
 import { AssistantTail, stoppedReason } from '../components/shell/AssistantTail';
 import { frameMoves } from '../components/shell/assistant-frame';
@@ -71,14 +72,17 @@ describe('what Albatross does now', () => {
     expect(runningToolCallId(undefined)).toBeNull();
   });
 
-  test('a call that can ask first does not claim its result while it takes shape', () => {
-    const at = (state: string) =>
-      assistantStatus({ messages: reply(tool('a', state, 'schedule_send')), streaming: true });
-    expect(at('input-streaming')).toEqual({
-      phase: 'thinking',
-      text: 'Preparing this for you to check…',
-    });
-    expect(at('input-available').phase).toBe('tool');
+  test('a call that asks first never says that it runs', () => {
+    const at = (state: string, name = 'schedule_send', input: unknown = {}) =>
+      assistantStatus({ messages: reply(tool('a', state, name, { input })), streaming: true });
+    const preparing = { phase: 'thinking', text: 'Preparing this for you to check…' } as const;
+    expect(at('input-streaming')).toEqual(preparing);
+    expect(at('input-available')).toEqual(preparing);
+    // An event with nobody to invite needs no answer, so it runs.
+    expect(at('input-available', 'calendar_create_event', { title: 'Gym' }).phase).toBe('tool');
+    expect(
+      at('input-available', 'calendar_create_event', { attendees: [{ email: 'a@example.test' }] }),
+    ).toEqual(preparing);
   });
 
   test('words that arrive or just ended need no line, and a new step thinks again', () => {
@@ -145,6 +149,37 @@ describe('what Albatross does now', () => {
     expect(log(...steps, words)).toBe('finished');
     // A step that still runs keeps the log open, and it is not a failure.
     expect(log(...steps, tool('d', 'input-available'), words)).toBe('working');
+  });
+
+  test('a request in an earlier message says that it closed, and has no buttons', () => {
+    const show = (part: unknown, open: readonly string[] | null) =>
+      renderToStaticMarkup(
+        <OpenRequestContext.Provider value={open && new Set(open)}>
+          <MessageView message={{ id: 'r', role: 'assistant', parts: [part] }} />
+        </OpenRequestContext.Provider>,
+      );
+    const send = tool('a', 'approval-requested', 'schedule_send', {
+      input: { to: 'maya@example.test', body: 'Thursday works.' },
+      approval: { id: 'x' },
+    });
+    for (const open of [['a'], null]) {
+      const html = show(send, open);
+      expect(html).toContain('data-tool-approval="schedule_send"');
+      expect(html).not.toContain('This did not go ahead.');
+    }
+    const passed = show(send, ['later']);
+    expect(passed).toContain('Schedule this email to maya@example.test');
+    expect(passed).toContain('This did not go ahead.');
+    expect(passed).not.toContain('<button');
+    const question = tool('q', 'input-available', 'ask_user', {
+      input: { questions: [{ question: 'Which day?' }] },
+    });
+    expect(show(question, ['q'])).not.toContain('This question closed.');
+    expect(show(question, [])).toContain('Which day?');
+    expect(show(question, [])).toContain('This question closed.');
+    // An answer that is already given keeps its own card.
+    const answered = { ...send, state: 'approval-responded', approval: { id: 'x', approved: true } };
+    expect(show(answered, [])).not.toContain('This did not go ahead.');
   });
 
   test('a reply that only thinks or runs one step has nothing to show yet', () => {
@@ -312,23 +347,32 @@ describe('the data for the empty chat', () => {
     globalThis.fetch = realFetch;
   });
 
-  async function read(response: Response) {
+  async function read(response: Response, live?: unknown) {
+    const convex = {
+      watchQuery: () => ({
+        localQueryResult: () => live,
+        onUpdate: () => () => {},
+        journal: () => undefined,
+      }),
+    } as unknown as ConvexReactClient;
     globalThis.fetch = (async () => response) as unknown as typeof fetch;
     const client = new QueryClient();
     client.setQueryData(['thread', 'account', 't1'], { subject: ' Photography dates ' });
     const seen: { rows?: readonly { id: string }[]; subject?: string | null; none?: string | null } = {};
     function Probe() {
       seen.rows = useCapabilitySuggestions(true);
-      seen.subject = useOpenMailSubject('t1');
-      seen.none = useOpenMailSubject(null);
+      seen.subject = useOpenMailSubject('t1', 'account');
+      seen.none = useOpenMailSubject(null, 'account');
       return null;
     }
     let view!: ReactTestRenderer;
     await act(async () => {
       view = create(
-        <QueryClientProvider client={client}>
-          <Probe />
-        </QueryClientProvider>,
+        <ConvexProvider client={convex}>
+          <QueryClientProvider client={client}>
+            <Probe />
+          </QueryClientProvider>
+        </ConvexProvider>,
       );
     });
     await act(async () => {
@@ -338,6 +382,14 @@ describe('the data for the empty chat', () => {
     client.clear();
     return seen;
   }
+
+  test('the open mail has the subject of its live copy, or of the fetched one', async () => {
+    const empty = () => Response.json({ ok: true, capabilities: [] });
+    expect((await read(empty(), { subject: 'New dates' })).subject).toBe('New dates');
+    const waiting = await read(empty());
+    expect(waiting.subject).toBe('Photography dates');
+    expect(waiting.none).toBeNull();
+  });
 
   test('it shows the rows of the endpoint, and the general rows without an answer', async () => {
     const capability = {
@@ -434,6 +486,14 @@ describe('an item beside the conversation', () => {
     const files = (...items: unknown[]) => ({ type: 'data-tool-shape', data: { kind: 'files', items } });
     expect(about(files(file('f1')))).toEqual({ kind: 'open_document', documentId: 'f1' } as never);
     expect(about(files(file('f1'), file('f2')))).toBeNull();
+    // The words about a failed step stay in view.
+    expect(about(thread('t1'), tool('a', 'output-error'))).toBeNull();
+    expect(
+      about(thread('t1'), tool('a', 'output-available', undefined, { output: { ok: false } })),
+    ).toBeNull();
+    expect(about(thread('t1'), tool('a', 'output-available', undefined, { output: { ok: true } }))).toEqual(
+      open('t1') as never,
+    );
     expect(conversationSubject({ role: 'user', parts: [thread('t1')] })).toBeNull();
     expect(conversationSubject(undefined)).toBeNull();
   });

@@ -120,6 +120,27 @@ export function ToolApprovalPart({
   );
 }
 
+/**
+ * A request in an earlier message. The user wrote something else instead of an
+ * answer, so its buttons would do nothing. It says so and offers none.
+ */
+export function PassedRequest({ toolName, part }: { toolName: string; part: any }) {
+  const approval = part.state === 'approval-requested';
+  const title = approval
+    ? approvalSummary(toolName, part.input).title
+    : String(part.input?.title || part.input?.questions?.[0]?.question || '').trim();
+  return (
+    <div data-passed-request={toolName} className="text-[13px] leading-snug text-[var(--color-text-muted)]">
+      {title ? <p className="font-medium text-[var(--color-text)]">{title}</p> : null}
+      <p>
+        {approval
+          ? 'This did not go ahead. You wrote something else first.'
+          : 'This question closed. You wrote something else first.'}
+      </p>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // ask_parameters — numeric tuning via sliders
 // ---------------------------------------------------------------------------

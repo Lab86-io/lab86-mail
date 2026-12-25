@@ -18,7 +18,7 @@ interface CenterProps {
 export function bellWords(count: number, needsYou: boolean): { title: string; label: string } {
   if (needsYou) {
     return {
-      title: count ? `Needs you · ${count} now` : 'Needs you',
+      title: count ? `Needs you, ${count} now` : 'Needs you',
       label: count ? `Needs you, ${count} now` : 'Needs you',
     };
   }

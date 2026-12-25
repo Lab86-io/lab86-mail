@@ -1168,8 +1168,8 @@ function FileList({
         className={cn(
           'sticky top-0 z-10 hidden h-8 items-center gap-3 border-b border-[var(--color-border)] bg-[var(--color-content)]/95 px-4 text-[10px] font-medium text-[var(--color-text-faint)] backdrop-blur md:grid',
           showLocation
-            ? 'grid-cols-[minmax(0,1fr)_90px] lg:grid-cols-[minmax(0,1fr)_120px_90px]'
-            : 'grid-cols-[minmax(0,1fr)_90px]',
+            ? 'grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_120px_90px_28px]'
+            : 'grid-cols-[minmax(0,1fr)_90px_28px]',
         )}
       >
         <span>Name</span>
@@ -1182,10 +1182,10 @@ function FileList({
           <div
             key={`${item.provider}:${item.connectionId || ''}:${item.id}`}
             className={cn(
-              'group grid min-h-14 w-full grid-cols-[minmax(0,1fr)] items-center gap-3 border-b border-[var(--color-border)]/70 px-4 text-left transition-colors hover:bg-[var(--color-bg-muted)] focus-within:bg-[var(--color-bg-muted)] md:min-h-11',
+              'group grid min-h-14 w-full grid-cols-[minmax(0,1fr)_44px] items-center gap-3 border-b border-[var(--color-border)]/70 px-4 text-left transition-colors hover:bg-[var(--color-bg-muted)] focus-within:bg-[var(--color-bg-muted)] md:min-h-11',
               showLocation
-                ? 'md:grid-cols-[minmax(0,1fr)_90px] lg:grid-cols-[minmax(0,1fr)_120px_90px]'
-                : 'md:grid-cols-[minmax(0,1fr)_90px]',
+                ? 'md:grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_120px_90px_28px]'
+                : 'md:grid-cols-[minmax(0,1fr)_90px_28px]',
             )}
           >
             <button
@@ -1226,6 +1226,7 @@ function FileList({
             <span className="hidden text-[11.5px] text-[var(--color-text-muted)] md:block">
               {formatDate(item.modifiedAt)}
             </span>
+            <FileActions item={item} onOpen={onOpen} />
           </div>
         );
       })}

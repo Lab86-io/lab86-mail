@@ -319,6 +319,16 @@ if (process.env.ALBATROSS_WORKSPACE_DOM_TEST !== '1') {
         <AssistantLauncher placement="corner" shortcut="⌘K" line="Answer ready" onOpen={() => {}} />,
       );
       expect(host.querySelector('[role="status"]')?.textContent).toBe('Answer ready');
+      expect(pose()).toBe('done');
+    });
+
+    test('the companion does not celebrate a reply that stopped early', async () => {
+      const show = (extra: { line?: string; working?: boolean; failed?: boolean }) => (
+        <AssistantLauncher placement="corner" shortcut="⌘K" onOpen={() => {}} {...extra} />
+      );
+      const { host, render } = await mount(show({ line: 'Writing…', working: true }));
+      await render(show({ line: 'Stopped early', failed: true }));
+      expect(host.querySelector('[data-pose]')?.getAttribute('data-pose')).toBe('rest');
     });
   });
 

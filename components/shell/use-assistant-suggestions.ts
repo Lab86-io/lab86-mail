@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useQuery_experimental as useConvexQuery } from 'convex/react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useCapabilities } from '@/components/capabilities/use-capabilities';
+import { api } from '@/convex/_generated/api';
 import type { RankedCapability } from '@/lib/capabilities';
 
 // The rows of an empty chat: two or three things that Albatross can do now.
@@ -78,8 +80,16 @@ export function useCapabilitySuggestions(enabled: boolean): readonly AssistantSu
   return useMemo(() => suggestions.map(suggestionOf), [suggestions]);
 }
 
-/** The subject of the open mail, from the copy that the reader already loaded. */
-export function useOpenMailSubject(threadId: string | null): string | null {
+/**
+ * The subject of the open mail, from the copy that the reader already has: its
+ * live query, which this one shares, or the fetched mail before that arrives.
+ */
+export function useOpenMailSubject(threadId: string | null, account: string | null): string | null {
+  const live = useConvexQuery({
+    query: api.liveMail.getThread,
+    args: account && threadId ? { account, threadId } : 'skip',
+  });
+  const liveSubject = live.status === 'success' ? live.data?.subject?.trim() : '';
   const cache = useQueryClient().getQueryCache();
   const read = () => {
     if (!threadId) return null;
@@ -90,14 +100,15 @@ export function useOpenMailSubject(threadId: string | null): string | null {
     }
     return null;
   };
-  return useSyncExternalStore(
-    // Only a new answer can change the subject. The cache also reports a read that
-    // starts while the reader draws, and a store must not change during a draw.
-    (notify) =>
+  // Only a new answer can change the subject. The cache also reports a read that
+  // starts while the reader draws, and a store must not change during a draw.
+  const subscribe = useCallback(
+    (notify: () => void) =>
       cache.subscribe((event) => {
         if (event.type === 'updated' && event.query.queryKey[0] === 'thread') notify();
       }),
-    read,
-    () => null,
+    [cache],
   );
+  const loaded = useSyncExternalStore(subscribe, read, () => null);
+  return threadId ? liveSubject || loaded : null;
 }

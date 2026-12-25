@@ -7,6 +7,7 @@ import {
   barKeyAction,
   type DoorRequest,
   HOLD_WORDS_ONLY,
+  RUN_WORDS_ONLY,
 } from '../components/shell/AskHoldComposer';
 import {
   HOLD_CARD_MS,
@@ -858,6 +859,7 @@ async function mountComposer(
     onUndoHold?: (cards: HoldCard[]) => Promise<void>;
     onAsk?: (text: string) => Promise<boolean> | boolean;
     hasFiles?: boolean;
+    runRoute?: Parameters<typeof AskHoldComposer>[0]['runRoute'];
   } = {},
 ): Promise<Harness> {
   let value = '';
@@ -875,6 +877,7 @@ async function mountComposer(
       }}
       canSend={Boolean(value.trim()) || Boolean(extra.hasFiles)}
       hasFiles={extra.hasFiles}
+      runRoute={extra.runRoute}
       onSend={() => {
         sent.push(value);
         value = '';
@@ -1052,6 +1055,17 @@ describe('the composer', () => {
     await bar.press('Enter');
     expect(bar.held).toEqual([]);
     expect(bar.sent).toEqual(['book the dentist']);
+  });
+
+  test('a file goes to the chat also while a run works', async () => {
+    const bar = await mountComposer(undefined, undefined, {
+      hasFiles: true,
+      runRoute: { selected: true, onSelect: () => {} },
+    });
+    expect(bar.chip().props['data-route']).toBe('ask');
+    const run = bar.renderer.root.find((node) => node.type === 'button' && node.props.children === 'Run');
+    expect(run.props['aria-disabled']).toBe(true);
+    expect(run.props.title).toBe(RUN_WORDS_ONLY);
   });
 
   test('the sidebar door presets Hold and seeds the field', async () => {

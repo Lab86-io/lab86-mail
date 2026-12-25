@@ -58,6 +58,14 @@
     var(--shadow-soft);
 }
 
+.first-burden__error {
+  margin-top: 12px;
+  padding-inline: 17px;
+  /* It stands on the painted field, so it is darker than an error on paper. */
+  color: color-mix(in oklab, var(--color-danger) 76%, var(--color-text));
+  font-size: 13px;
+}
+
 .first-burden__below {
   display: flex;
   flex-wrap: wrap-reverse;

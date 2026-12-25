@@ -622,8 +622,8 @@ function syncCaption(sync: AccountSync, authed: boolean): string {
   const count =
     typeof sync.messagesSynced === 'number' ? `${sync.messagesSynced.toLocaleString()} indexed` : '';
   if (sync.status === 'error') return sync.error ? `Error — ${sync.error}` : 'Sync error — retrying';
-  if (sync.corpusReady) return count ? `${count} · live` : 'Indexed · live';
-  return count ? `${count} · indexing…` : 'Indexing…';
+  if (sync.corpusReady) return count ? `${count}, up to date` : 'Up to date';
+  return count ? `${count} so far` : 'Indexing…';
 }
 
 // Green = indexed and searchable locally; pulsing accent = actively indexing;
@@ -701,7 +701,7 @@ export function AccountScopePopover({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="bottom" className="w-64">
         <DropdownMenuLabel className="text-[11px] text-[var(--color-text-faint)]">
-          Inbox shows · {label}
+          Inbox shows {label}
         </DropdownMenuLabel>
         <DropdownMenuItem
           onSelect={(event) => {
