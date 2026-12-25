@@ -20,12 +20,15 @@ export function AssistantTail({
   status,
   error,
   onContinue,
+  continueLabel = 'Continue',
   action,
   runWorks = false,
 }: {
   status: AssistantStatus;
   error?: Error | null;
   onContinue: () => void;
+  /** The word on that button. */
+  continueLabel?: string;
   /** What you can do with the last reply. It shows when the reply is complete. */
   action?: ReactNode;
   /** A run works in this thread. Its own card says on what. */
@@ -46,7 +49,7 @@ export function AssistantTail({
         <div role="alert" className="assistant-tail__error">
           <p>{stoppedReason(error.message)}</p>
           <Button type="button" variant="outline" size="sm" onClick={onContinue}>
-            Continue
+            {continueLabel}
           </Button>
         </div>
       ) : status.phase === 'idle' && action ? (

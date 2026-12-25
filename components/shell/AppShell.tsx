@@ -1,6 +1,6 @@
 'use client';
 
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import dynamic from 'next/dynamic';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
@@ -28,6 +28,7 @@ import {
 import { cn } from '@/lib/utils';
 import { AssistantWorkspace } from './AssistantWorkspace';
 import { MobileNavigation } from './MobileNavigation';
+import { showsReader } from './page-beside';
 import { Rail } from './Rail';
 import { ShortcutsBinding } from './ShortcutsBinding';
 import { ShortcutsSheet } from './ShortcutsSheet';
@@ -252,11 +253,7 @@ export function AppShell({
   // tasks keep their pane to themselves. Compose stays available everywhere.
   // Areas count as mail-ish: opening a thread from an area home slides the
   // reader in beside it instead of yanking the user back to the inbox.
-  const mailish =
-    visiblePrimaryView === 'mail' ||
-    visiblePrimaryView === 'today' ||
-    visiblePrimaryView === 'areas' ||
-    visiblePrimaryView === 'agents';
+  const mailish = showsReader(visiblePrimaryView);
   const readerVisible = !!(composeMode || (selectedThreadId && mailish));
   // A new thread clears a failure of the last one. A draft has no thread, and a
   // change of the selection must not mount its composer again.
@@ -337,127 +334,130 @@ export function AppShell({
   // One mounted tree across phone/desktop and every chat presentation. Changing
   // window width must not discard a conversation, file draft, or page scroll.
   return (
-    <TooltipProvider delayDuration={isMobile ? 0 : 350}>
-      <SidebarProvider
-        open={sidebarOpen}
-        onOpenChange={onSidebarOpenChange}
-        style={{ '--sidebar-width': `${railWidth}px` } as CSSProperties}
-        className="app-paper relative h-dvh overflow-hidden"
-      >
-        <Rail clerkEnabled={clerkEnabled} activeViewOverride={bootView ?? undefined} />
-        {/* Drag handle to resize the expanded rail; hidden when collapsed to icons. */}
-        {sidebarOpen && !isMobile ? <RailResizeHandle /> : null}
-        <main className="relative flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
-          <div data-workspace-panel className="workspace-panel">
-            <ChatWorkspace mobile={isMobile} clerkEnabled={clerkEnabled} userName={userName}>
-              {isMobile ? (
-                <MobileNavigation onSearch={() => useClientStore.getState().setPaletteOpen(true)} />
-              ) : null}
-              {/* SidebarProvider nests a 0ms TooltipProvider; restore the app's
+    // A reader that slides in only fades for a person who asked for less motion.
+    <MotionConfig reducedMotion="user">
+      <TooltipProvider delayDuration={isMobile ? 0 : 350}>
+        <SidebarProvider
+          open={sidebarOpen}
+          onOpenChange={onSidebarOpenChange}
+          style={{ '--sidebar-width': `${railWidth}px` } as CSSProperties}
+          className="app-paper relative h-dvh overflow-hidden"
+        >
+          <Rail clerkEnabled={clerkEnabled} activeViewOverride={bootView ?? undefined} />
+          {/* Drag handle to resize the expanded rail; hidden when collapsed to icons. */}
+          {sidebarOpen && !isMobile ? <RailResizeHandle /> : null}
+          <main className="relative flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
+            <div data-workspace-panel className="workspace-panel">
+              <ChatWorkspace mobile={isMobile} clerkEnabled={clerkEnabled} userName={userName}>
+                {isMobile ? (
+                  <MobileNavigation onSearch={() => useClientStore.getState().setPaletteOpen(true)} />
+                ) : null}
+                {/* SidebarProvider nests a 0ms TooltipProvider; restore the app's
               default delay for the reader/inbox content it wraps. */}
-              <TooltipProvider delayDuration={350}>
-                <Group
-                  orientation="horizontal"
-                  defaultLayout={defaultLayout}
-                  onLayoutChanged={onLayoutChanged}
-                  data-panel-resizing={panelResizing || undefined}
-                  data-reader-solo={readerSolo || undefined}
-                  className="min-h-0 w-full flex-1"
-                >
-                  <Panel
-                    id="inbox"
-                    defaultSize={panelIds.length === 1 ? '100%' : '40%'}
-                    minSize={isMobile ? '0%' : '280px'}
+                <TooltipProvider delayDuration={350}>
+                  <Group
+                    orientation="horizontal"
+                    defaultLayout={defaultLayout}
+                    onLayoutChanged={onLayoutChanged}
+                    data-panel-resizing={panelResizing || undefined}
+                    data-reader-solo={readerSolo || undefined}
+                    className="min-h-0 w-full flex-1"
                   >
-                    <ReflowPanel>
-                      <motion.div
-                        animate={{
-                          x: isMobile && readerVisible ? '-22%' : '0%',
-                          opacity: isMobile && readerVisible ? 0.72 : 1,
-                        }}
-                        transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-                        className="h-full w-full"
-                        aria-hidden={((isMobile || readerSolo) && readerVisible) || undefined}
-                        inert={(isMobile || readerSolo) && readerVisible}
-                      >
-                        <PrimarySurface view={visiblePrimaryView} selectedWorkId={selectedWorkId} />
-                      </motion.div>
-                    </ReflowPanel>
-                  </Panel>
-
-                  {readerSplit ? <ResizeSeparator onResizeStateChange={setPanelResizing} /> : null}
-                  {readerSplit ? (
-                    <Panel id="reader" defaultSize="40%" minSize="360px">
+                    <Panel
+                      id="inbox"
+                      defaultSize={panelIds.length === 1 ? '100%' : '40%'}
+                      minSize={isMobile ? '0%' : '280px'}
+                    >
                       <ReflowPanel>
-                        {/* Slide-in masks the thread's hydration moment. */}
                         <motion.div
-                          key={selectedThreadId || 'compose'}
-                          initial={{ x: 28, opacity: 0 }}
-                          animate={{ x: 0, opacity: 1 }}
-                          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                          className="h-full min-w-0"
+                          animate={{
+                            x: isMobile && readerVisible ? '-22%' : '0%',
+                            opacity: isMobile && readerVisible ? 0.72 : 1,
+                          }}
+                          transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+                          className="h-full w-full"
+                          aria-hidden={((isMobile || readerSolo) && readerVisible) || undefined}
+                          inert={(isMobile || readerSolo) && readerVisible}
                         >
-                          <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
-                            <ThreadView />
-                          </SurfaceErrorBoundary>
+                          <PrimarySurface view={visiblePrimaryView} selectedWorkId={selectedWorkId} />
                         </motion.div>
                       </ReflowPanel>
                     </Panel>
-                  ) : null}
-                </Group>
 
-                {/* Off Mail there is no card to halve, so the thread visits as a
+                    {readerSplit ? <ResizeSeparator onResizeStateChange={setPanelResizing} /> : null}
+                    {readerSplit ? (
+                      <Panel id="reader" defaultSize="40%" minSize="360px">
+                        <ReflowPanel>
+                          {/* Slide-in masks the thread's hydration moment. */}
+                          <motion.div
+                            key={selectedThreadId || 'compose'}
+                            initial={{ x: 28, opacity: 0 }}
+                            animate={{ x: 0, opacity: 1 }}
+                            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                            className="h-full min-w-0"
+                          >
+                            <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
+                              <ThreadView />
+                            </SurfaceErrorBoundary>
+                          </motion.div>
+                        </ReflowPanel>
+                      </Panel>
+                    ) : null}
+                  </Group>
+
+                  {/* Off Mail there is no card to halve, so the thread visits as a
                 sheet over the page. The surface underneath keeps its own
                 width and stays usable — this is not a modal. */}
-                <AnimatePresence initial={false}>
-                  {isMobile && readerVisible ? (
-                    <motion.div
-                      key="mobile-reader"
-                      initial={{ x: '100%' }}
-                      animate={{ x: 0 }}
-                      exit={{ x: '100%' }}
-                      transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 z-20 h-full w-full bg-[var(--color-bg)] shadow-[var(--shadow-pop)]"
-                    >
-                      <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
-                        <ThreadView />
-                      </SurfaceErrorBoundary>
-                    </motion.div>
-                  ) : null}
-                  {readerSheet ? (
-                    <motion.div
-                      key="reader-sheet"
-                      initial={{ x: 32, opacity: 0 }}
-                      animate={{ x: 0, opacity: 1 }}
-                      exit={{ x: 32, opacity: 0 }}
-                      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-y-0 right-0 z-30 w-[min(560px,calc(100%-96px))]"
-                    >
-                      <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
-                        <ThreadView variant="sheet" />
-                      </SurfaceErrorBoundary>
-                    </motion.div>
-                  ) : null}
-                </AnimatePresence>
-              </TooltipProvider>
-            </ChatWorkspace>
-          </div>
-          <SurfaceErrorBoundary surface="The assistant" quiet>
-            <AIBarTrigger />
-          </SurfaceErrorBoundary>
-          <AlbatrossCompanion />
-          <WakeNudgeHost />
-          <NeedsYouArrivals />
-          <NeedsYouPushLinks />
-        </main>
-      </SidebarProvider>
+                  <AnimatePresence initial={false}>
+                    {isMobile && readerVisible ? (
+                      <motion.div
+                        key="mobile-reader"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 z-20 h-full w-full bg-[var(--color-bg)] shadow-[var(--shadow-pop)]"
+                      >
+                        <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
+                          <ThreadView />
+                        </SurfaceErrorBoundary>
+                      </motion.div>
+                    ) : null}
+                    {readerSheet ? (
+                      <motion.div
+                        key="reader-sheet"
+                        initial={{ x: 32, opacity: 0 }}
+                        animate={{ x: 0, opacity: 1 }}
+                        exit={{ x: 32, opacity: 0 }}
+                        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-y-0 right-0 z-30 w-[min(560px,calc(100%-96px))]"
+                      >
+                        <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
+                          <ThreadView variant="sheet" />
+                        </SurfaceErrorBoundary>
+                      </motion.div>
+                    ) : null}
+                  </AnimatePresence>
+                </TooltipProvider>
+              </ChatWorkspace>
+            </div>
+            <SurfaceErrorBoundary surface="The assistant" quiet>
+              <AIBarTrigger />
+            </SurfaceErrorBoundary>
+            <AlbatrossCompanion />
+            <WakeNudgeHost />
+            <NeedsYouArrivals />
+            <NeedsYouPushLinks />
+          </main>
+        </SidebarProvider>
 
-      <CommandPalette />
-      <ShortcutsSheet />
-      <ShortcutsBinding />
-      <RecordMailboxesConnected />
-      <WebSpeedReporter />
-    </TooltipProvider>
+        <CommandPalette />
+        <ShortcutsSheet />
+        <ShortcutsBinding />
+        <RecordMailboxesConnected />
+        <WebSpeedReporter />
+      </TooltipProvider>
+    </MotionConfig>
   );
 }
 

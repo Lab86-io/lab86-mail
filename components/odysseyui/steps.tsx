@@ -37,7 +37,7 @@ export const StepsTrigger = ({
 }: StepsTriggerProps) => (
   <CollapsibleTrigger
     className={cn(
-      'group text-muted-foreground hover:text-foreground flex w-fit cursor-pointer items-center justify-start gap-1 rounded-item text-[13px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+      'group text-muted-foreground hover:text-foreground flex w-fit cursor-pointer items-baseline justify-start gap-1 rounded-item text-left text-[13px] leading-snug text-pretty transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
       className,
     )}
     {...props}
@@ -61,7 +61,7 @@ export const StepsTrigger = ({
       <span>{active && typeof children === 'string' ? <ShimmerText text={children} /> : children}</span>
     </span>
     {!leftIcon && (
-      <ChevronDown className="size-3.5 transition-transform motion-reduce:transition-none group-data-[state=open]:rotate-180" />
+      <ChevronDown className="size-3.5 shrink-0 translate-y-[2px] transition-transform motion-reduce:transition-none group-data-[state=open]:rotate-180" />
     )}
   </CollapsibleTrigger>
 );

@@ -308,11 +308,17 @@ if (process.env.ALBATROSS_WORKSPACE_DOM_TEST !== '1') {
       );
       expect(pose()).toBe('think');
       expect(button.dataset.working).toBe('true');
+      // A screen reader hears the news, not each step.
+      expect(host.querySelector('[role="status"]')?.textContent).toBe('');
       // The status describes the button. The name stays the same, and the key hint steps aside.
       expect(button.getAttribute('aria-label')).toBe(ASSISTANT_LAUNCHER_NAME);
       const line = host.querySelector(`#${button.getAttribute('aria-describedby')}`);
       expect(line?.textContent).toBe('Searching your mail…');
       expect(host.querySelector('kbd')).toBeNull();
+      await render(
+        <AssistantLauncher placement="corner" shortcut="⌘K" line="Answer ready" onOpen={() => {}} />,
+      );
+      expect(host.querySelector('[role="status"]')?.textContent).toBe('Answer ready');
     });
   });
 

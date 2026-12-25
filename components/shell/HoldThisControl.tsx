@@ -18,7 +18,7 @@ export interface HoldThisControlProps {
   replyText: string;
   hold?: (input: HoldInput) => Promise<HoldResult>;
   onKept?: (result: HoldResult) => void;
-  /** The reply is kept already, from an earlier place of this control. */
+  /** The reply is kept already. The save can end after this control moved to a new place. */
   initiallyKept?: boolean;
   className?: string;
 }
@@ -36,7 +36,8 @@ export function HoldThisControl({
   initiallyKept = false,
   className,
 }: HoldThisControlProps) {
-  const [state, setState] = useState<HoldThisState>(initiallyKept ? 'kept' : 'idle');
+  const [own, setState] = useState<HoldThisState>('idle');
+  const state: HoldThisState = initiallyKept ? 'kept' : own;
   const inFlight = useRef(false);
 
   const run = async () => {

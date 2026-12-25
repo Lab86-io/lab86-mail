@@ -20,7 +20,7 @@ import type { BarRoute } from '@/lib/albatross/route-rules';
 import { cn } from '@/lib/utils';
 
 // One bar for Ask and Hold. The switch at the right edge shows both, and
-// marks where Enter goes. Tab moves it. Cmd+Enter always sends to chat. Enter on Hold turns
+// marks where Enter goes. A press or Tab moves it. Cmd+Enter always sends to chat. Enter on Hold turns
 // the bar into the parsed Work card, which then moves to the Work rail. A
 // line under the bar then says what was held, with Undo and Ask now, so a
 // Hold never clears the bar with no word.
@@ -28,6 +28,8 @@ import { cn } from '@/lib/utils';
 export const BAR_PLACEHOLDER = 'Ask, or hand something over';
 /** On Hold, Enter keeps the text as work instead of asking for an answer. */
 export const HOLD_PLACEHOLDER = 'What should Albatross keep for you?';
+/** Why Hold is not available while a file waits in the field. */
+export const HOLD_WORDS_ONLY = 'Hold keeps words only. Remove the file to hold them.';
 
 /** A request from the sidebar door: open the bar with the chip on Hold. */
 export interface DoorRequest {
@@ -40,12 +42,13 @@ export type BarKeyAction = 'flip' | 'send' | 'hold' | 'clear' | null;
 /** What one key does in the bar. Shift+Tab and Shift+Enter keep their browser meaning. */
 export function barKeyAction(
   event: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; isComposing?: boolean },
-  state: { route: BarRoute; empty: boolean },
+  state: { route: BarRoute; empty: boolean /** Choices that Tab can still offer. */; choices?: number },
 ): BarKeyAction {
   if (event.isComposing) return null;
   if (event.key === 'Tab') {
     if (event.shiftKey || event.metaKey || event.ctrlKey) return null;
-    return 'flip';
+    // Tab goes one time around the choices. The next Tab leaves the field.
+    return (state.choices ?? 1) > 0 ? 'flip' : null;
   }
   if (event.key === 'Enter') {
     if (event.shiftKey) return null;
@@ -65,6 +68,8 @@ export interface AskHoldComposerProps {
   streaming?: boolean;
   /** True when a send has content: text or files. */
   canSend: boolean;
+  /** Files wait in the field. Hold keeps words only, so the message goes to Ask. */
+  hasFiles?: boolean;
   onSend: () => void;
   onStop?: () => void;
   /** Keep the text as Work. Resolves the cards for the landing. Rejects on failure. */
@@ -120,6 +125,7 @@ export function AskHoldComposer({
   busy = false,
   streaming = false,
   canSend,
+  hasFiles = false,
   onSend,
   onStop,
   onHold,
@@ -143,21 +149,32 @@ export function AskHoldComposer({
   const prediction = useRoutePrediction({ text: value, predict });
   // The chip's route: Run while the thread holds it, else the bar's own Ask or Hold.
   const runSelected = Boolean(runRoute?.selected);
-  const chipRoute: ChipRoute = runSelected ? 'run' : prediction.route;
+  const chipRoute: ChipRoute = runSelected ? 'run' : hasFiles ? 'ask' : prediction.route;
   const barRoute: BarRoute = chipRoute === 'run' ? 'ask' : chipRoute;
-  const cycleRoute = useCallback(() => {
-    if (!runRoute) {
-      prediction.flip();
-      return;
-    }
-    if (runRoute.locked) return;
-    const next = nextChipRoute(chipRoute, true);
-    if (next === 'run') runRoute.onSelect(true);
-    else {
-      runRoute.onSelect(false);
+  const routes = chipRoutes(Boolean(runRoute));
+  const offered = hasFiles ? routes.filter((route) => route !== 'hold') : routes;
+  const canChoose = !runRoute?.locked && offered.length > 1;
+  // Tab goes one time around the choices, then on to the next control. New
+  // text, or a new visit to the field, starts the count again.
+  const tabsRef = useRef(0);
+  const selectRoute = useCallback(
+    (next: ChipRoute) => {
+      if (runRoute?.locked) return;
+      if (next === 'run') {
+        runRoute?.onSelect(true);
+        return;
+      }
+      runRoute?.onSelect(false);
       prediction.preset(next);
-    }
-  }, [runRoute, chipRoute, prediction.flip, prediction.preset]);
+    },
+    [runRoute, prediction.preset],
+  );
+  const cycleRoute = () => {
+    tabsRef.current += 1;
+    let next = nextChipRoute(chipRoute, Boolean(runRoute));
+    if (!offered.includes(next)) next = nextChipRoute(next, Boolean(runRoute));
+    selectRoute(next);
+  };
   const voice = useVoiceCapture(() => valueRef.current, onValueChange);
   const [landing, setLanding] = useState<Landing | null>(null);
   const [holdError, setHoldError] = useState<string | null>(null);
@@ -249,7 +266,7 @@ export function AskHoldComposer({
       return;
     }
     if (busy) return;
-    if (barRoute === 'hold' && valueRef.current.trim()) {
+    if (barRoute === 'hold') {
       runHold();
       return;
     }
@@ -258,7 +275,11 @@ export function AskHoldComposer({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
-    const action = barKeyAction(event, { route: barRoute, empty: prediction.empty });
+    const action = barKeyAction(event, {
+      route: barRoute,
+      empty: prediction.empty,
+      choices: canChoose ? offered.length - tabsRef.current : 0,
+    });
     if (!action) return;
     if (action === 'flip') {
       event.preventDefault();
@@ -286,7 +307,13 @@ export function AskHoldComposer({
     <div ref={wrapRef} className={className}>
       <PromptInput
         value={value}
-        onValueChange={onValueChange}
+        onValueChange={(next) => {
+          tabsRef.current = 0;
+          onValueChange(next);
+        }}
+        onFocus={() => {
+          tabsRef.current = 0;
+        }}
         placeholder={placeholder ?? (holdRoute ? HOLD_PLACEHOLDER : BAR_PLACEHOLDER)}
         onKeyDown={onKeyDown}
         before={before}
@@ -327,11 +354,12 @@ export function AskHoldComposer({
             <div className="flex items-center gap-1.5">
               <RouteChip
                 route={chipRoute}
-                routes={chipRoutes(Boolean(runRoute))}
+                routes={routes}
+                unavailable={hasFiles ? { hold: HOLD_WORDS_ONLY } : undefined}
                 locked={runSelected ? true : prediction.locked}
                 pending={runSelected ? false : prediction.pending}
                 disabled={runRoute?.locked}
-                onFlip={cycleRoute}
+                onSelect={selectRoute}
               />
               <Button
                 type="button"

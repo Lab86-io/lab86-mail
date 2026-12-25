@@ -9,10 +9,12 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { AssistantFrameContext, type FrameState } from './assistant-frame';
 import {
   ASSISTANT_CHAT_MIN_PX,
   ASSISTANT_PAGE_MIN_PX,
@@ -208,6 +210,11 @@ export function AssistantWorkspace({
   const layout = resolveAssistantLayout({ open, presentation, mobile, width });
   const pageHidden = layout === 'full';
   const share = clampPageShare(pageShare, width);
+  const splitFits = !mobile && (width == null || width >= ASSISTANT_SPLIT_MIN_WIDTH_PX);
+  const frame = useMemo<FrameState>(
+    () => ({ now: layout === 'closed' ? presentation : layout, splitFits }),
+    [layout, presentation, splitFits],
+  );
 
   useEffect(() => {
     setPageShare(readStoredShare());
@@ -391,7 +398,9 @@ export function AssistantWorkspace({
         className="assistant-workspace__chat"
         onKeyDown={onChatKeyDown}
       >
-        <div className="assistant-workspace__frame">{assistant}</div>
+        <div className="assistant-workspace__frame">
+          <AssistantFrameContext.Provider value={frame}>{assistant}</AssistantFrameContext.Provider>
+        </div>
       </section>
     </div>
   );

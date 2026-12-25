@@ -6,9 +6,10 @@ import { cn } from '@/lib/utils';
 import './route-switch.css';
 
 // Where Enter goes: Ask or Hold, and Run while a run works in a thread
-// (docs/albatross-threads.md). Each choice shows its word, and the mark stands
-// under the current one, so the switch explains itself. A press or Tab moves
-// it. The color follows the route: accent-1 for Ask, accent-2 for Hold and Run.
+// (docs/albatross-threads.md). Each choice is a button with its own word, and
+// the mark stands under the current one, so the switch explains itself. A press
+// picks that choice, and Tab in the field goes to the next one. The color
+// follows the route: accent-1 for Ask, accent-2 for Hold and Run.
 
 /** The bar's two routes, plus Run inside a thread with a run in progress. */
 export type ChipRoute = BarRoute | 'run';
@@ -45,15 +46,15 @@ export interface RouteChipProps {
   pending?: boolean;
   /** Explicitly disables changing the route; an empty field remains selectable. */
   disabled?: boolean;
-  onFlip?: () => void;
+  /** Choices that cannot take what the field holds, each with the reason. */
+  unavailable?: Partial<Record<ChipRoute, string>>;
+  onSelect?: (route: ChipRoute) => void;
   className?: string;
 }
 
-/** The chip description for assistive tech. */
-export function routeChipLabel(route: ChipRoute, disabled: boolean): string {
-  const word = ROUTE_WORD[route];
-  if (disabled) return `Route: ${word}`;
-  return `Route: ${word}. Press Tab to change it.`;
+/** The name of the group for assistive tech. The pressed choice says the route. */
+export function routeChipLabel(disabled: boolean): string {
+  return disabled ? 'Where Enter goes' : 'Where Enter goes. Press Tab in the message to change it.';
 }
 
 export function RouteChip({
@@ -62,32 +63,44 @@ export function RouteChip({
   locked = false,
   pending = false,
   disabled = false,
-  onFlip,
+  unavailable,
+  onSelect,
   className,
 }: RouteChipProps) {
   const index = Math.max(0, routes.indexOf(route));
   return (
-    <button
-      type="button"
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset breaks the grid that the mark slides on.
+    <div
+      role="group"
       data-route={route}
       data-locked={locked || undefined}
       data-pending={pending || undefined}
-      aria-label={routeChipLabel(route, disabled)}
-      aria-disabled={disabled || undefined}
-      title={disabled ? ROUTE_EFFECT[route] : `${ROUTE_EFFECT[route]}. Tab changes it.`}
-      tabIndex={-1}
-      onClick={() => {
-        if (!disabled) onFlip?.();
-      }}
+      data-disabled={disabled || undefined}
+      aria-label={routeChipLabel(disabled)}
       className={cn('route-switch', className)}
       style={{ '--route-count': routes.length, '--route-index': index } as CSSProperties}
     >
       <span aria-hidden className="route-switch__mark" />
-      {routes.map((option) => (
-        <span key={option} aria-hidden data-on={option === route || undefined} className="route-switch__word">
-          {ROUTE_WORD[option]}
-        </span>
-      ))}
-    </button>
+      {routes.map((option) => {
+        const reason = unavailable?.[option];
+        const fixed = disabled || Boolean(reason);
+        return (
+          <button
+            key={option}
+            type="button"
+            data-on={option === route || undefined}
+            aria-pressed={option === route}
+            aria-disabled={fixed || undefined}
+            title={reason ?? ROUTE_EFFECT[option]}
+            onClick={() => {
+              if (!fixed && option !== route) onSelect?.(option);
+            }}
+            className="route-switch__word"
+          >
+            {ROUTE_WORD[option]}
+          </button>
+        );
+      })}
+    </div>
   );
 }

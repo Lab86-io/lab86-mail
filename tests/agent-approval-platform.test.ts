@@ -347,6 +347,26 @@ describe('server-enforced approval for tools that reach another person', () => {
     );
   });
 
+  test('the card of a scheduled mail holds the words that go out, and the files', () => {
+    const card = approvalSummary('schedule_send', {
+      account: 'work@example.test',
+      to: 'maya@example.test',
+      subject: 'Dates',
+      body: 'Old words',
+      html: '<style>p{}</style><p>Hi Maya,</p><p>Thursday &amp; Friday work.<br>Alex</p>',
+      attachments: [
+        { name: 'Dates.pdf' },
+        { url: 'https://example.test/files/map.png?x=1' },
+        { account: 'a', messageId: 'm', attachmentId: 'f' },
+      ],
+    });
+    // HTML goes out in place of the plain body.
+    expect(card.message).toBe('Hi Maya,\nThursday & Friday work.\nAlex');
+    expect(card.metadata).toContainEqual({ label: 'Files', value: 'Dates.pdf, map.png, One file' });
+    expect(approvalSummary('schedule_send', { to: 'a', body: 'Plain words' }).message).toBe('Plain words');
+    expect(approvalSummary('schedule_send', { to: 'a' }).message).toBeUndefined();
+  });
+
   test('each gated call has a plain approval card', () => {
     const invite = approvalSummary(
       'calendar_create_event',

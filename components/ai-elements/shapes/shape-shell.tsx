@@ -71,7 +71,7 @@ export function Facts({
 export function ShapeMore({ count, noun }: { count: number; noun: string }) {
   if (count <= 0) return null;
   return (
-    <div className="border-t border-[var(--color-list-divider)] px-3 py-1.5 text-[11px] text-[var(--color-text-faint)]">
+    <div className="border-t border-[var(--color-list-divider)] px-3 py-1.5 text-[11px] text-[var(--color-text-muted)]">
       {count} more {noun}
     </div>
   );
@@ -123,7 +123,7 @@ export function ShapeRow({
           {primary}
         </span>
         {meta ? (
-          <span className="shrink-0 text-[11px] leading-snug tabular-nums text-[var(--color-text-faint)]">
+          <span className="shrink-0 text-[11px] leading-snug tabular-nums text-[var(--color-text-muted)]">
             {meta}
           </span>
         ) : null}

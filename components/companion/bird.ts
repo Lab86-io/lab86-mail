@@ -31,8 +31,6 @@ export const BIRD_EYE = { cx: 43.2, cy: 20.4, rx: 2.1, ry: 2.4 } as const;
 /** Where each part turns or grows. */
 export const BIRD_PIVOTS = {
   neck: { x: 34, y: 36 },
-  /** The head turns back on this vertical axis: x scale 1 to -1. */
-  headAxis: { x: 36.5, y: 22 },
   shoulder: { x: 33, y: 33 },
   keel: { x: 29, y: 57 },
 } as const;
@@ -90,8 +88,8 @@ export const BIRD_MOTION = {
   breath: { ms: 4600, scale: 0.02, rise: 0.7 },
   /** rest and listen: one blink in each cycle. */
   blink: { every: 6400, ms: 170 },
-  /** rest: it looks back over its wing one time in each cycle. */
-  glance: { every: 27000, holdMs: 1100 },
+  /** rest: it lifts its bill by `turn` and looks up one time in each cycle. The head never mirrors. */
+  glance: { every: 27000, holdMs: 1100, turn: 11 },
   /** think: up and down by `rise`, a bank of `turn`, and the wing tips flex by `flex`. */
   glide: { ms: 3400, rise: 2.2, turn: 2.5, flex: 0.14 },
   /** done: it drops `drop`, flattens by `squash` on the water, and settles. Then the owner goes to rest. */

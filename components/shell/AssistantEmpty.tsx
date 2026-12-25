@@ -42,6 +42,7 @@ export function AssistantEmptyAbove({
 
 export function AssistantEmptyBelow({
   show,
+  quiet = false,
   suggestions,
   disabled = false,
   onStart,
@@ -49,6 +50,8 @@ export function AssistantEmptyBelow({
 }: {
   /** False after the first message: the space closes and the composer glides down. */
   show: boolean;
+  /** The user writes a request. The rows keep their place, but they step back. */
+  quiet?: boolean;
   suggestions: readonly AssistantSuggestion[];
   disabled?: boolean;
   onStart: (suggestion: AssistantSuggestion) => void;
@@ -58,7 +61,12 @@ export function AssistantEmptyBelow({
   return (
     <div className="assistant-below" data-show={show ? 'true' : 'false'}>
       {show ? (
-        <ul className="assistant-column assistant-starts" aria-label="Things to start now">
+        <ul
+          className="assistant-column assistant-starts"
+          aria-label="Things to start now"
+          data-quiet={quiet || undefined}
+          inert={quiet}
+        >
           {suggestions.map((suggestion) => (
             <li key={suggestion.id}>
               <button

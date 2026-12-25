@@ -108,6 +108,7 @@ export function ToolApprovalPart({
         title={summary.title}
         description={summary.description || undefined}
         metadata={summary.metadata.map((row) => ({ key: row.label, value: row.value }))}
+        message={summary.message}
         variant={summary.intent}
         confirmLabel={summary.confirmLabel}
         cancelLabel={summary.denyLabel}

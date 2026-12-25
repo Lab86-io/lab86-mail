@@ -1,7 +1,7 @@
 'use client';
 
 import { Check } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { OptionList } from '@/components/tool-ui/option-list';
 import { Button } from '@/components/ui/button';
 import { canonicalQuestionPrompt } from '@/lib/albatross/question-dedupe';
@@ -44,6 +44,7 @@ export function AskUserForm({
 }) {
   // Per-question state keyed by index, so it stays correct even if `questions`
   // changes after mount (missing entries just default to empty).
+  const cardId = useId();
   const [picked, setPicked] = useState<Record<number, string[]>>({});
   const [typed, setTyped] = useState<Record<number, string>>({});
   // Shift-click range selection: a live shift flag plus a per-question anchor
@@ -159,8 +160,11 @@ export function AskUserForm({
       {visibleQuestions.map((q, qi) => {
         const model = optionModel[qi];
         return (
-          <div key={qi} className="space-y-2 px-4">
-            <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
+          <div key={qi} role="group" aria-labelledby={`${cardId}-q${qi}`} className="space-y-2 px-4">
+            <div
+              id={`${cardId}-q${qi}`}
+              className="text-[15px] font-semibold leading-snug text-[var(--color-text)]"
+            >
               {q.question}
             </div>
             {model.options.length ? (
@@ -181,8 +185,9 @@ export function AskUserForm({
               type="text"
               value={typed[qi] ?? ''}
               onChange={(event) => setTyped((prev) => ({ ...prev, [qi]: event.target.value }))}
+              aria-labelledby={`${cardId}-q${qi}`}
               placeholder={model.options.length ? 'Or type your own answer…' : 'Type your answer…'}
-              className="h-9 w-full rounded-ui border border-[var(--color-control-border)] bg-[var(--color-bg)] px-3 text-[13px] text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-faint)] focus:border-[var(--color-accent)]"
+              className="h-9 w-full rounded-ui border border-[var(--color-control-border)] bg-[var(--color-bg)] px-3 text-[13px] text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]"
             />
           </div>
         );

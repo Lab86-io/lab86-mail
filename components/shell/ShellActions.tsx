@@ -68,31 +68,37 @@ export function AssistantLauncher({
   const [near, setNear] = useState(false);
   const pose = useCompanionPose({ working, listening: near });
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      onPointerEnter={() => setNear(true)}
-      onPointerLeave={() => setNear(false)}
-      onFocus={() => setNear(true)}
-      onBlur={() => setNear(false)}
-      title={`${ASSISTANT_LAUNCHER_NAME} (${shortcut})`}
-      aria-label={ASSISTANT_LAUNCHER_NAME}
-      aria-describedby={line ? 'assistant-launcher-line' : undefined}
-      aria-keyshortcuts="Meta+K Control+K"
-      data-assistant-launcher=""
-      data-placement={placement}
-      data-working={working ? 'true' : 'false'}
-      className="assistant-launcher"
-    >
-      <Companion pose={pose} size={32} progress={0.35} />
-      <span id="assistant-launcher-line" className="assistant-launcher__copy">
-        {line || 'Ask'}
+    <>
+      {/* A button hides what changes inside it from a screen reader, so the news has its own place. */}
+      <span role="status" className="sr-only">
+        {working ? '' : line}
       </span>
-      {line ? null : (
-        <kbd className="control-key assistant-launcher__key shell-key-hint" aria-hidden>
-          {shortcut}
-        </kbd>
-      )}
-    </button>
+      <button
+        type="button"
+        onClick={onOpen}
+        onPointerEnter={() => setNear(true)}
+        onPointerLeave={() => setNear(false)}
+        onFocus={() => setNear(true)}
+        onBlur={() => setNear(false)}
+        title={`${ASSISTANT_LAUNCHER_NAME} (${shortcut})`}
+        aria-label={ASSISTANT_LAUNCHER_NAME}
+        aria-describedby={line ? 'assistant-launcher-line' : undefined}
+        aria-keyshortcuts="Meta+K Control+K"
+        data-assistant-launcher=""
+        data-placement={placement}
+        data-working={working ? 'true' : 'false'}
+        className="assistant-launcher"
+      >
+        <Companion pose={pose} size={32} progress={0.35} />
+        <span id="assistant-launcher-line" className="assistant-launcher__copy">
+          {line || 'Ask'}
+        </span>
+        {line ? null : (
+          <kbd className="control-key assistant-launcher__key shell-key-hint" aria-hidden>
+            {shortcut}
+          </kbd>
+        )}
+      </button>
+    </>
   );
 }

@@ -80,6 +80,7 @@ export function ApprovalCard({
   description,
   icon,
   metadata,
+  message,
   variant,
   confirmLabel,
   cancelLabel,
@@ -196,7 +197,7 @@ export function ApprovalCard({
                       <dt className="text-muted-foreground">
                         {item.key}
                       </dt>
-                      <dd className="min-w-0 truncate" title={item.value}>
+                      <dd className="min-w-0 whitespace-pre-line break-words">
                         {item.value}
                       </dd>
                     </div>
@@ -204,6 +205,19 @@ export function ApprovalCard({
                 </dl>
               </>
             )}
+
+            {message ? (
+              // The words that go out. A long message scrolls here, so the answers stay in view.
+              <div
+                role="group"
+                aria-label="Message"
+                tabIndex={0}
+                data-slot="approval-message"
+                className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words border-t pt-3 text-sm leading-relaxed outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-accent)]"
+              >
+                {message}
+              </div>
+            ) : null}
           </div>
           <div className="@container/actions px-2.5 pb-2.5">
             <ActionButtons

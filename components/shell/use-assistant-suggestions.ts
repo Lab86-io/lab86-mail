@@ -25,7 +25,7 @@ export const GENERAL_SUGGESTIONS: readonly AssistantSuggestion[] = [
   {
     id: 'draft-reply',
     label: 'Draft the reply that waits longest',
-    prompt: 'Who waits for my reply? Draft the most important one and show it to me.',
+    prompt: 'Who waits longest for my reply? Draft that reply and show it to me. Do not send it.',
   },
   {
     id: 'watch-reply',
