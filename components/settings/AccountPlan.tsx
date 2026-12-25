@@ -25,7 +25,7 @@ export function AccountPlanRow({ onOpenBilling }: { onOpenBilling: () => void })
   return (
     <SettingsRow
       label="Plan"
-      description={`${accountPlanLine(data)} Billing is in Intelligence.`}
+      description={accountPlanLine(data)}
       control={
         <Button asChild size="sm" variant="outline">
           <a href={BILLING_SETTINGS_HREF} onClick={open} data-account-plan-billing>

@@ -76,33 +76,7 @@ export const settings = query({
   args: { internalSecret: v.optional(v.string()), userId: v.string() },
   handler: async (ctx, args) => {
     requireInternalSecret(args.internalSecret);
-    const state = await loadJevSettings(ctx, args.userId);
-    const recent = await ctx.db
-      .query('mailCorpusThreads')
-      .withIndex('by_user_lastDate', (q) => q.eq('userId', args.userId))
-      .order('desc')
-      .take(500);
-    const counts = { accepted: 0, uncertain: 0, pending: 0, unavailable: 0 };
-    let lastEvaluatedAt = 0;
-    for (const row of recent) {
-      const status =
-        row.jevStatus === 'pending'
-          ? 'pending'
-          : assessmentIsCurrent(row.jev, row.latestMessageId)
-            ? row.jev.status
-            : row.jevStatus === 'unavailable'
-              ? 'unavailable'
-              : 'pending';
-      counts[status]++;
-      lastEvaluatedAt = Math.max(lastEvaluatedAt, row.jev?.evaluatedAt || 0);
-    }
-    return {
-      ...state,
-      counts,
-      sampledThreads: recent.length,
-      sampleLimit: 500,
-      lastEvaluatedAt: lastEvaluatedAt || null,
-    };
+    return loadJevSettings(ctx, args.userId);
   },
 });
 export const saveSettings = mutation({

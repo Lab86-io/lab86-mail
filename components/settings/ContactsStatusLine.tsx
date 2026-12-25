@@ -3,39 +3,20 @@
 import type { ContactAccountStatus } from '@/lib/contacts/lookup';
 import { cn } from '@/lib/utils';
 
-function ago(ms: number, now: number) {
-  const diff = now - ms;
-  if (diff < 60_000) return 'just now';
-  const minutes = Math.round(diff / 60_000);
-  if (minutes < 60) return `${minutes} min${minutes === 1 ? '' : 's'} ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? '' : 's'} ago`;
-}
-
-/** The plain line for one mailbox's contacts, or null when there is nothing to say. */
-export function contactStatusText(status: ContactAccountStatus, now = Date.now()): string | null {
+/** The plain line for one mailbox's contacts, or null when the user has nothing to do or to wait for. */
+export function contactStatusText(status: ContactAccountStatus): string | null {
   switch (status.state) {
-    case 'ready': {
-      const count =
-        status.contactCount === 0
-          ? 'No contacts'
-          : `${status.contactCount.toLocaleString()} contact${status.contactCount === 1 ? '' : 's'}`;
-      return status.lastSyncedAt ? `${count} · synced ${ago(status.lastSyncedAt, now)}` : count;
-    }
     case 'needsReconnect':
       return 'Contacts need permission.';
     case 'syncing':
-      return 'Contacts are syncing.';
+      return 'Getting your contacts.';
     case 'pending':
-      return 'The first contact sync has not finished.';
-    case 'unsupported':
-      return 'This mailbox has no contacts to sync.';
+      return 'Getting your contacts.';
     case 'error':
-      return 'Contact sync failed. It will try again.';
+      return 'Contacts did not update. Albatross tries again by itself.';
     default:
-      // A paused mailbox shows the mail reconnect line instead.
+      // Ready and unsupported need nothing. A paused mailbox shows the mail
+      // reconnect line instead.
       return null;
   }
 }
@@ -48,14 +29,12 @@ export function contactStatusText(status: ContactAccountStatus, now = Date.now()
 export function ContactsStatusLine({
   status,
   reconnectHref,
-  now,
 }: {
   status?: ContactAccountStatus;
   reconnectHref: string;
-  now?: number;
 }) {
   if (!status) return null;
-  const text = contactStatusText(status, now);
+  const text = contactStatusText(status);
   if (!text) return null;
   return (
     <div

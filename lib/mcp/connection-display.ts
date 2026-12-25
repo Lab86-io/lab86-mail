@@ -158,12 +158,3 @@ export function mcpConnectRowCopy(row: McpConnectRow): { title: string; help: st
   }
   return { title: row.server.label, help: row.server.tokenHelp ?? '' };
 }
-
-/**
- * The count beside the Connections heading: "2 connected · 3 available". An
- * add-another row is not a new tool, so it is not in the available count.
- */
-export function mcpConnectionsCountLine(connectionCount: number, rows: readonly McpConnectRow[]): string {
-  const available = rows.filter((row) => !row.addAnother).length;
-  return connectionCount ? `${connectionCount} connected · ${available} available` : `${available} available`;
-}

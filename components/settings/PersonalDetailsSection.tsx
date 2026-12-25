@@ -31,7 +31,6 @@ import {
   detailSourceLine,
   PERSONAL_DETAILS_COPY,
   personalDetailRows,
-  savedCountLine,
 } from '@/lib/albatross/thread-view';
 import { SectionHeading, SettingsCard, SettingsNote, SettingsRow } from './primitives';
 
@@ -67,7 +66,7 @@ export interface PersonalDetailsListProps {
   onSave: (key: string, value: unknown, label?: string) => Promise<boolean>;
   onDelete: (key: string, label: string) => void;
   timeZone?: string;
-  /** Passwords and IDs is on for this user: the blurb points there. */
+  /** Passwords and IDs is on for this user: the note points there. */
   secureEnabled?: boolean;
 }
 
@@ -87,11 +86,7 @@ export function PersonalDetailsList({
   const rows = personalDetailRows(response, PERSONAL_DETAIL_LABELS);
   return (
     <section data-slot="personal-details">
-      <SectionHeading
-        title={PERSONAL_DETAILS_COPY.title}
-        blurb={secureEnabled ? PERSONAL_DETAILS_COPY.blurbWithSecure : PERSONAL_DETAILS_COPY.blurb}
-        aside={response ? savedCountLine(response.details) : undefined}
-      />
+      <SectionHeading title={PERSONAL_DETAILS_COPY.title} />
       <SettingsCard>
         {loading ? (
           <p className="px-4 py-3 text-[12.5px] text-[var(--color-text-muted)]">
@@ -120,18 +115,14 @@ export function PersonalDetailsList({
               key={row.key}
               label={row.label}
               description={
-                row.detail ? (
-                  <span data-slot="detail-value">{row.detail.display}</span>
-                ) : (
-                  <span className="text-[var(--color-text-faint)]">{PERSONAL_DETAILS_COPY.notSaved}</span>
-                )
+                row.detail ? <span data-slot="detail-value">{row.detail.display}</span> : undefined
               }
               hint={
                 row.detail ? (
                   <span data-slot="detail-source">
                     {detailSourceLine(row.detail, { timeZone })}
                     {accountNameHint(row.detail, accountName) ? (
-                      <> · {accountNameHint(row.detail, accountName)}</>
+                      <>. {accountNameHint(row.detail, accountName)}</>
                     ) : null}
                   </span>
                 ) : undefined
@@ -178,13 +169,12 @@ export function PersonalDetailsList({
             <Button type="button" size="sm" variant="outline" onClick={() => setEditing('new')}>
               {PERSONAL_DETAILS_COPY.addDetail}
             </Button>
-            <span className="text-[12px] text-[var(--color-text-muted)]">
-              {PERSONAL_DETAILS_COPY.addDetailHint}
-            </span>
           </div>
         )}
       </SettingsCard>
-      <SettingsNote>{PERSONAL_DETAILS_COPY.note}</SettingsNote>
+      <SettingsNote>
+        {secureEnabled ? PERSONAL_DETAILS_COPY.noteWithSecure : PERSONAL_DETAILS_COPY.note}
+      </SettingsNote>
     </section>
   );
 }

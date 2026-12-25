@@ -9,7 +9,7 @@ import {
 
 // The two notes under a connected tool in Settings (AI-7). "Reconnect" shows
 // only when the saved sign-in failed. A sync problem on a working connection
-// is a quiet note, because the next sync tries again by itself.
+// is a quiet note, because the next update tries again by itself.
 
 interface McpConnectionNoteRow extends McpConnectionHealthFields {
   server: string;
@@ -40,6 +40,19 @@ export function McpReconnectNote({ connection }: { connection: McpConnectionNote
   );
 }
 
+const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/** A connection that updates says nothing. One that stopped for a day says so. */
+export function McpStaleNote({ lastSyncedAt, now = Date.now() }: { lastSyncedAt?: number; now?: number }) {
+  if (!lastSyncedAt || now - lastSyncedAt < STALE_AFTER_MS) return null;
+  const days = Math.floor((now - lastSyncedAt) / STALE_AFTER_MS);
+  return (
+    <div data-mcp-stale className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+      Last updated {days === 1 ? 'a day' : `${days} days`} ago
+    </div>
+  );
+}
+
 export function McpSyncProblemNote({ connection }: { connection: McpConnectionNoteRow }) {
   const problem = mcpSyncProblem(connection);
   if (!problem) return null;
@@ -49,7 +62,7 @@ export function McpSyncProblemNote({ connection }: { connection: McpConnectionNo
       title={problem.message}
       className="mt-1 line-clamp-2 break-words text-[11px] text-[var(--color-text-muted)]"
     >
-      {problem.partial ? 'Part of the last sync had a problem' : 'Last sync had a problem'}:{' '}
+      {problem.partial ? 'Part of the last update had a problem' : 'The last update had a problem'}:{' '}
       {problem.message.replace(/[.\s]+$/, '')}. It will try again.
     </div>
   );

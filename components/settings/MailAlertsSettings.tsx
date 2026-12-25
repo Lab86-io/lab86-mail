@@ -7,7 +7,6 @@ import { toast } from 'sonner';
 import {
   MailSettingsCard,
   MailSettingsGroupTitle,
-  MailSettingsNote,
   MailSettingsRow,
 } from '@/components/settings/mail-settings-ui';
 import { Button } from '@/components/ui/button';
@@ -15,7 +14,6 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import type { MailPushSettings } from '@/lib/notifications/mail-push';
-import { timeZoneLabel } from '@/lib/notifications/preferences';
 
 export const MAIL_PUSH_QUERY_KEY = ['mail-push-settings'] as const;
 
@@ -138,18 +136,13 @@ export function MailAlertsSettings({
   const disabled = save.isPending || Boolean(needsYou?.saving);
   return (
     <section>
-      <MailSettingsGroupTitle
-        aside={needsYou ? undefined : current.mode === 'priority' ? 'Priority only' : 'Every new email'}
-      >
-        {title}
-      </MailSettingsGroupTitle>
+      <MailSettingsGroupTitle>{title}</MailSettingsGroupTitle>
       <MailSettingsCard>
         {needsYou ? (
           <MailSettingsRow
             id="needs-you-push"
             label="Push me when something needs me"
-            description="One push for each thing that needs you: a reply, an action, a time-sensitive change, or a code. Not one push for each new mail."
-            hint="At most 4 pushes an hour, codes not included. More become one push: “3 more things need you.”"
+            description="One push for each thing, at most 4 an hour. Never one for each new mail."
             control={
               <Switch
                 id="needs-you-push"
@@ -164,8 +157,8 @@ export function MailAlertsSettings({
             label="Push for"
             description={
               current.mode === 'priority'
-                ? 'VIP senders, urgent mail, and mail that needs your reply or an action push at once. Everything else arrives in one summary push, at most once an hour.'
-                : 'Every new email pushes to your iPhone and Mac.'
+                ? 'VIP senders, urgent mail, and mail that needs you push at once. The rest arrives in one push an hour.'
+                : undefined
             }
             control={
               <Select
@@ -190,10 +183,9 @@ export function MailAlertsSettings({
           label="Quiet hours"
           description={
             needsYou
-              ? 'Pushes wait until quiet hours end. Codes and time-sensitive changes do not wait.'
-              : 'No mail pushes in these hours, except from VIP senders. What arrives waits for one summary when quiet hours end.'
+              ? 'Codes and time-sensitive changes do not wait.'
+              : 'Only VIP senders push in these hours.'
           }
-          hint={`Hours use your notification time zone (${timeZoneLabel(timezone ?? current.timezone)}).`}
           control={
             <Switch
               id="mail-quiet-hours"
@@ -229,8 +221,8 @@ export function MailAlertsSettings({
           label="VIP senders"
           description={
             needsYou
-              ? 'When these addresses or domains need something from you, the push can go in quiet hours too. A VIP mail that needs nothing from you does not push.'
-              : 'Mail from these addresses or domains always pushes, in quiet hours too.'
+              ? 'When they need something from you, the push goes in quiet hours too.'
+              : 'Their mail always pushes, in quiet hours too.'
           }
         >
           {current.vipSenders.length ? (
@@ -277,7 +269,7 @@ export function MailAlertsSettings({
           <MailSettingsRow
             id="needs-you-codes"
             label="Verification codes"
-            description="A code pushes at once and goes into AutoFill on your iPhone. The row closes when you use the code or when it expires."
+            description="A code pushes at once and fills in on your iPhone."
             control={
               <Switch
                 id="needs-you-codes"
@@ -289,11 +281,6 @@ export function MailAlertsSettings({
           />
         ) : null}
       </MailSettingsCard>
-      <MailSettingsNote>
-        {needsYou
-          ? 'There is no setting for each new mail. Everything open is on the Needs you page, pushed or not.'
-          : 'These settings apply to mail pushes on iPhone and Mac. You can also mark a sender as VIP from the More menu of a thread.'}
-      </MailSettingsNote>
     </section>
   );
 }

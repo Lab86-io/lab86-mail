@@ -553,7 +553,7 @@ describe('the personal details settings', () => {
       />,
     );
     expect(html).toContain('Personal details');
-    expect(html).toContain('It never keeps passwords, card numbers, or ID numbers here.');
+    expect(html).toContain('Albatross types these into forms for you.');
     const withSecure = renderToStaticMarkup(
       <PersonalDetailsList
         response={threadDetailsWithPhone(NOW)}
@@ -565,14 +565,12 @@ describe('the personal details settings', () => {
     );
     expect(withSecure).toContain('Passwords, ID numbers, and keys go in Passwords and IDs.');
     expect(withSecure).not.toContain('It never keeps passwords');
-    expect(html).toContain('3 saved');
     expect(html).toContain('Sam Rivera');
     expect(html).toContain('You changed this on Oct 4');
     expect(html).toContain('Account name: Sam rivera');
     expect(html).toContain('From your account');
     expect(html).toContain('(555) 555-0100');
     expect(html).toContain('You told Albatross on Oct 7');
-    expect(html).toContain('Not saved');
     const labels = buttons(html);
     expect(labels.filter((label) => label === 'Change')).toHaveLength(4);
     expect(labels.filter((label) => label === 'Delete')).toHaveLength(3);

@@ -71,10 +71,6 @@ createRoot(document.getElementById('root')!).render(
                 },
               ],
             },
-            counts: { accepted: 0, uncertain: 0, pending: 0, unavailable: 0 },
-            sampledThreads: 0,
-            sampleLimit: 500,
-            lastEvaluatedAt: null,
           }}
           busy={false}
           onSave={() => undefined}

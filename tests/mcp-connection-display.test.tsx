@@ -9,7 +9,6 @@ import {
   MCP_ADD_ANOTHER_HELP,
   mcpConnectionDisplay,
   mcpConnectionLabel,
-  mcpConnectionsCountLine,
   mcpConnectRowCopy,
   mcpConnectRows,
   mcpItemKindLabel,
@@ -214,23 +213,6 @@ describe('the connect rows', () => {
       title: 'Linear',
       help: '',
     });
-  });
-
-  test('the heading count does not count an add-another row as available', () => {
-    expect(mcpConnectionsCountLine(0, mcpConnectRows(CONNECT_SERVERS, []))).toBe('3 available');
-    expect(
-      mcpConnectionsCountLine(1, mcpConnectRows(CONNECT_SERVERS, [{ server: 'slack', status: 'connected' }])),
-    ).toBe('1 connected · 2 available');
-    const everything = [
-      { server: 'github', status: 'connected' },
-      { server: 'jira', status: 'connected' },
-      { server: 'slack', status: 'connected' },
-      { server: 'slack', status: 'connected' },
-    ];
-    expect(mcpConnectionsCountLine(everything.length, mcpConnectRows(CONNECT_SERVERS, everything))).toBe(
-      '4 connected · 0 available',
-    );
-    expect(mcpConnectionsCountLine(0, [])).toBe('0 available');
   });
 });
 

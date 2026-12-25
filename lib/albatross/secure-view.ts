@@ -34,27 +34,22 @@ export const SECURE_COPY = {
   mailAlways: 'Fills a sealed file at send time',
   mailRemoved: (domain: string) => `Mail to ${domain} removed`,
   title: 'Passwords and IDs',
-  blurb:
-    'Albatross uses these on their sites: it signs in, fills a form, or calls a service for you. A saved value never appears again, not here and not in a conversation.',
-  nothingSaved: 'Nothing saved yet',
   groups: { sign_in: 'Sign-ins', id_number: 'IDs', api_key: 'Keys' } as Record<
     'sign_in' | 'id_number' | 'api_key',
     string
   >,
   dateOfBirth: 'Date of birth',
   saved: 'Saved',
-  notSaved: 'Not saved',
   notUsed: 'Not used yet',
   noSites: 'No sites yet. Albatross asks you the first time a site needs it.',
   add: 'Add',
-  addHint: 'A sign-in, an ID, your date of birth, or a key.',
   addMenu: {
     sign_in: 'Sign-in',
     id_number: 'ID',
     date_of_birth: 'Date of birth',
     api_key: 'Key',
   } as Record<SecureItemKind, string>,
-  note: 'Albatross types a value only on the sites listed with it. It does not keep card numbers, bank numbers, or two-factor codes.',
+  note: 'Albatross types a value only on the sites listed with it, and never shows the value again. Do not save card or bank numbers here.',
   replace: 'Replace',
   remove: 'Remove',
   rename: 'Rename',
@@ -147,11 +142,6 @@ export function secureGroups(items: readonly SecureItemView[]): SecureGroup[] {
     if (own.length) groups.push({ kind, title: SECURE_COPY.groups[kind], items: own });
   }
   return groups;
-}
-
-/** "4 saved" for the heading aside, or "Nothing saved yet". */
-export function secureCountLine(items: readonly SecureItemView[]): string {
-  return items.length ? `${items.length} saved` : SECURE_COPY.nothingSaved;
 }
 
 const US_STATES: Record<string, string> = {
