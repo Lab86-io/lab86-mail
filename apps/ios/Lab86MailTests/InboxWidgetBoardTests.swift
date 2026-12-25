@@ -150,12 +150,14 @@ struct InboxWidgetBoardTests {
             letter("order", group: .new, title: "Order 48291 has shipped"),
         ]
         #expect(boards(page(rows))[0].items.map(\.row.threadId) == ["order"])
-        for text in ["Your code is 482913", "Login code: G7K2Q9", "KTX-RWM is your confirmation code", "Use 4821 as your passcode"] {
+        for text in ["Your code is 482913", "Login code: G7K2Q9", "KTX-RWM is your confirmation code", "Use 4821 as your passcode",
+                     "Enter 482910 to confirm your identity", "482 910 to verify it's you", "482910"] {
             #expect(OneTimeCodeText.hasCode("Harbor Bank", text, nil), "\(text)")
         }
         // Some senders put the code in the name.
         #expect(OneTimeCodeText.hasCode("Harbor code 482913", "Sign in", nil))
-        for text in ["Invoice 2041 is ready", "Review the code for the kitchen page", "Gate #4821 opens at 9"] {
+        for text in ["Invoice 2041 is ready", "Review the code for the kitchen page", "Gate #4821 opens at 9",
+                     "Confirm order 48213 for Friday", "Use the 2026 plan"] {
             #expect(!OneTimeCodeText.hasCode("Owen Marsh", text, nil), "\(text)")
         }
     }

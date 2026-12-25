@@ -312,10 +312,15 @@ describe('one-time codes never show', () => {
       '4821 is your Northwind code',
       'Enter this login code: G7K2Q9',
       'Here is your code KTX-RWM',
+      'Enter 482910 to confirm your identity',
+      '482 910 to verify it’s you',
+      '482910',
     ])
       expect(mayShowOneTimeCode({ title }), title).toBe(true);
     for (const title of [
       'Order 48291 has shipped',
+      'Confirm order 48213 for Friday',
+      'Use the 2026 plan',
       'Can you confirm the 2026 plan?',
       'Security review notes',
       'Code review for the garden plan (#4821)',

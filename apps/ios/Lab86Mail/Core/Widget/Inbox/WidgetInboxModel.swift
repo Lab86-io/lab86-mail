@@ -121,7 +121,9 @@ enum OneTimeCodeText {
         let text = parts.compactMap(\.self).joined(separator: "\n")
         let hasWords = text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil
         if hasWords, text.range(of: digits, options: .regularExpression) != nil { return true }
-        return isNear(text, noun, digits) || isNear(text, noun, letters) || isNear(text, words, letters)
+        if text.range(of: typed, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        if parts.contains(where: { $0?.range(of: onlyDigits, options: .regularExpression) != nil }) { return true }
+        return isNear(text, noun, digits) || isNear(text, ask, digits) || isNear(text, noun, letters) || isNear(text, words, letters)
     }
 
     /// True when `shape` is within some words of a match of `word`.
@@ -140,6 +142,11 @@ enum OneTimeCodeText {
         #"\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b"#
     private static let noun = #"\bcodes?\b"#
     private static let digits = #"(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)"#
+    /// "Enter 482910 to confirm your identity" has no word for a code.
+    private static let ask =
+        #"\b(?:confirm|verify|validate)\s+(?:that\s+)?(?:your\s+(?:identity|account|e-?mail|address|device|phone|number)|you\b|it['’]?s\s+you|this\s+is\s+you)"#
+    private static let typed = #"\b(?:enter|type|use)\s+(?:\d{4,8}|\d{3}[-\s]\d{3})\b"#
+    private static let onlyDigits = #"^\W*(?:\d{4,8}|\d{3}[-\s]\d{3})\W*$"#
     /// "G7K2Q9" or "KTX-RWM". Capitals only, so ordinary words do not match.
     private static let letters =
         #"\b(?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b"#

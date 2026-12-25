@@ -137,6 +137,11 @@ const CODE_WORDS =
   /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b/gi;
 const CODE_NOUN = /\bcodes?\b/gi;
 const DIGITS = /(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)/;
+// "Enter 482910 to confirm your identity" has no word for a code.
+const CODE_ASK =
+  /\b(?:confirm|verify|validate)\s+(?:that\s+)?(?:your\s+(?:identity|account|e-?mail|address|device|phone|number)|you\b|it['’]?s\s+you|this\s+is\s+you)/gi;
+const TYPED_CODE = /\b(?:enter|type|use)\s+(?:\d{4,8}|\d{3}[-\s]\d{3})\b/i;
+const ONLY_DIGITS = /^\W*(?:\d{4,8}|\d{3}[-\s]\d{3})\W*$/m;
 // "G7K2Q9" or "KTX-RWM". Capitals only, so ordinary words do not match.
 const LETTER_CODE =
   /\b(?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b/;
@@ -157,7 +162,8 @@ function isNear(text: string, words: RegExp, shape: RegExp): boolean {
 export function mayShowOneTimeCode(text: { title: string; detail?: string; from?: string }): boolean {
   const visible = `${text.from || ''}\n${text.title}\n${text.detail || ''}`;
   if (DIGITS.test(visible) && visible.match(CODE_WORDS)) return true;
-  if (isNear(visible, CODE_NOUN, DIGITS)) return true;
+  if (TYPED_CODE.test(visible) || ONLY_DIGITS.test(visible)) return true;
+  if (isNear(visible, CODE_NOUN, DIGITS) || isNear(visible, CODE_ASK, DIGITS)) return true;
   if (isNear(visible, CODE_NOUN, LETTER_CODE) || isNear(visible, CODE_WORDS, LETTER_CODE)) return true;
   return Boolean(
     extractOneTimeCode({
