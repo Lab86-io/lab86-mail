@@ -763,13 +763,31 @@ struct WidgetSignInTests {
         #expect(!navigation.takeWidgetReply(for: route))
         navigation.openReply(accountID: "work", threadID: "t 1&2", now: start)
         #expect(!navigation.takeWidgetReply(for: route, now: start.addingTimeInterval(121)))
-        // The reply goes to the message that the widget shows.
-        var named = letter("t 1&2")
-        named.messageId = "m-1"
-        navigation.open(try #require(named.link(reply: true)))
-        #expect(navigation.threadRoute?.messageID == "m-1")
         navigation.open(try #require(WidgetInboxScope.area("area-1").link))
         #expect(navigation.areaRoute != nil)
+    }
+
+    @Test
+    func theReplyGoesToTheMessageThatTheWidgetShows() throws {
+        func message(_ id: String, _ sender: String) -> JSONValue { .object(["id": .string(id), "from": .string(sender)]) }
+        let detail = MailThreadDetail(json: .object([
+            "subject": .string("Tiles for the hall"),
+            "messages": .array([message("m-1", "Nadia Fields <nadia@example.test>"), message("m-2", "Owen Marsh <owen@example.test>")]),
+        ]))
+        var row = letter("t1")
+        row.messageId = "m-1"
+        let navigation = NavigationModel()
+        navigation.open(try #require(row.link(reply: true)))
+        let route = try #require(navigation.threadRoute)
+        let reply = try #require(WidgetReplyRequest.prefill(for: route, in: detail))
+        #expect(reply.recipient.contains("nadia@example.test"))
+        #expect(reply.messageID == "m-1")
+        #expect(reply.subject == "Re: Tiles for the hall")
+        #expect(reply.mode == "reply" && !reply.replyAll && reply.body.isEmpty)
+        // With no named message, the reply goes to the last one, as in the app.
+        let last = WidgetReplyRequest.prefill(for: ThreadRoute(accountID: "work", threadID: "t1"), in: detail)
+        #expect(last?.messageID == "m-2")
+        #expect(WidgetReplyRequest.prefill(for: route, in: MailThreadDetail(json: .object([:]))) == nil)
     }
 }
 

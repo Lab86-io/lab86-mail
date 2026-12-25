@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The Reply button of the Inbox widget. The conversation opens first, and the
-/// reply opens over it when the person and the subject are known. Nothing sends
-/// until the person sends it.
+/// reply opens over it when the message is loaded. Nothing sends until the
+/// person sends it.
 struct WidgetReplyRequest: Equatable, Sendable {
     let accountID: String
     let threadID: String
@@ -11,6 +11,18 @@ struct WidgetReplyRequest: Equatable, Sendable {
 
     func covers(_ route: ThreadRoute, at now: Date) -> Bool {
         route.accountID == accountID && route.threadID == threadID && now < until
+    }
+
+    /// The reply goes to the message that the widget shows. A later message in
+    /// the conversation can be from another person.
+    static func prefill(for route: ThreadRoute, in detail: MailThreadDetail) -> ComposePrefill? {
+        guard let message = detail.messages.first(where: { $0.id == route.messageID }) ?? detail.messages.last else { return nil }
+        let isReply = detail.subject.lowercased().hasPrefix("re:")
+        return ComposePrefill(
+            recipient: message.sender, cc: "", bcc: "", subject: isReply ? detail.subject : "Re: \(detail.subject)", body: "",
+            mode: "reply", accountID: route.accountID, threadID: route.threadID, messageID: message.id,
+            replyAll: false, attachmentsKey: nil, draftID: nil
+        )
     }
 }
 
@@ -29,20 +41,22 @@ extension NavigationModel {
 
 extension View {
     /// The one mount in the conversation screen.
-    func opensWidgetReply(for route: ThreadRoute, isLoaded: Bool, open: @escaping () -> Void) -> some View {
-        modifier(WidgetReplyModifier(route: route, isLoaded: isLoaded, open: open))
+    func opensWidgetReply(for route: ThreadRoute, in detail: MailThreadDetail?) -> some View {
+        modifier(WidgetReplyModifier(route: route, detail: detail))
     }
 }
 
 private struct WidgetReplyModifier: ViewModifier {
     @Environment(AppEnvironment.self) private var environment
     let route: ThreadRoute
-    let isLoaded: Bool
-    let open: () -> Void
+    let detail: MailThreadDetail?
 
     func body(content: Content) -> some View {
-        content.onChange(of: isLoaded && environment.navigation.widgetReply != nil, initial: true) { _, isReady in
-            if isReady, environment.navigation.takeWidgetReply(for: route) { open() }
+        content.onChange(of: detail != nil && environment.navigation.widgetReply != nil, initial: true) { _, isReady in
+            guard isReady, let detail, environment.navigation.takeWidgetReply(for: route),
+                  let prefill = WidgetReplyRequest.prefill(for: route, in: detail) else { return }
+            environment.navigation.pendingCompose = prefill
+            environment.navigation.sheet = .compose
         }
     }
 }
