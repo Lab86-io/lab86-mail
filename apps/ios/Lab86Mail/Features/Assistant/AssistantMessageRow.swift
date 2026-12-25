@@ -238,8 +238,6 @@ struct ReplyActions: View {
                     copied = false
                 }
             }
-            .frame(minHeight: 44)
-            .contentShape(.rect)
             .accessibilityHint("Copies the reply")
             if isHolding {
                 ProgressView().controlSize(.mini)
@@ -248,12 +246,10 @@ struct ReplyActions: View {
                 guard !isHeld else { return }
                 onHold()
             }
-            .frame(minHeight: 44)
-            .contentShape(.rect)
             .disabled(isHeld || isHolding)
             .accessibilityHint("Keeps this reply as Work")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WordButtonStyle(alignment: .leading))
         .font(.subheadline)
         .foregroundStyle(.secondary)
     }
@@ -358,6 +354,7 @@ struct TrailingBubbleLayout: Layout {
 }
 
 struct AssistantApprovalCard: View {
+    @Environment(AppEnvironment.self) private var environment
     let approval: AssistantInlineApproval
     let onDecision: (Bool) -> Void
 
@@ -385,6 +382,11 @@ struct AssistantApprovalCard: View {
                     .textSelection(.enabled)
                 Divider()
             }
+            if approval.hidesOutgoingWords, approval.decision == nil {
+                Text(AssistantInlineApproval.hiddenWordsNote)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let decision = approval.decision {
                 Text(decision ? "Approved" : "Declined")
                     .font(.footnote.weight(.medium))
@@ -395,20 +397,33 @@ struct AssistantApprovalCard: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                HStack {
-                    Button(approval.denyLabel) { onDecision(false) }
-                        .buttonStyle(.bordered)
-                        .actionShape()
-                    Button(approval.confirmLabel) { onDecision(true) }
-                        .buttonStyle(.borderedProminent)
-                        .actionShape()
-                        .tint(approval.destructive ? .red : .accentColor)
+                // At a large text size the two answers stand one above the other.
+                ViewThatFits(in: .horizontal) {
+                    HStack { answers }
+                    VStack(alignment: .leading) { answers }
                 }
+                #if os(iOS)
+                .controlSize(.large)
+                #endif
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .insetPanel(cornerRadius: 12)
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var answers: some View {
+        Button(approval.denyLabel) { onDecision(false) }
+            .buttonStyle(.bordered)
+            .actionShape()
+        Button { onDecision(true) } label: {
+            Text(approval.confirmLabel)
+                .foregroundStyle(approval.destructive ? .white : ThemeStore.onAccentColor)
+        }
+        .buttonStyle(.borderedProminent)
+        .actionShape()
+        .tint(approval.destructive ? .red : environment.theme.accentColor)
+        .disabled(approval.hidesOutgoingWords)
     }
 }

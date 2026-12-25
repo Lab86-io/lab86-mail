@@ -3,6 +3,7 @@ import SwiftUI
 struct MailView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.showsPlaceSwitch) private var showsPlaceSwitch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchText = ""
     @State private var accountScope: Set<String> = []
     @State private var selection = MailScopeSelection()
@@ -462,7 +463,7 @@ struct MailView: View {
     }
 
     private func setEditing(_ editing: Bool) {
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             editMode = editing ? .active : .inactive
             if !editing { selectedThreadKeys.removeAll() }
         }
@@ -760,8 +761,10 @@ struct MailView: View {
                 moreViewsMenu
             }
             .padding(.horizontal, 16)
+            #if !os(iOS)
             .padding(.top, 2)
             .padding(.bottom, 6)
+            #endif
         }
         .background(environment.theme.paperColor.opacity(0.01))
     }
@@ -887,7 +890,11 @@ struct MailView: View {
                 Capsule().strokeBorder(environment.theme.hairlineColor, lineWidth: 1)
             }
         }
-        .contentShape(Capsule())
+        #if os(iOS)
+        // The pill keeps its look. The touch around it is 44 points high.
+        .frame(minHeight: 44)
+        #endif
+        .contentShape(.rect)
     }
 
     // The scope this view pages from the server.
@@ -1246,6 +1253,12 @@ enum MailCategoryCorrection: String, CaseIterable, Identifiable {
         }
     }
 
+    static func ruleTitle(sender: String) -> String {
+        "Always put mail from \(sender) in"
+    }
+
+    static let ruleNote = "This changes the mail that you have from this sender, and the mail that comes next."
+
     // The `apply_smart_correction` arguments for this choice.
     func arguments(accountID: String, threadID: String) -> [String: JSONValue] {
         var arguments: [String: JSONValue] = [
@@ -1358,10 +1371,15 @@ private struct CategoryExplanationSheet: View {
                 if let reason = thread.categoryReason?.nilIfBlank {
                     Section(MailCategoryScope.storedTitle(thread.category)) { Text(reason) }
                 }
-                Section("Move it to") {
+                Section {
                     ForEach(MailCategoryCorrection.allCases) { correction in
                         Button(correction.title) { onCorrect(correction) }
                     }
+                } header: {
+                    // The choice makes a rule for the sender, and not for one mail.
+                    Text(MailCategoryCorrection.ruleTitle(sender: thread.senderDisplayName))
+                } footer: {
+                    Text(MailCategoryCorrection.ruleNote)
                 }
             }
             .navigationTitle("Why this mail is here")

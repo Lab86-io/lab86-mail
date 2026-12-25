@@ -101,6 +101,10 @@ struct ChatRefreshTests {
         mail.accountID = "acct-work"
         let day = offers(ChatDesk.Input(mail: [mail], work: [headcount]))
         #expect(day[0].target == .mail(ThreadRoute(accountID: "acct-work", threadID: "t-venue")))
+        // The same conversation id in another mailbox is another offer.
+        var second = mail
+        second.accountID = "acct-home"
+        #expect(Set(offers(ChatDesk.Input(mail: [mail, second])).map(\.id)).count == 2)
         #expect(day[0].subject == "Offsite venue: final head count")
         #expect(day[0].sends)
         #expect(day[1].target == .work(id: "w-headcount", title: "Confirm the offsite head count"))
@@ -128,8 +132,11 @@ struct ChatRefreshTests {
         #expect(offers(ChatDesk.Input(mail: [sarah, priya, sam], unreadCount: 9)).map(\.id) == ["mail-t-venue", "mail-t-invoice", "mail-t-sam"])
         let short = offers(ChatDesk.Input(mail: [sarah], unreadCount: 4))
         #expect(short.map(\.id) == ["mail-t-venue", "unread"])
-        #expect(short[1].title == "Sort four unread emails")
+        #expect(short[1].title == "Sort your unread emails")
         #expect(short[1].mark == .count("4"))
+        let many = offers(ChatDesk.Input(unreadCount: 240))
+        #expect(many[0].title == "Sort 240 unread emails")
+        #expect(many[0].mark == .none)
         #expect(offers(ChatDesk.Input(unreadCount: 1)).isEmpty)
     }
 
@@ -152,7 +159,8 @@ struct ChatRefreshTests {
         let late = ChatDesk.Event(id: "e-late", title: "Retro", start: at(17), end: at(18))
         #expect(ChatDesk.nextEvent([allDay, running, walkthrough], now: friday) == nil)
         #expect(ChatDesk.nextEvent([late, allDay, standup], now: friday)?.id == "e-standup")
-        #expect(plain(offers(ChatDesk.Input(events: [late]))[0].detail) == "Starts at 5:00 PM")
+        // The mark has the clock time, so the line says how long it is until then.
+        #expect(offers(ChatDesk.Input(events: [late]))[0].detail == "Starts in about two hours")
     }
 
     @Test

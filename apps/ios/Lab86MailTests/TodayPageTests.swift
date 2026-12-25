@@ -15,9 +15,9 @@ struct TodayPageTests {
         let rows = (0..<9).map { TodayRow(entry: .obligation(item("row_\($0)"))) }
         let actions = TodayPage.actions(rows: rows, decisions: [], steps: [])
         let undo = TodayLeavingRow(row: TodayRow(entry: .obligation(item("done"))), index: 2, word: "Done")
-        let collapsed = TodayPage.visibleActions(actions, expanded: false, replyID: "row_8", leaving: undo)
+        let collapsed = TodayPage.visibleActions(actions, expanded: false, replyID: "row_8", leaving: [undo])
         #expect(collapsed.map(\.id) == ["row_0", "row_1", "done", "row_2", "row_3", "row_4", "row_5", "row_8"])
-        let all = TodayPage.visibleActions(actions, expanded: true, replyID: "row_8", leaving: nil)
+        let all = TodayPage.visibleActions(actions, expanded: true, replyID: "row_8", leaving: [])
         #expect(all.map(\.id) == rows.map(\.id))
         let approval = NeedsYouEntry.albatross(NeedsYouExtra(id: "approval:a", kind: .approval))
         #expect(TodayPage.buttons(for: approval).first?.title == "Review")
@@ -414,12 +414,56 @@ struct TodayPageTests {
         var moved = invitation
         moved.eventStart = Self.now + Self.hour
         #expect(!yes.isCurrent(moved))
+        // The same name can hide another address.
+        var other = invitation
+        other.askerAddress = "dana@other.example"
+        #expect(!yes.isCurrent(other))
+        #expect(TodayInvitationAnswer(row: TodayRow(entry: .obligation(other)), index: 0, response: .yes)
+            .message(timezone: Self.tz).hasPrefix("Dana (dana@other.example) gets your answer."))
         invitation.eventStart = Self.now
         let timed = TodayInvitationAnswer(row: TodayRow(entry: .obligation(invitation)), index: 0, response: .no)
         #expect(timed.verb == "Decline")
         #expect(timed.word == "Declined")
         #expect(timed.message(timezone: Self.tz).contains(" at \(TodayPage.clockLabel(Self.now, timezone: Self.tz)). Dana"))
         #expect(TodayLeavingRow(row: row, index: 0, word: "Done").canUndo)
+    }
+
+    // The server answers the newest mail of an item, and not the mail that the
+    // person had open.
+    @Test func aReplyKeepsTheMailThatItAnswers() {
+        let first = item("reply", kind: .reply, source: .mail, asker: "Dana Osei")
+        var newer = first
+        newer.messageID = "m-2"
+        newer.asker = "Priya Patel"
+        #expect(TodayReplyTarget(first) == TodayReplyTarget(first))
+        #expect(TodayReplyTarget(first) != TodayReplyTarget(newer))
+        #expect(TodayReplyTarget.changedNote(asker: newer.asker).contains("The reply now goes to Priya."))
+    }
+
+    @Test func theReplyCardSaysTheRealDelay() {
+        #expect(TodayReplyTarget.sendNote(undoSeconds: nil) == "Sends in the thread.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 0) == "Sends in the thread at once. You cannot undo it.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 5) == "Sends in the thread. Undo for 5 seconds.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 60) == "Sends in the thread. Undo for 1 minute.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 300) == "Sends in the thread. Undo for 5 minutes.")
+    }
+
+    // Two quick Dones: each row keeps its place and its own Undo.
+    @MainActor
+    @Test func twoClosedRowsKeepTwoUndos() async throws {
+        let rows = (0..<3).map { TodayRow(entry: .obligation(item("row_\($0)", kind: .action, source: .mail, asker: "Dana Osei"))) }
+        let gone = TodayLeavingRows()
+        gone.put(TodayLeavingRow(row: rows[1], index: 1, word: "Done", isClosing: true))
+        gone.put(TodayLeavingRow(row: rows[0], index: 0, word: "Done"))
+        #expect(gone.row(id: "row_0")?.canUndo == true)
+        #expect(gone.row(id: "row_1")?.isClosing == true)
+        let visible = TodayPage.visibleActions([.row(rows[2])], expanded: false, replyID: nil, leaving: gone.rows)
+        #expect(visible.map(\.id) == ["row_0", "row_1", "row_2"])
+        gone.put(TodayLeavingRow(row: rows[0], index: 0, word: "Done"), until: 0)
+        for _ in 0..<100 where gone.row(id: "row_0") != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(gone.rows.map(\.row.id) == ["row_1"])
+        gone.clear()
+        #expect(gone.rows.isEmpty)
     }
 
     @Test func anEmptyDayHasNoScheduleOnHome() {

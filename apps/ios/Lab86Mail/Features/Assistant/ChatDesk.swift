@@ -219,7 +219,8 @@ struct ChatDesk: Equatable, Sendable {
             offers.append(Offer(
                 id: "unread",
                 mark: input.unreadCount > 99 ? .none : .count("\(input.unreadCount)"),
-                title: "Sort \(countWord(input.unreadCount)) unread emails",
+                // The mark has the number. Without a mark the words have it.
+                title: input.unreadCount > 99 ? "Sort \(input.unreadCount) unread emails" : "Sort your unread emails",
                 detail: "Find the ones that need a decision",
                 ask: "Read my unread emails and tell me which ones need a decision."
             ))
@@ -237,7 +238,8 @@ struct ChatDesk: Equatable, Sendable {
         let name = firstName(item.senderName)
         let when = whenWord(item.date, now: now, calendar: calendar, locale: locale)
         return Offer(
-            id: "mail-\(item.id)",
+            // Two mailboxes can have a conversation with the same id.
+            id: item.accountID.isEmpty ? "mail-\(item.id)" : "mail-\(item.accountID)-\(item.id)",
             mark: .person(name: item.senderName, email: item.senderEmail),
             title: name.isEmpty ? "Write a reply" : "Write a reply to \(name)",
             // Why now comes first: a long subject loses its end, not the reason.
@@ -257,7 +259,8 @@ struct ChatDesk: Equatable, Sendable {
             title: "Prepare me for \(event.title)",
             detail: minutes <= 90
                 ? "Starts in \(minutes == 1 ? "1 minute" : "\(minutes) minutes")"
-                : "Starts at \(event.start.formatted(base.hour().minute()))",
+                // The mark has the clock time already.
+                : "Starts in about \(countWord(Int((Double(minutes) / 60).rounded()))) hours",
             ask: ItemRequest.event(event.title, at: event.start, timezone: calendar.timeZone.identifier)
         )
     }
@@ -327,8 +330,10 @@ extension ChatDesk.Input {
     @MainActor
     init(store: ProductStore) {
         // A thread that waits for a reply stays a candidate after it is read.
+        // The Needs reply list has the same rule: mail under a label stays out.
+        let waits: (MailThreadSummary) -> Bool = { MailCategoryScope.needsReply.includes($0) }
         let candidates = store.threads.filter { thread in
-            (thread.needsReply || (thread.unread && Self.isReplyCandidate(category: thread.category)))
+            (waits(thread) || (thread.unread && Self.isReplyCandidate(category: thread.category)))
                 && !Self.isNoReply(email: thread.senderEmail)
         }
         let mail = ChatDesk.mailOrder(candidates.map { thread in
@@ -338,7 +343,7 @@ extension ChatDesk.Input {
                 senderName: thread.senderDisplayName,
                 subject: thread.subject,
                 date: thread.date,
-                waitsOnReply: thread.needsReply,
+                waitsOnReply: waits(thread),
                 senderEmail: thread.senderEmail
             )
         }).prefix(ChatDesk.offerLimit)

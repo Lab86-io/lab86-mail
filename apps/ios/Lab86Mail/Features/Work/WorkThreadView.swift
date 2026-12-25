@@ -548,12 +548,21 @@ struct WorkThreadView: View {
             Task { await model.steer(text) }
             return
         }
-        if model.chat.route == .hold, pendingFiles.isEmpty {
+        if model.chat.route == .hold {
+            guard pendingFiles.isEmpty else {
+                model.chat.refuseHoldWithFiles()
+                return
+            }
             let text = draft
             clearDraft()
-            Task { await model.chat.hold(text) }
+            Task {
+                guard await !model.chat.hold(text) else { return }
+                draft = HoldUndo.restoredDraft(current: draft, held: text)
+                model.chat.presetRoute(.hold)
+            }
             return
         }
+        model.chat.clearHoldError()
         // The draft and the files leave once the turn has started; a failed
         // upload keeps both, so the send control is the retry (C10).
         let text = draft

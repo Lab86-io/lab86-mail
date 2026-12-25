@@ -132,6 +132,7 @@ struct TodayLivePage: View {
 /// The heading in the display face, one text action, and the rule under them.
 private struct TodayLiveHead: View {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let title: String
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
@@ -163,10 +164,21 @@ private struct TodayLiveHead: View {
     @ViewBuilder private var actionButton: some View {
         if let actionTitle, let action {
             Button(actionTitle, action: action)
-                .buttonStyle(.plain)
+                .buttonStyle(WordButtonStyle(alignment: .trailing))
                 .font(TodayType.name)
                 .foregroundStyle(environment.theme.accentColor)
+                .padding(.vertical, touchOverlap)
         }
+    }
+
+    /// The touch is taller than the line, and the line keeps its place. The
+    /// largest text fills the touch, so there the words need their own room.
+    private var touchOverlap: CGFloat {
+        #if os(iOS)
+        dynamicTypeSize.isAccessibilitySize ? 0 : -12
+        #else
+        0
+        #endif
     }
 }
 
@@ -188,6 +200,14 @@ private struct TodayReplyDraft: Equatable {
 
     var status: Status
     var body: String
+    /// The mail that the person answers, and who gets the answer. A newer mail
+    /// in the thread can change both while the words stay in the card.
+    var target: TodayReplyTarget
+    /// The words that Albatross prepared. Until the person changes them, a new
+    /// mail gets new words.
+    var prepared = ""
+
+    var isUntouched: Bool { body == prepared }
 }
 
 struct TodayNeedsYouSection: View {
@@ -210,8 +230,8 @@ struct TodayNeedsYouSection: View {
     let now: Date
     let listWidth: CGFloat
 
-    @State private var leaving: TodayLeavingRow?
-    @State private var closing: Task<Void, Never>?
+    /// The invitations with an answer that waits for the action before it.
+    @State private var waiting: Set<String> = []
     @State private var failure: TodayRowFailure?
     @State private var replyID: String?
     @State private var drafts: [String: TodayReplyDraft] = [:]
@@ -222,10 +242,12 @@ struct TodayNeedsYouSection: View {
 
     private var store: NeedsYouStore { environment.needsYou }
 
-    /// The row keeps its place while the Undo offer names it.
-    private var activeLeaving: TodayLeavingRow? {
-        guard let leaving, leaving.isClosing || store.undo?.obligationID == leaving.row.id else { return nil }
-        return leaving
+    private var leaving: TodayLeavingRows { environment.homeLeaving }
+
+    /// A row keeps its place while its Undo is open. An Undo on another page
+    /// puts the item back on the list, and then the row is only a row.
+    private var activeLeaving: [TodayLeavingRow] {
+        leaving.rows.filter { gone in gone.isClosing || !list.rows.contains { $0.id == gone.row.id } }
     }
 
     private var actionsBeside: Bool {
@@ -369,6 +391,7 @@ struct TodayNeedsYouSection: View {
     }
 
     @ViewBuilder private func rowBlock(_ row: TodayRow, index: Int) -> some View {
+        let gone = activeLeaving.first { $0.row.id == row.id }
         VStack(alignment: .leading, spacing: 0) {
             TodayNeedsYouRow(
                 row: row,
@@ -376,14 +399,14 @@ struct TodayNeedsYouSection: View {
                 buttons: TodayPage.buttons(for: row.entry, copied: copiedID == row.id, bundled: !row.others.isEmpty),
                 isLead: index == 0,
                 isQuiet: index > 0 && !row.urgent,
-                isBusy: isBusy(row) || (row.reviewID != nil && model.busy),
+                isBusy: isBusy(row) || waiting.contains(row.id) || gone?.isClosing == true || (row.reviewID != nil && model.busy),
                 beside: actionsBeside,
-                leavingWord: activeLeaving?.row.id == row.id ? activeLeaving?.word : nil,
+                leavingWord: gone?.word,
                 remindOptions: RemindTimes.options(
                     now: now, timezone: store.timezone,
                     dueAt: row.entry.obligation?.eventStart ?? row.entry.obligation?.dueAt
                 ),
-                canUndo: activeLeaving?.canUndo ?? true,
+                canUndo: gone?.canUndo ?? true,
                 showReview: row.reviewID != nil && replyID != row.id,
                 onReview: {
                     selected = model.desk(for: environment.sessionStore.ownerID)?.items.first { $0.id == row.reviewID }
@@ -498,11 +521,7 @@ struct TodayNeedsYouSection: View {
     }
 
     private func confirm(_ answer: TodayInvitationAnswer) {
-        guard answer.isCurrent(store.items.first { $0.id == answer.row.id }) else {
-            failure = TodayRowFailure(rowID: answer.row.id, text: "This invitation changed. Look at it again.")
-            return
-        }
-        close(answer.row, index: answer.index, action: .rsvp(answer.response), word: answer.word)
+        close(answer.row, index: answer.index, action: .rsvp(answer.response), word: answer.word, answer: answer)
     }
 
     /// The item goes to the conversation, with an instruction that the person
@@ -522,18 +541,32 @@ struct TodayNeedsYouSection: View {
     /// An answer to an invitation waits for the server: "Accepted" must be
     /// true. The store does one action at a time, so a second tap waits for
     /// the first one and is not lost.
-    private func close(_ row: TodayRow, index: Int, action: ObligationAction, word: String) {
-        guard let obligation = row.entry.obligation else { return }
+    private func close(
+        _ row: TodayRow, index: Int, action: ObligationAction, word: String, answer: TodayInvitationAnswer? = nil
+    ) {
+        guard let obligation = row.entry.obligation, !waiting.contains(row.id) else { return }
         failure = nil
-        var isAnswer = false
-        if case .rsvp = action { isAnswer = true }
-        let previous = closing
-        closing = Task {
+        let isAnswer = answer != nil
+        if isAnswer {
+            waiting.insert(row.id)
+        } else {
+            guard leaving.row(id: row.id) == nil else { return }
+            leaving.put(TodayLeavingRow(row: row, index: index, word: word, isClosing: true))
+        }
+        let previous = leaving.queue
+        leaving.queue = Task {
             await previous?.value
-            // A second tap on the same row can wait here too.
-            guard store.items.contains(where: { $0.id == obligation.id && !$0.isClosed }) else { return }
-            if !isAnswer {
-                leaving = TodayLeavingRow(row: row, index: index, word: word, isClosing: true)
+            waiting.remove(row.id)
+            let current = store.item(id: obligation.id)
+            // The list can read again while the question is open, and while this
+            // action waits. The check is the last step before the answer leaves.
+            if let answer, !answer.isCurrent(current) {
+                failure = TodayRowFailure(rowID: row.id, text: "This invitation changed. Look at it again.")
+                return
+            }
+            guard let current, !current.isClosed else {
+                leaving.remove(row.id)
+                return
             }
             let closed = await store.act(
                 action,
@@ -543,22 +576,40 @@ struct TodayNeedsYouSection: View {
             )
             takeFailure(for: row.id)
             guard closed else {
-                if leaving?.isClosing == true { leaving = nil }
+                leaving.remove(row.id)
                 if failure == nil {
                     failure = TodayRowFailure(rowID: row.id, text: "Another change is not finished. Try again.")
                 }
                 return
             }
             if replyID == row.id { replyID = nil }
-            leaving = TodayLeavingRow(row: row, index: index, word: word, canUndo: !isAnswer)
+            settle(row, index: index, word: word)
         }
     }
 
+    /// The server answered. The row says its word while its Undo is open, or
+    /// for a moment when there is no Undo.
+    private func settle(_ row: TodayRow, index: Int, word: String) {
+        let offer = store.undo?.obligationID == row.id ? store.undo : nil
+        leaving.put(
+            TodayLeavingRow(row: row, index: index, word: word, canUndo: offer != nil, otherIDs: offer?.otherIDs ?? []),
+            until: offer?.until ?? NeedsYouClock.millis(.now) + TodayLeavingRows.wordDuration
+        )
+    }
+
     private func undo(_ row: TodayRow) {
+        guard let gone = leaving.row(id: row.id), gone.canUndo, !gone.isClosing else { return }
         failure = nil
-        Task {
-            await store.undoLast(transport: environment.backend)
+        let previous = leaving.queue
+        leaving.queue = Task {
+            await previous?.value
+            // The store keeps the offer of the last row only. An earlier row
+            // opens again with the same action on its own item.
+            let isBack = store.undo?.obligationID == row.id
+                ? await store.undoLast(transport: environment.backend)
+                : await store.act(.undo, on: row.id, others: gone.otherIDs, transport: environment.backend)
             takeFailure(for: row.id)
+            if isBack { leaving.remove(row.id) }
         }
     }
 
@@ -597,33 +648,47 @@ struct TodayNeedsYouSection: View {
             return
         }
         replyID = row.id
-        guard drafts[row.id] == nil else { return }
-        drafts[row.id] = TodayReplyDraft(status: .loading, body: "")
+        let target = TodayReplyTarget(obligation)
+        // Words that nobody changed belong to the mail that they answer.
+        if let kept = drafts[row.id], kept.target == target || !kept.isUntouched { return }
+        drafts[row.id] = TodayReplyDraft(status: .loading, body: "", target: target)
         Task {
             let prepared = await store.prepareDraft(id: obligation.id, transport: environment.backend)
             // The card says it in place: the person can still write the reply.
             store.clearActionError()
-            guard drafts[row.id]?.status == .loading else { return }
-            if let prepared {
-                drafts[row.id] = TodayReplyDraft(status: .ready, body: prepared.body)
-            } else {
-                drafts[row.id] = TodayReplyDraft(status: .failed, body: "")
-            }
+            // A newer mail can start its own words before these arrive.
+            guard let open = drafts[row.id], open.status == .loading, open.target == target else { return }
+            drafts[row.id] = TodayReplyDraft(
+                status: prepared == nil ? .failed : .ready,
+                body: prepared?.body ?? "",
+                target: target,
+                prepared: prepared?.body ?? ""
+            )
         }
     }
 
     private func send(_ obligation: ObligationView, row: TodayRow, index: Int) {
-        guard let body = drafts[row.id]?.body else { return }
+        guard let draft = drafts[row.id] else { return }
+        let body = draft.body
         failure = nil
         sendingID = row.id
         Task {
+            // The server sends to the newest mail of the item. So the list reads
+            // again first, and a reply to another mail asks for one more look.
+            await store.load(environment.backend, force: true)
+            if let current = store.item(id: obligation.id), TodayReplyTarget(current) != draft.target {
+                sendingID = nil
+                drafts[row.id]?.target = TodayReplyTarget(current)
+                failure = TodayRowFailure(rowID: row.id, text: TodayReplyTarget.changedNote(asker: current.asker))
+                return
+            }
             let sent = await store.sendReply(id: obligation.id, body: body, transport: environment.backend)
             sendingID = nil
             takeFailure(for: row.id)
             guard sent else { return }
             replyID = nil
             drafts[row.id] = nil
-            leaving = TodayLeavingRow(row: row, index: index, word: "Replied")
+            settle(row, index: index, word: "Replied")
         }
     }
 
@@ -638,7 +703,10 @@ struct TodayNeedsYouSection: View {
     private func draftBinding(_ rowID: String) -> Binding<String> {
         Binding(
             get: { drafts[rowID]?.body ?? "" },
-            set: { drafts[rowID] = TodayReplyDraft(status: .ready, body: $0) }
+            set: {
+                drafts[rowID]?.body = $0
+                drafts[rowID]?.status = .ready
+            }
         )
     }
 }
@@ -1031,7 +1099,7 @@ private struct TodayNeedsYouRow: View {
             .frame(minWidth: dynamicTypeSize.isAccessibilitySize ? nil : primaryWidth, minHeight: 28)
         let perform = { if showReview { onReview() } else { onAction(button.action) } }
         if isLead {
-            Button(action: perform) { label }
+            Button(action: perform) { label.foregroundStyle(ThemeStore.onAccentColor) }
                 .buttonStyle(.borderedProminent)
                 .actionShape()
                 .tint(environment.theme.accentColor)
@@ -1057,7 +1125,7 @@ private struct LeadWordStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(ThemeStore.onAccentColor)
             .multilineTextAlignment(.leading)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
@@ -1079,6 +1147,8 @@ private struct TodayReplyCard: View {
     @Binding var text: String
     let onSend: () -> Void
     let onCancel: () -> Void
+    /// The send delay that the person chose in Settings.
+    @State private var undoSeconds: Int?
 
     private var isLoading: Bool { draft == nil || draft?.status == .loading }
     private var isBlank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -1135,10 +1205,14 @@ private struct TodayReplyCard: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(environment.theme.hairlineColor, lineWidth: 1)
         }
+        .task {
+            let result = try? await environment.backend.get(path: "/api/prefs")
+            undoSeconds = result?["prefs"]?["undoSendSeconds"]?.doubleValue.map { Int($0) }
+        }
     }
 
     @ViewBuilder private var controls: some View {
-        Button("Send reply", action: onSend)
+        Button(action: onSend) { Text("Send reply").foregroundStyle(ThemeStore.onAccentColor) }
             .buttonStyle(.borderedProminent)
             .actionShape()
             .tint(environment.theme.accentColor)
@@ -1150,7 +1224,7 @@ private struct TodayReplyCard: View {
     }
 
     private var footnote: some View {
-        Text("Sends in the thread. Undo for 10 seconds.")
+        Text(TodayReplyTarget.sendNote(undoSeconds: undoSeconds))
             .font(.caption)
             .foregroundStyle(.secondary)
     }
@@ -1246,7 +1320,11 @@ private struct TodayScheduleSection: View {
             Button { open(event) } label: {
                 eventLabel(event, state: state)
                     .padding(.vertical, state == .past ? 3 : 6)
+                    #if os(iOS)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    #else
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    #endif
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -1257,9 +1335,7 @@ private struct TodayScheduleSection: View {
                 Button(action.title) { run(action, on: event) }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(environment.theme.accentColor)
-                    .buttonStyle(.plain)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(.rect)
+                    .buttonStyle(WordButtonStyle())
                     .accessibilityLabel("\(action.title), \(event.title)")
             }
         }

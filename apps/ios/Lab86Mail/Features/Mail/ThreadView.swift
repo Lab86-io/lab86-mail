@@ -5,9 +5,22 @@ import SwiftUI
 
 struct ThreadView: View {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let route: ThreadRoute
-    let summary: MailThreadSummary?
+    /// The row that the list gave. A search can open a mail that is not on the
+    /// pages of the list, and then its row is with the results.
+    private let listed: MailThreadSummary?
     var areaID: String?
+
+    init(route: ThreadRoute, summary: MailThreadSummary?, areaID: String? = nil) {
+        self.route = route
+        listed = summary
+        self.areaID = areaID
+    }
+
+    private var summary: MailThreadSummary? {
+        listed ?? environment.store.searchedThreads.first { route.matches($0) }
+    }
 
     @State private var watchTarget: ReplyWatchTarget?
     @State private var focusedReply: String?
@@ -144,7 +157,9 @@ struct ThreadView: View {
     // conversation about this email, then Archive and the rest.
     @ToolbarContentBuilder private var readerActions: some ToolbarContent {
         ToolbarItem(placement: .bottomBar) {
-            Button("Reply") { openComposer(mode: "reply") }
+            Button { openComposer(mode: "reply") } label: {
+                Text("Reply").foregroundStyle(ThemeStore.onAccentColor)
+            }
                 .buttonStyle(.borderedProminent)
                 .fontWeight(.semibold)
                 .disabled(detail == nil)
@@ -429,7 +444,7 @@ struct ThreadView: View {
                     .foregroundStyle(environment.theme.accentColor)
                 Spacer()
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) { summaryExpanded.toggle() }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { summaryExpanded.toggle() }
                 } label: {
                     Image(systemName: summaryExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption.weight(.semibold))
@@ -704,6 +719,7 @@ struct ThreadView: View {
 private struct MessageSenderHeader: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let message: MailMessage
     let accountID: String
     @Binding var expandedMessageID: String?
@@ -716,7 +732,7 @@ private struct MessageSenderHeader: View {
 
     var body: some View {
         Button {
-            withAnimation(.snappy) {
+            withAnimation(reduceMotion ? nil : .snappy) {
                 expandedMessageID = isExpanded ? nil : message.id
             }
         } label: {

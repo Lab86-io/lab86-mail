@@ -363,6 +363,36 @@ struct AssistantAuditTests {
         #expect(AssistantInlineApproval.plainMessage(toolName: "schedule_send", input: .object(["body": .string("  ")])) == nil)
     }
 
+    // A yes to a mail needs its words. Files and a signature are not in them.
+    @Test
+    func aMailWithoutItsWordsCannotBeScheduled() {
+        func card(_ input: [String: JSONValue], rows: [JSONValue] = []) -> AssistantInlineApproval {
+            var approval = AssistantInlineApproval(
+                id: "ap1", toolCallID: "c1", toolName: "schedule_send", input: .object(input),
+                usesApprovalResponse: true, title: "Schedule", description: nil, metadata: [],
+                confirmLabel: "Schedule", denyLabel: "Cancel", destructive: false, decision: nil
+            )
+            approval.apply(summary: .object(["metadata": .array(rows)]))
+            return approval
+        }
+        let hidden = card(["body": .string("Old words"), "html": .string("<p>New words</p>")])
+        #expect(hidden.hidesOutgoingWords)
+        let plain = card([
+            "body": .string("We are 24 people."),
+            "attachments": .array([.object(["name": .string("menu.pdf")])]),
+        ])
+        #expect(!plain.hidesOutgoingWords)
+        #expect(plain.metadata.map(\.label) == ["Files", "Signature"])
+        #expect(plain.metadata.first?.value == "menu.pdf")
+        // The server names an empty mail, its files, and its signature itself.
+        let named = card(
+            ["body": .string(""), "attachments": .array([.object([:])])],
+            rows: ["Files", "Signature", "Message"].map { .object(["label": .string($0), "value": .string("x")]) }
+        )
+        #expect(!named.hidesOutgoingWords)
+        #expect(named.metadata.count == 3)
+    }
+
     @Test
     func aDeclinedCallSaysNothingRan() throws {
         let chat = AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil)

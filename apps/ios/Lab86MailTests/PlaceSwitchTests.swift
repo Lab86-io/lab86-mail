@@ -54,6 +54,26 @@ struct PlaceSwitchTests {
         #expect(!scoped.isUnusedScopedChat)
     }
 
+    // A draft waits under the name of its conversation, so it does not move
+    // into another one.
+    @Test func aDraftBelongsToOneConversation() {
+        func chat(_ scope: AssistantChatScope) -> AssistantChatModel {
+            AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil, scope: scope)
+        }
+        let one = AssistantChatScope.mail(ThreadRoute(accountID: "a", threadID: "t"), subject: "Offsite venue")
+        let two = AssistantChatScope.mail(ThreadRoute(accountID: "b", threadID: "t"), subject: "Offsite venue")
+        #expect(chat(.global).draftKey == chat(.global).draftKey)
+        #expect(Set([chat(.global), chat(one), chat(two)].map(\.draftKey)).count == 3)
+        let started = chat(.global)
+        _ = started.appendAssistantReply()
+        #expect(started.draftKey != chat(.global).draftKey)
+    }
+
+    @Test func aRuleForASenderSaysSo() {
+        #expect(MailCategoryCorrection.ruleTitle(sender: "Harbor Air") == "Always put mail from Harbor Air in")
+        #expect(MailCategoryCorrection.noise.arguments(accountID: "a", threadID: "t")["scope"] == .string("sender"))
+    }
+
     @Test func aSecondCategoryAlsoMeansThatAReplyIsDue() {
         func thread(_ category: String?, _ second: [String]?) -> MailThreadSummary {
             MailThreadSummary(

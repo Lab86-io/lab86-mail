@@ -42,6 +42,7 @@ struct AssistantChatView: View {
             // Another conversation took the page, or the person asked to write
             // while Ask was open.
             .onChange(of: model.sessionID) { _, _ in takeRequest() }
+            .onChange(of: model.composerFiles.count) { _, _ in model.clearHoldError() }
             .onChange(of: environment.navigation.wantsComposerFocus) { _, wants in
                 if wants { takeRequest() }
             }
@@ -51,7 +52,9 @@ struct AssistantChatView: View {
             }
             .sheet(isPresented: $showsHistory) {
                 AssistantHistorySheet(model: model) { session in
+                    environment.keepDraft()
                     await model.restore(sessionID: session.id)
+                    environment.returnDraft(to: model)
                     showsHistory = false
                 }
             }
@@ -59,7 +62,10 @@ struct AssistantChatView: View {
     }
 
     private func takeRequest() {
-        if let words = environment.navigation.consumeComposerWords() { model.composerText = words }
+        // Words that wait for this conversation stay above the new ones.
+        if let words = environment.navigation.consumeComposerWords() {
+            model.composerText = HoldUndo.restoredDraft(current: model.composerText, held: words)
+        }
         if environment.navigation.consumeComposerFocus(), !model.presentsVoice { composerFocused = true }
     }
 
@@ -74,7 +80,12 @@ struct AssistantChatView: View {
         .background(environment.theme.paperColor)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.holdCards.isEmpty {
-                composer
+                VStack(spacing: 0) {
+                    // The transcript shows these lines itself. A first Hold has
+                    // no transcript, so they stand over the bar of the desk.
+                    if !model.hasStarted { deskReceipts }
+                    composer
+                }
             } else {
                 holdLanding
             }
@@ -138,7 +149,7 @@ struct AssistantChatView: View {
         composerFocused = false
         switch offer.target {
         case .chat:
-            model.send(offer.ask)
+            environment.startNow(offer.ask, about: model.scope)
         case .mail(let route):
             environment.startNow(offer.ask, about: .mail(route, subject: offer.subject ?? offer.title))
         case .area(let id, let name):
@@ -175,6 +186,17 @@ struct AssistantChatView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder private var deskReceipts: some View {
+        if !model.receipts.isEmpty || model.holdError != nil {
+            VStack(alignment: .leading, spacing: 0) { receipts }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 6)
+                .frame(maxWidth: ChatLayout.measure, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .background(environment.theme.paperColor)
+        }
     }
 
     @ViewBuilder private var receipts: some View {
@@ -257,10 +279,19 @@ struct AssistantChatView: View {
     /// produces no reply.
     private func submitDraft() {
         guard canSend, !model.isStreaming, !model.isHolding else { return }
-        if model.route == .hold, model.composerFiles.isEmpty {
+        if model.route == .hold {
+            guard model.composerFiles.isEmpty else {
+                model.refuseHoldWithFiles()
+                return
+            }
             let text = model.composerText
             model.composerText = ""
-            Task { await model.hold(text) }
+            Task {
+                guard await !model.hold(text) else { return }
+                // The words come back, under newer ones, with the same choice.
+                model.composerText = HoldUndo.restoredDraft(current: model.composerText, held: text)
+                model.presetRoute(.hold)
+            }
             return
         }
         sendDraft()
@@ -287,6 +318,7 @@ struct AssistantChatView: View {
     /// failed upload keeps both, so the send control is the retry (C10).
     private func sendDraft() {
         guard canSend, !model.isStreaming else { return }
+        model.clearHoldError()
         let text = model.composerText
         let files = model.composerFiles
         guard !files.isEmpty else {
