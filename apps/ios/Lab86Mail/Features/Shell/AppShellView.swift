@@ -247,9 +247,25 @@ struct AppShellView: View {
     }
 
     private func destinationStack(showsNavigationButton: Bool) -> some View {
-        NavigationStack {
+        let selected = environment.navigation.selectedTab
+        let showsPlaces = PlaceSwitchPolicy.shows(
+            selectedTab: selected,
+            hasNestedDestination: environment.navigation.hasNestedDestination,
+            isCompact: showsNavigationButton
+        )
+        return NavigationStack {
             rootDestination
+                .environment(\.showsPlaceSwitch, showsPlaces)
                 .toolbar {
+                    if showsPlaces {
+                        ToolbarItem(placement: .principal) {
+                            PlaceSwitch(
+                                selected: selected,
+                                needsAttention: environment.decisionsWait,
+                                onSelect: openPlace
+                            )
+                        }
+                    }
                     if showsNavigationButton && !environment.navigation.hasNestedDestination {
                         ToolbarItem(placement: .topBarLeading) {
                             Button {
@@ -263,15 +279,22 @@ struct AppShellView: View {
                     }
                 }
         }
+        .overlay(alignment: .bottom) {
+            // Home on the phone: write to Albatross, or make something.
+            if showsPlaces, selected == .today {
+                HomeAskBar()
+                    .padding(.bottom, 24)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             // The create surface floats over root pages as a liquid-glass
             // button. Mail hides the floating copy because it mounts the same
             // menu in its bottom toolbar beside the system search field; chat
             // hides it because its composer owns that corner.
             if GlobalCreateMenuPolicy.showsFloatingButton(
-                selectedTab: environment.navigation.selectedTab,
+                selectedTab: selected,
                 hasNestedDestination: environment.navigation.hasNestedDestination
-            ) {
+            ), !(showsPlaces && selected == .today) {
                 GlobalCreateMenu {
                     Image(systemName: "plus")
                         .font(.system(size: 22, weight: .medium))
@@ -288,6 +311,14 @@ struct AppShellView: View {
 
     private var rootDestination: some View {
         RootDestinationView()
+    }
+
+    private func openPlace(_ place: PrimaryTab) {
+        if place == .chat {
+            environment.showAssistantChat()
+        } else {
+            environment.navigation.selectPrimary(place)
+        }
     }
 
     private func dismissSourceList() {
@@ -353,6 +384,7 @@ struct AppShellView: View {
 struct SidebarShortcutBar: View {
     let showsFiles: Bool
     let showsNeedsYou: Bool
+    var onActivity: (() -> Void)? = nil
     let onSelect: (PrimaryTab) -> Void
 
     var body: some View {
@@ -368,6 +400,9 @@ struct SidebarShortcutBar: View {
                     Button(destination.title, systemImage: destination.symbol) {
                         onSelect(destination)
                     }
+                }
+                if let onActivity {
+                    Button("Activity", systemImage: "bell", action: onActivity)
                 }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44)
@@ -441,6 +476,11 @@ private struct SourceList: View {
             SidebarShortcutBar(
                 showsFiles: environment.trust.showsFiles,
                 showsNeedsYou: environment.needsYou.isEnabled,
+                onActivity: {
+                    light.cancel()
+                    environment.navigation.sheet = .activity
+                    onSelect()
+                },
                 onSelect: openShortcut
             )
 

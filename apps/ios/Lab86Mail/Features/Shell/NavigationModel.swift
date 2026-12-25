@@ -281,6 +281,36 @@ final class NavigationModel {
     var needsYouEnabled = false
     var pendingObligation: ObligationTarget?
 
+    // The Ask bar of Home opens Ask with the keyboard up. A visit through the
+    // place switch or the sidebar leaves the offers in view.
+    private(set) var wantsComposerFocus = false
+    /// Words that wait for the Ask composer. The person reads and changes
+    /// them there. Nothing starts until Send.
+    private(set) var composerWords: String?
+    /// The thread whose reader opens its reply as soon as the mail is there.
+    var pendingReplyThreadID: String?
+
+    func requestComposerFocus(words: String? = nil) {
+        wantsComposerFocus = true
+        composerWords = words
+    }
+
+    func consumeComposerFocus() -> Bool {
+        defer { wantsComposerFocus = false }
+        return wantsComposerFocus
+    }
+
+    func consumeComposerWords() -> String? {
+        defer { composerWords = nil }
+        return composerWords
+    }
+
+    func consumeReply(for threadID: String) -> Bool {
+        guard pendingReplyThreadID == threadID else { return false }
+        pendingReplyThreadID = nil
+        return true
+    }
+
     func openNeedsYou(_ target: ObligationTarget? = nil) {
         selectPrimary(.needsYou)
         if let target { pendingObligation = target }

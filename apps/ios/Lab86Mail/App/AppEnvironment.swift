@@ -291,6 +291,19 @@ final class AppEnvironment {
         #endif
     }
 
+    /// "Ask Albatross to handle it": a conversation about the item, with a
+    /// proposed instruction in the bar. The person changes it or sends it.
+    func handOff(_ request: String, about scope: AssistantChatScope) {
+        navigation.requestComposerFocus(words: request)
+        startAssistantChat(scope: scope)
+    }
+
+    /// A button that names its work ("Prepare") starts it at once.
+    func startNow(_ request: String) {
+        startAssistantChat()
+        assistantChat?.send(request)
+    }
+
     private func makeAssistantChat(scope: AssistantChatScope) -> AssistantChatModel {
         let sessionStore = self.sessionStore
         return AssistantChatModel(

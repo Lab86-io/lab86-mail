@@ -8,16 +8,22 @@ import SwiftUI
 struct GlobalCreateMenu<MenuLabel: View>: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var errorMessage: String?
+    /// Home has its own Ask bar beside the menu, so the menu there only makes
+    /// things.
+    var includesAsk = true
     @ViewBuilder var label: () -> MenuLabel
 
     var body: some View {
         Menu {
             // One door. The bar decides whether the text is a question or
             // something to hold.
-            Button("Ask or hold") {
-                environment.startAssistantChat()
+            if includesAsk {
+                Button("Ask or hold") {
+                    environment.navigation.requestComposerFocus()
+                    environment.startAssistantChat()
+                }
             }
-            Button("Compose email") {
+            Button("New email") {
                 environment.navigation.sheet = .compose
             }
             Divider()
@@ -35,7 +41,7 @@ struct GlobalCreateMenu<MenuLabel: View>: View {
         } label: {
             label()
         }
-        .accessibilityLabel("Ask or hold, write an email, or make a file")
+        .accessibilityLabel(includesAsk ? "Ask or hold, write an email, or make a file" : "Write an email or make a file")
         .alert("Couldn’t create file", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
