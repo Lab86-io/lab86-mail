@@ -636,6 +636,18 @@ describe('approvalRecipientLine', () => {
     );
   });
 
+  test('an invite that repeats says so, and a zone that nobody knows shows the exact time', () => {
+    const args = {
+      title: 'Standup',
+      startIso: '2031-01-02T18:00:00Z',
+      recurrence: ['RRULE:FREQ=WEEKLY'],
+      attendees: people(1),
+    };
+    expect(approvalRecipientLine('calendar_create_event', args, { timeZone: 'Not/AZone' })).toBe(
+      'To person0@example.com. Starts 2031-01-02T18:00:00.000Z. Repeats: Every week.',
+    );
+  });
+
   test('a long list names twelve people and counts the rest, where the card names all of them', () => {
     const args = { attendees: people(14) };
     const line = approvalRecipientLine('calendar_create_event', args);

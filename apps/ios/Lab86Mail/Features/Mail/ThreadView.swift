@@ -482,11 +482,14 @@ struct ThreadView: View {
                 Button("Forward", systemImage: "arrowshape.turn.up.right") {
                     openComposer(mode: "forward")
                 }
-                Button(ItemWords.handOff) {
-                    environment.handOff(
-                        ItemRequest.openMail(from: senderName),
-                        about: .mail(route, subject: pageTitle)
-                    )
+                // A sign-in code never goes to Albatross.
+                if !(summary.map(MailCategoryScope.codes.includes) ?? false) {
+                    Button(ItemWords.handOff) {
+                        environment.handOff(
+                            ItemRequest.openMail(from: senderName),
+                            about: .mail(route, subject: pageTitle)
+                        )
+                    }
                 }
             }
             .disabled(detail == nil)

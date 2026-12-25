@@ -586,11 +586,14 @@ struct MailView: View {
             }
             remindChoices(thread)
             if !thread.needsReply { replyButton(thread) }
-            Button(ItemWords.handOff) {
-                environment.handOff(
-                    ItemRequest.mailRow,
-                    about: .mail(ThreadRoute(accountID: thread.accountID, threadID: thread.id), subject: thread.subject)
-                )
+            // A sign-in code never goes to Albatross.
+            if !MailCategoryScope.codes.includes(thread) {
+                Button(ItemWords.handOff) {
+                    environment.handOff(
+                        ItemRequest.mailRow,
+                        about: .mail(ThreadRoute(accountID: thread.accountID, threadID: thread.id), subject: thread.subject)
+                    )
+                }
             }
         }
         Section {

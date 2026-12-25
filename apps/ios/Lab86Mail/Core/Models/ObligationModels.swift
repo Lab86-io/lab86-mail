@@ -192,6 +192,8 @@ struct ObligationView: Identifiable, Hashable, Sendable {
     var sourceKey: String
     var sourceLabel: String?
     var url: URL?
+    /// The row has a link, and this copy does not hold it (`NeedsYouCache`).
+    var linkIsMissing = false
     var accountID: String?
     var threadID: String?
     var messageID: String?
@@ -320,7 +322,13 @@ struct ObligationView: Identifiable, Hashable, Sendable {
             closedAt: json["closedAt"]?.doubleValue,
             closeReason: ObligationCloseReason.from(json["closeReason"]?.stringValue)
         )
+        linkIsMissing = url == nil && json[Self.linkFlag]?.boolValue == true
     }
+
+    /// The mark of a link in the copy on this device.
+    static let linkFlag = "hasLink"
+
+    var hasLink: Bool { url != nil || linkIsMissing }
 
     /// Only an https link with a host opens in another app. Anything else
     /// is a readable label at most.

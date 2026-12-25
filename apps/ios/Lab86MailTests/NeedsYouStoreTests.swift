@@ -127,6 +127,7 @@ struct NeedsYouStoreTests {
         // The link stays out: it can hold a meeting password.
         #expect(first.items.first?.url != nil)
         #expect(next.items.first?.url == nil)
+        #expect(next.items.first?.hasLink == true)
         #expect(next.items.map(\.id) == first.items.map(\.id))
         #expect(next.items.map(\.why) == first.items.map(\.why))
         #expect(next.items.map(\.dueAt) == first.items.map(\.dueAt))
@@ -341,6 +342,89 @@ struct NeedsYouStoreTests {
         #expect(await store.act(.done, on: "ob_1", others: ["ob_2"], transport: server.backend))
         let named = server.recorded.filter { $0.method == "POST" }.map { $0.body?["messageId"]?.stringValue }
         #expect(named == ["m_ob_1", "m_ob_2"])
+    }
+
+    @Test("A close is for the mail that was on the screen, and not for a newer one")
+    func theCloseIsForTheMailThatWasSeen() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        let ids = ["ob_1", "ob_2"]
+        func serve(_ mail: String) { server.routes[NeedsYouStore.path] = Self.snapshot(ids.map { Self.row($0, ["messageId": .string("\(mail)_\($0)")]) }) }
+        for id in ids {
+            server.routes[NeedsYouStore.actionPath(id: id)] = .object(["obligation": Self.row(id, ["state": .string("done")])])
+        }
+        let store = NeedsYouStore(defaults: try makeDefaults())
+        serve("old")
+        await store.load(server.backend)
+        let seen = store.items
+        // The list reads again between the press and its turn.
+        serve("new")
+        await store.load(server.backend, force: true)
+        #expect(await store.act(.done, on: "ob_1", others: ["ob_2"], seen: seen, transport: server.backend))
+        let named = server.recorded.filter { $0.method == "POST" }.map { $0.body?["messageId"]?.stringValue }
+        #expect(named == ["old_ob_1", "old_ob_2"])
+    }
+
+    @Test("A row from the copy on the device gets its link from the server")
+    func aLinkThatIsNotOnTheDevice() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        let at = Date(timeIntervalSince1970: Self.now / 1_000)
+        let slack: [String: JSONValue] = ["source": .string("slack"), "url": .string("https://slack.example.com/p1"), "accountId": .null, "threadId": .null]
+        server.routes[NeedsYouStore.path] = Self.snapshot([Self.row("ob_1", slack)])
+        let defaults = try makeDefaults()
+        let cache = makeCache()
+        let first = NeedsYouStore(defaults: defaults, cache: cache)
+        first.activate(ownerID: "owner-1", now: at)
+        await first.load(server.backend, now: at)
+
+        let store = NeedsYouStore(defaults: defaults, cache: cache)
+        store.activate(ownerID: "owner-1", now: at)
+        let row = try #require(store.items.first)
+        #expect(row.url == nil)
+        #expect(ItemActions.list(for: row, now: Self.now, timezone: nil).first?.label == "Reply in Slack")
+        // Offline: the button says why nothing opens.
+        server.statuses[NeedsYouStore.path] = 500
+        #expect(await store.link(of: row, transport: server.backend) == nil)
+        #expect(store.actionError?.hasPrefix("The link did not load.") == true)
+        server.statuses[NeedsYouStore.path] = 200
+        #expect(await store.link(of: row, transport: server.backend)?.absoluteString == "https://slack.example.com/p1")
+        // A row with no link at all asks for nothing.
+        let count = server.requests.count
+        #expect(await store.link(of: ObligationView(json: Self.row("ob_2"))!, transport: server.backend) == nil)
+        #expect(server.requests.count == count)
+    }
+
+    /// Runs `during` while the server writes the words.
+    private struct SlowDraft: BackendExchanging {
+        let during: @MainActor @Sendable () async -> Void
+
+        func exchange(method: String, path: String, body: JSONValue?) async throws -> BackendExchange {
+            await during()
+            return BackendExchange(status: 503, body: nil)
+        }
+    }
+
+    @Test("Undo works while a reply is prepared, and a failed preparation says nothing")
+    func undoDuringAPreparation() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        server.routes[NeedsYouStore.path] = Self.snapshot([Self.row("ob_1"), Self.row("ob_2")])
+        let path = NeedsYouStore.actionPath(id: "ob_1")
+        server.routes[path] = .object(["obligation": Self.row("ob_1", ["state": .string("done")]), "undoUntil": .number(Self.now + 10_000)])
+        let store = NeedsYouStore(defaults: try makeDefaults())
+        await store.load(server.backend)
+        let at = Date(timeIntervalSince1970: Self.now / 1_000)
+        #expect(await store.act(.done, on: "ob_1", transport: server.backend, now: at))
+        server.routes[path] = .object(["obligation": Self.row("ob_1")])
+        let backend = server.backend
+        let draft = await store.prepareDraft(id: "ob_2", transport: SlowDraft {
+            let undone = await store.undoLast(transport: backend, now: at)
+            #expect(undone)
+        })
+        #expect(draft == nil)
+        #expect(store.actionError == nil)
+        #expect(store.item(id: "ob_1")?.state == .open)
     }
 
     @Test("A notice that fails stays open and says why, and Undo leaves it out")

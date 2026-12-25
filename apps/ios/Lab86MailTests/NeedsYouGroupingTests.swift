@@ -180,6 +180,13 @@ struct NeedsYouGroupingTests {
         #expect(options[2].until == 1_793_638_800_000)
     }
 
+    // The clocks go back in the night before November 1, 2026.
+    @Test func nineIsNineAfterAClockChange() {
+        let saturday: ObligationMillis = 1_793_473_200_000 // October 31, noon
+        let options = NeedsYouGrouping.laterOptions(now: saturday, timezone: Self.tz)
+        #expect(options.first { $0.id == .tomorrowMorning }?.until == 1_793_552_400_000)
+    }
+
     @Test func lateInTheEveningLaterTodayGoes() {
         // 10:30 PM on October 28 in Los Angeles.
         let evening: ObligationMillis = 1_793_251_800_000

@@ -33,7 +33,6 @@ export interface NeedsYouGroup<T extends NeedsYouExtraLike = NeedsYouExtraLike> 
 }
 
 const HOUR_MS = 60 * 60 * 1000;
-const MORNING_HOUR = 9;
 
 export function isClosedObligation(obligation: Pick<ObligationView, 'state'>): boolean {
   return CLOSED_STATES.includes(obligation.state);
@@ -286,7 +285,6 @@ export function laterOptions(now: number, timezone: string): LaterOption[] {
   const today = clock.today(now);
   const startOfTomorrow = clock.midnight(today.year, today.month, today.day + 1);
   const daysToMonday = (1 - today.weekday + 7) % 7 || 7;
-  const nextMonday = clock.midnight(today.year, today.month, today.day + daysToMonday);
   const options: LaterOption[] = [];
   const laterToday = now + 3 * HOUR_MS;
   if (laterToday < startOfTomorrow)
@@ -294,8 +292,12 @@ export function laterOptions(now: number, timezone: string): LaterOption[] {
   options.push({
     id: 'tomorrow_morning',
     label: 'Tomorrow morning',
-    until: startOfTomorrow + MORNING_HOUR * HOUR_MS,
+    until: clock.morning(today.year, today.month, today.day + 1),
   });
-  options.push({ id: 'next_week', label: 'Next week', until: nextMonday + MORNING_HOUR * HOUR_MS });
+  options.push({
+    id: 'next_week',
+    label: 'Next week',
+    until: clock.morning(today.year, today.month, today.day + daysToMonday),
+  });
   return options;
 }

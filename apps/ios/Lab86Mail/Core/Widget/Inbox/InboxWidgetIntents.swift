@@ -80,15 +80,19 @@ struct CloseInboxRowIntent: AppIntent {
 
     @Parameter(title: "Conversation") var rowID: String
     @Parameter(title: "Mail to show") var scopeKey: String
+    /// The mail that was on the widget. The rows can change in the file before
+    /// the widget draws them.
+    @Parameter(title: "Mail", default: "") var shown: String
 
     init() {}
-    init(rowID: String, scope: WidgetInboxScope) {
-        self.rowID = rowID
+    init(row: WidgetInboxRow, scope: WidgetInboxScope) {
+        rowID = row.id
         scopeKey = scope.key
+        shown = row.shown
     }
 
     func perform() async throws -> some IntentResult {
-        await WidgetInboxService.shared.close(rowID, in: WidgetInboxScope(key: scopeKey) ?? .needsReply) {
+        await WidgetInboxService.shared.close(rowID, in: WidgetInboxScope(key: scopeKey) ?? .needsReply, shown: shown) {
             WidgetCenter.shared.reloadTimelines(ofKind: InboxWidgetSnapshot.kind)
         }
         return .result()

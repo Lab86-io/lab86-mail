@@ -382,8 +382,8 @@ struct AssistantApprovalCard: View {
                     .textSelection(.enabled)
                 Divider()
             }
-            if approval.hidesOutgoingWords, approval.decision == nil {
-                Text(AssistantInlineApproval.hiddenWordsNote)
+            if let note = approval.hiddenNote, approval.decision == nil {
+                Text(note)
                     .font(.footnote)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -424,6 +424,6 @@ struct AssistantApprovalCard: View {
         .buttonStyle(.borderedProminent)
         .actionShape()
         .tint(approval.destructive ? .red : environment.theme.accentColor)
-        .disabled(approval.hidesOutgoingWords)
+        .disabled(approval.hiddenNote != nil)
     }
 }

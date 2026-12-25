@@ -168,6 +168,22 @@ describe('what the widget shows', () => {
     expect(deps.needsYou).not.toHaveBeenCalled();
   });
 
+  // Reply on the widget answers the mail that the row shows, and not a later one.
+  test('each row names its newest mail', async () => {
+    const deps = inboxDeps({
+      category: byCategory(
+        [thread('a', { needsReply: true, latestMessageId: 'm-7' })],
+        [thread('b', { latestMessageId: 'm-9' }), thread('c')],
+      ),
+    });
+    const page = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
+    expect(page.rows.map((row) => [row.threadId, row.messageId])).toEqual([
+      ['a', 'm-7'],
+      ['b', 'm-9'],
+      ['c', undefined],
+    ]);
+  });
+
   test('leaves out archived, junk, old, and noise mail', async () => {
     const deps = inboxDeps({
       category: byCategory(

@@ -168,7 +168,7 @@ final class NeedsYouStore {
             }
             apply(keepingNewerAnswers(snapshot), now: now)
         } catch {
-            guard revision == requestRevision else { return }
+            guard revision == requestRevision, !Task.isCancelled else { return }
             loadError = error.localizedDescription
         }
     }
@@ -228,11 +228,15 @@ final class NeedsYouStore {
     /// `others` are the other notices of a Today row. They follow the lead,
     /// and the rows change together so the list does not jump between posts.
     /// A notice that fails stays open under its own row, and says why.
+    /// `seen` are the rows as the person saw them at the press. An action can
+    /// wait for the one before it, and the list can read again in that time.
+    /// The close is for the mail that was on the screen, not for a newer one.
     @discardableResult
     func act(
         _ action: ObligationAction,
         on id: String,
         others: [String] = [],
+        seen: [ObligationView] = [],
         transport: any BackendExchanging,
         now: Date = .now
     ) async -> Bool {
@@ -241,9 +245,10 @@ final class NeedsYouStore {
         var action = action
         // An answer is for the event as the list shows it now.
         if case .rsvp(let response, nil) = action { action = .rsvp(response, version: item(id: id)?.updatedAt) }
-        guard let result = await post(id: id, body: action.body(seen: item(id: id)), transport: transport),
+        let shown = seen.first { $0.id == id } ?? item(id: id)
+        guard let result = await post(id: id, body: action.body(seen: shown), transport: transport),
               let outcome = ObligationActionResult(json: result) else { return false }
-        let followers = await postToOthers(others, action: action, transport: transport)
+        let followers = await postToOthers(others, action: action, seen: seen, transport: transport)
         guard session == ownerRevision else { return false }
         replace(outcome.obligation)
         for follower in followers { replace(follower) }
@@ -284,6 +289,7 @@ final class NeedsYouStore {
     private func postToOthers(
         _ ids: [String],
         action: ObligationAction,
+        seen: [ObligationView] = [],
         transport: any BackendExchanging
     ) async -> [ObligationView] {
         let session = ownerRevision
@@ -291,7 +297,8 @@ final class NeedsYouStore {
         var failure: String?
         for id in ids {
             guard session == ownerRevision else { return [] }
-            if let result = await post(id: id, body: action.body(seen: item(id: id)), transport: transport),
+            let shown = seen.first { $0.id == id } ?? item(id: id)
+            if let result = await post(id: id, body: action.body(seen: shown), transport: transport),
                let outcome = ObligationActionResult(json: result) {
                 rows.append(outcome.obligation)
             } else if let actionError {
@@ -314,22 +321,22 @@ final class NeedsYouStore {
         dismissUndo()
     }
 
-    /// The prepared reply of a mail `reply` obligation.
+    /// The prepared reply of a mail `reply` obligation. It changes nothing, so
+    /// an action does not wait for it: Undo has a few seconds only. The words
+    /// can take longer than that. A failure is nil, and the person writes the
+    /// reply without a prepared one.
     func prepareDraft(id: String, transport: any BackendExchanging) async -> ObligationDraft? {
-        guard let result = await post(id: id, suffix: "draft", body: .object([:]), transport: transport) else {
-            return nil
-        }
-        guard let draft = ObligationDraft(json: result) else {
-            actionError = "The server sent no draft."
-            return nil
-        }
-        return draft
+        let session = ownerRevision
+        let path = Self.actionPath(id: id, suffix: "draft")
+        guard let exchange = try? await transport.exchange(method: "POST", path: path, body: .object([:])),
+              session == ownerRevision, exchange.isSuccess, let body = exchange.body else { return nil }
+        return ObligationDraft(json: body)
     }
 
     /// Sends the reply in the thread; the row closes as replied.
-    @discardableResult
     /// `messageID` is the mail that the user read. When a newer one came, the
     /// server sends nothing and answers with `newerMail`.
+    @discardableResult
     func sendReply(
         id: String, body: String, messageID: String? = nil, transport: any BackendExchanging, now: Date = .now
     ) async -> Bool {
@@ -359,6 +366,19 @@ final class NeedsYouStore {
               let outcome = ObligationAlbatrossResult(json: result) else { return nil }
         replace(outcome.obligation)
         return outcome
+    }
+
+    /// The link of one row. The copy on this device does not hold it, so the
+    /// list reads again before the link opens.
+    func link(of item: ObligationView, transport: any BackendExchanging) async -> URL? {
+        if let url = item.url { return url }
+        guard item.linkIsMissing else { return nil }
+        let session = ownerRevision
+        await load(transport, force: true)
+        guard session == ownerRevision else { return nil }
+        if let url = self.item(id: item.id)?.url { return url }
+        actionError = "The link did not load. Check your connection. Then try again."
+        return nil
     }
 
     func clearActionError() {

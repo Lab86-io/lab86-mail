@@ -28,6 +28,47 @@ enum NeedsYouPrimaryAction: Equatable, Sendable {
     }
 }
 
+/// The reply on the detail screen. The words, the prepared draft, and the
+/// receiver belong to one mail. When a newer mail came, they go together: the
+/// screen must not name one person and send to another.
+struct ObligationReply: Hashable, Sendable {
+    var text = ""
+    private(set) var draft: ObligationDraft?
+    /// The mail that the person read before they wrote the reply.
+    private(set) var messageID: String?
+    private(set) var isPreparing = false
+    private var isRequested = false
+
+    var isEdited: Bool { draft.map { text != $0.body } ?? false }
+
+    /// The mail on the screen. True when its words are still to prepare.
+    mutating func show(_ item: ObligationView) -> Bool {
+        guard NeedsYouPresentation.canSendReply(item), !item.isClosed else { return false }
+        if messageID == nil { messageID = item.messageID }
+        guard item.draftReady, !isRequested else { return false }
+        isRequested = true
+        isPreparing = true
+        return true
+    }
+
+    /// The prepared words, or nil when there are none. The person's own words stay.
+    mutating func fill(_ prepared: ObligationDraft?, for messageID: String?) {
+        guard messageID == self.messageID else { return }
+        isPreparing = false
+        guard let prepared else { return }
+        draft = prepared
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = prepared.body }
+    }
+
+    /// The server refused the reply. The next look is for the newer mail. The
+    /// prepared words answer the old one, so they go; the person's words stay.
+    mutating func newerMailCame() {
+        self = ObligationReply(text: draft?.body == text ? "" : text)
+    }
+
+    init(text: String = "") { self.text = text }
+}
+
 enum NeedsYouPresentation {
     /// The SF Symbol of one source, for the lead circle and the source line.
     static func sourceGlyph(_ source: ObligationSource) -> String {
@@ -139,7 +180,7 @@ enum NeedsYouPresentation {
     /// "Open in Mail" for a mail thread, "Open in Slack" for a link.
     static func openInLabel(_ obligation: ObligationView) -> String? {
         if obligation.hasMailThread { return "Open in Mail" }
-        if obligation.url != nil { return "Open in \(obligation.source.label)" }
+        if obligation.hasLink { return "Open in \(obligation.source.label)" }
         return nil
     }
 

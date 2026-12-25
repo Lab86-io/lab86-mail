@@ -107,12 +107,12 @@ enum ItemActions {
         switch item.kind {
         case .reply:
             if item.hasMailThread { return reply(item) }
-            return item.url == nil ? nil : ItemAction(kind: .openSource, label: "Reply in \(item.source.label)")
+            return !item.hasLink ? nil : ItemAction(kind: .openSource, label: "Reply in \(item.source.label)")
         case .rsvp:
             return ItemAction(kind: .accept, label: "Accept")
         case .waiting:
             if item.hasMailThread { return ItemAction(kind: .followUp, label: "Follow up") }
-            return item.url == nil ? nil : ItemAction(kind: .openSource, label: "Follow up in \(item.source.label)")
+            return !item.hasLink ? nil : ItemAction(kind: .openSource, label: "Follow up in \(item.source.label)")
         case .prepare:
             return item.workID == nil ? ItemAction(kind: .prepare, label: "Prepare") : openWork
         case .change:
@@ -128,27 +128,27 @@ enum ItemActions {
     /// The title names the work: "Pay the August invoice", "Review the export".
     private static func owed(_ item: ObligationView) -> ItemAction? {
         if let payment = fixPayment(item) { return payment }
-        let opens = item.url != nil || item.hasMailThread
-        if matches(item.title, #"\b(?:checks?|build|pipeline|tests?) (?:have |has )?failed\b"#), item.url != nil {
+        let opens = item.hasLink || item.hasMailThread
+        if matches(item.title, #"\b(?:checks?|build|pipeline|tests?) (?:have |has )?failed\b"#), item.hasLink {
             return ItemAction(kind: .openSource, label: "See failed checks")
         }
         switch verb(of: item.title) {
         case .pay where opens: return ItemAction(kind: .pay, label: "Pay")
         case .sign where opens: return ItemAction(kind: .sign, label: "Sign")
         case .answer where item.hasMailThread: return reply(item)
-        case .review where item.url != nil:
+        case .review where item.hasLink:
             return ItemAction(kind: .openSource, label: "Review in \(item.source.label)")
         case .review where item.hasMailThread: return ItemAction(kind: .openMail, label: "Review")
         default: break
         }
-        if item.url != nil, matches(item.title, #"\breview\b"#) {
+        if item.hasLink, matches(item.title, #"\breview\b"#) {
             return ItemAction(kind: .openSource, label: "Review in \(item.source.label)")
         }
         return item.workID == nil ? openPlace(item) : openWork
     }
 
     private static func fixPayment(_ item: ObligationView) -> ItemAction? {
-        guard item.url != nil || item.hasMailThread,
+        guard item.hasLink || item.hasMailThread,
               matches(item.title, #"\bpayments?\b.*\b(?:failed|declined|(?:could|did|was|were) not|(?:could|did|was|were)n[’']t)\b"#)
         else { return nil }
         return ItemAction(kind: .pay, label: "Fix payment")
@@ -165,7 +165,7 @@ enum ItemActions {
 
     private static func openPlace(_ item: ObligationView) -> ItemAction? {
         if item.hasMailThread { return ItemAction(kind: .openMail, label: "Open mail") }
-        return item.url == nil ? nil : ItemAction(kind: .openSource, label: "Open in \(item.source.label)")
+        return !item.hasLink ? nil : ItemAction(kind: .openSource, label: "Open in \(item.source.label)")
     }
 
     private static let openWork = ItemAction(kind: .openWork, label: "Open work")
@@ -173,13 +173,18 @@ enum ItemActions {
 
     // MARK: - Remind me
 
-    private static let morningHour: ObligationMillis = 9
-
     /// The last moment that a reminder helps. An invitation and a preparation
     /// end when the event starts. Other work can come after its event.
     static func remindDeadline(for item: ObligationView, now: ObligationMillis) -> ObligationMillis? {
         guard let start = item.eventStart else { return nil }
         return item.kind == .rsvp || item.kind == .prepare || start > now ? start : nil
+    }
+
+    /// The times that one item can wait for, for a menu with its own words.
+    static func laterOptions(for item: ObligationView, now: ObligationMillis, timezone: String?) -> [NeedsYouLaterOption] {
+        let options = NeedsYouGrouping.laterOptions(now: now, timezone: timezone)
+        guard let deadline = remindDeadline(for: item, now: now) else { return options }
+        return options.filter { $0.until < deadline }
     }
 
     /// Three times at most, each a whole label, and never after the deadline.
@@ -199,7 +204,7 @@ enum ItemActions {
             ? ItemAction(
                 kind: .remind,
                 label: "Remind me Friday",
-                until: clock.startOfDay(now, plusDays: toFriday) + morningHour * NeedsYouClock.hourMillis
+                until: clock.morning(now, plusDays: toFriday)
             )
             : nil
         let all = [

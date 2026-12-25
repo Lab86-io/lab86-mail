@@ -393,6 +393,27 @@ struct InboxWidgetServiceTests {
         #expect(await bench.service.plan(for: .needsReply).boards[0].items.map(\.phase) == [.open, .open])
     }
 
+    // The file can hold a newer mail of the conversation before the widget draws it.
+    @Test
+    func doneClosesOnlyTheMailThatWasOnTheWidget() async throws {
+        let bench = Bench()
+        var old = letter("a")
+        old.messageId = "m-1"
+        var newer = letter("a", age: minute)
+        newer.messageId = "m-2"
+        #expect(old.id == newer.id && old.shown != newer.shown)
+        try bench.serve([newer])
+        _ = await bench.service.plan(for: .needsReply)
+        await bench.service.close(old.id, in: .needsReply, shown: old.shown)
+        #expect(bench.server.log == ["GET inbox"])
+        #expect(bench.files.closes(at: start).isEmpty)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].items.map(\.phase) == [.open])
+
+        bench.server.answer("POST action done", 200, Data("{\"ok\":true}".utf8))
+        await bench.service.close(newer.id, in: .needsReply, shown: newer.shown)
+        #expect(bench.server.log == ["GET inbox", "POST action done"])
+    }
+
     @Test
     func aPressWithNoNetworkIsSentLater() async throws {
         let bench = Bench()
@@ -805,6 +826,9 @@ struct WidgetSignInTests {
         // With no named message, the reply goes to the last one, as in the app.
         let last = WidgetReplyRequest.prefill(for: ThreadRoute(accountID: "work", threadID: "t1"), in: detail)
         #expect(last?.messageID == "m-2")
+        // The named message is gone. The last one is from another person, so no reply opens.
+        let gone = ThreadRoute(accountID: "work", threadID: "t1", messageID: "m-0")
+        #expect(WidgetReplyRequest.prefill(for: gone, in: detail) == nil)
         #expect(WidgetReplyRequest.prefill(for: route, in: MailThreadDetail(json: .object([:]))) == nil)
     }
 }

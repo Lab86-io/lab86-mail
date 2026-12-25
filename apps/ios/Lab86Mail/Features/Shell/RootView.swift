@@ -31,6 +31,9 @@ struct RootView: View {
                 showsAuthentication = false
             }
         }
+        .onChange(of: environment.sessionStore.state, initial: true) { _, state in
+            environment.sessionChanged(state)
+        }
         #if os(iOS)
         .onChange(of: environment.sessionStore.state, initial: true) { _, state in
             environment.homeDecisions.sessionChanged(state, clearWidget: WorkWidgetBridge.clear)

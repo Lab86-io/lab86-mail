@@ -26,7 +26,9 @@ struct MacNeedsYouCommands: Commands {
     }
 
     private var laterOptions: [NeedsYouLaterOption] {
-        NeedsYouGrouping.laterOptions(now: NeedsYouClock.millis(.now), timezone: environment.needsYou.timezone)
+        item.map {
+            ItemActions.laterOptions(for: $0, now: NeedsYouClock.millis(.now), timezone: environment.needsYou.timezone)
+        } ?? []
     }
 
     var body: some Commands {
@@ -44,7 +46,7 @@ struct MacNeedsYouCommands: Commands {
                     }
                 }
             }
-            .disabled(!MacNeedsYouCommandState.laterEnabled(pageUp: pageUp, item: item))
+            .disabled(laterOptions.isEmpty || !MacNeedsYouCommandState.laterEnabled(pageUp: pageUp, item: item))
 
             Button(MacNeedsYouCommandState.notMine) {
                 requests.requestNeedsYouAction(.notMine)

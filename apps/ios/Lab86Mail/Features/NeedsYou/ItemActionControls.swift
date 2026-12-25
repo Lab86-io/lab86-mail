@@ -32,12 +32,12 @@ final class ItemActionRunner {
         let transport = environment.backend
         switch action.kind {
         case .done:
-            return await store.act(.done, on: item.id, transport: transport)
+            return await store.act(.done, on: item.id, seen: [item], transport: transport)
         case .notMine:
-            return await store.act(.notMine, on: item.id, transport: transport)
+            return await store.act(.notMine, on: item.id, seen: [item], transport: transport)
         case .remind:
             guard let until = action.until else { return false }
-            return await store.act(.later(until: until), on: item.id, transport: transport)
+            return await store.act(.later(until: until), on: item.id, seen: [item], transport: transport)
         case .accept, .maybe, .decline:
             answer = PendingAnswer(action: action, item: item)
         case .copyCode:
@@ -54,7 +54,11 @@ final class ItemActionRunner {
         case .followUp, .openMail:
             openMail(item, environment: environment)
         case .pay, .sign, .openSource:
-            if let url = item.url { openURL(url) } else { openMail(item, environment: environment) }
+            if let url = await store.link(of: item, transport: transport) {
+                openURL(url)
+            } else {
+                openMail(item, environment: environment)
+            }
         case .openWork:
             guard let workID = item.workID else { return false }
             environment.navigation.openWork(id: workID, title: item.workTitle)

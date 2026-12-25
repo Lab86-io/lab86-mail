@@ -15,11 +15,7 @@ struct ObligationDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    @State private var draft: ObligationDraft?
-    @State private var draftText = ""
-    @State private var draftRequested = false
-    /// The mail that the user read before they wrote the reply.
-    @State private var readMessageID: String?
+    @State private var reply = ObligationReply()
     @State private var runner = ItemActionRunner()
     @State private var clock: Date = .now
 
@@ -36,8 +32,7 @@ struct ObligationDetailView: View {
             if let obligation {
                 ObligationDetailBody(
                     obligation: obligation,
-                    draft: draft,
-                    draftText: $draftText,
+                    reply: $reply,
                     clock: clock,
                     onOpenSource: { openSource(obligation) },
                     onOpenWork: { openWork(obligation) }
@@ -73,13 +68,14 @@ struct ObligationDetailView: View {
     // MARK: - Actions
 
     private func sendReply(_ obligation: ObligationView) async {
-        let read = readMessageID ?? obligation.messageID
-        if await store.sendReply(id: obligation.id, body: draftText, messageID: read, transport: environment.backend) {
+        let read = reply.messageID ?? obligation.messageID
+        if await store.sendReply(id: obligation.id, body: reply.text, messageID: read, transport: environment.backend) {
             dismiss()
         } else if store.actionError == NeedsYouStore.newerMail {
-            // The words stay. The next press is for the mail that shows then.
+            // The next press is for the mail that shows then, and to its sender.
             await store.load(environment.backend, force: true)
-            readMessageID = nil
+            reply.newerMailCame()
+            if let current = store.item(id: obligation.id) { await loadDraft(current) }
         }
     }
 
@@ -106,8 +102,8 @@ struct ObligationDetailView: View {
     private func openSource(_ obligation: ObligationView) {
         if let accountID = obligation.accountID, let threadID = obligation.threadID {
             environment.navigation.openThread(accountID: accountID, threadID: threadID)
-        } else if let url = obligation.url {
-            openURL(url)
+        } else {
+            Task { if let url = await store.link(of: obligation, transport: environment.backend) { openURL(url) } }
         }
     }
 
@@ -117,15 +113,9 @@ struct ObligationDetailView: View {
     }
 
     private func loadDraft(_ obligation: ObligationView) async {
-        guard NeedsYouPresentation.canSendReply(obligation), !obligation.isClosed else { return }
-        if readMessageID == nil { readMessageID = obligation.messageID }
-        guard obligation.draftReady, !draftRequested else { return }
-        draftRequested = true
-        guard let prepared = await store.prepareDraft(id: obligation.id, transport: environment.backend) else { return }
-        draft = prepared
-        if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            draftText = prepared.body
-        }
+        guard reply.show(obligation) else { return }
+        let prepared = await store.prepareDraft(id: obligation.id, transport: environment.backend)
+        reply.fill(prepared, for: obligation.messageID)
     }
 
     private func tick() async {
@@ -142,8 +132,7 @@ struct ObligationDetailView: View {
 private struct ObligationDetailBody: View {
     @Environment(AppEnvironment.self) private var environment
     let obligation: ObligationView
-    let draft: ObligationDraft?
-    @Binding var draftText: String
+    @Binding var reply: ObligationReply
     let clock: Date
     let onOpenSource: () -> Void
     let onOpenWork: () -> Void
@@ -164,7 +153,7 @@ private struct ObligationDetailBody: View {
                     ObligationExcerptCard(obligation: obligation, onOpen: onOpenSource)
                 }
                 if NeedsYouPresentation.canSendReply(obligation), !obligation.isClosed {
-                    ObligationDraftCard(obligation: obligation, draft: draft, text: $draftText)
+                    ObligationDraftCard(obligation: obligation, reply: $reply)
                 }
                 if obligation.workTitle != nil || obligation.workID != nil {
                     ObligationAlbatrossCard(obligation: obligation, onOpen: onOpenWork)
@@ -337,20 +326,17 @@ private struct ObligationExcerptCard: View {
 private struct ObligationDraftCard: View {
     @Environment(AppEnvironment.self) private var environment
     let obligation: ObligationView
-    let draft: ObligationDraft?
-    @Binding var text: String
-
-    private var edited: Bool { draft != nil && text != draft?.body }
+    @Binding var reply: ObligationReply
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(NeedsYouPresentation.draftHeading(draft, obligation: obligation, edited: edited))
+                Text(NeedsYouPresentation.draftHeading(reply.draft, obligation: obligation, edited: reply.isEdited))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(environment.theme.accentColor)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if draft == nil, obligation.draftReady {
+                if reply.isPreparing {
                     ProgressView()
                         .controlSize(.small)
                 }
@@ -359,15 +345,15 @@ private struct ObligationDraftCard: View {
             .padding(.vertical, 10)
             Divider()
             ZStack(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text(obligation.draftReady ? "Preparing the reply" : "Write a reply")
+                if reply.text.isEmpty {
+                    Text(reply.isPreparing ? "Preparing the reply" : "Write a reply")
                         .font(.body)
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
                         .accessibilityHidden(true)
                 }
-                TextEditor(text: $text)
+                TextEditor(text: $reply.text)
                     .font(.body)
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 120)

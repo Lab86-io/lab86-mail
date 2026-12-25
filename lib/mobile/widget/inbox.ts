@@ -89,6 +89,8 @@ export function widgetRowLimit(raw: string | null): number {
 interface ThreadRow {
   accountId: string;
   threadId: string;
+  /** The newest mail, which the row shows. */
+  messageId?: string;
   subject: string;
   fromAddress: string;
   senderName?: string;
@@ -120,6 +122,7 @@ function threadRow(item: any, at: number): ThreadRow {
   return {
     accountId: String(item?.account ?? item?.accountId ?? ''),
     threadId: String(item?._id ?? item?.providerThreadId ?? ''),
+    ...(item?.latestMessageId ? { messageId: String(item.latestMessageId) } : {}),
     subject: String(item?.subject || ''),
     fromAddress: String(item?.fromAddress || ''),
     snippet: String(item?.snippet || ''),
@@ -219,6 +222,8 @@ function rowFromThread(row: ThreadRow, group: 'reply' | 'new'): WidgetInboxRow {
     id: `${row.accountId}:${row.threadId}`,
     accountId: row.accountId,
     threadId: row.threadId,
+    // Reply on the widget answers this mail, and not one that comes later.
+    ...(row.messageId ? { messageId: row.messageId } : {}),
     group,
     sender: line(row.senderName || shortFrom(row.fromAddress), 80) || 'Unknown sender',
     title,

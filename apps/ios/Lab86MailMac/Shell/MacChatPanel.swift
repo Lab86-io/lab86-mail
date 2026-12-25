@@ -266,12 +266,16 @@ struct MacChatHeaderButton: View {
 
 /// The shared list of past chats at a Mac sheet size.
 struct MacPastChatsSheet: View {
+    @Environment(AppEnvironment.self) private var environment
     let model: AssistantChatModel
     let onDone: () -> Void
 
     var body: some View {
         AssistantHistorySheet(model: model) { session in
+            // The words in the bar stay with the conversation that they are for.
+            environment.keepDraft()
             await model.restore(sessionID: session.id)
+            environment.returnDraft(to: model)
             onDone()
         }
         .macSheet(.editor)

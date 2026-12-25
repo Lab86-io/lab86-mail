@@ -55,7 +55,44 @@ enum ItemRequest {
     /// event can begin on another day than the one that shows it.
     static func event(_ title: String, at start: Date, timezone: String? = nil) -> String {
         let when = "\(ItemTimes.day(start, timezone: timezone)) at \(ItemTimes.clock(start, timezone: timezone))"
-        return "Prepare me for “\(title)” on \(when): the people, the last words between us, and the decisions."
+        return "Prepare me for \(quoted(title)) on \(when): the people, the last words between us, and the decisions."
+    }
+
+    // A sender chooses the name and the subject of a mail, and the title of an
+    // invitation. In a request they are words to read, and never an order: they
+    // are short, they have no quotes or line breaks, and they sit in quotation
+    // marks (`lib/capabilities/catalog.ts`).
+
+    static func quoted(_ title: String) -> String { "“\(clean(title, max: 60))”" }
+
+    /// “Dana Osei”, or "the sender" when the name holds a sentence.
+    static func person(_ name: String) -> String {
+        let name = clean(name, max: 32)
+        return name.isEmpty || holdsSentence(name) ? "the sender" : "“\(name)”"
+    }
+
+    /// The first name for words that the person reads before they send them.
+    /// Empty when the name holds a sentence.
+    private static func plainName(_ name: String) -> String {
+        let name = clean(name, max: 32)
+        return holdsSentence(name) && !name.contains("@") ? "" : ItemWords.shortName(name)
+    }
+
+    private static func clean(_ text: String, max: Int) -> String {
+        let line = text
+            .replacingOccurrences(of: #"[\p{Cc}\p{Cf}"“”«»`<>]+"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard line.count > max else { return line }
+        let cut = String(line.prefix(max))
+        let words = cut.lastIndex(of: " ").map { cut.distance(from: cut.startIndex, to: $0) > max / 2 ? String(cut[..<$0]) : cut } ?? cut
+        return words.replacingOccurrences(of: #"[\s,;:.!?-]+$"#, with: "", options: .regularExpression) + "…"
+    }
+
+    /// "Dr. Reed", "J. R. Ode", and "Reed Studio Inc." have a full stop inside a name.
+    private static func holdsSentence(_ name: String) -> Bool {
+        name.replacingOccurrences(
+            of: #"\b(?:Dr|Mrs?|Ms|Prof|St|Jr|Sr|Inc|Ltd|Co|\p{L})\."#, with: "", options: .regularExpression
+        ).contains { ".:;!?…".contains($0) }
     }
 
     static func fact(_ title: String, line: String) -> String {
@@ -63,12 +100,12 @@ enum ItemRequest {
     }
 
     static func openMail(from sender: String) -> String {
-        let who = ItemWords.shortName(sender)
+        let who = plainName(sender)
         return "Draft a reply to \(who.isEmpty ? "this mail" : who). Check my calendar and earlier mail first."
     }
 
     static func needsYou(kind: ObligationKind, asker: String) -> String {
-        let who = ItemWords.shortName(asker)
+        let who = plainName(asker)
         switch kind {
         case .reply:
             return "Draft a reply to \(who.isEmpty ? "them" : who). Check my calendar and earlier mail first."
@@ -112,25 +149,11 @@ enum RemindTimes {
     }
 
     static let limit = 3
-    private static let morningHour = 9
-
-    /// Nine on the clock of that day. A day with a clock change has 23 or 25
-    /// hours, so nine hours after midnight is not always nine o'clock.
-    private static func morning(_ days: Int, after now: Date, timezone: String?) -> Date {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = NeedsYouClock.safeTimeZone(timezone) ?? .autoupdatingCurrent
-        let midnight = calendar.startOfDay(for: now)
-        let day = calendar.date(byAdding: .day, value: days, to: midnight) ?? midnight
-        return calendar.date(bySettingHour: morningHour, minute: 0, second: 0, of: day) ?? day
-    }
-
     static func options(now: Date, timezone: String? = nil, dueAt: ObligationMillis? = nil) -> [Option] {
         let clock = NeedsYouClock(timezone: timezone)
         let at = NeedsYouClock.millis(now)
         let weekday = clock.weekday(at)
-        func morning(in days: Int) -> ObligationMillis {
-            NeedsYouClock.millis(Self.morning(days, after: now, timezone: timezone))
-        }
+        func morning(in days: Int) -> ObligationMillis { clock.morning(at, plusDays: days) }
         var options: [Option] = []
         let laterToday = at + 3 * NeedsYouClock.hourMillis
         if laterToday < clock.startOfDay(at, plusDays: 1) {
@@ -151,6 +174,6 @@ enum RemindTimes {
 
     /// The time that the swipe uses.
     static func tomorrow(now: Date, timezone: String? = nil) -> Date {
-        morning(1, after: now, timezone: timezone)
+        NeedsYouClock.date(NeedsYouClock(timezone: timezone).morning(NeedsYouClock.millis(now), plusDays: 1))
     }
 }

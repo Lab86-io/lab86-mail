@@ -381,6 +381,11 @@ describe('Remind me', () => {
     ]);
     const thursday = { ...clock, now: SAMPLE_NOW + 24 * 60 * 60_000 };
     expect(remindOptions(thursday).map((option) => option.id)).not.toContain('friday');
+    // In Cairo the clocks go forward on Friday, April 24, 2026, at midnight.
+    const cairo = { now: Date.UTC(2026, 3, 22, 9), timezone: 'Africa/Cairo' };
+    expect(remindOptions(cairo).find((option) => option.id === 'friday')?.until).toBe(
+      Date.UTC(2026, 3, 24, 6),
+    );
     const saturday = { ...clock, now: SAMPLE_NOW + 3 * 24 * 60 * 60_000 };
     expect(remindOptions(saturday).map((option) => option.id)).not.toContain('friday');
   });

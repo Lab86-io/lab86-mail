@@ -183,12 +183,12 @@ struct ChatDesk: Equatable, Sendable {
     /// mail, the next event, then Work. More mail and the unread count fill
     /// the places that stay open.
     static func offers(input: Input, now: Date, calendar: Calendar, locale: Locale) -> [Offer] {
-        let mail = mailOrder(input.mail)
+        let mail = mailOrder(input.mail.filter { mayOffer($0.subject, $0.senderName) })
         var offers: [Offer] = []
         if let first = mail.first {
             offers.append(mailOffer(first, now: now, calendar: calendar, locale: locale))
         }
-        if let event = nextEvent(input.events, now: now) {
+        if let event = nextEvent(input.events.filter({ mayOffer($0.title) }), now: now) {
             offers.append(eventOffer(event, now: now, calendar: calendar, locale: locale))
         }
         if let work = input.work.first {
@@ -228,6 +228,12 @@ struct ChatDesk: Equatable, Sendable {
         return Array(offers.prefix(offerLimit))
     }
 
+    /// A tap sends the words of an offer. A sign-in code or a password never
+    /// goes into one, also when the mail is in the wrong category.
+    static func mayOffer(_ texts: String...) -> Bool {
+        !texts.contains { NeedsYouCache.mayHoldSecret($0) }
+    }
+
     /// Mail that waits for a reply, oldest first. Then the rest, newest first.
     static func mailOrder(_ mail: [Mail]) -> [Mail] {
         mail.filter(\.waitsOnReply).sorted { $0.date < $1.date }
@@ -244,7 +250,7 @@ struct ChatDesk: Equatable, Sendable {
             title: name.isEmpty ? "Write a reply" : "Write a reply to \(name)",
             // Why now comes first: a long subject loses its end, not the reason.
             detail: item.waitsOnReply ? "Waits since \(when). \(item.subject)" : item.subject,
-            ask: "Write a reply to \(item.senderName) about “\(item.subject)”. Show it to me before you send it.",
+            ask: "Write a reply to \(ItemRequest.person(item.senderName)) about \(ItemRequest.quoted(item.subject)). Show it to me before you send it.",
             target: item.accountID.isEmpty ? .chat : .mail(ThreadRoute(accountID: item.accountID, threadID: item.id)),
             subject: item.subject
         )
@@ -346,7 +352,7 @@ extension ChatDesk.Input {
                 waitsOnReply: waits(thread),
                 senderEmail: thread.senderEmail
             )
-        }).prefix(ChatDesk.offerLimit)
+        }).lazy.filter { ChatDesk.mayOffer($0.subject, $0.senderName) }.prefix(ChatDesk.offerLimit)
         let unread = store.threads.filter { $0.unread && Self.isReplyCandidate(category: $0.category) }.count
         let events = store.todaysEvents.map { event in
             ChatDesk.Event(id: event.id, title: event.title, start: event.start, end: event.end, allDay: event.allDay)

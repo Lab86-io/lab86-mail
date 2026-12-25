@@ -49,6 +49,16 @@ struct NeedsYouClock: Sendable {
         return Self.millis(calendar.startOfDay(for: shifted))
     }
 
+    /// Nine on the clock, `days` days after the day that holds `millis`. A day
+    /// with a clock change has 23 or 25 hours, so nine hours after midnight is
+    /// not always nine o'clock.
+    func morning(_ millis: ObligationMillis, plusDays days: Int) -> ObligationMillis {
+        let day = Self.date(startOfDay(millis, plusDays: days))
+        return Self.millis(calendar.date(bySettingHour: Self.morningHour, minute: 0, second: 0, of: day) ?? day)
+    }
+
+    private static let morningHour = 9
+
     /// The weekday of the day that holds `millis`, with Sunday as 0, as
     /// JavaScript counts it.
     func weekday(_ millis: ObligationMillis) -> Int {
@@ -152,8 +162,6 @@ struct NeedsYouLaterOption: Identifiable, Hashable, Sendable {
 }
 
 enum NeedsYouGrouping {
-    private static let morningHour: ObligationMillis = 9
-
     private struct DayBounds {
         let startOfToday: ObligationMillis
         let startOfTomorrow: ObligationMillis
@@ -325,7 +333,6 @@ enum NeedsYouGrouping {
         let weekday = clock.weekday(now)
         var daysToMonday = (1 - weekday + 7) % 7
         if daysToMonday == 0 { daysToMonday = 7 }
-        let nextMonday = clock.startOfDay(now, plusDays: daysToMonday)
         var options: [NeedsYouLaterOption] = []
         let laterToday = now + 3 * NeedsYouClock.hourMillis
         if laterToday < startOfTomorrow {
@@ -334,12 +341,12 @@ enum NeedsYouGrouping {
         options.append(NeedsYouLaterOption(
             id: .tomorrowMorning,
             label: "Tomorrow morning",
-            until: startOfTomorrow + morningHour * NeedsYouClock.hourMillis
+            until: clock.morning(now, plusDays: 1)
         ))
         options.append(NeedsYouLaterOption(
             id: .nextWeek,
             label: "Next week",
-            until: nextMonday + morningHour * NeedsYouClock.hourMillis
+            until: clock.morning(now, plusDays: daysToMonday)
         ))
         return options
     }

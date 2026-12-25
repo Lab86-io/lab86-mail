@@ -109,8 +109,9 @@ struct TodayLivePage: View {
 
     @ViewBuilder private func needsYouColumn(list: TodayRows, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !needsYou.loaded, let error = needsYou.loadError {
-                TodayProblemLine(message: "Needs you did not load.", detail: error) {
+            if let error = needsYou.loadError,
+               let message = TodayPage.listProblem(loaded: needsYou.loaded, error: error) {
+                TodayProblemLine(message: message, detail: error) {
                     await needsYou.load(environment.backend, force: true)
                 }
             } else if !needsYou.isReadable {
@@ -190,26 +191,6 @@ private struct TodayRowFailure: Equatable {
     let text: String
 }
 
-/// The prepared reply of one row, while the card is open.
-private struct TodayReplyDraft: Equatable {
-    enum Status: Equatable {
-        case loading
-        case ready
-        case failed
-    }
-
-    var status: Status
-    var body: String
-    /// The mail that the person answers, and who gets the answer. A newer mail
-    /// in the thread can change both while the words stay in the card.
-    var target: TodayReplyTarget
-    /// The words that Albatross prepared. Until the person changes them, a new
-    /// mail gets new words.
-    var prepared = ""
-
-    var isUntouched: Bool { body == prepared }
-}
-
 struct TodayNeedsYouSection: View {
     @Environment(\.scenePhase) private var phase
     @State private var expanded = false
@@ -233,9 +214,6 @@ struct TodayNeedsYouSection: View {
     /// The invitations with an answer that waits for the action before it.
     @State private var waiting: Set<String> = []
     @State private var failure: TodayRowFailure?
-    @State private var replyID: String?
-    @State private var drafts: [String: TodayReplyDraft] = [:]
-    @State private var sendingID: String?
     @State private var copiedID: String?
     @State private var answering: TodayInvitationAnswer?
     @State private var handingOff: TodayRow?
@@ -243,6 +221,8 @@ struct TodayNeedsYouSection: View {
     private var store: NeedsYouStore { environment.needsYou }
 
     private var leaving: TodayLeavingRows { environment.homeLeaving }
+
+    private var replies: TodayReplyDrafts { environment.homeReplies }
 
     /// A row keeps its place while its Undo is open. An Undo on another page
     /// puts the item back on the list, and then the row is only a row.
@@ -260,7 +240,7 @@ struct TodayNeedsYouSection: View {
             rows: list.rows, decisions: desk?.items ?? [], steps: handoffs.items,
             replyAgentIDs: Set(desk?.agents.filter { $0.action == "reply" }.map(\.id) ?? [])
         )
-        let visible = TodayPage.visibleActions(actions, expanded: expanded, replyID: replyID, leaving: activeLeaving)
+        let visible = TodayPage.visibleActions(actions, expanded: expanded, replyID: replies.openID, leaving: activeLeaving)
         let working = handoffs.items.filter { $0.run.state.isOpen }
         VStack(alignment: .leading, spacing: 0) {
             if !visible.isEmpty {
@@ -407,7 +387,7 @@ struct TodayNeedsYouSection: View {
                     dueAt: row.entry.obligation?.eventStart ?? row.entry.obligation?.dueAt
                 ),
                 canUndo: gone?.canUndo ?? true,
-                showReview: row.reviewID != nil && replyID != row.id,
+                showReview: row.reviewID != nil && replies.openID != row.id,
                 onReview: {
                     selected = model.desk(for: environment.sessionStore.ownerID)?.items.first { $0.id == row.reviewID }
                 },
@@ -429,14 +409,14 @@ struct TodayNeedsYouSection: View {
                     .padding(.leading, TodayNeedsYouRow.textInset)
                     .padding(.bottom, 8)
             }
-            if replyID == row.id, let obligation = row.entry.obligation {
+            if replies.openID == row.id, let obligation = row.entry.obligation {
                 TodayReplyCard(
                     obligation: obligation,
-                    draft: drafts[row.id],
-                    isSending: sendingID == row.id,
+                    draft: replies.card(row.id),
+                    isSending: replies.sendingID == row.id,
                     text: draftBinding(row.id),
                     onSend: { send(obligation, row: row, index: index) },
-                    onCancel: { replyID = nil }
+                    onCancel: { replies.openID = nil }
                 )
                 .padding(.leading, TodayNeedsYouRow.textInset)
                 .padding(.bottom, 12)
@@ -470,8 +450,8 @@ struct TodayNeedsYouSection: View {
 
     private func isBusy(_ row: TodayRow) -> Bool {
         if case .albatross(let extra) = row.entry, extra.kind == .approval { return decidingID != nil }
-        guard let busyID = store.busyID else { return sendingID == row.id }
-        return busyID == row.id || row.otherIDs.contains(busyID) || sendingID == row.id
+        guard let busyID = store.busyID else { return replies.sendingID == row.id }
+        return busyID == row.id || row.otherIDs.contains(busyID) || replies.sendingID == row.id
     }
 
     // MARK: - Actions
@@ -572,17 +552,19 @@ struct TodayNeedsYouSection: View {
                 action,
                 on: obligation.id,
                 others: row.otherIDs,
+                // The mails as they were on the page at the press.
+                seen: [obligation] + row.others,
                 transport: environment.backend
             )
             takeFailure(for: row.id)
             guard closed else {
                 leaving.remove(row.id)
                 if failure == nil {
-                    failure = TodayRowFailure(rowID: row.id, text: "Another change is not finished. Try again.")
+                    failure = TodayRowFailure(rowID: row.id, text: TodayPage.notFinished)
                 }
                 return
             }
-            if replyID == row.id { replyID = nil }
+            replies.remove(row.id)
             settle(row, index: index, word: word)
         }
     }
@@ -609,7 +591,12 @@ struct TodayNeedsYouSection: View {
                 ? await store.undoLast(transport: environment.backend)
                 : await store.act(.undo, on: row.id, others: gone.otherIDs, transport: environment.backend)
             takeFailure(for: row.id)
-            if isBack { leaving.remove(row.id) }
+            if isBack {
+                leaving.remove(row.id)
+            } else if failure == nil {
+                let words = store.busyID == nil ? TodayPage.undoIsOver : TodayPage.notFinished
+                failure = TodayRowFailure(rowID: row.id, text: words)
+            }
         }
     }
 
@@ -643,53 +630,54 @@ struct TodayNeedsYouSection: View {
 
     private func toggleReply(_ row: TodayRow) {
         guard let obligation = row.entry.obligation else { return }
-        guard replyID != row.id else {
-            replyID = nil
+        guard replies.openID != row.id else {
+            replies.openID = nil
             return
         }
-        replyID = row.id
-        let target = TodayReplyTarget(obligation)
-        // Words that nobody changed belong to the mail that they answer.
-        if let kept = drafts[row.id], kept.target == target || !kept.isUntouched { return }
-        drafts[row.id] = TodayReplyDraft(status: .loading, body: "", target: target)
+        guard replies.open(obligation) else { return }
+        let replies = replies
         Task {
-            let prepared = await store.prepareDraft(id: obligation.id, transport: environment.backend)
-            // The card says it in place: the person can still write the reply.
-            store.clearActionError()
-            // A newer mail can start its own words before these arrive.
-            guard let open = drafts[row.id], open.status == .loading, open.target == target else { return }
-            drafts[row.id] = TodayReplyDraft(
-                status: prepared == nil ? .failed : .ready,
-                body: prepared?.body ?? "",
-                target: target,
-                prepared: prepared?.body ?? ""
-            )
+            let draft = await store.prepareDraft(id: obligation.id, transport: environment.backend)
+            replies.prepared(draft?.body, for: obligation.id, target: TodayReplyTarget(obligation))
         }
     }
 
     private func send(_ obligation: ObligationView, row: TodayRow, index: Int) {
-        guard let draft = drafts[row.id] else { return }
-        let body = draft.body
+        guard replies.sendingID == nil, let draft = replies.card(row.id) else { return }
         failure = nil
-        sendingID = row.id
+        let replies = replies
+        replies.sendingID = row.id
         Task {
+            defer { replies.sendingID = nil }
             // The server sends to the newest mail of the item. So the list reads
             // again first, and a reply to another mail asks for one more look.
             await store.load(environment.backend, force: true)
-            if let current = store.item(id: obligation.id), TodayReplyTarget(current) != draft.target {
-                sendingID = nil
-                drafts[row.id]?.target = TodayReplyTarget(current)
-                failure = TodayRowFailure(rowID: row.id, text: TodayReplyTarget.changedNote(asker: current.asker))
-                return
+            if askForOneMoreLook(row, draft: draft) { return }
+            // The reply names its mail, so the server refuses it when a newer
+            // one came after that read.
+            let sent = await store.sendReply(
+                id: obligation.id, body: draft.body, messageID: draft.target.messageID, transport: environment.backend
+            )
+            if !sent, store.actionError == NeedsYouStore.newerMail {
+                await store.load(environment.backend, force: true)
+                if askForOneMoreLook(row, draft: draft) {
+                    store.clearActionError()
+                    return
+                }
             }
-            let sent = await store.sendReply(id: obligation.id, body: body, transport: environment.backend)
-            sendingID = nil
             takeFailure(for: row.id)
             guard sent else { return }
-            replyID = nil
-            drafts[row.id] = nil
+            replies.remove(row.id)
             settle(row, index: index, word: "Replied")
         }
+    }
+
+    /// True when the item has another mail than the one that the words answer.
+    private func askForOneMoreLook(_ row: TodayRow, draft: TodayReplyDraft) -> Bool {
+        guard let current = store.item(id: row.id), TodayReplyTarget(current) != draft.target else { return false }
+        replies.retarget(current)
+        failure = TodayRowFailure(rowID: row.id, text: TodayReplyTarget.changedNote(asker: current.asker))
+        return true
     }
 
     /// The store's line moves to the row, so the Needs you page does not show
@@ -702,11 +690,8 @@ struct TodayNeedsYouSection: View {
 
     private func draftBinding(_ rowID: String) -> Binding<String> {
         Binding(
-            get: { drafts[rowID]?.body ?? "" },
-            set: {
-                drafts[rowID]?.body = $0
-                drafts[rowID]?.status = .ready
-            }
+            get: { replies.card(rowID)?.body ?? "" },
+            set: { replies.edit(rowID, body: $0) }
         )
     }
 }

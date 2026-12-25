@@ -49,8 +49,8 @@ struct MacNeedsYouSplitView: View {
         return nil
     }
 
-    private var laterOptions: [NeedsYouLaterOption] {
-        NeedsYouGrouping.laterOptions(now: NeedsYouClock.millis(clock), timezone: store.timezone)
+    private func laterOptions(for obligation: ObligationView) -> [NeedsYouLaterOption] {
+        ItemActions.laterOptions(for: obligation, now: NeedsYouClock.millis(clock), timezone: store.timezone)
     }
 
     var body: some View {
@@ -262,7 +262,7 @@ struct MacNeedsYouSplitView: View {
         .disabled(store.busyID == obligation.id)
         .contextMenu { rowMenu(obligation) }
         .popover(isPresented: laterBinding(obligation.id), arrowEdge: .trailing) {
-            MacNeedsYouLaterPopover(options: laterOptions) { until in
+            MacNeedsYouLaterPopover(options: laterOptions(for: obligation)) { until in
                 laterRowID = nil
                 Task { await act(.later(until: until), on: obligation.id) }
             }
@@ -304,7 +304,7 @@ struct MacNeedsYouSplitView: View {
         }
         if MacNeedsYouLayout.canSnooze(obligation) {
             Section {
-                ForEach(laterOptions) { option in
+                ForEach(laterOptions(for: obligation)) { option in
                     Button(MacNeedsYouLayout.remindLabel(option)) {
                         Task { await act(.later(until: option.until), on: obligation.id) }
                     }
@@ -411,6 +411,8 @@ struct MacNeedsYouSplitView: View {
         case .done:
             Task { await act(.done, on: obligation.id) }
         case .later:
+            // No time is left before an event that starts soon.
+            guard !laterOptions(for: obligation).isEmpty else { return .ignored }
             laterRowID = obligation.id
         }
         return .handled
@@ -476,8 +478,8 @@ struct MacNeedsYouSplitView: View {
     private func openSource(_ obligation: ObligationView) {
         if let accountID = obligation.accountID, let threadID = obligation.threadID {
             environment.navigation.openThread(accountID: accountID, threadID: threadID)
-        } else if let url = obligation.url {
-            openURL(url)
+        } else {
+            Task { if let url = await store.link(of: obligation, transport: environment.backend) { openURL(url) } }
         }
     }
 

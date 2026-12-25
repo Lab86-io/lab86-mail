@@ -616,4 +616,58 @@ struct TodayPageTests {
         let oldData = try JSONEncoder().encode(older)
         #expect(try JSONDecoder().decode(DailyReportModel.self, from: oldData).worthKnowing.isEmpty)
     }
+
+    // MARK: - The replies on Home
+
+    @MainActor
+    @Test func aReplyOnHomeOutlivesALookAtTheMail() {
+        let replies = TodayReplyDrafts()
+        let mail = item("reply", asker: "Dana Osei")
+        #expect(replies.open(mail))
+        replies.prepared("Friday works.", for: "reply", target: TodayReplyTarget(mail))
+        replies.edit("reply", body: "Friday works. Call the desk.")
+        // Another row, and then this one again: the words are there.
+        #expect(replies.open(item("other")))
+        #expect(!replies.open(mail))
+        #expect(replies.card("reply")?.body == "Friday works. Call the desk.")
+        // The words of the server come late. They do not replace the person's words.
+        replies.prepared("Other words.", for: "reply", target: TodayReplyTarget(mail))
+        #expect(replies.card("reply")?.body == "Friday works. Call the desk.")
+        replies.remove("reply")
+        #expect(replies.card("reply") == nil && replies.openID == nil)
+        replies.clear()
+        #expect(replies.card("other") == nil)
+    }
+
+    @MainActor
+    @Test func preparedWordsBelongToTheMailThatTheyAnswer() {
+        let replies = TodayReplyDrafts()
+        let mail = item("reply", asker: "Dana Osei")
+        var newer = mail
+        newer.messageID = "m-2"
+        newer.asker = "Priya Patel"
+        #expect(replies.open(mail))
+        // A newer mail came before the words: the old ones do not fill its card.
+        #expect(replies.open(newer))
+        replies.prepared("Yes, Dana.", for: "reply", target: TodayReplyTarget(mail))
+        #expect(replies.card("reply")?.status == .loading)
+        replies.prepared("Yes, Priya.", for: "reply", target: TodayReplyTarget(newer))
+        #expect(replies.card("reply")?.body == "Yes, Priya.")
+        // Nobody changed these words, so the next mail gets its own.
+        #expect(replies.open(mail))
+        replies.prepared(nil, for: "reply", target: TodayReplyTarget(mail))
+        #expect(replies.card("reply")?.status == .failed)
+        replies.edit("reply", body: "I will call you.")
+        #expect(!replies.open(newer))
+        #expect(replies.card("reply")?.target == TodayReplyTarget(mail))
+        replies.retarget(newer)
+        #expect(replies.card("reply")?.target == TodayReplyTarget(newer))
+        #expect(replies.card("reply")?.body == "I will call you.")
+    }
+
+    @Test func aListThatDidNotRefreshSaysSo() {
+        #expect(TodayPage.listProblem(loaded: true, error: nil) == nil)
+        #expect(TodayPage.listProblem(loaded: true, error: "down") == "This list did not refresh. It can be out of date.")
+        #expect(TodayPage.listProblem(loaded: false, error: "down") == "Needs you did not load.")
+    }
 }

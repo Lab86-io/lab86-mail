@@ -111,6 +111,8 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
     var metadata: [Metadata]
     /// The words that go out, in full, when the call sends a mail.
     var message: String? = nil
+    /// The call invites people that the card cannot name.
+    var hidesPeople = false
     var confirmLabel: String
     var denyLabel: String
     var destructive: Bool
@@ -151,23 +153,10 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
         toolName == "schedule_send" && message == nil && !metadata.contains { $0.label == "Message" }
     }
 
-    /// The parts of a scheduled mail that its words do not show. The server
-    /// names them; an older answer does not, and then the call itself does.
-    private static func outgoingParts(input: JSONValue, named: [Metadata]) -> [Metadata] {
-        func isNamed(_ label: String) -> Bool { named.contains { $0.label == label } }
-        var parts: [Metadata] = []
-        let files = input["attachments"]?.arrayValue ?? []
-        if !files.isEmpty, !isNamed("Files") {
-            let names = files.compactMap { ($0["name"] ?? $0["url"])?.stringValue?.nilIfBlank }
-            parts.append(Metadata(
-                label: "Files",
-                value: names.count == files.count ? names.joined(separator: ", ") : "\(files.count)"
-            ))
-        }
-        if input["includeSignature"]?.boolValue != false, !isNamed("Signature") {
-            parts.append(Metadata(label: "Signature", value: "Added below, if this mailbox has one"))
-        }
-        return parts
+    /// Why a yes must wait: something that goes out does not show on the card.
+    var hiddenNote: String? {
+        if hidesOutgoingWords { return Self.hiddenWordsNote }
+        return hidesPeople ? ApprovalFacts.hiddenPeopleNote : nil
     }
 
     /// Reads a `data-tool-approval` chunk's data into the card.
@@ -179,7 +168,9 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
             guard let label = row["label"]?.stringValue, let value = row["value"]?.stringValue else { return nil }
             return Metadata(label: label, value: value)
         }
-        if toolName == "schedule_send" { metadata += Self.outgoingParts(input: input, named: metadata) }
+        if toolName == "schedule_send" { metadata += ApprovalFacts.outgoingParts(input: input, named: metadata) }
+        // The server read the people of the call, and its rows name them.
+        hidesPeople = false
         message = data["message"]?.stringValue?.nilIfBlank ?? Self.plainMessage(toolName: toolName, input: input)
         if let confirm = data["confirmLabel"]?.stringValue?.nilIfBlank { confirmLabel = confirm }
         if let deny = data["denyLabel"]?.stringValue?.nilIfBlank { denyLabel = deny }
@@ -1405,7 +1396,9 @@ final class AssistantChatModel {
         usesApprovalResponse: Bool
     ) -> AssistantInlineApproval {
         if AssistantInlineApproval.gatedTools.contains(toolName) {
-            // The input is the tool's own input, not card text.
+            // The input is the tool's own input, not card text. The server's
+            // text can be late or missing, so the card names what goes out.
+            let facts = ApprovalFacts(toolName: toolName, input: input)
             return AssistantInlineApproval(
                 id: id,
                 toolCallID: callID,
@@ -1413,9 +1406,10 @@ final class AssistantChatModel {
                 input: input,
                 usesApprovalResponse: usesApprovalResponse,
                 title: AssistantInlineApproval.gatedTitle(toolName: toolName, input: input),
-                description: nil,
-                metadata: [],
-                message: AssistantInlineApproval.plainMessage(toolName: toolName, input: input),
+                description: facts.description,
+                metadata: facts.rows,
+                message: facts.message,
+                hidesPeople: facts.hidesPeople,
                 confirmLabel: "Approve",
                 denyLabel: "Cancel",
                 destructive: AssistantInlineApproval.destructiveGatedTools.contains(toolName),

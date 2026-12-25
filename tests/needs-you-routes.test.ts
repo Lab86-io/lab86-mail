@@ -208,6 +208,11 @@ describe('POST /api/obligations/[id]: actions', () => {
       expect(calls.act).toBeUndefined();
       expect((await call(createObligationActionPost(deps), { ...action, messageId: 'm1' })).status).toBe(200);
       expect(calls.act).toHaveLength(1);
+      // The ledger gets the name too: a mail can come after the first check.
+      expect(calls.act[0].messageId).toBe('m1');
+      const late = harness({ act: { ok: false, error: 'newer_mail' } });
+      const refused = await call(createObligationActionPost(late.deps), { ...action, messageId: 'm1' });
+      expect([refused.status, refused.json.error]).toEqual([409, NEWER_MAIL_TO_CLOSE]);
     }
   });
 
@@ -335,8 +340,16 @@ describe('POST /api/obligations/[id]/reply', () => {
       body: 'Confirmed for November 3.',
     });
     expect(calls.recordReply).toEqual([
-      { userId: 'u1', id: 'ob1', pendingId: 'outbox:1', fireAt: NOW + 10_000 },
+      { userId: 'u1', id: 'ob1', pendingId: 'outbox:1', fireAt: NOW + 10_000, messageId: 'm1' },
     ]);
+  });
+
+  test('a mail that comes while the reply leaves keeps its own question', async () => {
+    const { deps } = harness({ recordReply: { ok: false, error: 'newer_mail' } });
+    const { status, json } = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' });
+    expect([status, json.obligation.state]).toEqual([200, 'done']);
+    // An app keeps the newest of two rows, so this one must not look newer than the question.
+    expect(json.obligation.updatedAt).toBe(view().updatedAt);
   });
 
   test('after the mail leaves, a failed record still reads as sent, so a retry cannot send twice', async () => {

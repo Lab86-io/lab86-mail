@@ -71,7 +71,10 @@ struct RootDestinationView: View {
             if let chat = environment.assistantChat {
                 AssistantChatView(model: chat)
             } else {
-                TodayView()
+                // A widget or a link can open Ask first.
+                environment.theme.paperColor
+                    .ignoresSafeArea()
+                    .task { environment.openAskIfNeeded() }
             }
         }
     }

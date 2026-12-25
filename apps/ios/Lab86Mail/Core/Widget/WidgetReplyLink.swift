@@ -14,9 +14,11 @@ struct WidgetReplyRequest: Equatable, Sendable {
     }
 
     /// The reply goes to the message that the widget shows. A later message in
-    /// the conversation can be from another person.
+    /// the conversation can be from another person. When the shown message is
+    /// not there, only the conversation opens, and the person chooses.
     static func prefill(for route: ThreadRoute, in detail: MailThreadDetail) -> ComposePrefill? {
-        guard let message = detail.messages.first(where: { $0.id == route.messageID }) ?? detail.messages.last else { return nil }
+        let message = route.messageID.map { id in detail.messages.first { $0.id == id } } ?? detail.messages.last
+        guard let message else { return nil }
         let isReply = detail.subject.lowercased().hasPrefix("re:")
         return ComposePrefill(
             recipient: message.sender, cc: "", bcc: "", subject: isReply ? detail.subject : "Re: \(detail.subject)", body: "",

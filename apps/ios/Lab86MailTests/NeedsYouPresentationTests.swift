@@ -196,4 +196,36 @@ struct NeedsYouPresentationTests {
         #expect(groups.map(\.id) == [.now])
         #expect(groups[0].entries.map(\.id) == ["approval:ap1", "question:q1"])
     }
+
+    // MARK: - The reply on the detail screen
+
+    @Test func theReplyAndItsReceiverStayTogether() {
+        var mail = item(draftReady: true)
+        mail.messageID = "m-1"
+        var newer = mail
+        newer.messageID = "m-2"
+        let first = ObligationDraft(to: ["dana@example.com"], subject: "Re: Date", body: "Monday works.")
+        let second = ObligationDraft(to: ["priya@example.com"], subject: "Re: Date", body: "Yes, Priya.")
+
+        var reply = ObligationReply()
+        #expect(reply.show(mail))
+        #expect(!reply.show(mail))
+        reply.fill(first, for: "m-1")
+        #expect(reply.text == "Monday works." && !reply.isEdited && !reply.isPreparing)
+        // The list reads again. The screen still answers the mail that it names.
+        #expect(!reply.show(newer))
+        #expect(reply.messageID == "m-1" && reply.draft == first)
+        // The server refused it: the prepared words, the receiver, and the mail change together.
+        reply.newerMailCame()
+        #expect(reply.text.isEmpty && reply.draft == nil && reply.messageID == nil)
+        #expect(reply.show(newer))
+        reply.fill(first, for: "m-1")
+        #expect(reply.draft == nil && reply.isPreparing)
+        reply.fill(second, for: "m-2")
+        #expect(reply.draft?.to == ["priya@example.com"])
+        // The person's own words stay for the newer mail.
+        reply.text = "I will call you."
+        reply.newerMailCame()
+        #expect(reply.text == "I will call you." && reply.draft == nil)
+    }
 }

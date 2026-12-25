@@ -38,6 +38,7 @@ import {
   requestNeedsYouItem,
   useWorkObligations,
 } from '@/components/needs-you/data';
+import { laterFor } from '@/components/needs-you/entryActions';
 import { sonnerNeedsYouNotifier } from '@/components/needs-you/NeedsYouView';
 import { SecureItemSheet, type SecureSheetRequest } from '@/components/settings/SecureItemSheet';
 import { AssistantChat, type ThreadChatExtra } from '@/components/shell/AIBar';
@@ -119,7 +120,7 @@ import {
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
 import type { ObligationAction, ObligationView } from '@/lib/obligations/contract';
-import { laterOptions, threadObligations, withObligationOverrides } from '@/lib/obligations/groups';
+import { threadObligations, withObligationOverrides } from '@/lib/obligations/groups';
 import { actionToastTitle } from '@/lib/obligations/labels';
 import type { SecureItemView } from '@/lib/secure/contract';
 import { cn } from '@/lib/utils';
@@ -482,7 +483,7 @@ export function WorkThreadView({ model, handlers }: { model: ThreadModel; handle
               error={
                 model.obligationBusy?.error?.id === obligation.id ? model.obligationBusy.error.text : null
               }
-              laterOptions={laterOptions(model.nowMs, model.timeZone ?? 'UTC')}
+              laterOptions={laterFor(obligation, { now: model.nowMs, timezone: model.timeZone })}
               onAction={(action) => handlers.onObligationAction?.(obligation, action)}
               onHandle={() => handlers.onObligationHandle?.(obligation)}
             />

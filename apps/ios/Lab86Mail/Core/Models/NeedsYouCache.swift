@@ -114,9 +114,11 @@ struct NeedsYouCache: Sendable {
             "draftReady": .bool(row.draftReady),
             "createdAt": .number(row.createdAt),
             "updatedAt": .number(row.updatedAt),
+            // The link itself stays out: it can hold a meeting password or a
+            // sign-in token. With the mark, the row keeps its first button.
+            ObligationView.linkFlag: .bool(row.hasLink),
         ]
         let texts: [(String, String?)] = [
-            // No link: it can hold a meeting password or a sign-in token.
             ("sourceLabel", row.sourceLabel), ("accountId", row.accountID), ("threadId", row.threadID), ("messageId", row.messageID),
             ("askerAddress", row.askerAddress), ("why", row.why),
             ("workId", row.workID), ("workTitle", row.workTitle), ("eventId", row.eventID),

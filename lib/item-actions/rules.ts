@@ -28,7 +28,6 @@ export interface ItemClock {
 }
 
 const HOUR_MS = 60 * 60_000;
-const MORNING_HOUR = 9;
 
 type Overrides = Partial<Omit<ItemAction, 'id'>>;
 
@@ -225,7 +224,7 @@ export function remindOptions(clock: ItemClock, deadline?: number, verb = 'Remin
   const toFriday = (5 - day.weekday + 7) % 7;
   // On Thursday, "tomorrow" is Friday. On Friday and the weekend, the week is over.
   if (toFriday >= 2 && day.weekday !== 0 && day.weekday !== 6) {
-    const friday = horizon.midnight(day.year, day.month, day.day + toFriday) + MORNING_HOUR * HOUR_MS;
+    const friday = horizon.morning(day.year, day.month, day.day + toFriday);
     options.push({ id: 'friday', label: `${verb} ${weekday(friday, zone)}`, until: friday });
   }
   if (next) options.push({ id: next.id, label: `${verb} next week`, until: next.until });

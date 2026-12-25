@@ -73,6 +73,12 @@ struct WidgetInboxRow: Codable, Equatable, Identifiable, Sendable {
     var action: Action?
     var obligationId: String?
 
+    /// The mail and the action that the button is for. The conversation keeps
+    /// its `id` when a newer mail comes, and this changes.
+    var shown: String {
+        [action?.rawValue ?? "", obligationId ?? "", messageId ?? "", String(Int64(date))].joined(separator: "|")
+    }
+
     var sentAt: Date { Date(timeIntervalSince1970: date / 1000) }
     var dueDate: Date? { dueAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
 

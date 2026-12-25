@@ -178,6 +178,14 @@ struct MacNeedsYouLayoutTests {
         #expect(Set(labels).count == labels.count)
     }
 
+    // A reminder after the start of an invitation is of no use.
+    @Test func anInvitationThatStartsSoonHasNoLaterTime() {
+        var soon = Self.rsvp
+        soon.eventStart = Self.now + 30 * 60_000
+        #expect(ItemActions.laterOptions(for: soon, now: Self.now, timezone: Self.tz).isEmpty)
+        #expect(!ItemActions.laterOptions(for: Self.reply, now: Self.now, timezone: Self.tz).isEmpty)
+    }
+
     @Test func theRowMenuOpensMailOrTheOtherApp() {
         #expect(MacNeedsYouLayout.openLabel(Self.reply) == "Open mail")
         #expect(MacNeedsYouLayout.openLabel(Self.action) == "Open in Slack")

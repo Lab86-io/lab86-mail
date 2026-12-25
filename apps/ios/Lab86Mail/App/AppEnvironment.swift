@@ -64,12 +64,36 @@ final class AppEnvironment {
     // actions on them, and the flag that shows the sidebar row.
     let needsYou: NeedsYouStore
     // The composer draft of each Albatross thread, kept across Back.
-    let composerDrafts = ComposerDraftStore()
+    let composerDrafts: ComposerDraftStore
     // The three newest thread models stay warm, so a return is instant and a
     // reply that streams here keeps its task.
     let threadModels = WorkThreadModelCache()
     // The rows that the person closed on Home, while their Undo is open.
     let homeLeaving = TodayLeavingRows()
+    // The replies that the person writes on Home, kept across the other places.
+    let homeReplies = TodayReplyDrafts()
+    /// The person whose rows and words are in memory.
+    private var stateOwner: String?
+
+    /// The rows, the words, and the files of one person never wait for the next
+    /// one. A session can also end outside Settings, and one account can follow
+    /// another with no sign-out between them.
+    func sessionChanged(_ state: SessionStore.State) {
+        switch state {
+        case .signedOut:
+            stateOwner = nil
+            clearThreadState()
+        case .ready(let ownerID):
+            if let stateOwner, stateOwner != ownerID {
+                clearThreadState()
+                needsYou.activate(ownerID: ownerID)
+            }
+            stateOwner = ownerID
+        case .loading, .activating, .validating, .failed:
+            break
+        }
+    }
+
     /// Sign-out: the thread rows, the drafts, and the warm thread models go.
     func clearThreadState() {
         assistantChat = nil
@@ -78,6 +102,7 @@ final class AppEnvironment {
         composerDrafts.removeAll()
         threadModels.removeAll()
         homeLeaving.clear()
+        homeReplies.clear()
     }
 
     // The current Albatross conversation. Held here so switching destinations
@@ -111,6 +136,7 @@ final class AppEnvironment {
         // Rendering tests keep nothing on disk.
         let sessionStore = inMemoryPersistence ? SessionStore() : SessionStore(hasStoredCopy: ProductCache.hasSnapshot)
         self.sessionStore = sessionStore
+        composerDrafts = ComposerDraftStore { sessionStore.ownerID }
         needsYou = NeedsYouStore(cache: inMemoryPersistence ? nil : .standard)
         let syncCoordinator = SyncCoordinator()
         self.syncCoordinator = syncCoordinator
@@ -286,6 +312,13 @@ final class AppEnvironment {
         #else
         navigation.selectPrimary(.chat)
         #endif
+    }
+
+    /// A widget or a link names the place only. When there is no conversation
+    /// yet, Ask opens the desk.
+    func openAskIfNeeded() {
+        guard navigation.selectedTab == .chat, assistantChat == nil else { return }
+        showAssistantChat()
     }
 
     /// `returnsDraft` is false when a button starts its own request: the words

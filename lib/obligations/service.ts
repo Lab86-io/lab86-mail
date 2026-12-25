@@ -91,8 +91,17 @@ export interface ObligationServiceDependencies {
     until?: number;
     correction?: JevCorrection;
     sendCancelled?: boolean;
+    /** The mail that the user saw. The ledger closes nothing when the item has a newer one. */
+    messageId?: string;
   }): Promise<ActResult>;
-  recordReply(input: { userId: string; id: string; pendingId?: string; fireAt?: number }): Promise<ActResult>;
+  recordReply(input: {
+    userId: string;
+    id: string;
+    pendingId?: string;
+    fireAt?: number;
+    /** The mail that the reply answers. */
+    messageId?: string;
+  }): Promise<ActResult>;
   saveDraft(input: {
     userId: string;
     id: string;
@@ -145,6 +154,7 @@ const ACT_ERRORS: Record<string, [string, number]> = {
   invalid: ['Choose a time in the future, at most 90 days away.', 400],
   undo_expired: ['Undo is no longer available.', 409],
   send_pending: ['The reply is still waiting to send.', 409],
+  newer_mail: [NEWER_MAIL_TO_CLOSE, 409],
 };
 
 function failed(result: Extract<ActResult, { ok: false }>): never {
@@ -197,6 +207,8 @@ export async function runObligationAction(
   const newest = record.obligation.messageId;
   if ('messageId' in action && action.messageId && newest && action.messageId !== newest)
     throw new ObligationApiError(NEWER_MAIL_TO_CLOSE, 409);
+  // The ledger looks again at the moment of the close: a mail can come between the two.
+  const seen = 'messageId' in action && action.messageId ? { messageId: action.messageId } : {};
   let result: ActResult;
   if (action.action === 'undo') {
     // An Undo after Send reply cancels the send first. A reply that already
@@ -209,7 +221,7 @@ export async function runObligationAction(
     // Only mail has a Jev correction. A code, a connected source, or a calendar item just closes.
     const mail = record.obligation.source === 'mail' && record.obligation.kind !== 'code';
     const correction = mail ? deps.correctionFor(mailTarget(record.obligation)) : undefined;
-    result = await deps.act({ ...base, action: 'not_mine', ...(correction ? { correction } : {}) });
+    result = await deps.act({ ...base, action: 'not_mine', ...seen, ...(correction ? { correction } : {}) });
   } else if (action.action === 'rsvp') {
     const view = record.obligation;
     if (view.kind !== 'rsvp' || !view.accountId || !view.eventId || !record.calendarId)
@@ -228,9 +240,9 @@ export async function runObligationAction(
     await (deps.rsvp ? deps.rsvp(caller, target) : sendCalendarRsvp(caller, target));
     result = await deps.act({ ...base, action: 'rsvp' });
   } else if (action.action === 'later') {
-    result = await deps.act({ ...base, action: 'later', until: action.until });
+    result = await deps.act({ ...base, action: 'later', until: action.until, ...seen });
   } else {
-    result = await deps.act({ ...base, action: 'done' });
+    result = await deps.act({ ...base, action: 'done', ...seen });
   }
   if (!result.ok) failed(result);
   return { obligation: result.obligation, ...(result.undoUntil ? { undoUntil: result.undoUntil } : {}) };
@@ -290,7 +302,14 @@ export async function sendObligationReply(
     closedAt,
     updatedAt: closedAt,
   };
-  const result = await deps.recordReply({ userId: caller.userId, id, ...sent }).catch(() => null);
+  const answered = target.messageId ? { messageId: target.messageId } : {};
+  const result = await deps
+    .recordReply({ userId: caller.userId, id, ...sent, ...answered })
+    .catch(() => null);
+  // A newer mail came while the reply went out, and the item asks about it now.
+  // The old time lets that question replace this row in the next read.
+  if (result?.ok === false && result.error === 'newer_mail')
+    return { obligation: { ...sentView, updatedAt: record.obligation.updatedAt } };
   if (!result?.ok) return { obligation: sentView };
   return { obligation: result.obligation, ...(result.undoUntil ? { undoUntil: result.undoUntil } : {}) };
 }

@@ -891,11 +891,29 @@ async function threadSiblings(ctx: MutationCtx, row: Obligation) {
   ).filter((entry) => entry._id !== row._id && entry.kind !== 'code' && isOpen(entry.state));
 }
 
+/**
+ * True when the row asks about a newer mail than the one that the user saw.
+ * The check runs in the same transaction as the close, so a sync cannot come
+ * between the two. An installed app that names no mail works as before.
+ */
+function movedOn(row: Obligation, seen: string | undefined) {
+  return Boolean(seen && row.messageId && row.messageId !== seen);
+}
+
+/**
+ * The newest mail that this close answers. A mail that arrived after the last
+ * check of the thread is not part of it when the user named the mail, so it
+ * can open the row again. Without a name, the close covers all of the thread.
+ */
+function closedAtMessage(row: Obligation, latest: string | undefined, seen: string | undefined) {
+  return seen ? (row.sourceMessageId ?? latest) : (latest ?? row.sourceMessageId);
+}
+
 type ActResult =
   | { ok: true; obligation: ObligationView; undoUntil?: number }
   | {
       ok: false;
-      error: 'not_found' | 'closed' | 'invalid' | 'undo_expired' | 'send_pending';
+      error: 'not_found' | 'closed' | 'invalid' | 'undo_expired' | 'send_pending' | 'newer_mail';
       pendingId?: string;
     };
 
@@ -936,6 +954,8 @@ export const act = mutation({
     correction: v.optional(v.any()),
     // Undo of a reply: the route cancelled the outbox send first.
     sendCancelled: v.optional(v.boolean()),
+    // Done, Later, Not mine: the mail that the user saw.
+    messageId: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<ActResult> => {
     requireInternalSecret(args.internalSecret);
@@ -980,10 +1000,11 @@ export const act = mutation({
       return result();
     }
     if (!isOpen(row.state)) return { ok: false, error: 'closed' };
+    if (movedOn(row, args.messageId)) return { ok: false, error: 'newer_mail' };
     const previous = { state: row.state as OpenState, snoozedUntil: row.snoozedUntil };
     const until = at + UNDO_WINDOW_MS;
     const thread = await threadRow(ctx, row);
-    const closedMessageId = thread?.latestMessageId ?? row.sourceMessageId;
+    const closedMessageId = closedAtMessage(row, thread?.latestMessageId, args.messageId);
     if (args.action === 'rsvp') {
       if (row.kind !== 'rsvp') return { ok: false, error: 'invalid' };
       await recordSignal(ctx, row, 'handled', 1, at);
@@ -1083,12 +1104,15 @@ export const recordReply = mutation({
     id: v.string(),
     pendingId: v.optional(v.string()),
     fireAt: v.optional(v.number()),
+    /** The mail that the reply answers. A row that moved on to a newer mail stays open. */
+    messageId: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<ActResult> => {
     requireInternalSecret(args.internalSecret);
     const row = await ownRow(ctx, args.userId, args.id);
     if (!row) return { ok: false, error: 'not_found' };
     if (!isOpen(row.state)) return { ok: false, error: 'closed' };
+    if (movedOn(row, args.messageId)) return { ok: false, error: 'newer_mail' };
     const at = now();
     const thread = await threadRow(ctx, row);
     const undoUntil = args.pendingId && args.fireAt && args.fireAt > at ? args.fireAt : undefined;
@@ -1098,7 +1122,7 @@ export const recordReply = mutation({
       closeReason: 'sent_reply',
       closedAt: at,
       closedBy: 'user',
-      closedMessageId: thread?.latestMessageId ?? row.sourceMessageId,
+      closedMessageId: closedAtMessage(row, thread?.latestMessageId, args.messageId),
       pushHeldUntil: undefined,
       pushHoldReason: undefined,
       undo: undoUntil

@@ -153,10 +153,15 @@ actor WidgetInboxService {
     // MARK: - Buttons
 
     /// Done or Archive. The row changes in the file first, so the widget can
-    /// draw it before the server answers.
-    func close(_ rowID: String, in scope: WidgetInboxScope, drawNow: @escaping @Sendable () -> Void = {}) async {
+    /// draw it before the server answers. `shown` is the mail that the person
+    /// saw: when a newer one is in the file, nothing closes, and the widget
+    /// draws the new row.
+    func close(
+        _ rowID: String, in scope: WidgetInboxScope, shown: String? = nil, drawNow: @escaping @Sendable () -> Void = {}
+    ) async {
         guard let credential = credentials.read(),
               let row = files.page(for: scope)?.rows.first(where: { $0.id == rowID }), row.action != nil else { return }
+        if let shown, shown != row.shown { return drawNow() }
         let start = now()
         files.save(files.closes(at: start).filter { $0.row.id != rowID } + [WidgetInboxClose(row: row, scope: scope, startedAt: start)])
         drawNow()

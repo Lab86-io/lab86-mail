@@ -390,6 +390,7 @@ export function normalizeCorpusThread(row: any) {
     fromAddress: row.fromAddress || '',
     lastDate: row.lastDate || 0,
     date: row.lastDate || 0,
+    latestMessageId: row.latestMessageId || undefined,
     snippet: row.snippet || '',
     labels: row.labels || [],
     unread: Boolean(row.unread),

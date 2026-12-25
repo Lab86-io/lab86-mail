@@ -219,6 +219,81 @@ struct TodayReplyTarget: Hashable, Sendable {
     }
 }
 
+/// The prepared reply of one row, while the card is open.
+struct TodayReplyDraft: Equatable {
+    enum Status: Equatable {
+        case loading
+        case ready
+        case failed
+    }
+
+    var status: Status
+    var body: String
+    /// The mail that the person answers, and who gets the answer. A newer mail
+    /// in the thread can change both while the words stay in the card.
+    var target: TodayReplyTarget
+    /// The words that Albatross prepared. Until the person changes them, a new
+    /// mail gets new words.
+    var prepared = ""
+
+    var isUntouched: Bool { body == prepared }
+}
+
+/// The replies that the person writes on Home. The environment holds them, so a
+/// look at the mail in the inbox does not lose the words.
+@MainActor
+@Observable
+final class TodayReplyDrafts {
+    /// The row with the open card.
+    var openID: String?
+    /// The row with a reply on its way to the server.
+    var sendingID: String?
+    private var cards: [String: TodayReplyDraft] = [:]
+
+    func card(_ id: String) -> TodayReplyDraft? { cards[id] }
+
+    /// Opens the card of a row. True when the words for its mail are still to
+    /// prepare. Words that nobody changed belong to the mail that they answer.
+    func open(_ item: ObligationView) -> Bool {
+        openID = item.id
+        let target = TodayReplyTarget(item)
+        if let kept = cards[item.id], kept.target == target || !kept.isUntouched { return false }
+        cards[item.id] = TodayReplyDraft(status: .loading, body: "", target: target)
+        return true
+    }
+
+    /// The prepared words, or nil when there are none. They come late: the
+    /// person can have written their own, and a newer mail can have its own.
+    func prepared(_ words: String?, for id: String, target: TodayReplyTarget) {
+        guard let open = cards[id], open.status == .loading, open.target == target else { return }
+        cards[id] = TodayReplyDraft(
+            status: words == nil ? .failed : .ready, body: words ?? "", target: target, prepared: words ?? ""
+        )
+    }
+
+    func edit(_ id: String, body: String) {
+        cards[id]?.body = body
+        cards[id]?.status = .ready
+    }
+
+    /// A newer mail came. The words stay, and the next Send is for that mail.
+    func retarget(_ item: ObligationView) {
+        cards[item.id]?.target = TodayReplyTarget(item)
+    }
+
+    /// The reply went out, or the row closed.
+    func remove(_ id: String) {
+        cards[id] = nil
+        if openID == id { openID = nil }
+    }
+
+    func clear() {
+        openID = nil
+        sendingID = nil
+        cards = [:]
+    }
+}
+
 struct TodayRowButton: Identifiable, Hashable, Sendable {
     let title: String
     let action: TodayRowAction
@@ -298,6 +373,17 @@ enum TodayScheduleAction: Hashable, Sendable {
 }
 
 enum TodayPage {
+    /// The line over the list when it did not read. A list that read before
+    /// stays, and the line says that it can be old.
+    static func listProblem(loaded: Bool, error: String?) -> String? {
+        guard error != nil else { return nil }
+        return loaded ? "This list did not refresh. It can be out of date." : "Needs you did not load."
+    }
+
+    /// An action or an Undo that did not run and that has no words of its own.
+    static let notFinished = "Another change is not finished. Try again."
+    static let undoIsOver = "The time for this Undo is over."
+
     /// `TODAY_NEEDS_YOU_CAP`.
     static let needsYouCap = 6
     /// At most this many short facts.

@@ -514,7 +514,7 @@ private struct CloseButton: View {
     var body: some View {
         if let action = item.row.action {
             let word = action == .done ? "Done" : "Archive"
-            Button(intent: CloseInboxRowIntent(rowID: item.id, scope: scope)) { WidgetButtonLabel(word, fills: fills) }
+            Button(intent: CloseInboxRowIntent(row: item.row, scope: scope)) { WidgetButtonLabel(word, fills: fills) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(word), \(item.row.sender)")
         }
