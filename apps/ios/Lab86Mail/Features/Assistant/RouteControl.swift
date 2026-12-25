@@ -78,7 +78,11 @@ struct RouteControl: View {
                     Capsule()
                         .strokeBorder(tint.opacity(selected && isPinned ? 0.45 : 0), lineWidth: 1)
                 )
-                .contentShape(Rectangle().inset(by: -7))
+                // A 44 pt touch above and below. Each word keeps its own width,
+                // so a tap near the line never takes the other word.
+                .padding(.vertical, 8)
+                .contentShape(.rect)
+                .padding(.vertical, -8)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.word)

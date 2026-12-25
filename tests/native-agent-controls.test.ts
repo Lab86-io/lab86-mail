@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 // closures that connect the composer and the review sheet to their models.
 test('dictation leaves route selection to the user and classifies the completed draft', () => {
   const composer = readFileSync('apps/ios/Lab86Mail/Features/Assistant/AssistantComposer.swift', 'utf8');
-  expect(composer).toContain('DictationButton(voice: voice, draft: $draft)');
+  // The button moves between two rows when the bar opens, so the bar stops the voice and not the button.
+  expect(composer).toContain('DictationButton(voice: voice, draft: $draft, stopsOnDisappear: false)');
+  expect(composer).toContain('.onDisappear { endVoice() }');
   expect(composer).not.toContain('model.presetRoute(.ask)');
   expect(composer).toMatch(
     /!capturing, !voice\.input\.transcript\.isEmpty \{ model\.updateDraft\(routeText\(draft\)\)/,

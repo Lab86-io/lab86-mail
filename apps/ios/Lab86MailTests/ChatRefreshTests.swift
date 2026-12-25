@@ -88,9 +88,25 @@ struct ChatRefreshTests {
         #expect(day[0].mark == .person(name: "Sarah Chen", email: nil))
         #expect(day[1].title == "Prepare me for Standup")
         #expect(day[1].detail == "Starts in 30 minutes")
-        #expect(plain(day[1].ask) == "Prepare me for Standup at 3:30 PM today.")
-        #expect(day[2].title == "Move “Confirm the offsite head count” forward")
-        #expect(day[2].mark == .work)
+        #expect(day[1].ask.hasPrefix("Prepare me for “Standup” on "))
+        #expect(day[1].target == .chat)
+        #expect(day[2].title == "Answer for “Confirm the offsite head count”")
+        #expect(day[2].mark == .albatross)
+    }
+
+    // An offer about an item holds the item: its words alone can fit two.
+    @Test
+    func anOfferHoldsTheItemThatItNames() {
+        var mail = sarah
+        mail.accountID = "acct-work"
+        let day = offers(ChatDesk.Input(mail: [mail], work: [headcount]))
+        #expect(day[0].target == .mail(ThreadRoute(accountID: "acct-work", threadID: "t-venue")))
+        #expect(day[0].subject == "Offsite venue: final head count")
+        #expect(day[0].sends)
+        #expect(day[1].target == .work(id: "w-headcount", title: "Confirm the offsite head count"))
+        #expect(!day[1].sends)
+        let area = offers(ChatDesk.Input(areas: [offsite]))
+        #expect(area[0].target == .area(id: "area-offsite", name: "Team offsite"))
     }
 
     @Test
@@ -113,6 +129,7 @@ struct ChatRefreshTests {
         let short = offers(ChatDesk.Input(mail: [sarah], unreadCount: 4))
         #expect(short.map(\.id) == ["mail-t-venue", "unread"])
         #expect(short[1].title == "Sort four unread emails")
+        #expect(short[1].mark == .count("4"))
         #expect(offers(ChatDesk.Input(unreadCount: 1)).isEmpty)
     }
 
@@ -167,6 +184,8 @@ struct ChatRefreshTests {
         #expect(ChatDesk.firstName("\"Sam Lee\"") == "Sam")
         #expect(ChatDesk.firstName("sam@example.com") == "sam")
         #expect(ChatDesk.firstName("  ") == "")
+        #expect(ChatDesk.firstName("Northwind Legal Team") == "Northwind Legal Team")
+        #expect(offers(ChatDesk.Input(mail: [ChatDesk.Mail(id: "t", senderName: " ", subject: "Hello", date: friday)]))[0].title == "Write a reply")
         #expect(ChatDesk.Input.isReplyCandidate(category: nil))
         #expect(ChatDesk.Input.isReplyCandidate(category: "main"))
         #expect(ChatDesk.Input.isReplyCandidate(category: "needs_reply"))

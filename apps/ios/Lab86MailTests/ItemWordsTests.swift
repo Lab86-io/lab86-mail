@@ -44,10 +44,39 @@ struct ItemWordsTests {
         let monday = try day(4, hour: 10)
         let tuesdayNoon = NeedsYouClock.millis(try day(5, hour: 12))
         #expect(labels(monday, dueAt: tuesdayNoon) == ["Remind me later today", "Remind me tomorrow"])
-        // Everything is too late: one choice stays, so the menu is never empty.
-        #expect(labels(monday, dueAt: NeedsYouClock.millis(monday) + 60_000) == ["Remind me later today"])
+        // Everything is too late: a reminder after the due time is no help.
+        #expect(labels(monday, dueAt: NeedsYouClock.millis(monday) + 60_000).isEmpty)
         // A due time in the past limits nothing.
         #expect(labels(monday, dueAt: NeedsYouClock.millis(monday) - 60_000).count == 3)
+    }
+
+    // The clocks change in the night before March 14 and November 7, 2027.
+    @Test func nineInTheMorningIsNineOnADayWithAClockChange() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: Self.zone))
+        for (month, day) in [(3, 13), (11, 6)] {
+            let saturday = try #require(calendar.date(from: DateComponents(year: 2027, month: month, day: day, hour: 10)))
+            let sunday = try #require(calendar.date(from: DateComponents(year: 2027, month: month, day: day + 1, hour: 9)))
+            #expect(RemindTimes.tomorrow(now: saturday, timezone: Self.zone) == sunday)
+            let menu = RemindTimes.options(now: saturday, timezone: Self.zone)
+            #expect(menu.first { $0.label == "Remind me tomorrow" }?.date == sunday)
+        }
+    }
+
+    // The words can wait in a chat past midnight, so they name the day.
+    @Test func aRequestForAnEventNamesItsDay() throws {
+        let start = try day(8, hour: 15)
+        let request = ItemRequest.event("Board review", at: start, timezone: Self.zone)
+        #expect(request.hasPrefix("Prepare me for “Board review” on \(ItemTimes.day(start, timezone: Self.zone)) at "))
+        #expect(!request.contains("today"))
+        // One moment has another day in another zone.
+        let late = try day(8, hour: 23)
+        #expect(ItemTimes.day(late, timezone: Self.zone) != ItemTimes.day(late, timezone: "Europe/Paris"))
+    }
+
+    @Test func aFactGoesToAskWithItsWords() {
+        #expect(ItemRequest.fact("Rain at noon", line: "Take the train.").hasSuffix("Rain at noon. Take the train."))
+        #expect(ItemRequest.fact("Rain at noon", line: "").hasSuffix("Rain at noon"))
     }
 
     @Test func aRequestNamesThePersonByTheirFirstName() {
@@ -55,6 +84,9 @@ struct ItemWordsTests {
         #expect(ItemWords.shortName("Northwind Legal Team") == "Northwind Legal Team")
         #expect(ItemWords.shortName("dana@northwind.example") == "dana@northwind.example")
         #expect(ItemWords.shortName("ACME Billing") == "ACME Billing")
+        // Two capital words are not always a person.
+        #expect(ItemWords.shortName("Harbor Air") == "Harbor Air")
+        #expect(ItemWords.shortName("Finance Team") == "Finance Team")
         #expect(ItemRequest.openMail(from: "Dana Osei") == "Draft a reply to Dana. Check my calendar and earlier mail first.")
         #expect(ItemRequest.openMail(from: " ") == "Draft a reply to this mail. Check my calendar and earlier mail first.")
         #expect(ItemRequest.needsYou(kind: .waiting, asker: "Priya Patel").hasPrefix("Check if Priya answered"))
@@ -79,9 +111,24 @@ struct ItemWordsTests {
 
     @Test func aReplyFromTheListOpensOnlyInItsOwnThread() {
         let navigation = NavigationModel()
-        navigation.pendingReplyThreadID = "thread-a"
-        #expect(!navigation.consumeReply(for: "thread-b"))
-        #expect(navigation.consumeReply(for: "thread-a"))
-        #expect(!navigation.consumeReply(for: "thread-a"))
+        let route = ThreadRoute(accountID: "work", threadID: "thread-a")
+        navigation.pendingReply = route
+        #expect(!navigation.consumeReply(for: ThreadRoute(accountID: "work", threadID: "thread-b")))
+        // Two mailboxes can hold one conversation under one id.
+        #expect(!navigation.consumeReply(for: ThreadRoute(accountID: "home", threadID: "thread-a")))
+        #expect(navigation.consumeReply(for: route))
+        #expect(!navigation.consumeReply(for: route))
+    }
+
+    @Test func inboxLeavesALabelForMain() {
+        let navigation = NavigationModel()
+        navigation.openPlace(.mail)
+        #expect(navigation.pendingMailCategory == nil)
+        navigation.mailLabelID = "receipts"
+        navigation.openPlace(.today)
+        #expect(navigation.pendingMailCategory == nil)
+        navigation.openPlace(.mail)
+        #expect(navigation.selectedTab == .mail)
+        #expect(navigation.pendingMailCategory == MailCategoryScope.main.rawValue)
     }
 }

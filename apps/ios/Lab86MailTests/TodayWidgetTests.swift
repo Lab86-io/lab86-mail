@@ -169,7 +169,7 @@ struct InboxWidgetTests {
         let restored = try AssistantChatScope.restored(from: session, inboxName: "Studio")
         #expect(restored.contextID == "studio")
         #expect(restored.inboxLinkIDs == ["proofs"])
-        #expect(restored.label == "Studio · 1 selected")
+        #expect(restored.label == "Studio, 1 selected")
         #expect(try AssistantChatScope.restored(from: .object([:]), inboxName: nil) == .global)
     }
 

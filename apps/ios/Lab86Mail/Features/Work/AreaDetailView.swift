@@ -373,7 +373,7 @@ struct AreaDetailPage: View {
         let links = rows.compactMap(\.linkID)
         guard links.count == rows.count, links.count <= 12 else { return }
         let name = detail?.identity.name ?? route.name ?? "Area"
-        let label = links.isEmpty ? "\(name) inbox" : "\(name) · \(links.count) selected"
+        let label = links.isEmpty ? "\(name) inbox" : "\(name), \(links.count) selected"
         environment.startAssistantChat(scope: .init(
             kind: .area, contextID: route.areaID, label: label, inboxLinkIDs: links
         ))

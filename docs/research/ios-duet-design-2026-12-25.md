@@ -37,7 +37,7 @@ Craft (a switch in the top bar in place of a tab bar).
 ### Ask
 
 - The companion is a small albatross. It has four poses: it rests on the water,
-  it bends to the words while the person types, it glides while the work runs,
+  it bends to the words while the person types, it flies while the work runs,
   and it lands when the work is done. It never blocks a word or a control. With
   Reduce Motion, each pose is a still picture.
 - The page has a dateline, one question, and three offers. An offer is a task
@@ -102,10 +102,34 @@ so it sits right in any corner.
 - **"Remind me" is flat.** Three whole labels replace a second menu level.
 - **Wide lists keep the bordered buttons** at the trailing edge, on iPad and Mac.
 
+## After the first review
+
+Two reviewers read the code. No after image existed at that time. These rules
+came from the faults that they found:
+
+- **A question before an answer goes out says all of it.** An answer to an
+  invitation is for every date of a series, so the question says so. The answer
+  goes only to the invitation that the person read.
+- **The words that wait in the bar belong to the conversation.** A look at Home
+  or the Inbox does not lose them. An empty chat about one mail does not keep
+  the Ask place.
+- **An offer holds its item, not only its words.** Two mails can have one sender
+  and one subject. An offer about work opens the question of that work.
+- **Done answers the finger.** The row says "Done" at once, and it comes back if
+  the server refuses. "Accepted" waits for the server, because it must be true.
+- **A reminder after the due time is no offer.** Nine in the morning is nine on
+  the clock, also on a day with a clock change.
+- **The mark on Home counts only what Home shows.**
+
+The Mac shares the mail rows, so it has the same row: one dot, one line of text,
+and the smaller avatar. This is on purpose: one item has one mark on each
+platform.
+
 ## What a test covers
 
 `ChatRefreshTests` (offers), `CompanionTests` and
 `tests/companion-native-parity.test.ts` (the drawing and the web file agree),
-`PlaceSwitchTests` (switch, composer, empty views, spoken rows), `ItemWordsTests`
+`PlaceSwitchTests` (switch, composer, empty views, spoken rows, the
+scoped chat), `ItemWordsTests`
 (words, times, requests), `TodayPageTests` (rows, schedule, invitation answer),
 `MailPresentationTests` (the sender check).

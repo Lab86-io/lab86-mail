@@ -208,6 +208,7 @@ struct TodayNeedsYouSection: View {
     let listWidth: CGFloat
 
     @State private var leaving: TodayLeavingRow?
+    @State private var closing: Task<Void, Never>?
     @State private var failure: TodayRowFailure?
     @State private var replyID: String?
     @State private var drafts: [String: TodayReplyDraft] = [:]
@@ -220,7 +221,7 @@ struct TodayNeedsYouSection: View {
 
     /// The row keeps its place while the Undo offer names it.
     private var activeLeaving: TodayLeavingRow? {
-        guard let leaving, store.undo?.obligationID == leaving.row.id else { return nil }
+        guard let leaving, leaving.isClosing || store.undo?.obligationID == leaving.row.id else { return nil }
         return leaving
     }
 
@@ -284,9 +285,7 @@ struct TodayNeedsYouSection: View {
             answering: $answering,
             handingOff: $handingOff,
             timezone: store.timezone,
-            onAnswer: { answer in
-                close(answer.row, index: answer.index, action: .rsvp(answer.response), word: answer.word)
-            },
+            onAnswer: confirm,
             onStart: start,
             onAsk: askInChat
         ))
@@ -490,7 +489,17 @@ struct TodayNeedsYouSection: View {
             start(row)
         case .handOff:
             handingOff = row
+        case .askInChat:
+            askInChat(row)
         }
+    }
+
+    private func confirm(_ answer: TodayInvitationAnswer) {
+        guard answer.isCurrent(store.items.first { $0.id == answer.row.id }) else {
+            failure = TodayRowFailure(rowID: answer.row.id, text: "This invitation changed. Look at it again.")
+            return
+        }
+        close(answer.row, index: answer.index, action: .rsvp(answer.response), word: answer.word)
     }
 
     /// The item goes to the conversation, with an instruction that the person
@@ -505,10 +514,24 @@ struct TodayNeedsYouSection: View {
 
     /// A bundled row acts on all of its notices. It leaves only when the lead
     /// closes, so a failed notice stays on the list under its own row.
+    ///
+    /// The row says its word at once, and it comes back if the server refuses.
+    /// An answer to an invitation waits for the server: "Accepted" must be
+    /// true. The store does one action at a time, so a second tap waits for
+    /// the first one and is not lost.
     private func close(_ row: TodayRow, index: Int, action: ObligationAction, word: String) {
         guard let obligation = row.entry.obligation else { return }
         failure = nil
-        Task {
+        var isAnswer = false
+        if case .rsvp = action { isAnswer = true }
+        let previous = closing
+        closing = Task {
+            await previous?.value
+            // A second tap on the same row can wait here too.
+            guard store.items.contains(where: { $0.id == obligation.id && !$0.isClosed }) else { return }
+            if !isAnswer {
+                leaving = TodayLeavingRow(row: row, index: index, word: word, isClosing: true)
+            }
             let closed = await store.act(
                 action,
                 on: obligation.id,
@@ -516,11 +539,15 @@ struct TodayNeedsYouSection: View {
                 transport: environment.backend
             )
             takeFailure(for: row.id)
-            guard closed else { return }
+            guard closed else {
+                if leaving?.isClosing == true { leaving = nil }
+                if failure == nil {
+                    failure = TodayRowFailure(rowID: row.id, text: "Another change is not finished. Try again.")
+                }
+                return
+            }
             if replyID == row.id { replyID = nil }
-            var gone = TodayLeavingRow(row: row, index: index, word: word)
-            if case .rsvp = action { gone.canUndo = false }
-            leaving = gone
+            leaving = TodayLeavingRow(row: row, index: index, word: word, canUndo: !isAnswer)
         }
     }
 
@@ -767,12 +794,18 @@ private struct TodayNeedsYouRow: View {
                 }
             }
             // A sign-in code never goes to Albatross.
-            if obligation.kind != .code, row.others.isEmpty,
-               !buttons.contains(where: { $0.action == .startInAlbatross }) {
-                if obligation.workID == nil {
-                    Button(ItemWords.handOff) { onAction(.handOff) }
-                } else {
-                    Button("Open work") { onAction(.startInAlbatross) }
+            if obligation.kind != .code {
+                let startsWork = row.others.isEmpty && !buttons.contains { $0.action == .startInAlbatross }
+                if startsWork {
+                    if obligation.workID == nil {
+                        Button(ItemWords.handOff) { onAction(.handOff) }
+                    } else {
+                        Button("Open work") { onAction(.startInAlbatross) }
+                    }
+                }
+                // The hand-off question has this choice too.
+                if obligation.hasMailThread, !startsWork || obligation.workID != nil {
+                    Button(ItemWords.askInChat) { onAction(.askInChat) }
                 }
             }
             Button(ItemWords.notMine, action: onNotMine)
@@ -928,12 +961,7 @@ private struct TodayNeedsYouRow: View {
             let perform = { if showReview { onReview() } else { onAction(first.action) } }
             if isLead {
                 Button(title, action: perform)
-                    .buttonStyle(.borderedProminent)
-                    .actionShape()
-                    .controlSize(.small)
-                    .font(.subheadline.weight(.semibold))
-                    .tint(environment.theme.accentColor)
-                    .frame(minHeight: 44)
+                    .buttonStyle(LeadWordStyle())
             } else {
                 word(title, weight: .semibold, tint: environment.theme.accentColor, action: perform)
             }
@@ -956,9 +984,11 @@ private struct TodayNeedsYouRow: View {
             Text(title)
                 .font(.subheadline.weight(weight))
                 .foregroundStyle(tint)
-                .lineLimit(1)
-                .fixedSize()
-                .frame(minHeight: 44)
+                .multilineTextAlignment(.leading)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                // At the largest sizes a long word pair wraps inside the page.
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -1012,6 +1042,29 @@ private struct TodayNeedsYouRow: View {
         }
     }
 
+}
+
+/// The one solid action of a narrow list. The colour stays small beside the
+/// text, and the touch is 44 points high.
+private struct LeadWordStyle: ButtonStyle {
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.leading)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(environment.theme.accentColor, in: Capsule())
+            .opacity(configuration.isPressed ? 0.75 : isEnabled ? 1 : 0.5)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
+    }
 }
 
 /// The prepared draft under the row: a plain field, Send reply, Cancel.
@@ -1139,10 +1192,16 @@ private struct TodayScheduleSection: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(TodayPage.allDayEvents(events)) { event in
-                    Text(event.title)
-                        .font(TodayType.detail)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 4)
+                    Button { open(event) } label: {
+                        Text(event.title)
+                            .font(TodayType.detail)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("All day. Opens the event")
                 }
                 ForEach(lines) { line in
                     switch line {
@@ -1176,7 +1235,11 @@ private struct TodayScheduleSection: View {
             state: state, callURL: event.summary?.conferenceURL,
             startsIn: event.startAt - NeedsYouClock.millis(.now)
         )
-        return HStack(alignment: .center, spacing: 8) {
+        // At the largest sizes the action stands under the event.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+        return layout {
             Button { open(event) } label: {
                 eventLabel(event, state: state)
                     .padding(.vertical, state == .past ? 3 : 6)
@@ -1227,7 +1290,7 @@ private struct TodayScheduleSection: View {
         switch action {
         case .prepare:
             environment.startNow(ItemRequest.event(
-                event.title, at: TodayPage.clockLabel(event.startAt, timezone: timezone)
+                event.title, at: NeedsYouClock.date(event.startAt), timezone: timezone
             ))
         case .join:
             if let url = event.summary?.conferenceURL, url.scheme == "https" { openURL(url) }
@@ -1317,6 +1380,7 @@ private struct TodayScheduleSection: View {
 /// At most two short facts from the morning. Most days can have none, and then
 /// this takes no space.
 private struct TodayWorthKnowingSection: View {
+    @Environment(AppEnvironment.self) private var environment
     let facts: [WorthKnowingFact]
 
     var body: some View {
@@ -1324,12 +1388,22 @@ private struct TodayWorthKnowingSection: View {
         if !shown.isEmpty {
             DisclosureGroup("Worth knowing") {
                 ForEach(shown) { fact in
-                    Text("\(Text(fact.title).fontWeight(.medium).foregroundStyle(.primary)) \(fact.line)")
-                        .font(TodayType.detail)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 8)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text("\(Text(fact.title).fontWeight(.medium).foregroundStyle(.primary)) \(fact.line)")
+                            .font(TodayType.detail)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(PrimaryTab.chat.title) {
+                            environment.handOff(ItemRequest.fact(fact.title, line: fact.line), about: .global)
+                        }
+                        .font(TodayType.name)
+                        .foregroundStyle(environment.theme.accentColor)
+                        .buttonStyle(.plain)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
+                        .accessibilityLabel("Ask about \(fact.title)")
+                    }
                 }
             }
             .font(TodayType.name)

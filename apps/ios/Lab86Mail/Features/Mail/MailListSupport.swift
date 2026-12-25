@@ -176,9 +176,7 @@ enum MailRowBadges {
         labels: [MailLabelSummary]
     ) -> [String] {
         var words: [String] = []
-        let needsReply = thread.category == MailCategoryScope.needsReply.rawValue
-            || (thread.secondaryCategories ?? []).contains(MailCategoryScope.needsReply.rawValue)
-        if needsReply, selection.labelID != nil || selection.category != .needsReply {
+        if thread.needsReply, selection.labelID != nil || selection.category != .needsReply {
             words.append(Self.needsReply)
         }
         if thread.starred { words.append(starred) }
@@ -192,6 +190,15 @@ enum MailRowBadges {
             if !words.contains(name) { words.append(name) }
         }
         return Array(words.prefix(limit))
+    }
+}
+
+extension MailThreadSummary {
+    /// The server says that the user owes an answer. The first category or a
+    /// second one can say it. Each list and each offer reads it from here.
+    var needsReply: Bool {
+        category == MailCategoryScope.needsReply.rawValue
+            || (secondaryCategories ?? []).contains(MailCategoryScope.needsReply.rawValue)
     }
 }
 

@@ -406,7 +406,14 @@ struct TodayPageTests {
         let row = TodayRow(entry: .obligation(invitation))
         let yes = TodayInvitationAnswer(row: row, index: 0, response: .yes)
         #expect(yes.verb == "Accept")
-        #expect(yes.message(timezone: Self.tz) == "Dana gets your answer. You cannot undo it.")
+        #expect(yes.message(timezone: Self.tz)
+            == "Dana gets your answer. You cannot undo it. If the event repeats, the answer is for every date.")
+        // The list can read again while the question is open.
+        #expect(yes.isCurrent(invitation))
+        #expect(!yes.isCurrent(nil))
+        var moved = invitation
+        moved.eventStart = Self.now + Self.hour
+        #expect(!yes.isCurrent(moved))
         invitation.eventStart = Self.now
         let timed = TodayInvitationAnswer(row: TodayRow(entry: .obligation(invitation)), index: 0, response: .no)
         #expect(timed.verb == "Decline")

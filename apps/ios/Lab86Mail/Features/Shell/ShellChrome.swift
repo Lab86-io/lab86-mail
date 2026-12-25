@@ -292,6 +292,16 @@ extension AppEnvironment {
             questions: store.pendingQuestions.count
         )
     }
+
+    /// Something on Home waits for a decision.
+    var homeNeedsAttention: Bool {
+        PlaceSwitchPolicy.homeNeedsAttention(
+            approvals: store.approvals.count,
+            suggestions: store.suggestions.count,
+            questions: store.pendingQuestions.count,
+            showsLiveList: needsYou.isEnabled
+        )
+    }
 }
 
 extension View {

@@ -121,15 +121,22 @@ struct ThreadView: View {
         .task(id: route) { await load() }
         .opensWidgetReply(for: route, in: detail)
         .task(id: "live:\(route.accountID):\(route.threadID)") { await followLiveThread() }
-        .onChange(of: environment.navigation.pendingReplyThreadID) { _, _ in openPendingReply() }
+        .onChange(of: environment.navigation.pendingReply) { _, _ in openPendingReply() }
+        // A reply that did not open belongs to that one visit.
+        .onChange(of: route) { old, _ in _ = environment.navigation.consumeReply(for: old) }
+        .onDisappear { _ = environment.navigation.consumeReply(for: route) }
         .sheet(item: $watchTarget) { target in ReplyWatchSheet(target: target) }
         .sheet(isPresented: $showsEventReview) {
             CommitmentReviewView(route: route, suggestedTitle: detail?.subject ?? summary?.subject ?? "New event")
         }
         .sheet(item: $openTask) { TaskDetailView(task: $0) }
-        .modifier(OptionalUnsubscribeFlow(model: unsubscribe) {
-            environment.navigation.threadRoute = nil
-        })
+        .modifier(OptionalUnsubscribeFlow(model: unsubscribe) { closeReader() })
+    }
+
+    /// The server can answer after the person opened another mail. Only the
+    /// reader of this mail closes.
+    private func closeReader() {
+        if environment.navigation.threadRoute?.id == route.id { environment.navigation.threadRoute = nil }
     }
 
     #if os(iOS)
@@ -156,7 +163,7 @@ struct ThreadView: View {
                 Button("Archive", systemImage: "archivebox") {
                     Task {
                         await environment.store.archive(summary)
-                        environment.navigation.threadRoute = nil
+                        closeReader()
                     }
                 }
             }
@@ -211,7 +218,7 @@ struct ThreadView: View {
                 Button("Archive", systemImage: "archivebox") {
                     Task {
                         await environment.store.archive(summary)
-                        environment.navigation.threadRoute = nil
+                        closeReader()
                     }
                 }
             }
@@ -443,6 +450,13 @@ struct ThreadView: View {
         .insetPanel()
     }
 
+    /// The person who wrote last. A mail from a chat or a link has no list row.
+    private var senderName: String {
+        if let summary { return summary.senderDisplayName }
+        guard let sender = detail?.messages.last?.sender else { return "" }
+        return EmailTextNormalizer.displayName(from: sender) ?? sender
+    }
+
     private var moreMenu: some View {
         Menu {
             #if os(iOS)
@@ -455,7 +469,7 @@ struct ThreadView: View {
                 }
                 Button(ItemWords.handOff) {
                     environment.handOff(
-                        ItemRequest.openMail(from: summary?.senderDisplayName ?? ""),
+                        ItemRequest.openMail(from: senderName),
                         about: .mail(route, subject: pageTitle)
                     )
                 }
@@ -467,15 +481,16 @@ struct ThreadView: View {
                         Button(option.label) {
                             Task {
                                 await environment.store.snooze(summary, until: option.date)
-                                environment.navigation.threadRoute = nil
+                                closeReader()
                             }
                         }
                     }
-                    Button("Watch for reply") {
-                        watchTarget = ReplyWatchTarget(route: route, subject: pageTitle, areaID: areaID)
-                    }
                 }
             }
+            Button("Watch for reply") {
+                watchTarget = ReplyWatchTarget(route: route, subject: pageTitle, areaID: areaID)
+            }
+            .disabled(detail == nil)
             #endif
             Button(isSummarizing ? "Summarizing…" : "Summarize", systemImage: "text.append") {
                 Task { await summarize() }
@@ -496,7 +511,7 @@ struct ThreadView: View {
                 Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
                     Task {
                         await environment.store.trash(summary)
-                        environment.navigation.threadRoute = nil
+                        closeReader()
                     }
                 }
             }
@@ -509,7 +524,7 @@ struct ThreadView: View {
             Button("Block sender", systemImage: "hand.raised") {
                 Task {
                     if await SenderBlocking.block(senderTarget, environment: environment) != nil {
-                        environment.navigation.threadRoute = nil
+                        closeReader()
                     }
                 }
             }
@@ -539,6 +554,7 @@ struct ThreadView: View {
             // A read the view gave up on is not a failure.
             guard !error.isCancellation else { return }
             errorMessage = error.localizedDescription
+            _ = environment.navigation.consumeReply(for: route)
         }
     }
 
@@ -568,6 +584,7 @@ struct ThreadView: View {
                     let updated = MailThreadDetail(payload: payload)
                     let previousLatest = detail?.messages.last
                     detail = updated
+                    openPendingReply()
                     if expandedMessageID == nil { expandedMessageID = route.matchedMessage(in: updated) ?? updated.messages.last?.id }
                     let latest = updated.messages.last
                     if previousLatest?.id != latest?.id || previousLatest?.body != latest?.body {
@@ -638,7 +655,7 @@ struct ThreadView: View {
 
     // "Reply" on a list row: the composer needs the message that it answers.
     private func openPendingReply() {
-        guard detail != nil, environment.navigation.consumeReply(for: route.threadID) else { return }
+        guard detail != nil, environment.navigation.consumeReply(for: route) else { return }
         openComposer(mode: "reply")
     }
 
@@ -694,6 +711,7 @@ private struct MessageSenderHeader: View {
     private var isExpanded: Bool { expandedMessageID == message.id }
     private var stacksMeta: Bool { dynamicTypeSize.isAccessibilitySize }
     private var senderName: String { EmailTextNormalizer.displayName(from: message.sender) ?? message.sender }
+    private var preview: String { message.snippet.isEmpty ? message.body : message.snippet }
     private var showsRealAddress: Bool { SenderCheck.nameDisagrees(senderName, address: message.fromEmail) }
 
     var body: some View {
@@ -718,7 +736,7 @@ private struct MessageSenderHeader: View {
                     if !isExpanded {
                         // A closed message is one short row: who, and how it
                         // starts.
-                        Text(message.snippet.isEmpty ? message.body : message.snippet)
+                        Text(preview)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(stacksMeta ? 2 : 1)
@@ -790,7 +808,9 @@ private struct MessageSenderHeader: View {
         if contactAddress != senderName { parts.append(contactAddress) }
         if !message.recipients.isEmpty { parts.append("to \(RecipientNames.line(from: message.recipients))") }
         parts.append(message.date.formatted(date: .abbreviated, time: .shortened))
-        return parts.joined(separator: ", ")
+        // A closed message shows how it starts, so VoiceOver reads it too.
+        if !isExpanded { parts.append(String(preview.prefix(140))) }
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     private var contactAddress: String {
