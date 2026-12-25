@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 export function DateNavigator({ view, events }: { view: TCalendarView; events: IEvent[] }) {
   const { selectedDate, setSelectedDate } = useCalendar();
   const range = rangeText(view, selectedDate);
+  const eventCount = getEventsCount(events, selectedDate, view);
   return (
     <div className="flex min-w-0 items-center gap-2">
       <div className="min-w-0">
@@ -19,9 +20,12 @@ export function DateNavigator({ view, events }: { view: TCalendarView; events: I
           >
             {formatDate(selectedDate, 'MMMM yyyy')}
           </span>
-          <span className="hidden text-[11px] text-[var(--color-text-muted)] @min-[760px]/calendar-toolbar:inline">
-            {getEventsCount(events, selectedDate, view)} events
-          </span>
+          {/* "0 events" is false while the calendar loads, and it says nothing after. */}
+          {eventCount > 0 ? (
+            <span className="hidden text-[11px] text-[var(--color-text-muted)] @min-[760px]/calendar-toolbar:inline">
+              {eventCount} {eventCount === 1 ? 'event' : 'events'}
+            </span>
+          ) : null}
         </div>
         <p className="truncate text-[11px] text-[var(--color-text-muted)]" title={range}>
           {view === 'week' ? range.replaceAll(/,? \d{4}/g, '').replace(' - ', ' – ') : range}

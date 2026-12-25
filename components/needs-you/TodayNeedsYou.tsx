@@ -10,6 +10,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentReviewLink, openAgents, openHomeThread } from '@/components/agents/AgentReviewLink';
 import { DailyCheckin } from '@/components/albatross/DailyCheckin';
+import { HomeListWaiting } from '@/components/loading-ui/waiting';
 import type { NotificationAction, NotificationItem } from '@/components/notifications/model';
 import { useNotificationActions } from '@/components/notifications/NotificationsSurface';
 import { BriefLiveLayer } from '@/components/report/live-layer';
@@ -655,7 +656,7 @@ function LayerChooser({ children }: { children: ReactNode }) {
   const enabled = snapshot?.enabled === true;
   const value = useMemo(
     () => ({
-      node: loading ? null : <LiveTodayNeedsYou />,
+      node: loading ? <HomeListWaiting /> : <LiveTodayNeedsYou />,
       // A user outside the flag has no live list, so a stored lane stays: an edition
       // moved its threads out of the other lanes. A user in the flag sees no lane flash.
       hideNeedsYou: loading || enabled,

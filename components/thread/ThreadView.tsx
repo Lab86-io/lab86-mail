@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { toastWithUndo } from '@/components/inbox/mail-undo-toast';
+import { type ThreadHead, ThreadOpening, threadHeadKey } from '@/components/loading-ui/thread-opening';
 import { ThreadNeedsYou } from '@/components/needs-you/ThreadNeedsYouStrip';
 import { MAIL_PUSH_QUERY_KEY, saveMailPushSettings } from '@/components/settings/MailAlertsSettings';
 import { ALL_ACCOUNTS } from '@/components/shell/Rail';
@@ -33,12 +34,14 @@ import { ReplyAllIcon } from '@/components/ui/reply-all';
 import { RowIcon } from '@/components/ui/row-icon';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { api } from '@/convex/_generated/api';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
 import type { JevAssessment } from '@/lib/jev/contract';
 import { emailNeedsIsolatedFrame, sanitizeEmailFrameHtml, sanitizeEmailHtml } from '@/lib/sanitize';
 import { emailFromHeader, formatDate, shortFrom } from '@/lib/shared/format';
 import type { Attachment } from '@/lib/shared/types';
+import { readLastSeen } from '@/lib/shell/last-seen';
 import { unreadMessageIds } from '@/lib/shell/reader-read-state';
 import { cn } from '@/lib/utils';
 import { AttachmentIcon } from './attachment-chip';
@@ -117,6 +120,10 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     args: account && threadId ? { account, threadId } : 'skip',
   });
   const liveData = liveThread.status === 'success' ? liveThread.data : undefined;
+  // A thread that was open before in this visit opens again at once. Message
+  // text stays in memory: it can hold a code, so it never goes to the disk.
+  const seenKey = account && threadId ? `thread:${account}:${threadId}` : null;
+  const seenBefore = Boolean(seenKey && readLastSeen(seenKey)) && liveThread.status === 'pending';
   const {
     data: fallbackThreadData,
     isLoading: fallbackThreadLoading,
@@ -138,13 +145,13 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
         threadId,
         refresh: false,
       }),
-    enabled: !!account && !!threadId && !liveData,
+    enabled: !!account && !!threadId && !liveData && !seenBefore,
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });
-  const data = liveData || fallbackThreadData;
+  const data = useLastSeen<any>(seenKey, liveData || fallbackThreadData || undefined);
   const isLoading = !data && (liveThread.status === 'pending' || fallbackThreadLoading);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
 
@@ -498,10 +505,11 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   if (isLoading || !data) {
     return (
       <div className={shellOuter}>
-        <div className={cn(shellInner, 'space-y-3 p-4')}>
-          {['summary', 'body', 'footer'].map((key) => (
-            <div key={key} className="h-24 rounded-lg shimmer" />
-          ))}
+        <div className={shellInner}>
+          <ThreadOpening
+            head={threadId ? readLastSeen<ThreadHead>(threadHeadKey(account, threadId)) : undefined}
+            onClose={() => setSelectedThread(null)}
+          />
         </div>
       </div>
     );

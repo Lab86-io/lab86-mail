@@ -42,6 +42,8 @@ import { toastWithUndo, undoMailOperation } from '@/components/inbox/mail-undo-t
 import { OrbitRing } from '@/components/loading-ui/orbit-ring';
 import { Ring } from '@/components/loading-ui/ring';
 import { TextShimmer } from '@/components/loading-ui/text-shimmer';
+import { threadHeadKey } from '@/components/loading-ui/thread-opening';
+import { MailRowsWaiting } from '@/components/loading-ui/waiting';
 import { useNeedsYouThreadMarks } from '@/components/needs-you/ThreadNeedsYouStrip';
 import { AccountScopePopover, ALL_ACCOUNTS } from '@/components/shell/Rail';
 import { Avatar } from '@/components/ui/avatar';
@@ -66,6 +68,7 @@ import { RefreshCWIcon } from '@/components/ui/refresh-cw';
 import { RowIcon } from '@/components/ui/row-icon';
 import { SearchIcon } from '@/components/ui/search';
 import { api } from '@/convex/_generated/api';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
@@ -91,13 +94,14 @@ import {
 } from '@/lib/shared/format';
 import { type BulkMoveResponse, bulkMailMessages, runBulkMove } from '@/lib/shell/bulk-mail';
 import { type BulkTriageResponse, bulkTriageMessage, runBulkTriage } from '@/lib/shell/bulk-triage';
+import { rememberSeen } from '@/lib/shell/last-seen';
+import { accountsForDisk, mailRowsForDisk } from '@/lib/shell/last-seen-rules';
 import { cn } from '@/lib/utils';
 
 // An empty search (or the clear button / Esc) returns to the default unified
 // inbox view across all mailboxes.
 const DEFAULT_QUERY = DEFAULT_MAIL_QUERY;
 const INBOX_PAGE_SIZE = 50;
-const SKELETON_ROW_KEYS = Array.from({ length: 12 }, (_, index) => `skeleton-row-${index + 1}`);
 
 export interface ThreadRow {
   searchRank?: number;
@@ -273,14 +277,23 @@ export function Inbox() {
   // When account is the synthetic ALL_ACCOUNTS marker, fan out across every
   // authed mail account and merge by date. Otherwise just hit one.
   const liveAccounts = useConvexQuery({ query: api.liveMail.listAccounts, args: {} });
-  const { data: fallbackAccountsData } = useQuery({
+  const {
+    data: fallbackAccountsData,
+    isError: accountsFailed,
+    refetch: refetchAccounts,
+  } = useQuery({
     queryKey: ['accounts'],
     queryFn: async () => callTool<AccountsResult>('list_accounts'),
     enabled: liveAccounts.status !== 'success',
     staleTime: 60_000,
   });
-  const accountsData =
-    liveAccounts.status === 'success' ? (liveAccounts.data as AccountsResult) : fallbackAccountsData;
+  // The mailboxes of the last visit start the list at once. Without them, each
+  // reload waits for the account answer before it can ask for mail.
+  const accountsData = useLastSeen<AccountsResult>(
+    'accounts',
+    liveAccounts.status === 'success' ? (liveAccounts.data as AccountsResult) : fallbackAccountsData,
+    accountsForDisk,
+  );
   const accountAliasById = useMemo(
     () =>
       Object.fromEntries(
@@ -343,6 +356,7 @@ export function Inbox() {
     isError,
     error: searchError,
     isFetching,
+    isPlaceholderData,
     isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
@@ -481,7 +495,8 @@ export function Inbox() {
   // Each item knows its own account (set by the fan-out above), so row ids remain
   // stable in ALL_ACCOUNTS view and bulk operations can dispatch per mailbox.
   const rowKey = useCallback((item: ThreadRow) => `${item.account || account}:${item._id}`, [account]);
-  const { items, relevanceOrdered } = useMemo(() => {
+  const loadedRows = useMemo(() => {
+    if (!liveItems && !data) return undefined;
     const byKey = new Map<string, ThreadRow>();
     for (const item of liveItems || []) {
       byKey.set(`${item.account || account}:${item._id}`, item);
@@ -490,8 +505,22 @@ export function Inbox() {
       const key = `${item.account || account}:${item._id}`;
       if (!byKey.has(key) || (!smartCategory && item.searchRank !== undefined)) byKey.set(key, item);
     }
+    return [...byKey.values()];
+  }, [account, data, liveItems, smartCategory]);
+  // The same list as last time stays readable while the new one loads. A
+  // search has no such copy: its old rows would answer another question.
+  const listRows =
+    useLastSeen(
+      smartCategory || query === DEFAULT_QUERY
+        ? `mail-list:${account}:${smartCategory || 'inbox'}:${accountFilter.join(',')}`
+        : null,
+      // Rows that stand in for another list are not this list's last content.
+      isPlaceholderData && !liveItems ? undefined : loadedRows,
+      mailRowsForDisk,
+    ) ?? loadedRows;
+  const { items, relevanceOrdered } = useMemo(() => {
     const active = suppressions.filter((s) => suppressionHides(s, smartCategory));
-    const rows = [...byKey.values()].filter((item) => {
+    const rows = (listRows || []).filter((item) => {
       if (!active.length) return true;
       const email = (emailFromHeader(item.from || item.fromAddress) || '').toLowerCase();
       return !email || !active.some((s) => s.senderEmail === email);
@@ -503,7 +532,9 @@ export function Inbox() {
         : (Number(b.lastDate ?? b.date) || 0) - (Number(a.lastDate ?? a.date) || 0),
     );
     return { items: rows, relevanceOrdered };
-  }, [account, data?.pages, liveItems, suppressions, smartCategory]);
+  }, [listRows, suppressions, smartCategory]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   useEmptyPageContinuation(items.length, Boolean(hasNextPage), isFetching, isError, fetchNextPage);
   const visibleRowKeys = useMemo(() => items.map((item) => rowKey(item)), [items, rowKey]);
   const smartCategoryBadge = smartCategory && smartCategory !== 'main' ? activeSmartLabel : '';
@@ -536,7 +567,10 @@ export function Inbox() {
   // Skeleton while either source is still on its first load for this view —
   // an empty live result alone must not flash "Nothing here" while the HTTP
   // page (which can still backfill brand-new accounts) is in flight.
-  const showInitialLoading = !items.length && (isLoading || liveInbox.status === 'pending');
+  // Before the accounts arrive nobody knows whether a mailbox is connected.
+  const showInitialLoading =
+    !items.length &&
+    (!accountsData || isLoading || (authedAccounts.length > 0 && liveInbox.status === 'pending'));
   useSurfaceReady('mail', !showInitialLoading);
 
   // --- Infinite scroll: prefetch ahead + pipelined batches -----------------
@@ -838,12 +872,17 @@ export function Inbox() {
     (rowAccount: string, threadId: string) => {
       // Unified inbox stays put; just remember which mailbox this thread
       // belongs to so the reader can load/reply correctly.
+      // The reader shows the subject and the sender at once from this row.
+      const row = itemsRef.current.find(
+        (it) => it._id === threadId && (it.account || account) === rowAccount,
+      );
+      if (row) rememberSeen(threadHeadKey(rowAccount, threadId), row);
       startTransition(() => {
         setThreadAccount(rowAccount);
         setSelectedThread(threadId);
       });
     },
-    [setSelectedThread, setThreadAccount],
+    [account, setSelectedThread, setThreadAccount],
   );
   const archiveRow = useCallback((key: string) => bulkArchive.mutate([key]), [bulkArchive.mutate]);
   const trashRow = useCallback((key: string) => bulkTrash.mutate([key]), [bulkTrash.mutate]);
@@ -1058,10 +1097,15 @@ export function Inbox() {
           >
             {/* No mailbox connected means no mail is coming. Skeleton rows here
               read as "still loading" forever, which is a lie. */}
-            {!authedAccounts.length ? (
+            {accountsData && !authedAccounts.length ? (
               <NoMailboxState />
+            ) : !accountsData && accountsFailed ? (
+              <SearchErrorState
+                message="Your mailboxes did not load."
+                onRetry={() => void refetchAccounts()}
+              />
             ) : showInitialLoading ? (
-              <SkeletonRows />
+              <MailRowsWaiting />
             ) : isError ? (
               <SearchErrorState
                 message={(searchError as Error | null)?.message || 'Mail search failed.'}
@@ -1152,7 +1196,7 @@ export function Inbox() {
                 <div ref={loadMoreRef} className="min-h-1" aria-hidden />
                 {/* Lightweight placeholders keep the list alive (and scrollable)
                   while the next batch is in flight instead of a dead stop. */}
-                {isFetchingNextPage ? <SkeletonRows count={6} /> : null}
+                {isFetchingNextPage ? <MailRowsWaiting count={6} group={false} /> : null}
               </motion.div>
             )}
           </div>
@@ -1326,6 +1370,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
       }}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
+      onPointerDown={() => onPrefetch(item)}
       onFocus={() => onPrefetch(item)}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (event.target !== event.currentTarget) return;
@@ -1685,31 +1730,6 @@ function createLabelFromThread(
       negativeExamples: [negative],
     },
   });
-}
-
-// Placeholder rows mirror the real ThreadRowCard geometry (same grid, padding,
-// 28px avatar, 40px meta column) so appending them during a fetch never shifts
-// scroll position. The shimmer is theme-neutral and pauses for reduced motion.
-function SkeletonRows({ count = 8 }: { count?: number }) {
-  return (
-    <div className="flex flex-col" aria-hidden>
-      {SKELETON_ROW_KEYS.slice(0, count).map((key) => (
-        <div
-          key={key}
-          className="grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-[var(--color-border)]/45 px-3 py-2"
-        >
-          <div className="size-7 rounded-full shimmer motion-reduce:animate-none" />
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="h-3 w-2/5 rounded shimmer motion-reduce:animate-none" />
-            <div className="h-3 w-3/4 rounded shimmer motion-reduce:animate-none" />
-          </div>
-          <div className="flex min-h-[40px] flex-col items-end justify-center">
-            <div className="h-3 w-12 rounded shimmer motion-reduce:animate-none" />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function NoMailboxState() {

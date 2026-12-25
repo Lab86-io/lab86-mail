@@ -147,7 +147,7 @@ describe('Mail tells the truth when nothing is connected', () => {
     expect(inbox).toContain('NoMailboxState');
     // The no-mailbox branch must come before the loading branch, or the
     // skeletons win and the surface looks like it is still loading forever.
-    expect(inbox.indexOf('<NoMailboxState />')).toBeLessThan(inbox.indexOf('<SkeletonRows />'));
+    expect(inbox.indexOf('<NoMailboxState />')).toBeLessThan(inbox.indexOf('<MailRowsWaiting />'));
   });
 });
 

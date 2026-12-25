@@ -17,6 +17,7 @@ import { CalendarDaysIcon } from '@/components/ui/calendar-days';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { callTool } from '@/lib/api-client';
 import { gridCreateArgs, gridEventDates, gridUpdateArgs } from '@/lib/calendar/surface-writes';
 import {
@@ -31,6 +32,7 @@ import { useCalendarResync } from '@/lib/calendar/use-calendar-resync';
 import { useClientStore } from '@/lib/client-state';
 import { calendarSearchWindow } from '@/lib/search/calendar-event';
 import { TABLEAU10 } from '@/lib/shared/format';
+import { eventsForDisk, someForDisk } from '@/lib/shell/last-seen-rules';
 
 // Tableau-10 categorical palette now lives in lib/shared/format (re-exported
 // here for existing import sites) so the inbox's per-account rails draw from the
@@ -90,10 +92,21 @@ export function CalendarSurface() {
   // useEffect([events]) → setState → re-render → infinite loop (React #185).
   // Reusing one EMPTY ref keeps identities stable until the data truly changes.
   const calendars: any[] =
-    liveCalendars.status === 'success' ? liveCalendars.data?.calendars || EMPTY_ARRAY : EMPTY_ARRAY;
+    useLastSeen<any[]>(
+      'calendars',
+      liveCalendars.status === 'success' ? liveCalendars.data?.calendars || EMPTY_ARRAY : undefined,
+      someForDisk,
+    ) ?? EMPTY_ARRAY;
   const syncStates: any[] =
     liveCalendars.status === 'success' ? liveCalendars.data?.syncStates || EMPTY_ARRAY : EMPTY_ARRAY;
-  const eventRows: any[] = liveEvents.status === 'success' ? liveEvents.data || EMPTY_ARRAY : EMPTY_ARRAY;
+  // A search result has its own window. Only the usual window is kept.
+  const usualWindow = window === normalWindow;
+  const eventRows: any[] =
+    useLastSeen<any[]>(
+      usualWindow ? 'calendar-events' : null,
+      liveEvents.status === 'success' ? liveEvents.data || EMPTY_ARRAY : undefined,
+      eventsForDisk,
+    ) ?? EMPTY_ARRAY;
 
   // View open posts `view_open` once per mount and on window focus. The
   // sentence is the manual control. Pull on touch posts `pull`.
@@ -121,7 +134,11 @@ export function CalendarSurface() {
     return map;
   }, [calendars]);
 
-  const dueCards: any[] = liveDueCards.status === 'success' ? liveDueCards.data || EMPTY_ARRAY : EMPTY_ARRAY;
+  const dueCards: any[] =
+    useLastSeen<any[]>(
+      usualWindow ? 'calendar-tasks' : null,
+      liveDueCards.status === 'success' ? liveDueCards.data || EMPTY_ARRAY : undefined,
+    ) ?? EMPTY_ARRAY;
 
   const users: IUser[] = useMemo(() => {
     const list = calendars

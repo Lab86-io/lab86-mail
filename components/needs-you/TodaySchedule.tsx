@@ -3,6 +3,7 @@
 import { useConvexAuth, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { useMemo } from 'react';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { startOfLocalDay } from '@/lib/obligations/rules';
 import {
   allDayEvents,
@@ -11,6 +12,7 @@ import {
   scheduleLines,
   type TodayScheduleEvent,
 } from '@/lib/obligations/today-page';
+import { eventsForDisk } from '@/lib/shell/last-seen-rules';
 import { cn } from '@/lib/utils';
 
 const dayEventsQuery = makeFunctionReference<
@@ -18,6 +20,9 @@ const dayEventsQuery = makeFunctionReference<
   { startAt: number; endAt: number },
   TodayScheduleEvent[]
 >('calendarData:myDayEvents');
+
+// The disk keeps one day: each day has its own key, and the store drops old ones.
+const dayEventsForDisk = (events: TodayScheduleEvent[]) => eventsForDisk(events);
 
 const AFTER_ANY_DAY_MS = 26 * 60 * 60_000;
 
@@ -35,7 +40,11 @@ export function useDayEvents(now: number, timezone: string | undefined) {
     () => (startAt === undefined || !timezone ? null : localDayWindow(startAt, timezone)),
     [startAt, timezone],
   );
-  return useQuery(dayEventsQuery, isAuthenticated && args ? args : 'skip');
+  return useLastSeen(
+    startAt === undefined ? null : `day-events:${startAt}`,
+    useQuery(dayEventsQuery, isAuthenticated && args ? args : 'skip'),
+    dayEventsForDisk,
+  );
 }
 
 const clock = (at: number, timezone: string) => clockLabel(at, timezone).replace(' ', '\u00a0');

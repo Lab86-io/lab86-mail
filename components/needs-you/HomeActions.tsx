@@ -8,6 +8,7 @@ import type { NotificationItem } from '@/components/notifications/model';
 import { PreparedWork } from '@/components/report/PreparedWork';
 import { readyForYouRowsWithSecure, useHandoffRowActions } from '@/components/report/ReadyForYou';
 import { api } from '@/convex/_generated/api';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { nextBehaviour, type ReadyForYouRow, type StepRunHandoffItem } from '@/lib/albatross/step-run-client';
 import { type AgentDesk, needsReview } from '@/lib/mail/agents';
 
@@ -121,13 +122,19 @@ export function HomeActions({
   children: (actions: HomeAction[], footer: ReactNode, more: boolean) => ReactNode;
 }) {
   const { isAuthenticated } = useConvexAuth();
+  // A return to Home keeps these rows in place while the reads start again.
   const attention = useQuery({ query: api.mailAgents.attention, args: isAuthenticated ? {} : 'skip' });
   const runs = useQuery({
     query: api.albatrossStepRuns.openHandoffs,
     args: isAuthenticated ? { limit: 20 } : 'skip',
   });
-  const desk = attention.status === 'success' ? attention.data : empty;
-  const rows = homeHandoffs(runs.status === 'success' ? (runs.data as StepRunHandoffItem[]) : [], extras);
+  const desk =
+    useLastSeen('home-decisions', attention.status === 'success' ? attention.data : undefined) ?? empty;
+  const handed = useLastSeen(
+    'home-handoffs',
+    runs.status === 'success' ? (runs.data as StepRunHandoffItem[]) : undefined,
+  );
+  const rows = homeHandoffs(handed ?? [], extras);
   const { openWork, act } = useHandoffRowActions();
   const working = rows.filter((row) => row.working);
   const handoffs = rows

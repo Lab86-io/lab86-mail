@@ -9,7 +9,7 @@ import { useClientStore } from '@/lib/client-state';
 import type { ObligationView } from '@/lib/obligations/contract';
 import { laterOptions } from '@/lib/obligations/groups';
 import { dueSentence, kindLabel, sourceWords, spacedCode } from '@/lib/obligations/labels';
-import { postObligationAction, requestNeedsYouItem, useNeedsYouSnapshot } from './data';
+import { postObligationAction, requestNeedsYouItem, useNeedsYouIsLive, useNeedsYouSnapshot } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
 import { sonnerNeedsYouNotifier } from './NeedsYouView';
 import { useNeedsYou } from './useNeedsYou';
@@ -137,12 +137,13 @@ export function newArrivals(
 function ArrivalsInner() {
   // Groups only: no current-move read.
   const { enabled, isLoading, groups, nowMs, snapshot } = useNeedsYou({ execution: false });
+  const live = useNeedsYouIsLive();
   const setPrimaryView = useClientStore((state) => state.setPrimaryView);
   const seen = useRef<Set<string> | null>(null);
   const timezone = snapshot?.timezone ?? 'UTC';
 
   useEffect(() => {
-    if (!enabled || isLoading) return;
+    if (!enabled || isLoading || !live) return;
     const current = (groups.find((group) => group.id === 'now')?.entries ?? []).flatMap((entry) =>
       entry.type === 'obligation' ? [entry.obligation] : [],
     );
@@ -187,7 +188,7 @@ function ArrivalsInner() {
         },
       });
     }
-  }, [enabled, isLoading, groups, nowMs, timezone, setPrimaryView]);
+  }, [enabled, isLoading, live, groups, nowMs, timezone, setPrimaryView]);
 
   return null;
 }
