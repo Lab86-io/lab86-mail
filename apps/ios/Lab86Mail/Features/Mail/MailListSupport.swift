@@ -121,6 +121,32 @@ struct MailEmptyCopy: Equatable {
     }
 }
 
+/// The one thing to do from an empty list. Each empty list has a way out.
+enum MailEmptyAction: Equatable {
+    case clearSearch
+    case showInbox
+    case showMain
+    case checkMail
+
+    static func resolve(
+        searchText: String, mailbox: MailboxScope, selection: MailScopeSelection
+    ) -> MailEmptyAction {
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .clearSearch }
+        if mailbox != .inbox { return .showInbox }
+        if selection != MailScopeSelection() { return .showMain }
+        return .checkMail
+    }
+
+    var title: String {
+        switch self {
+        case .clearSearch: "Clear the search"
+        case .showInbox: "Show the inbox"
+        case .showMain: "Show Main"
+        case .checkMail: "Check for new mail"
+        }
+    }
+}
+
 // MARK: - Load more
 
 /// Whether an older-page load ended without a result. The cursor token
@@ -166,6 +192,22 @@ enum MailRowBadges {
             if !words.contains(name) { words.append(name) }
         }
         return Array(words.prefix(limit))
+    }
+}
+
+/// The time of a row: the clock today, else the day.
+enum MailRowTime {
+    static func format(_ date: Date) -> Date.FormatStyle {
+        Calendar.autoupdatingCurrent.isDateInToday(date) ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day()
+    }
+}
+
+/// What VoiceOver reads for a row: each status word, and not only the first.
+enum MailRowSpeech {
+    static func label(_ thread: MailThreadSummary, badges: [String]) -> String {
+        let parts = [thread.senderDisplayName, thread.subject] + badges
+            + [thread.snippet, thread.date.formatted(MailRowTime.format(thread.date))]
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
