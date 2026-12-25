@@ -113,12 +113,14 @@ final class Lab86MailUITests: XCTestCase {
             app.buttons["Open navigation"].tap()
             XCTAssertTrue(app.buttons["All"].firstMatch.waitForExistence(timeout: 3))
             app.buttons["All"].firstMatch.tap()
-            XCTAssertTrue(app.navigationBars["Mail"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.searchFields["Search this inbox"].exists)
 
-            let activityButton = app.buttons
-                .matching(NSPredicate(format: "label BEGINSWITH %@", "Activity"))
-                .firstMatch
+            // Activity is one of the tools of the sidebar.
+            app.buttons["Open navigation"].tap()
+            XCTAssertTrue(app.buttons["More tools"].waitForExistence(timeout: 3))
+            app.buttons["More tools"].tap()
+            let activityButton = app.buttons["Activity"].firstMatch
             XCTAssertTrue(activityButton.waitForExistence(timeout: 3))
             activityButton.tap()
             XCTAssertTrue(app.navigationBars["Activity"].waitForExistence(timeout: 5))
