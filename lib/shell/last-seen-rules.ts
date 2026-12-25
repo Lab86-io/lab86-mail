@@ -14,15 +14,29 @@ export function mayHoldSecret(...texts: Array<string | null | undefined>) {
 
 const NEEDS_YOU_LIMIT = 60;
 
+const recommendedWords = ({ recommendation }: ObligationView) => [
+  recommendation?.what,
+  recommendation?.why,
+  recommendation?.fact?.text,
+  recommendation?.due?.fact.text,
+];
+
 /** The Needs you list without codes and without the excerpts of the source messages. */
 export function needsYouForDisk(snapshot: NeedsYouSnapshot): NeedsYouSnapshot | null {
   const items = snapshot.items
     .filter(
       (item) =>
-        item.kind !== 'code' && !item.code && !mayHoldSecret(item.title, item.why, item.excerpt, item.asker),
+        item.kind !== 'code' &&
+        !item.code &&
+        !mayHoldSecret(item.title, item.why, item.excerpt, item.asker, ...recommendedWords(item)),
     )
     .slice(0, NEEDS_YOU_LIMIT)
-    .map(({ excerpt: _excerpt, ...item }): ObligationView => item);
+    .map(({ excerpt: _excerpt, recommendation, ...item }): ObligationView => {
+      if (!recommendation) return item;
+      // The facts are the exact words of the source, the same as an excerpt.
+      const { fact: _fact, due: _due, ...kept } = recommendation;
+      return { ...item, recommendation: kept };
+    });
   // An old empty list would say that nothing waits, which can be false now.
   return snapshot.enabled && !items.length ? null : { ...snapshot, items };
 }
@@ -77,6 +91,7 @@ export function eventsForDisk<T extends SeenEvent>(rows: T[], now = Date.now()):
       for (const field of [
         'description',
         'conferencing',
+        'joinUrl',
         'location',
         'participants',
         'organizer',

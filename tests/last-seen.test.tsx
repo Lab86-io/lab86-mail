@@ -211,6 +211,43 @@ describe('what the disk may hold', () => {
     expect(JSON.stringify(copy)).not.toMatch(/482910|5531|excerpt/);
   });
 
+  test('a recommendation keeps its lines and its button, and loses the quotes of the source', () => {
+    const fact = { kind: 'quote', text: 'Send the plan by Friday.', source: 'mail', sourceKey: 'm1' };
+    const recommendation = {
+      what: 'Send the plan',
+      why: 'Maya needs it by Friday.',
+      fact,
+      due: { at: 1, wholeDay: true, fact },
+      confidence: 0.9,
+      place: 'home',
+      rank: 1,
+      step: { kind: 'reply', label: 'Reply', prepared: false },
+      related: [],
+    };
+    const copy = needsYouForDisk(
+      snapshot([
+        item({ recommendation } as any),
+        item({
+          id: 'secret',
+          recommendation: { ...recommendation, fact: { ...fact, text: 'The PIN is 5531' } },
+        } as any),
+      ]),
+    );
+    expect(copy?.items.map((entry) => entry.id)).toEqual(['one']);
+    expect(copy?.items[0].recommendation).toMatchObject({
+      why: 'Maya needs it by Friday.',
+      step: { label: 'Reply' },
+    });
+    expect(JSON.stringify(copy)).not.toContain('Send the plan by Friday.');
+  });
+
+  test('the call link of an event stays off the disk', () => {
+    const now = Date.now();
+    const link = 'https://meet.example.com/pilot?pwd=5531';
+    const copy = eventsForDisk([{ title: 'Pilot', startAt: now, endAt: now + 1, joinUrl: link }], now);
+    expect(copy).toEqual([{ title: 'Pilot', startAt: now, endAt: now + 1 }] as any);
+  });
+
   test('no empty list that would say nothing waits', () => {
     expect(needsYouForDisk(snapshot([item({ kind: 'code' })]))).toBeNull();
     expect(needsYouForDisk(snapshot([], false))).toEqual(snapshot([], false));
