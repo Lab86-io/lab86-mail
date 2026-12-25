@@ -266,7 +266,13 @@ async function step(session, label, action, probes, { settle = 700, limit = LIMI
     // A step inside the page has no first paint of its own.
     ...(probes.includes('shell') ? { firstPaint: paint === undefined ? null : Math.round(paint) } : {}),
     ...Object.fromEntries(
-      probes.map((name) => [name, seen[name] === undefined ? null : Math.round(seen[name])]),
+      // Text is in the page a moment before the browser paints it. The paint counts.
+      probes.map((name) => [
+        name,
+        seen[name] === undefined
+          ? null
+          : Math.round(Math.max(seen[name], probes.includes('shell') ? (paint ?? 0) : 0)),
+      ]),
     ),
     falseEmpty: seen.falseEmpty === undefined ? null : Math.round(seen.falseEmpty),
     layoutShift: Math.round(shift * 1000) / 1000,
