@@ -9,6 +9,9 @@ import SwiftUI
 
 struct NeedsYouView: View {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var runner = ItemActionRunner()
     @State private var openedID: String?
     @State private var clock: Date = .now
     @State private var showsClosed = false
@@ -35,10 +38,12 @@ struct NeedsYouView: View {
                 ObligationDetailView(id: id)
             }
             .overlay(alignment: .bottom) { undoNotice }
+            .itemActionQuestions(runner, timezone: store.timezone)
             .alert(
                 "Albatross couldn’t finish that",
                 isPresented: Binding(
-                    get: { store.actionError != nil },
+                    // The sheet shows its own failure, so the words of the user stay.
+                    get: { store.actionError != nil && runner.asking == nil },
                     set: { if !$0 { store.clearActionError() } }
                 )
             ) {
@@ -182,46 +187,49 @@ struct NeedsYouView: View {
     }
 
     private func obligationRow(_ obligation: ObligationView) -> some View {
-        Button {
-            openedID = obligation.id
-        } label: {
-            NeedsYouObligationRow(obligation: obligation, now: clock, timezone: store.timezone)
+        let actions = ItemActions.list(for: obligation, now: NeedsYouClock.millis(clock), timezone: store.timezone)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                openedID = obligation.id
+            } label: {
+                NeedsYouObligationRow(obligation: obligation, now: clock, timezone: store.timezone)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the item")
+            if !obligation.isClosed {
+                ItemActionStrip(
+                    title: obligation.kind == .code ? "sign-in code" : obligation.title,
+                    actions: actions,
+                    copied: runner.copiedID == obligation.id
+                ) { run($0, on: obligation) }
+                // In line with the words of the row.
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 44)
+            }
         }
-        .buttonStyle(.plain)
         .disabled(store.busyID == obligation.id)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if !obligation.isClosed, obligation.kind != .code {
-                Button("Done") { Task { await act(.done, on: obligation.id) } }
+            if let action = ItemActions.leadingSwipe(for: obligation) {
+                Button(action.label) { run(action, on: obligation) }
                     .tint(environment.theme.accentColor)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !obligation.isClosed {
-                Button("Not mine") { Task { await act(.notMine, on: obligation.id) } }
+            ForEach(ItemActions.trailingSwipe(
+                for: obligation, now: NeedsYouClock.millis(clock), timezone: store.timezone
+            )) { action in
+                Button(action.label) { run(action, on: obligation) }
                     .tint(Color.secondary)
             }
         }
-        .contextMenu { rowMenu(obligation) }
-        .accessibilityHint("Opens the item")
+        .contextMenu { ItemActionMenuItems(actions: actions) { run($0, on: obligation) } }
     }
 
-    @ViewBuilder private func rowMenu(_ obligation: ObligationView) -> some View {
-        if obligation.kind == .code, let code = obligation.code, !obligation.isClosed {
-            Button("Copy code") { PlatformPasteboard.copy(code.value) }
-        }
-        if !obligation.isClosed, obligation.kind != .code {
-            Button("Done") { Task { await act(.done, on: obligation.id) } }
-            Menu("Later") {
-                ForEach(NeedsYouGrouping.laterOptions(now: NeedsYouClock.millis(clock), timezone: store.timezone)) { option in
-                    Button(option.label) { Task { await act(.later(until: option.until), on: obligation.id) } }
-                }
+    private func run(_ action: ItemAction, on obligation: ObligationView) {
+        Task {
+            await runner.run(action, on: obligation, environment: environment, openURL: openURL) {
+                // The reply is in the detail, where the user reads it before it goes out.
+                openedID = obligation.id
             }
-        }
-        if !obligation.isClosed {
-            Button("Not mine") { Task { await act(.notMine, on: obligation.id) } }
-        }
-        if obligation.hasMailThread, let accountID = obligation.accountID, let threadID = obligation.threadID {
-            Button("Open in Mail") { environment.navigation.openThread(accountID: accountID, threadID: threadID) }
         }
     }
 
@@ -254,10 +262,6 @@ struct NeedsYouView: View {
     }
 
     // MARK: - Wiring
-
-    private func act(_ action: ObligationAction, on id: String) async {
-        await store.act(action, on: id, transport: environment.backend, now: .now)
-    }
 
     private func openExtra(_ extra: NeedsYouExtra) {
         if let workID = extra.workID {

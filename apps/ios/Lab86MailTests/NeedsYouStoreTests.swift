@@ -347,6 +347,9 @@ struct NeedsYouStoreTests {
         await store.load(server.backend)
         let result = try #require(await store.startAlbatross(id: "ob_1", transport: server.backend, homeVersion: Self.now))
         #expect(server.recorded.last?.body == .object(["homeVersion": .number(Self.now)]))
+        // The user's own words for this item go with it.
+        _ = await store.startAlbatross(id: "ob_1", transport: server.backend, instruction: "Compare the two quotes.")
+        #expect(server.recorded.last?.body == .object(["instruction": .string("Compare the two quotes.")]))
         #expect(result.workID == "work_9")
         #expect(result.created)
         #expect(store.item(id: "ob_1")?.workTitle == "Q3 review deck")

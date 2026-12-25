@@ -18,7 +18,7 @@ struct ObligationDetailView: View {
     @State private var draft: ObligationDraft?
     @State private var draftText = ""
     @State private var draftRequested = false
-    @State private var copied = false
+    @State private var runner = ItemActionRunner()
     @State private var clock: Date = .now
 
     private var store: NeedsYouStore { environment.needsYou }
@@ -36,7 +36,6 @@ struct ObligationDetailView: View {
                     obligation: obligation,
                     draft: draft,
                     draftText: $draftText,
-                    copied: copied,
                     clock: clock,
                     onOpenSource: { openSource(obligation) },
                     onOpenWork: { openWork(obligation) }
@@ -44,15 +43,11 @@ struct ObligationDetailView: View {
                 .safeAreaInset(edge: .bottom) {
                     ObligationActionBar(
                         obligation: obligation,
+                        actions: ItemActions.list(for: obligation, now: nowMillis, timezone: timezone),
                         busy: store.busyID == obligation.id,
-                        copied: copied,
-                        onPrimary: { Task { await runPrimary(obligation) } },
-                        onDone: { Task { await act(.done, on: obligation) } },
-                        onLater: { until in Task { await act(.later(until: until), on: obligation) } },
-                        onNotMine: { Task { await act(.notMine, on: obligation) } },
-                        onRSVP: { answer in Task { await act(.rsvp(answer), on: obligation) } },
-                        onStartInAlbatross: { Task { await startInAlbatross(obligation) } },
-                        onOpenSource: { openSource(obligation) },
+                        copied: runner.copiedID == obligation.id,
+                        onSendReply: { Task { await sendReply(obligation) } },
+                        onRun: { action in Task { await run(action, on: obligation) } },
                         onUndo: undoAction(for: obligation)
                     )
                 }
@@ -69,35 +64,25 @@ struct ObligationDetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .itemActionQuestions(runner, timezone: timezone)
         .task { await tick() }
     }
 
     // MARK: - Actions
 
-    private func runPrimary(_ obligation: ObligationView) async {
-        switch NeedsYouPresentation.primaryAction(obligation) {
-        case .sendReply:
-            if await store.sendReply(id: obligation.id, body: draftText, transport: environment.backend) {
-                dismiss()
-            }
-        case .copyCode:
-            guard let code = obligation.code else { return }
-            PlatformPasteboard.copy(code.value)
-            PlatformAccessibility.announce("Copied")
-            copied = true
-            try? await Task.sleep(for: .seconds(2))
-            copied = false
-        case .startInAlbatross:
-            await startInAlbatross(obligation)
-        case .done:
-            await act(.done, on: obligation)
-        case nil:
-            break
+    private func sendReply(_ obligation: ObligationView) async {
+        if await store.sendReply(id: obligation.id, body: draftText, transport: environment.backend) {
+            dismiss()
         }
     }
 
-    private func act(_ action: ObligationAction, on obligation: ObligationView) async {
-        if await store.act(action, on: obligation.id, transport: environment.backend) {
+    private func run(_ action: ItemAction, on obligation: ObligationView) async {
+        // The whole event is on this screen, so the button here is the approval.
+        if let response = action.rsvp {
+            if await store.act(.rsvp(response), on: obligation.id, transport: environment.backend) { dismiss() }
+            return
+        }
+        if await runner.run(action, on: obligation, environment: environment, openURL: openURL, openReply: {}) {
             dismiss()
         }
     }
@@ -108,11 +93,6 @@ struct ObligationDetailView: View {
         let store = store
         let transport = environment.backend
         return { Task { await store.undoLast(transport: transport) } }
-    }
-
-    private func startInAlbatross(_ obligation: ObligationView) async {
-        guard let result = await store.startAlbatross(id: obligation.id, transport: environment.backend) else { return }
-        environment.navigation.openWork(id: result.workID, title: obligation.workTitle)
     }
 
     private func openSource(_ obligation: ObligationView) {
@@ -154,7 +134,6 @@ private struct ObligationDetailBody: View {
     let obligation: ObligationView
     let draft: ObligationDraft?
     @Binding var draftText: String
-    let copied: Bool
     let clock: Date
     let onOpenSource: () -> Void
     let onOpenWork: () -> Void
@@ -434,24 +413,31 @@ private struct ObligationAlbatrossCard: View {
 
 // MARK: - The actions
 
-/// The action row: the first button, then Done, Later, Not mine; a quiet
-/// row of links; and one line that says what the action does. At large text
-/// sizes the buttons stack.
+/// The action row: the first button, Done, Remind me, and "More actions";
+/// a quiet row of links; and one line that says what the action does. At
+/// large text sizes the buttons stack.
 private struct ObligationActionBar: View {
     @Environment(AppEnvironment.self) private var environment
     let obligation: ObligationView
+    let actions: [ItemAction]
     let busy: Bool
     let copied: Bool
-    let onPrimary: () -> Void
-    let onDone: () -> Void
-    let onLater: (ObligationMillis) -> Void
-    let onNotMine: () -> Void
-    let onRSVP: (ObligationAction.RSVPResponse) -> Void
-    let onStartInAlbatross: () -> Void
-    let onOpenSource: () -> Void
+    let onSendReply: () -> Void
+    let onRun: (ItemAction) -> Void
     let onUndo: (() -> Void)?
 
-    private var primary: NeedsYouPrimaryAction? { NeedsYouPresentation.primaryAction(obligation) }
+    /// The reply is on this screen, so its button sends the words above it.
+    private var sendsReply: Bool { NeedsYouPresentation.canSendReply(obligation) }
+    private var best: ItemAction? { sendsReply ? nil : actions.first }
+    private var answers: [ItemAction] { actions.filter(\.needsConfirmation) }
+    private var done: ItemAction? { actions.first { $0.kind == .done && $0 != best } }
+    private var reminders: [ItemAction] { actions.filter { $0.kind == .remind } }
+    /// Albatross, the place of the item, and "Not mine".
+    private var links: [ItemAction] {
+        actions.filter { action in
+            action != best && [.ask, .openWork, .openMail, .openSource, .notMine].contains(action.kind)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -462,8 +448,11 @@ private struct ObligationActionBar: View {
                     HStack(spacing: 18) { buttons }
                     VStack(alignment: .leading, spacing: 12) { buttons }
                 }
-                quietLinks
-                Text(NeedsYouLabels.actionNote(obligation))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) { quietLinks }
+                    VStack(alignment: .leading, spacing: 10) { quietLinks }
+                }
+                Text(note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -477,61 +466,52 @@ private struct ObligationActionBar: View {
         .disabled(busy)
     }
 
+    private var note: String {
+        obligation.kind == .rsvp
+            ? ItemActions.answerNote(for: obligation, timezone: environment.needsYou.timezone)
+            : NeedsYouLabels.actionNote(obligation)
+    }
+
     @ViewBuilder private var buttons: some View {
-        if obligation.kind == .rsvp {
-            ForEach(ObligationAction.RSVPResponse.allCases, id: \.self) { answer in
-                Button(answer.label) { onRSVP(answer) }
+        if sendsReply {
+            Button("Send reply", action: onSendReply)
+                .buttonStyle(.borderedProminent)
+                .tint(environment.theme.accentColor)
+        } else if !answers.isEmpty {
+            ForEach(answers) { answer in
+                Button(answer.label) { onRun(answer) }
                     .buttonStyle(.bordered)
                     .tint(environment.theme.accentColor)
             }
-        } else if let primary {
-            Button(copied && primary == .copyCode ? "Copied" : primary.label, action: onPrimary)
+        } else if let best {
+            Button(copied ? "Copied" : best.label) { onRun(best) }
                 .buttonStyle(.borderedProminent)
                 .tint(environment.theme.accentColor)
         }
-        if NeedsYouPresentation.showsDone(obligation) {
-            Button("Done", action: onDone)
+        if let done {
+            Button(done.label) { onRun(done) }
                 .buttonStyle(.plain)
                 .foregroundStyle(.tint)
         }
-        if NeedsYouPresentation.showsLater(obligation) {
-            laterMenu
-        }
-        Button("Not mine", action: onNotMine)
+        if !reminders.isEmpty {
+            Menu("Remind me") {
+                ForEach(reminders) { option in
+                    Button(option.label) { onRun(option) }
+                }
+            }
+            .menuIndicator(.hidden)
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-    }
-
-    private var laterMenu: some View {
-        Menu("Later") {
-            ForEach(NeedsYouGrouping.laterOptions(now: NeedsYouClock.millis(.now), timezone: environment.needsYou.timezone)) { option in
-                Button(option.label) { onLater(option.until) }
-            }
+            .foregroundStyle(.tint)
+            .fixedSize()
         }
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
-        .fixedSize()
     }
 
-    @ViewBuilder private var quietLinks: some View {
-        let showsAlbatross = NeedsYouPresentation.showsStartInAlbatross(obligation)
-        let openLabel = NeedsYouPresentation.openInLabel(obligation)
-        if showsAlbatross || openLabel != nil {
-            HStack(spacing: 18) {
-                if showsAlbatross {
-                    Button("Start in Albatross", action: onStartInAlbatross)
-                        .buttonStyle(.plain)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.tint)
-                }
-                if let openLabel {
-                    Button(openLabel, action: onOpenSource)
-                        .buttonStyle(.plain)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
+    private var quietLinks: some View {
+        ForEach(links) { link in
+            Button(link.label) { onRun(link) }
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(link.kind == .ask ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
         }
     }
 
@@ -546,12 +526,7 @@ private struct ObligationActionBar: View {
                     .tint(environment.theme.accentColor)
             }
             Spacer(minLength: 0)
-            if let openLabel = NeedsYouPresentation.openInLabel(obligation) {
-                Button(openLabel, action: onOpenSource)
-                    .buttonStyle(.plain)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
+            quietLinks
         }
     }
 }

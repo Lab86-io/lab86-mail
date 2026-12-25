@@ -300,12 +300,15 @@ final class NeedsYouStore {
         return true
     }
 
-    /// Starts a run on the item's Albatross, or a new Albatross from it.
+    /// Starts a run on the item's Albatross, or a new Albatross from it. The
+    /// instruction is the user's own words for this one item.
     func startAlbatross(
-        id: String, transport: any BackendExchanging, homeVersion: ObligationMillis? = nil
+        id: String, transport: any BackendExchanging, homeVersion: ObligationMillis? = nil, instruction: String? = nil
     ) async -> ObligationAlbatrossResult? {
-        let body: JSONValue = .object(homeVersion.map { ["homeVersion": .number($0)] } ?? [:])
-        guard let result = await post(id: id, suffix: "albatross", body: body, transport: transport),
+        var body: [String: JSONValue] = [:]
+        if let homeVersion { body["homeVersion"] = .number(homeVersion) }
+        if let instruction, !instruction.isEmpty { body["instruction"] = .string(instruction) }
+        guard let result = await post(id: id, suffix: "albatross", body: .object(body), transport: transport),
               let outcome = ObligationAlbatrossResult(json: result) else { return nil }
         replace(outcome.obligation)
         return outcome
