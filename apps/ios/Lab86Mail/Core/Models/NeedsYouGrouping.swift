@@ -129,13 +129,13 @@ struct NeedsYouSummary: Hashable, Sendable {
     let open: Int
     let closedToday: Int
 
-    /// "3 now · 9 open · 3 closed today", with the zero parts left out.
+    /// "3 now, 9 open, 3 closed today", with the zero parts left out.
     var line: String {
         var parts: [String] = []
         if now > 0 { parts.append("\(now) now") }
-        parts.append("\(open) open")
+        if open > now { parts.append("\(open) open") }
         if closedToday > 0 { parts.append("\(closedToday) closed today") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -299,7 +299,7 @@ enum NeedsYouGrouping {
         return result
     }
 
-    /// "3 now · 9 open · 3 closed today": `open` counts every group but
+    /// "3 now, 9 open, 3 closed today": `open` counts every group but
     /// Closed today (`needsYouSummary`).
     static func summary(of groups: [NeedsYouGroup]) -> NeedsYouSummary {
         var now = 0

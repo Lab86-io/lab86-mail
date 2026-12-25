@@ -63,16 +63,16 @@ struct NeedsYouPresentationTests {
 
     @Test func theLinesOfARow() {
         #expect(NeedsYouPresentation.sourceLine(item()) == "Mail")
-        #expect(NeedsYouPresentation.sourceLine(item(source: .slack, sourceLabel: "#release")) == "Slack · #release")
-        #expect(NeedsYouPresentation.metaLine(item(), now: Self.now, timezone: Self.tz) == "11:03 AM · Reply")
-        #expect(NeedsYouPresentation.metaLine(item(draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM · Reply · Draft ready")
+        #expect(NeedsYouPresentation.sourceLine(item(source: .slack, sourceLabel: "#release")) == "Slack, #release")
+        #expect(NeedsYouPresentation.metaLine(item(), now: Self.now, timezone: Self.tz) == "11:03 AM, Reply")
+        #expect(NeedsYouPresentation.metaLine(item(draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM, Reply, Draft ready")
         #expect(NeedsYouPresentation.metaLine(item(kind: .code, code: ObligationCode(value: "482913")), now: Self.now, timezone: Self.tz)
-            == "11:03 AM · 2 min ago")
-        #expect(NeedsYouPresentation.metaLine(item(state: .done, draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM · Reply")
+            == "11:03 AM, 2 min ago")
+        #expect(NeedsYouPresentation.metaLine(item(state: .done, draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM, Reply")
         #expect(NeedsYouPresentation.detailSourceLine(item(sourceLabel: "Northwind Legal"), now: Self.now, timezone: Self.tz)
-            == "Mail · Northwind Legal · Dana Whitfield · Reply")
+            == "Mail, Northwind Legal, Dana Whitfield, Reply")
         #expect(NeedsYouPresentation.accessibilityLabel(item(), now: Self.now, timezone: Self.tz)
-            == "Dana Whitfield, Mail, Asks you to confirm the start date.")
+            == "Dana Whitfield, Mail, Asks you to confirm the start date")
         #expect(NeedsYouPresentation.accessibilityLabel(
             item(kind: .code, code: ObligationCode(value: "482913", expiresAt: Self.now + 480_000)),
             now: Self.now,
@@ -134,14 +134,14 @@ struct NeedsYouPresentationTests {
 
     @Test func theDraftHeadAndTheClosedLine() {
         let draft = ObligationDraft(to: ["dana@northwindlegal.example.com"], subject: "Re: SOW", body: "Hi Dana,")
-        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: false) == "Draft reply · To dana@northwindlegal.example.com")
-        #expect(NeedsYouPresentation.draftHeading(nil, obligation: item(), edited: false) == "Draft reply · To Dana Whitfield")
-        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: true) == "Edited · To dana@northwindlegal.example.com")
+        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: false) == "Draft reply to dana@northwindlegal.example.com")
+        #expect(NeedsYouPresentation.draftHeading(nil, obligation: item(), edited: false) == "Draft reply to Dana Whitfield")
+        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: true) == "Edited reply to dana@northwindlegal.example.com")
         #expect(NeedsYouPresentation.closedLine(
             item(state: .done, closedAt: Self.now - 3_600_000, closeReason: .sentReply),
             now: Self.now,
             timezone: Self.tz
-        ) == "Replied · 10:05 AM")
+        ) == "Replied, 10:05 AM")
         #expect(NeedsYouPresentation.closedLine(item(state: .expired, closeReason: .expired), now: Self.now, timezone: Self.tz) == "Expired")
     }
 

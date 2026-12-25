@@ -150,7 +150,7 @@ private struct ObligationDetailBody: View {
                     ObligationCodeBlock(obligation: obligation, code: code, now: nowMillis)
                 }
                 if let why = obligation.why { whyBlock(why) }
-                if obligation.excerpt != nil || obligation.askerAddress != nil {
+                if obligation.excerpt != nil {
                     ObligationExcerptCard(obligation: obligation, onOpen: onOpenSource)
                 }
                 if NeedsYouPresentation.canSendReply(obligation), !obligation.isClosed {
@@ -190,7 +190,7 @@ private struct ObligationDetailBody: View {
     }
 
     private var sentence: some View {
-        Text(NeedsYouLabels.sentence(obligation))
+        Text(TodayPage.rowLine(NeedsYouLabels.sentence(obligation)))
             .font(environment.theme.displayType.displayFont(size: 22, weight: .regular))
             .lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)
