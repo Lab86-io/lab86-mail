@@ -4,9 +4,13 @@ import { ArrowUpRight } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useRetainedApprovals } from '@/components/albatross/ApprovalDecision';
+import { appItemActionDeps } from '@/components/item-actions/deps';
+import { ItemDialogHost, type ItemDialogRequest } from '@/components/item-actions/ItemDialogs';
 import type { NotificationAction, NotificationItem } from '@/components/notifications/model';
 import { Button } from '@/components/ui/button';
 import { decideApproval } from '@/lib/albatross/approval-decision';
+import type { ItemAction, RemindOption } from '@/lib/item-actions/contract';
+import { failureText, type ItemActionDeps, runItemAction } from '@/lib/item-actions/run';
 import type {
   ObligationAction,
   ObligationActionResponse,
@@ -24,10 +28,12 @@ import {
   needsYouSummary,
   withObligationOverrides,
 } from '@/lib/obligations/groups';
-import { actionToastTitle, canSendReply, primaryAction } from '@/lib/obligations/labels';
+import { actionToastTitle, canSendReply } from '@/lib/obligations/labels';
 import { cn } from '@/lib/utils';
+import { entryActions, entrySubject } from './entryActions';
 import { AlbatrossDetail, type DraftState, EmptyDetail, ObligationDetail } from './NeedsYouDetail';
 import { ClosedGroupHead, GroupHead, type NeedsYouListEntry, NeedsYouRow } from './NeedsYouRow';
+import { predictedObligation } from './useObligationActions';
 
 /** A group shows this many rows, then "Show N more". */
 export const NEEDS_YOU_ROW_CAP = 20;
@@ -81,12 +87,17 @@ export interface NeedsYouViewProps {
   onOpenSource: (obligation: ObligationView) => void;
   onAlbatrossAction: (action: NotificationAction) => Promise<void> | void;
   /** "Start in Albatross": the response names the Albatross to open. */
-  onStartAlbatross: (obligation: ObligationView) => Promise<ObligationAlbatrossResponse>;
+  onStartAlbatross: (
+    obligation: ObligationView,
+    instruction?: string,
+  ) => Promise<ObligationAlbatrossResponse>;
   /** Opens one Albatross thread: "Open thread", and after a start. */
   onOpenWork: (workId: string) => void;
   onOpenActivity?: () => void;
   notify?: NeedsYouNotifier;
   copyText?: (text: string) => Promise<void>;
+  /** The app behind the actions that the page does not do itself. */
+  deps?: ItemActionDeps;
 }
 
 type ListGroup = NeedsYouGroup<NotificationItem> & { shown: NeedsYouListEntry[] };
@@ -131,6 +142,7 @@ export function NeedsYouView({
   onOpenActivity,
   notify = sonnerNeedsYouNotifier,
   copyText = defaultCopy,
+  deps = appItemActionDeps,
 }: NeedsYouViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [closedOpen, setClosedOpen] = useState(false);
@@ -260,16 +272,19 @@ export function NeedsYouView({
   );
 
   const perform = useCallback(
-    async (id: string, operation: () => Promise<void>, failure: string) => {
-      if (busyId) return;
+    async (id: string, operation: () => Promise<void>, failure: string): Promise<string | null> => {
+      if (busyId) return failure;
       setBusyId(id);
       setError(null);
       retryRef.current = operation;
       try {
         await operation();
         retryRef.current = null;
+        return null;
       } catch (caught) {
-        setError(caught instanceof Error && caught.message ? caught.message : failure);
+        const text = caught instanceof Error && caught.message ? caught.message : failure;
+        setError(text);
+        return text;
       } finally {
         setBusyId(null);
       }
@@ -282,7 +297,13 @@ export function NeedsYouView({
       perform(
         obligation.id,
         async () => {
-          const response = await onObligationAction(obligation, action);
+          // A private change shows at once. A failure puts the item back, and `perform` says why.
+          const predicted = predictedObligation(obligation, action, Date.now());
+          if (predicted) applyOverride(predicted);
+          const response = await onObligationAction(obligation, action).catch((caught: unknown) => {
+            if (predicted) applyOverride(obligation);
+            throw caught;
+          });
           applyOverride(response.obligation);
           selectAfter(obligation.id);
           const until = response.undoUntil;
@@ -316,9 +337,15 @@ export function NeedsYouView({
     [close],
   );
   const snooze = useCallback(
-    (obligation: ObligationView, option: LaterOption) => {
+    (obligation: ObligationView, option: Pick<LaterOption, 'label' | 'until'>) => {
       const action: ObligationAction = { action: 'later', until: option.until };
-      return close(obligation, action, actionToastTitle(action), `Back ${option.label.toLowerCase()}.`);
+      const when = option.label.replace(/^Remind me /, '');
+      return close(
+        obligation,
+        action,
+        'Put off',
+        `Back ${/^(Later|Tomorrow|Next)/.test(when) ? when.toLowerCase() : /^[A-Z]/.test(when) ? `on ${when}` : when}.`,
+      );
     },
     [close],
   );
@@ -338,11 +365,11 @@ export function NeedsYouView({
   );
   // The row stays open until the run reports the step done; the thread opens.
   const startAlbatross = useCallback(
-    (obligation: ObligationView) =>
+    (obligation: ObligationView, instruction?: string) =>
       perform(
         obligation.id,
         async () => {
-          const response = await onStartAlbatross(obligation);
+          const response = await onStartAlbatross(obligation, instruction);
           applyOverride(response.obligation);
           notify.info(
             response.created ? 'Started a new Albatross' : 'Started in Albatross',
@@ -443,29 +470,74 @@ export function NeedsYouView({
     );
   }, [selected, drafts, onLoadDraft]);
 
-  const primary = useCallback(
-    (entry: NeedsYouListEntry) => {
-      if (entry.type === 'albatross') {
-        if (entry.item.approval) return void decideApproval(entry.item.approval, 'approve');
-        return void albatross(entry.item);
-      }
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const clock = useMemo(() => ({ now: minute, timezone }), [minute, timezone]);
+  const [asking, setAsking] = useState<(ItemDialogRequest & { entry: NeedsYouListEntry }) | null>(null);
+
+  /** One action of one row, or of the open item. An answer and an instruction wait for their dialog. */
+  const run = (entry: NeedsYouListEntry, action: ItemAction, option?: RemindOption) => {
+    const item = entrySubject(entry);
+    if (action.approval === 'confirm' && item) return setAsking({ entry, item, action });
+    if (entry.type === 'albatross' && (action.id === 'answer' || action.id === 'open_work'))
+      return void albatross(entry.item);
+    if (entry.type === 'obligation') {
       const { obligation } = entry;
-      if (isClosedObligation(obligation)) return;
-      switch (primaryAction(obligation)) {
-        case 'copy':
+      switch (action.id) {
+        case 'reply':
+        case 'open_draft':
+          // The prepared draft is in the detail, with its Send button.
+          return canSendReply(obligation) ? open(entry) : onOpenSource(obligation);
+        case 'copy_code':
           return copy(obligation);
-        case 'send_reply':
-          return void sendReply(obligation);
-        case 'rsvp':
-          return void rsvp(obligation, 'yes');
-        case 'start_albatross':
-          return void startAlbatross(obligation);
-        default:
+        case 'done':
           return void done(obligation);
+        case 'not_mine':
+          return void notMine(obligation);
+        case 'remind':
+          return option ? void snooze(obligation, option) : undefined;
+        case 'prepare':
+        case 'check_impact':
+          return void startAlbatross(obligation);
+        case 'open_work':
+          return obligation.workId ? onOpenWork(obligation.workId) : undefined;
+        case 'open_mail':
+          return onOpenSource(obligation);
       }
-    },
-    [albatross, copy, sendReply, rsvp, startAlbatross, done],
-  );
+    }
+    if (item)
+      runItemAction(item, action, deps, option ? { option } : {}).catch((caught: unknown) =>
+        notify.error(failureText(action, caught)),
+      );
+  };
+
+  /** Cmd+Enter: the first button of the detail. The detail shows the whole reply or event, so it is the approval. */
+  const primary = (entry: NeedsYouListEntry) => {
+    if (entry.type === 'albatross') {
+      if (entry.item.approval) return void decideApproval(entry.item.approval, 'approve');
+      return void albatross(entry.item);
+    }
+    const { obligation } = entry;
+    if (isClosedObligation(obligation)) return;
+    if (canSendReply(obligation)) return void sendReply(obligation);
+    if (obligation.kind === 'rsvp') return void rsvp(obligation, 'yes');
+    const [best] = entryActions(entry, clock);
+    if (best) run(entry, best);
+  };
+
+  /** The press on the button of the dialog. The answer is the reason of a failure, or null. */
+  const confirm = async (instruction?: string): Promise<string | null> => {
+    if (!asking) return null;
+    const { entry, item, action } = asking;
+    if (entry.type === 'obligation') {
+      if (action.id === 'ask') return startAlbatross(entry.obligation, instruction);
+      const response = ({ accept: 'yes', maybe: 'maybe', decline: 'no' } as const)[action.id as 'accept'];
+      if (response) return rsvp(entry.obligation, response);
+    }
+    return runItemAction(item, action, deps, { confirmed: true, instruction }).then(
+      () => null,
+      (caught: unknown) => failureText(action, caught),
+    );
+  };
 
   const actOnKey = useCallback(
     (event: KeyboardEvent<HTMLElement>, entry: NeedsYouListEntry | null): boolean => {
@@ -548,8 +620,8 @@ export function NeedsYouView({
             'Finding what needs you'
           ) : (
             <>
-              <b className="font-medium text-[var(--color-text)]">{summary.now} now</b> · {summary.open} open
-              · {summary.closedToday} closed today
+              <b className="font-medium text-[var(--color-text)]">{summary.now} now</b>, {summary.open} open,{' '}
+              {summary.closedToday} closed today
             </>
           )}
         </p>
@@ -598,9 +670,6 @@ export function NeedsYouView({
                   {group.shown.length ? (
                     <ul>
                       {group.shown.map((entry) => {
-                        const obligation = entry.type === 'obligation' ? entry.obligation : null;
-                        const openObligation =
-                          obligation && !isClosedObligation(obligation) ? obligation : null;
                         return (
                           <NeedsYouRow
                             key={entry.id}
@@ -609,26 +678,12 @@ export function NeedsYouView({
                             timezone={timezone}
                             selected={selectedId === entry.id}
                             focusable={focusable === entry.id}
-                            draftReady={
-                              obligation
-                                ? obligation.draftReady === true ||
-                                  drafts.get(obligation.id)?.status === 'ready'
-                                : false
-                            }
                             copied={copiedId === entry.id}
                             busy={busy(entry.id)}
                             onOpen={() => open(entry)}
                             onKeyDown={(event) => onRowKey(event, entry)}
-                            onDone={openObligation ? () => void done(openObligation) : undefined}
-                            onCopy={openObligation?.kind === 'code' ? () => copy(openObligation) : undefined}
-                            onRsvp={
-                              openObligation?.kind === 'rsvp'
-                                ? (response) => void rsvp(openObligation, response)
-                                : undefined
-                            }
-                            onStartAlbatross={
-                              openObligation?.workId ? () => void startAlbatross(openObligation) : undefined
-                            }
+                            actions={entryActions(entry, clock)}
+                            onAction={(action, option) => run(entry, action, option)}
                             registerRef={(node) => {
                               if (node) rowRefs.current.set(entry.id, node);
                               else rowRefs.current.delete(entry.id);
@@ -714,7 +769,8 @@ export function NeedsYouView({
                   onCopy={() => copy(selected.obligation)}
                   onOpenSource={() => onOpenSource(selected.obligation)}
                   onRsvp={(response) => void rsvp(selected.obligation, response)}
-                  onStartAlbatross={() => void startAlbatross(selected.obligation)}
+                  actions={entryActions(selected, clock)}
+                  onAction={(action, option) => run(selected, action, option)}
                   onOpenWork={onOpenWork}
                   onRetry={retryRef.current ? retry : undefined}
                 />
@@ -725,6 +781,12 @@ export function NeedsYouView({
           )}
         </section>
       </div>
+      <ItemDialogHost
+        request={asking}
+        timezone={timezone}
+        onConfirm={(_, instruction) => confirm(instruction)}
+        onClose={() => setAsking(null)}
+      />
     </div>
   );
 }

@@ -69,7 +69,8 @@ function ConnectedNeedsYou({
     [setThreadAccount, setSelectedThread, setPrimaryView],
   );
   const onStartAlbatross = useCallback(
-    (obligation: ObligationView) => postObligationAlbatross(obligation.id),
+    (obligation: ObligationView, instruction?: string) =>
+      postObligationAlbatross(obligation.id, undefined, undefined, instruction),
     [],
   );
   // The same landing as a capture: the thread itself, not the list.
