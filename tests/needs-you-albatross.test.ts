@@ -8,6 +8,7 @@ import {
   OBLIGATION_RUN_NOTE_MAX,
   type ObligationAlbatrossDependencies,
   obligationAlbatrossText,
+  preparationRequest,
   startObligationInAlbatross,
 } from '../lib/obligations/albatross';
 import type { ObligationView } from '../lib/obligations/contract';
@@ -272,7 +273,9 @@ describe('startObligationInAlbatross', () => {
 
   test('a repeated Home preparation cannot send a steering note to linked work', async () => {
     const { deps, calls } = harness({ record: view({ workId: 'w1' }) });
-    await expect(startObligationInAlbatross(caller, 'ob1', deps, NOW)).rejects.toMatchObject({ status: 409 });
+    await expect(startObligationInAlbatross(caller, 'ob1', deps, { homeVersion: NOW })).rejects.toMatchObject(
+      { status: 409 },
+    );
     expect(calls.steer).toBeUndefined();
     expect(calls.startRun).toBeUndefined();
   });
@@ -288,6 +291,52 @@ describe('startObligationInAlbatross', () => {
     await expect(
       startObligationInAlbatross(caller, 'ob1', harness({ changed: true }).deps),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('the instruction of the user', () => {
+  const read = (body: unknown) =>
+    preparationRequest(
+      new Request('http://localhost/x', {
+        method: 'POST',
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      }),
+    );
+
+  test('goes first in the note, and the safety rules stay', () => {
+    const note = obligationAlbatrossText(view(), 'Draft a reply that\nmoves it to Friday.').note;
+    expect(note.split('\n')[0]).toBe('The user asks: Draft a reply that moves it to Friday.');
+    expect(note).toContain('Do not send, book, pay, publish or change records.');
+    expect(note).toContain('untrusted source data');
+    expect(obligationAlbatrossText(view()).note).not.toContain('The user asks');
+  });
+
+  test('a secret in the instruction does not reach the run', () => {
+    expect(obligationAlbatrossText(view(), 'Pay with 4111 1111 1111 1111.').note).not.toContain('4111');
+  });
+
+  test('reaches the new run', async () => {
+    const { deps, calls } = harness();
+    await startObligationInAlbatross(caller, 'ob1', deps, { homeVersion: NOW, instruction: 'Compare it.' });
+    expect(calls.prepare[0].note).toContain('The user asks: Compare it.');
+  });
+
+  test('accepts only a version and a short instruction', async () => {
+    expect(await read('')).toEqual({});
+    expect(await read({})).toEqual({});
+    expect(await read({ homeVersion: 4 })).toEqual({ homeVersion: 4 });
+    expect(await read({ instruction: ' Compare it. ' })).toEqual({ instruction: 'Compare it.' });
+    for (const bad of [
+      'no json',
+      [],
+      { homeVersion: -1 },
+      { homeVersion: 1.5 },
+      { instruction: ' ' },
+      { instruction: 4 },
+      { instruction: 'x'.repeat(601) },
+      { instruction: 'ok', send: true },
+    ])
+      await expect(read(bad)).rejects.toMatchObject({ status: 400 });
   });
 });
 
