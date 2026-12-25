@@ -70,7 +70,7 @@ The first widget (pull request 359) reached TestFlight. These facts in the code 
 ## Files
 
 - `apps/ios/Lab86Mail/Core/Widget/Inbox/`: the model, the files, the Keychain item, the network client, the timeline rules, the service, and the view. The app and the extension both compile these files, so they use system frameworks only.
-- `apps/ios/Lab86Mail/Core/Widget/`: the app side. `WidgetSignIn` gets the token, `InboxWidgetBridge` writes the first rows and the palette, and `AddInboxWidgetView` shows how to add the widget.
+- `apps/ios/Lab86Mail/Core/Widget/`: the app side. `WidgetSignIn` gets the token, `InboxWidgetBridge` writes the first rows and the palette, and `AddInboxWidgetView` shows how to add the widget. The same steps are in Settings, below Mail.
 - `apps/ios/Lab86MailWidget/AlbatrossInboxWidget.swift`: the WidgetKit configuration.
 - `lib/mobile/widget/`, `app/api/mobile/widget/`, `convex/widgetSessions.ts`: the server.
 

@@ -51,6 +51,18 @@ struct AddInboxWidgetView: View {
     }
 }
 
+/// The row in Settings. It stays there, also after "Hide this" and after the
+/// widget is on the phone, because a person can want it on another page too.
+struct AddInboxWidgetRow: View {
+    let theme: ThemeStore
+    @State private var showsSteps = false
+
+    var body: some View {
+        Button("Add the Inbox widget") { showsSteps = true }
+            .sheet(isPresented: $showsSteps) { AddInboxWidgetSteps(theme: theme) }
+    }
+}
+
 /// The widget as it will look, then the three steps.
 struct AddInboxWidgetSteps: View {
     enum Place: String, CaseIterable, Identifiable {
