@@ -840,7 +840,6 @@ export function DailyReport() {
   const showVortex = !report && busy;
   useSurfaceReady('today', reportQuery.isSuccess && !showVortex);
   const showsLetter = displayDocument || Boolean(fallbackLetter);
-  const noiseCount = typeof report?.stats?.noise === 'number' ? report.stats.noise : null;
   const showPicker = Boolean(report && (selectedId || !report.first));
 
   // The new edition takes the place of the old one in the same scroll. A short
@@ -1016,7 +1015,6 @@ export function DailyReport() {
                     composing={displayDocument && report.artifactStatus === 'composing'}
                     onChanged={invalidate}
                     masthead
-                    noiseCount={noiseCount}
                     belowMasthead={
                       livePage ? null : selectedId ? (
                         editionControls

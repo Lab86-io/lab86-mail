@@ -478,13 +478,9 @@ export function NotificationsView({
             className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain outline-none"
           >
             <div className="mx-auto flex min-h-full max-w-[720px] flex-col px-5 py-5 sm:px-8 sm:py-7">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="-ml-2 mb-6 h-11 self-start lg:hidden"
-                onClick={goBack}
-              >
-                Back to notifications
+              <Button variant="ghost" size="sm" className="-ml-2 mb-6 h-11 self-start" onClick={goBack}>
+                <span className="lg:hidden">Back to notifications</span>
+                <span className="hidden lg:inline">Close</span>
               </Button>
               <h2 className="text-[22px] font-medium leading-snug tracking-tight text-[var(--color-text)]">
                 {selected.title}
@@ -494,14 +490,14 @@ export function NotificationsView({
                   {selected.context}
                 </p>
               )}
-              {selected.kind === 'update' && selected.createdAt && (
+              {selected.createdAt ? (
                 <time
                   className="mt-1 text-[11px] text-[var(--color-text-faint)]"
                   dateTime={new Date(selected.createdAt).toISOString()}
                 >
                   {timeLabel(selected.createdAt)}
                 </time>
-              )}
+              ) : null}
               {selected.body ? (
                 <p className="mt-5 whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-[var(--color-text)]">
                   {selected.approval

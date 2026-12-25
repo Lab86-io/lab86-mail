@@ -34,6 +34,9 @@ describe('the save status', () => {
     );
     expect(visible({ error: true })).toBe('Not saved');
     expect(button({ error: true })?.className).toContain('--color-danger');
+    // Words or a mark, not both in one button.
+    expect(button({ error: true })?.querySelector('svg')).toBeNull();
+    expect(button({})?.querySelector('svg')).not.toBeNull();
   });
 
   test('a Google file that is behind is named', () => {

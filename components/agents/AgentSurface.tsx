@@ -722,6 +722,7 @@ export function AgentWorkspace({
                 ]
                   .filter(Boolean)
                   .join(', ')}
+                {`. ${actions[agent.action]}.`}
               </small>
               {agent.status === 'proposed' && (
                 <p>An outside service reads the matching mail. Nothing goes out until you approve it.</p>

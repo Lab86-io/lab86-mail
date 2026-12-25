@@ -1037,7 +1037,6 @@ export function FilesSurface() {
             <details className="min-w-0 flex-1">
               <summary className="cursor-pointer">
                 {cloudFailures.length} {cloudFailures.length === 1 ? 'drive needs' : 'drives need'} attention.
-                Your other files are still available.
               </summary>
               <ul className={cn('mt-2 space-y-1 break-words', DANGER_TEXT)}>
                 {cloudFailures.map((failure) => (

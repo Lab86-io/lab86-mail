@@ -227,6 +227,16 @@ export function Inbox() {
     setSmartCategory('main');
   };
 
+  /** Put the filter that ran in the search field, ready for a change. */
+  const editSearch = () => {
+    const editable = translatedQuery || query;
+    setQuery(editable);
+    setSearchInput(editable);
+    setSearchDraft(editable);
+    setTranslatedSearch(null, editable, 'typed');
+    searchInputRef.current?.focus();
+  };
+
   // Heuristic: a typed mail query has at least one operator. Natural language doesn't.
   const looksLikeTypedQuery = (s: string) =>
     /\b(from|to|cc|bcc|subject|is|in|has|label|larger|smaller|newer_than|older_than|after|before|filename|deliveredto|list)\s*:/i.test(
@@ -951,6 +961,10 @@ export function Inbox() {
           </p>
         ) : null}
 
+        {nlSearchIntent && translatedQuery && items.length > 0 ? (
+          <SearchFilterLine filter={translatedQuery} onEdit={editSearch} />
+        ) : null}
+
         <AnimatePresence>
           {selectedIds.length > 0 ? (
             <motion.div
@@ -1029,14 +1043,7 @@ export function Inbox() {
               nlSearchIntent ? (
                 <SearchEmptyState
                   onClear={clearSearch}
-                  onEdit={() => {
-                    const editable = translatedQuery || query;
-                    setQuery(editable);
-                    setSearchInput(editable);
-                    setSearchDraft(editable);
-                    setTranslatedSearch(null, editable, 'typed');
-                    searchInputRef.current?.focus();
-                  }}
+                  onEdit={editSearch}
                   onExact={() => {
                     setQuery(nlSearchIntent);
                     setSearchInput(nlSearchIntent);
@@ -1668,6 +1675,23 @@ function SearchErrorState({ message, onRetry }: { message: string; onRetry: () =
         Retry
       </Button>
     </Empty>
+  );
+}
+
+/** The mail filter that Albatross made from the words, so a wrong one is easy to see. Exported for tests. */
+export function SearchFilterLine({ filter, onEdit }: { filter: string; onEdit: () => void }) {
+  return (
+    <p
+      data-search-filter
+      className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-3 py-1.5 text-[12px] text-[var(--color-text-muted)]"
+    >
+      <span className="min-w-0 break-words">
+        Results for <span className="font-mono text-[11.5px] text-[var(--color-text)]">{filter}</span>
+      </span>
+      <button type="button" onClick={onEdit} className="font-medium underline underline-offset-2">
+        Edit the search
+      </button>
+    </p>
   );
 }
 

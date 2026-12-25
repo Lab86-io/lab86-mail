@@ -38,6 +38,16 @@ function behindLine(source: BriefSourceHealth, now: number) {
   return `${sourceName(source)} last updated ${syncedAgo(source.lastSyncedAt, now)}.`;
 }
 
+const PROBLEM: ReadonlySet<string> = new Set(['reconnect', 'error']);
+const BEHIND: ReadonlySet<string> = new Set(['stale', 'syncing']);
+
+function hasSourceLine(health: BriefSourceHealthSummary) {
+  return (
+    !health.sources.length ||
+    health.sources.some((source) => PROBLEM.has(source.status) || BEHIND.has(source.status))
+  );
+}
+
 export function BriefSourceLineView({
   health,
   now = Date.now(),
@@ -54,11 +64,9 @@ export function BriefSourceLineView({
       </p>
     );
   }
-  const problems = health.sources.filter(
-    (source) => source.status === 'reconnect' || source.status === 'error',
-  );
-  const behind = health.sources.filter((source) => source.status === 'stale' || source.status === 'syncing');
-  if (!problems.length && !behind.length) return null;
+  if (!hasSourceLine(health)) return null;
+  const problems = health.sources.filter((source) => PROBLEM.has(source.status));
+  const behind = health.sources.filter((source) => BEHIND.has(source.status));
   return (
     <div data-brief-source-line className={cn('flex flex-col gap-1 text-[12px]', className)}>
       {problems.map((source) => (
@@ -122,7 +130,10 @@ export function BriefSourceLine({
     staleTime: 60_000,
     refetchInterval: 120_000,
   });
-  if (!health.data && !notes.length && !staleNote && !lead) return null;
+  // A healthy brief has no line, and no empty space for one.
+  const line =
+    health.data && hasSourceLine(health.data) ? <BriefSourceLineView health={health.data} /> : null;
+  if (!line && !notes.length && !staleNote && !lead) return null;
   return (
     <div className={cn('flex flex-col gap-1', className)}>
       {lead}
@@ -136,7 +147,7 @@ export function BriefSourceLine({
           {note}
         </p>
       ))}
-      {health.data ? <BriefSourceLineView health={health.data} /> : null}
+      {line}
     </div>
   );
 }

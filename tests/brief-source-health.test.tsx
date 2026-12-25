@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { convexTest } from 'convex-test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BriefSourceLineView, syncedAgo } from '../components/report/BriefSourceLine';
+import { BriefSourceLine, BriefSourceLineView, syncedAgo } from '../components/report/BriefSourceLine';
 import { api } from '../convex/_generated/api';
 import schema from '../convex/schema';
 import {
@@ -334,6 +335,26 @@ describe('the masthead source line', () => {
     );
     expect(html).toContain('me@gmail.com last updated 2 days ago.');
     expect(html).not.toContain('Calendar');
+  });
+
+  test('a healthy brief leaves no empty block on the page', () => {
+    const page = (source: object) => {
+      const client = new QueryClient();
+      client.setQueryData(['brief-sources', 'none'], {
+        sources: [source],
+        attention: 0,
+        line: '',
+        checkedAt: NOW,
+      });
+      return renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <BriefSourceLine className="mt-8" />
+        </QueryClientProvider>,
+      );
+    };
+    const source = { id: 's', kind: 'mail', label: 'Mail', detail: null, lastSyncedAt: NOW, status: 'ok' };
+    expect(page(source)).toBe('');
+    expect(page({ ...source, status: 'error', detail: 'Mail has stopped.' })).toContain('Mail has stopped.');
   });
 
   test('a source that read only a part says so, and does not say that it is up to date', () => {

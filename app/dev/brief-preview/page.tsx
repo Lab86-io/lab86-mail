@@ -83,8 +83,6 @@ function BriefFixturePreview() {
   const params = useSearchParams();
   const embedded = params.get('embedded') === '1';
   const layout = params.get('layout') ?? 'letter';
-  const noiseParam = Number(params.get('noise') ?? '42');
-  const noiseCount = Number.isFinite(noiseParam) ? noiseParam : null;
   const frame = params.get('frame');
   const live = params.get('live') === '1';
   const value =
@@ -114,7 +112,7 @@ function BriefFixturePreview() {
               </p>
               <span aria-hidden className="h-px flex-1 bg-[var(--color-border)]" />
             </div>
-            <BriefCanvas value={value} embedded noiseCount={noiseCount} liveSections={live} />
+            <BriefCanvas value={value} embedded liveSections={live} />
           </div>
         ) : (
           <div className="h-dvh">
@@ -122,7 +120,6 @@ function BriefFixturePreview() {
               value={value}
               masthead={layout !== 'area'}
               mastheadFrame={frame}
-              noiseCount={noiseCount}
               liveSections={live}
             />
           </div>

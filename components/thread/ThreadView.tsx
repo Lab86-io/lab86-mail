@@ -859,6 +859,7 @@ function MessageCard({
   const [open, setOpen] = useState(defaultOpen);
   const sender = contactFromHeader(message.from, message.fromName);
   const recipient = contactFromHeader(message.to || message.account);
+  const nameDisagrees = senderNameDisagrees(sender.name, sender.email);
   return (
     // Flat interior: messages separate with hairlines, not boxes — the
     // surface already did the depth work.
@@ -868,7 +869,8 @@ function MessageCard({
           <Avatar name={sender.name} src={photoUrl} size={26} />
         </ContactButton>
         <div className="flex min-w-0 flex-col gap-0">
-          <div className="flex min-w-0 items-center gap-2">
+          {/* The whole real address must show, so a long one goes to its own line. */}
+          <div className={cn('flex min-w-0 items-center gap-x-2', nameDisagrees && 'flex-wrap')}>
             <ContactButton contact={sender} avatarSrc={photoUrl} onShowEmails={onShowContactEmails}>
               {/* font-display matches the sender voice everywhere else: the
                   list rows and the thread title. */}
@@ -876,8 +878,11 @@ function MessageCard({
                 {sender.name}
               </span>
             </ContactButton>
-            {senderNameDisagrees(sender.name, sender.email) ? (
-              <span data-real-address className="shrink-0 text-[11.5px] font-medium text-[var(--color-text)]">
+            {nameDisagrees ? (
+              <span
+                data-real-address
+                className="min-w-0 break-all text-[11.5px] font-medium text-[var(--color-text)]"
+              >
                 {sender.email}
               </span>
             ) : null}

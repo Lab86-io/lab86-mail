@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FilesViewMenu, filesViewLabel } from '../components/files/FilesViewMenu';
-import { InboxThreadRow, SearchEmptyState } from '../components/inbox/Inbox';
+import { InboxThreadRow, SearchEmptyState, SearchFilterLine } from '../components/inbox/Inbox';
 import * as data from '../components/needs-you/data';
 import { PreparedWorkProblem } from '../components/report/PreparedWork';
 import { WithoutNeedsYou } from '../components/settings/WithoutNeedsYou';
@@ -48,6 +48,18 @@ describe('an empty translated search', () => {
       'Search these exact words',
       'Clear the search',
     ]);
+  });
+});
+
+describe('a search in plain words that has results', () => {
+  test('shows the filter that ran, with one step to change it', () => {
+    let edits = 0;
+    const page = body(<SearchFilterLine filter="from:maya newer_than:30d" onEdit={() => edits++} />);
+    expect(page.textContent).toBe('Results for from:maya newer_than:30dEdit the search');
+    expect(page.querySelectorAll('button')).toHaveLength(1);
+    expect(readFileSync('components/inbox/Inbox.tsx', 'utf8')).toContain(
+      'nlSearchIntent && translatedQuery && items.length > 0',
+    );
   });
 });
 
