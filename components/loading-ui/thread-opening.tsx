@@ -1,12 +1,13 @@
 import { X } from 'lucide-react';
 import { Avatar } from '@/components/ui/avatar';
 import { formatDate, shortFrom } from '@/lib/shared/format';
-import { MessageLinesWaiting, WaitingBar } from './waiting';
+import { MessageLinesWaiting } from './waiting';
 
 /** What the mail list already knows about a thread. */
 export interface ThreadHead {
   subject?: string;
   from?: string;
+  fromAddress?: string;
   senderName?: string;
   date?: number | string;
   lastDate?: number;
@@ -21,7 +22,7 @@ export const threadHeadKey = (account: string, threadId: string) => `thread-head
  * message itself is still on its way.
  */
 export function ThreadOpening({ head, onClose }: { head?: ThreadHead; onClose: () => void }) {
-  const sender = head ? head.senderName || shortFrom(head.from || '') : '';
+  const sender = head ? head.senderName || shortFrom(head.from || head.fromAddress || '') : '';
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--color-border)] px-3">
@@ -57,11 +58,7 @@ export function ThreadOpening({ head, onClose }: { head?: ThreadHead; onClose: (
               </span>
             </>
           ) : (
-            <>
-              <WaitingBar className="size-[26px]" />
-              <WaitingBar className="h-2.5 w-28" />
-              <span className="min-h-7" />
-            </>
+            <span className="col-span-3 min-h-7" />
           )}
         </div>
         <MessageLinesWaiting />

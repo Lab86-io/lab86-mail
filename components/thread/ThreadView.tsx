@@ -123,7 +123,6 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   // A thread that was open before in this visit opens again at once. Message
   // text stays in memory: it can hold a code, so it never goes to the disk.
   const seenKey = account && threadId ? `thread:${account}:${threadId}` : null;
-  const seenBefore = Boolean(seenKey && readLastSeen(seenKey)) && liveThread.status === 'pending';
   const {
     data: fallbackThreadData,
     isLoading: fallbackThreadLoading,
@@ -145,7 +144,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
         threadId,
         refresh: false,
       }),
-    enabled: !!account && !!threadId && !liveData && !seenBefore,
+    enabled: !!account && !!threadId && !liveData,
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnMount: false,

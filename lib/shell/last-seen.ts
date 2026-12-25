@@ -8,6 +8,9 @@
 // sign-out forgets them (lib/auth/sign-out-storage.ts).
 
 const PREFIX = 'lab86-seen-v1:';
+// The user that this browser is signed in as. Sign-out in any tab removes it,
+// so another tab that did not notice yet cannot write a copy after that.
+const OWNER_KEY = 'lab86-seen-owner-v1';
 const MAX_AGE_MS = 7 * 24 * 3_600_000;
 // A larger copy costs more in the synchronous parse than it saves.
 const MAX_ENTRY_CHARS = 250_000;
@@ -67,6 +70,11 @@ export function openLastSeen(userId: string) {
   forgetInMemory();
   owner = userId;
   removeFromDisk((record) => record.owner === userId && Date.now() - (record.savedAt ?? 0) <= MAX_AGE_MS);
+  try {
+    browserStorage()?.setItem(OWNER_KEY, userId);
+  } catch {
+    // Without the mark nothing goes to the disk.
+  }
 }
 
 function forgetInMemory() {
@@ -81,6 +89,11 @@ function forgetInMemory() {
 export function forgetLastSeen() {
   forgetInMemory();
   removeFromDisk(() => false);
+  try {
+    browserStorage()?.removeItem(OWNER_KEY);
+  } catch {
+    // Blocked storage has no mark.
+  }
 }
 
 /** The user that the kept content belongs to. */
@@ -121,6 +134,14 @@ export function rememberSeen<T>(key: string, value: T, toDisk?: ToDisk<T>) {
   timer ??= setTimeout(saveLastSeen, WRITE_DELAY_MS);
 }
 
+function stillSignedIn(storage: SeenStorage) {
+  try {
+    return storage.getItem(OWNER_KEY) === owner;
+  } catch {
+    return false;
+  }
+}
+
 /** Writes the waiting values to disk now. */
 export function saveLastSeen() {
   if (timer) clearTimeout(timer);
@@ -128,7 +149,7 @@ export function saveLastSeen() {
   const storage = browserStorage();
   const waiting = [...unsaved];
   unsaved.clear();
-  if (!storage || !owner) return;
+  if (!storage || !owner || !stillSignedIn(storage)) return;
   for (const [key, { value, toDisk }] of waiting) {
     try {
       const copy = toDisk(value);

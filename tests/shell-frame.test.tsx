@@ -6,6 +6,7 @@ import { visibleWait, Waiting } from '@/components/loading-ui/waiting';
 import { BriefSkeleton } from '@/components/report/BriefSkeleton';
 import { isAppStorageKey } from '@/lib/auth/sign-out-storage';
 import { persistedClientState, useClientStore } from '@/lib/client-state';
+import { firstSurface } from '@/lib/shell/first-surface';
 import {
   APP_STATE_KEY,
   FRAME_LOOK_KEY,
@@ -76,6 +77,26 @@ describe('the frame of the app before its code', () => {
     expect(runScript({}).dataset).toEqual({ frameView: 'today' });
   });
 
+  test('the frame has the shape of the surface that the page opens', () => {
+    const shaped = ['today', 'mail', 'calendar'];
+    for (const search of ['', '?view=calendar', '?view=tasks', '?work=w1', '?area=a1', '?brief=b1', '?utm=x'])
+      for (const primaryView of ['today', 'mail', 'calendar', 'chat', 'files'] as const) {
+        const { view } = firstSurface(search, { primaryView });
+        const shape = runScript(appState({ primaryView }), search).dataset.frameView;
+        expect([search, primaryView, shape]).toEqual([
+          search,
+          primaryView,
+          shaped.includes(view) ? view : 'page',
+        ]);
+      }
+    const css = readFileSync('components/loading-ui/shell-frame.css', 'utf8');
+    const html = renderToStaticMarkup(<ShellFrame />);
+    for (const shape of [...shaped, 'page']) {
+      expect(css).toContain(`[data-frame-view="${shape}"] .shell-frame__view--${shape}`);
+      expect(html).toContain(`shell-frame__view--${shape}`);
+    }
+  });
+
   test('the script reads the state that the app saves', () => {
     expect(readFileSync('lib/client-state.ts', 'utf8')).toContain(`PERSIST_KEY = '${APP_STATE_KEY}'`);
     const saved = persistedClientState(useClientStore.getState());
@@ -88,8 +109,6 @@ describe('the frame of the app before its code', () => {
     expect(runScript({ [FRAME_LOOK_KEY]: 'not json' }).dataset.frameView).toBe('today');
     expect(runScript({ [APP_STATE_KEY]: 'not json' }).style.size).toBe(0);
     expect(runScript('blocked').style.size).toBe(0);
-    // A link that names a view: the frame does not guess the shape.
-    expect(runScript(appState({ primaryView: 'mail' }), '?view=calendar').dataset.frameView).toBe('');
   });
 
   test('is a picture with one line for a screen reader', () => {

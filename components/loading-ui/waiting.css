@@ -27,6 +27,12 @@
 .waiting__bar {
   background: var(--color-bg-muted);
 }
+.waiting__hours {
+  /* One line each 64 px, the first at the half hour: the scroll place of the real week. */
+  margin-left: 72px;
+  border-left: 1px solid var(--color-border);
+  background: repeating-linear-gradient(var(--color-border) 0 1px, transparent 1px 64px) 0 32px;
+}
 @media (prefers-reduced-motion: reduce) {
   .waiting__shape {
     animation: none;

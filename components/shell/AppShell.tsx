@@ -6,6 +6,12 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, use
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { AlbatrossCompanion } from '@/components/albatross/AlbatrossCompanion';
 import { RecordMailboxesConnected } from '@/components/hosted/HostedOnboarding';
+import {
+  CalendarWaiting,
+  MailWaiting,
+  MessageLinesWaiting,
+  PageWaiting,
+} from '@/components/loading-ui/waiting';
 import { NeedsYouArrivals } from '@/components/needs-you/NeedsYouArrivals';
 import { NeedsYouPushLinks } from '@/components/needs-you/NeedsYouPushLinks';
 import { CommandPalette } from '@/components/palette/CommandPalette';
@@ -52,10 +58,14 @@ import {
 import { WakeNudgeHost } from './WakeNudge';
 import { WebSpeedReporter } from './WebSpeedReporter';
 
-// A surface that has not loaded holds its place with the same paper, so the
-// shell does not move when the code lands. Today paints the shape of the letter.
-function SurfacePaper() {
-  return <div data-surface-loading className="h-full w-full bg-[var(--color-content)]" />;
+// A surface that has not loaded holds its place with the same paper and its own
+// shape, so the shell does not move when the code lands.
+function SurfacePaper({ children = <PageWaiting /> }: { children?: ReactNode }) {
+  return (
+    <div data-surface-loading className="h-full w-full bg-[var(--color-content)]">
+      {children}
+    </div>
+  );
 }
 // The assistant is the largest part of the shell, and it floats over the page.
 // It loads after the code of the surface and does not hold up the first paint.
@@ -69,42 +79,59 @@ const Today = dynamic(() => loadToday().then((mod) => mod.Today), {
   loading: () => <BriefSkeleton masthead />,
   ssr: false,
 });
-const Inbox = dynamic(() => loadInbox().then((mod) => mod.Inbox), { loading: SurfacePaper, ssr: false });
+const Inbox = dynamic(() => loadInbox().then((mod) => mod.Inbox), {
+  loading: () => (
+    <SurfacePaper>
+      <MailWaiting />
+    </SurfacePaper>
+  ),
+  ssr: false,
+});
 const ThreadView = dynamic(() => loadThreadView().then((mod) => mod.ThreadView), {
-  loading: SurfacePaper,
+  loading: () => (
+    <SurfacePaper>
+      <div className="px-5 pt-28">
+        <MessageLinesWaiting />
+      </div>
+    </SurfacePaper>
+  ),
   ssr: false,
 });
 const ActivitySurface = dynamic(() => loadActivitySurface().then((mod) => mod.ActivitySurface), {
-  loading: SurfacePaper,
+  loading: () => <SurfacePaper />,
   ssr: false,
 });
 const AgentSurface = dynamic(() => loadAgentSurface().then((mod) => mod.AgentSurface), { ssr: false });
 const AlbatrossesSurface = dynamic(() => loadAlbatrossesSurface().then((mod) => mod.AlbatrossesSurface), {
-  loading: SurfacePaper,
+  loading: () => <SurfacePaper />,
   ssr: false,
 });
 const AreaHome = dynamic(() => loadAreaHome().then((mod) => mod.AreaHome), {
-  loading: SurfacePaper,
+  loading: () => <SurfacePaper />,
   ssr: false,
 });
 const WorkThread = dynamic(() => loadWorkThread().then((mod) => mod.WorkThread), {
-  loading: SurfacePaper,
+  loading: () => <SurfacePaper />,
   ssr: false,
 });
 const CalendarSurface = dynamic(() => loadCalendarSurface().then((mod) => mod.CalendarSurface), {
-  loading: SurfacePaper,
+  loading: () => (
+    <SurfacePaper>
+      <CalendarWaiting />
+    </SurfacePaper>
+  ),
   ssr: false,
 });
 const FilesSurface = dynamic(() => loadFilesSurface().then((mod) => mod.FilesSurface), {
-  loading: SurfacePaper,
+  loading: () => <SurfacePaper />,
   ssr: false,
 });
 const NeedsYouSurface = dynamic(() => loadNeedsYouSurface().then((mod) => mod.NeedsYouSurface), {
-  loading: SurfacePaper,
+  loading: () => <SurfacePaper />,
   ssr: false,
 });
 const TasksSurface = dynamic(() => loadTasksSurface().then((mod) => mod.TasksSurface), {
-  loading: SurfacePaper,
+  loading: () => <SurfacePaper />,
   ssr: false,
 });
 

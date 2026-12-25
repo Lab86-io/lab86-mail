@@ -133,6 +133,60 @@ export function MailRowsWaiting({ count = 10, group = true }: { count?: number; 
   );
 }
 
+/** Mail before its code: the place of the toolbar, then the rows. */
+export function MailWaiting() {
+  return (
+    <div className="h-full overflow-hidden pt-[105px]">
+      <MailRowsWaiting />
+    </div>
+  );
+}
+
+/** The week: the toolbar, the calendars, the days, and the hours from the working day. */
+export function CalendarWaiting() {
+  return (
+    <Waiting label="Loading the calendar" className="h-full overflow-hidden">
+      <div className="flex h-full flex-col [&>div]:border-[var(--color-border)]">
+        <div className="flex h-[93px] shrink-0 flex-col gap-2.5 border-b px-5 pt-4 md:h-[57px]">
+          <WaitingBar className="h-3 w-36" />
+          <WaitingBar className="h-2 w-24" />
+        </div>
+        <div className="flex h-[41px] shrink-0 items-center border-b px-5">
+          <WaitingBar className="h-2.5 w-20" />
+        </div>
+        <div className="grid h-[47px] shrink-0 grid-cols-7 place-items-center border-b pl-[72px] md:h-[41px]">
+          {['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].map((day) => (
+            <WaitingBar key={day} className="h-2.5 w-1/3" />
+          ))}
+        </div>
+        <div className="waiting__hours flex-1" />
+      </div>
+    </Waiting>
+  );
+}
+
+/** A page with a title and a list: Tasks, Files, Agents, and the rest. */
+export function PageWaiting() {
+  return (
+    <Waiting label="Loading the page" className="h-full overflow-hidden">
+      <div className="px-6 pt-7">
+        <WaitingBar className="h-4 w-40" />
+        <div className="mt-6">
+          {rowsOf(6).map(({ key, title }) => (
+            <div
+              key={key}
+              className="flex h-16 flex-col justify-center gap-2.5 border-b border-[var(--color-border)]"
+            >
+              <WaitingBar className={cn('h-3', title)} />
+              <WaitingBar className="h-2.5 w-28" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </Waiting>
+  );
+}
+
 /** The lines of a message that is on its way. */
 export function MessageLinesWaiting() {
   return (

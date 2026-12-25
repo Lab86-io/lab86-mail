@@ -48,11 +48,14 @@ export function saveFrameLook(look: FrameLook, storage: Pick<Storage, 'setItem'>
 
 /**
  * Runs in the page before the first paint. It is text and not a function,
- * because the build changes the text of a function. A link that names a view
- * wins over the saved view, so the frame then shows no shape of a surface.
+ * because the build changes the text of a function. The view is the one that
+ * `firstSurface` (lib/shell/first-surface.ts) opens: a link wins over the saved
+ * view. A view without its own shape gets the shape of a page with a list.
  */
-export const FRAME_LOOK_SCRIPT = `(function(){try{var r=document.documentElement,d=r.dataset,g=function(k){return JSON.parse(localStorage.getItem(k))||{}},s=g(${JSON.stringify(
-  APP_STATE_KEY,
-)}).state||{},v=s.primaryView||"today";d.frameView=location.search?"":v==="chat"?"today":v;if(s.railOpen===false)d.frameRail="icons";else if(s.railWidth>0)r.style.setProperty("--frame-rail",Math.round(s.railWidth)+"px");var l=g(${JSON.stringify(
-  FRAME_LOOK_KEY,
-)});for(var n in l)if(/^--[a-z0-9-]+$/.test(n))r.style.setProperty(n,l[n])}catch(e){}})()`;
+export const FRAME_LOOK_SCRIPT = `(function(){try{
+var r=document.documentElement,g=function(k){return JSON.parse(localStorage.getItem(k))||{}},s=g(${JSON.stringify(APP_STATE_KEY)}).state||{};
+var q=new URLSearchParams(location.search),v=q.get("work")||q.get("area")?"page":q.get("brief")?"today":q.get("view")||s.primaryView||"today";
+r.dataset.frameView=v==="chat"?"today":/^(today|mail|calendar)$/.test(v)?v:"page";
+if(s.railOpen===false)r.dataset.frameRail="icons";else if(s.railWidth>0)r.style.setProperty("--frame-rail",Math.round(s.railWidth)+"px");
+var l=g(${JSON.stringify(FRAME_LOOK_KEY)});for(var n in l)if(/^--[a-z0-9-]+$/.test(n))r.style.setProperty(n,l[n])
+}catch(e){}})()`;

@@ -63,15 +63,22 @@ function watchPage(probes) {
   const seen = {};
   const state = { started: 0, seen, shift: 0 };
   window.__bench = state;
+  // The reader can see it: on the screen, and not transparent.
+  const canRead = (element) => {
+    const box = element?.getBoundingClientRect();
+    if (!box?.width || !box.height || box.bottom <= 0 || box.top >= innerHeight) return false;
+    for (let node = element; node; node = node.parentElement)
+      if (Number(getComputedStyle(node).opacity) < 0.5) return false;
+    return element.checkVisibility({ visibilityProperty: true });
+  };
   const holds = (root, text) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       if (!walker.currentNode.nodeValue.includes(text)) continue;
-      const box = walker.currentNode.parentElement?.getBoundingClientRect();
-      if (box?.width && box.height) return true;
+      if (canRead(walker.currentNode.parentElement)) return true;
     }
     return [...root.querySelectorAll('iframe')].some(
-      (frame) => frame.srcdoc?.includes(text) && frame.clientHeight > 0,
+      (frame) => frame.srcdoc?.includes(text) && canRead(frame),
     );
   };
   const look = () => {
@@ -271,9 +278,11 @@ const saveView = (view) => {
   const saved = JSON.parse(localStorage.getItem('lab86-mail-ui') || '{"state":{},"version":0}');
   Object.assign(saved.state, { primaryView: view, lastChatId: 'bench-chat', lastChatAt: Date.now() });
   localStorage.setItem('lab86-mail-ui', JSON.stringify(saved));
-  // The frame of the page keeps its own small copy.
-  const frame = JSON.parse(localStorage.getItem('lab86-frame-v1') || 'null');
-  if (frame) localStorage.setItem('lab86-frame-v1', JSON.stringify({ ...frame, view }));
+  // The page that goes away can still save its own state. It would win over this one.
+  const save = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    if (key !== 'lab86-mail-ui') save.call(this, key, value);
+  };
 };
 
 async function scenario(browser, name, token) {
@@ -373,9 +382,12 @@ async function run(label) {
   }
 }
 
-/** The middle value of the runs. A step without a value in one run has none in the others too. */
+/** The middle value of the runs. A run that showed nothing before the limit counts as the slowest one. */
 export function median(values) {
-  const known = values.filter((value) => typeof value === 'number').sort((a, b) => a - b);
+  const known = values
+    .filter((value) => value !== undefined)
+    .map((value) => value ?? Number.POSITIVE_INFINITY)
+    .sort((a, b) => a - b);
   if (!known.length) return undefined;
   const middle = known.length >> 1;
   return known.length % 2 ? known[middle] : Math.round((known[middle - 1] + known[middle]) / 2);
@@ -393,8 +405,9 @@ function compare(first, second) {
     console.table(
       rows.map((row) => {
         const keys = Object.keys(row).filter((key) => key !== 'label' && key !== 'readableBy');
+        const word = (number) => (Number.isFinite(number) ? number : 'not seen');
         const cell = (key) =>
-          `${value(before, name, row.label, key) ?? '-'} → ${value(after, name, row.label, key) ?? '-'}`;
+          `${word(value(before, name, row.label, key))} → ${word(value(after, name, row.label, key))}`;
         return { step: row.label, ...Object.fromEntries(keys.map((key) => [key, cell(key)])) };
       }),
     );
