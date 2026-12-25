@@ -68,6 +68,7 @@ struct RouteControl: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .foregroundStyle(selected ? tint : Color.secondary)
+                .frame(minWidth: 24)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // The live Today page (docs/research/today-live-2026-11-04.md), a port of
 // `lib/obligations/today-page.ts` and the row rules of
@@ -167,7 +168,8 @@ struct TodayInvitationAnswer: Hashable, Sendable {
             parts.append("\(ItemTimes.day(start, timezone: timezone)) at \(ItemTimes.clock(start, timezone: timezone)).")
         }
         let who = ItemWords.shortName(row.entry.obligation?.asker ?? "")
-        parts.append("\(who.isEmpty ? "The organizer" : who) gets your answer. You cannot undo it.")
+        let address = row.entry.obligation?.askerAddress?.nilIfBlank.map { " (\($0))" } ?? ""
+        parts.append("\(who.isEmpty ? "The organizer" : who)\(address) gets your answer. You cannot undo it.")
         parts.append("If the event repeats, the answer is for every date.")
         return parts.joined(separator: " ")
     }
@@ -177,7 +179,43 @@ struct TodayInvitationAnswer: Hashable, Sendable {
     func isCurrent(_ current: ObligationView?) -> Bool {
         guard let asked = row.entry.obligation, let current, !current.isClosed else { return false }
         return current.id == asked.id && current.title == asked.title && current.asker == asked.asker
-            && current.eventStart == asked.eventStart && current.dueAt == asked.dueAt
+            && current.askerAddress == asked.askerAddress && current.eventStart == asked.eventStart && current.dueAt == asked.dueAt
+    }
+}
+
+/// The mail that a reply answers. One item can move to a newer mail of its
+/// thread, and the server answers the newest one. So the words keep the mail
+/// that they were written for.
+struct TodayReplyTarget: Hashable, Sendable {
+    let accountID: String?
+    let threadID: String?
+    let messageID: String?
+    let asker: String
+    let askerAddress: String?
+
+    init(_ item: ObligationView) {
+        accountID = item.accountID
+        threadID = item.threadID
+        messageID = item.messageID
+        asker = item.asker
+        askerAddress = item.askerAddress
+    }
+
+    static func changedNote(asker: String) -> String {
+        let who = ItemWords.shortName(asker)
+        guard !who.isEmpty else { return "This conversation has a newer mail. Read it, then send the reply." }
+        return "This conversation has a newer mail from \(who). The reply now goes to \(who). Read the mail, then send."
+    }
+
+    /// The delay is the person's own setting, and zero means no Undo.
+    static func sendNote(undoSeconds: Int?) -> String {
+        switch undoSeconds {
+        case nil: "Sends in the thread."
+        case 0?: "Sends in the thread at once. You cannot undo it."
+        case let seconds? where seconds >= 60 && seconds % 60 == 0:
+            "Sends in the thread. Undo for \(seconds == 60 ? "1 minute" : "\(seconds / 60) minutes")."
+        case let seconds?: "Sends in the thread. Undo for \(seconds) seconds."
+        }
     }
 }
 
@@ -200,6 +238,51 @@ struct TodayLeavingRow: Hashable, Sendable {
     /// The server has not answered yet. The row says its word at once, and
     /// Undo waits for the answer.
     var isClosing = false
+    /// The notices that closed with the row. Undo opens them too.
+    var otherIDs: [String] = []
+}
+
+/// The rows that the person closed and that still have a place on Home. Each
+/// one has its own Undo, so a second Done does not take the Undo of the first.
+/// The environment holds them, so a look at the inbox does not lose them.
+@MainActor
+@Observable
+final class TodayLeavingRows {
+    /// How long a row without Undo says its word.
+    static let wordDuration: ObligationMillis = 4_000
+
+    private(set) var rows: [TodayLeavingRow] = []
+    /// The store does one action at a time. Each action waits for this one.
+    @ObservationIgnored var queue: Task<Void, Never>?
+    @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
+
+    func row(id: String) -> TodayLeavingRow? { rows.first { $0.row.id == id } }
+
+    /// The row leaves at `until`. With no time it stays until the next change.
+    func put(_ row: TodayLeavingRow, until: ObligationMillis? = nil) {
+        let id = row.row.id
+        timers[id]?.cancel()
+        if let place = rows.firstIndex(where: { $0.row.id == id }) { rows[place] = row } else { rows.append(row) }
+        guard let until else { return }
+        let wait = max(0, until - NeedsYouClock.millis(.now))
+        timers[id] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(wait)))
+            guard !Task.isCancelled else { return }
+            self?.remove(id)
+        }
+    }
+
+    func remove(_ id: String) {
+        timers.removeValue(forKey: id)?.cancel()
+        rows.removeAll { $0.row.id == id }
+    }
+
+    func clear() {
+        timers.values.forEach { $0.cancel() }
+        timers = [:]
+        rows = []
+        queue = nil
+    }
 }
 
 enum TodayScheduleAction: Hashable, Sendable {
@@ -390,14 +473,15 @@ enum TodayPage {
     }
 
     static func visibleActions(
-        _ actions: [TodayAction], expanded: Bool, replyID: String?, leaving: TodayLeavingRow?
+        _ actions: [TodayAction], expanded: Bool, replyID: String?, leaving: [TodayLeavingRow]
     ) -> [TodayAction] {
         var visible = expanded ? actions : Array(actions.prefix(needsYouCap))
         if !expanded, let replyID, let reply = actions.dropFirst(needsYouCap).first(where: { $0.id == replyID }) {
             visible.append(reply)
         }
-        if let leaving, !visible.contains(where: { $0.id == leaving.row.id }) {
-            visible.insert(.row(leaving.row), at: min(max(0, leaving.index), visible.count))
+        // The top place first, so each row comes back to the place that it had.
+        for gone in leaving.sorted(by: { $0.index < $1.index }) where !visible.contains(where: { $0.id == gone.row.id }) {
+            visible.insert(.row(gone.row), at: min(max(0, gone.index), visible.count))
         }
         return visible
     }

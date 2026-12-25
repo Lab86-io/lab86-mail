@@ -144,7 +144,15 @@ private struct DeskOfferMark: View {
 
     var body: some View {
         content
-            .accessibilityHidden(true)
+            .accessibilityHidden(!speaks)
+    }
+
+    /// A time and a count are facts that the words do not repeat.
+    private var speaks: Bool {
+        switch mark {
+        case .time, .count: true
+        case .person, .area, .albatross, .none: false
+        }
     }
 
     @ViewBuilder private var content: some View {

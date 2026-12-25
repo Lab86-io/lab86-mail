@@ -68,12 +68,15 @@ final class AppEnvironment {
     // The three newest thread models stay warm, so a return is instant and a
     // reply that streams here keeps its task.
     let threadModels = WorkThreadModelCache()
+    // The rows that the person closed on Home, while their Undo is open.
+    let homeLeaving = TodayLeavingRows()
     /// Sign-out: the thread rows, the drafts, and the warm thread models go.
     func clearThreadState() {
         assistantChat = nil
         threads.clear()
         composerDrafts.removeAll()
         threadModels.removeAll()
+        homeLeaving.clear()
     }
 
     // The current Albatross conversation. Held here so switching destinations
@@ -268,7 +271,11 @@ final class AppEnvironment {
     func showAssistantChat() {
         // An empty chat about one mail does not keep the Ask place. A person
         // who left it and comes back gets the open desk.
-        if assistantChat?.isUnusedScopedChat ?? true { assistantChat = makeAssistantChat(scope: .global) }
+        if assistantChat?.isUnusedScopedChat ?? true {
+            let model = makeAssistantChat(scope: .global)
+            returnDraft(to: model)
+            assistantChat = model
+        }
         #if os(macOS)
         navigation.chatPanelPresented = true
         #else
@@ -276,14 +283,18 @@ final class AppEnvironment {
         #endif
     }
 
-    func startAssistantChat(scope: AssistantChatScope = .global, route: BarRoute = .ask) {
+    /// `returnsDraft` is false when a button starts its own request: the words
+    /// that wait for the open desk do not go into that conversation.
+    func startAssistantChat(scope: AssistantChatScope = .global, route: BarRoute = .ask, returnsDraft: Bool = true) {
         // A Work has one conversation: its thread. Open the Work instead of a
         // second chat about it.
         if scope.kind == .work, let workID = scope.contextID, !workID.isEmpty {
             navigation.openWork(id: workID, title: scope.label)
             return
         }
+        keepDraft()
         let model = makeAssistantChat(scope: scope)
+        if returnsDraft { returnDraft(to: model) }
         if route == .hold { model.presetRoute(.hold) }
         assistantChat = model
         #if os(macOS)
@@ -301,14 +312,28 @@ final class AppEnvironment {
     }
 
     /// A button that names its work ("Prepare") starts it at once. Words that
-    /// wait in the bar are not part of it, so they stay in the bar.
+    /// wait in the bar are not part of it. They stay with their own
+    /// conversation, and they come back when the person opens it again.
     func startNow(_ request: String, about scope: AssistantChatScope = .global) {
-        let text = assistantChat?.composerText ?? ""
-        let files = assistantChat?.composerFiles ?? []
-        startAssistantChat(scope: scope)
-        assistantChat?.composerText = text
-        assistantChat?.composerFiles = files
+        startAssistantChat(scope: scope, returnsDraft: false)
         assistantChat?.send(request)
+    }
+
+    /// The words and the files in the bar belong to one conversation. They wait
+    /// here while another conversation is on screen.
+    func keepDraft() {
+        guard let chat = assistantChat else { return }
+        guard !chat.composerFiles.isEmpty || chat.composerText.nilIfBlank != nil else { return }
+        composerDrafts.set(chat.composerText, files: chat.composerFiles, for: chat.draftKey)
+        chat.composerText = ""
+        chat.composerFiles = []
+    }
+
+    func returnDraft(to chat: AssistantChatModel) {
+        guard chat.composerFiles.isEmpty, chat.composerText.nilIfBlank == nil else { return }
+        chat.composerText = composerDrafts.draft(for: chat.draftKey)
+        chat.composerFiles = composerDrafts.files(for: chat.draftKey)
+        composerDrafts.clear(for: chat.draftKey)
     }
 
     private func makeAssistantChat(scope: AssistantChatScope) -> AssistantChatModel {
@@ -330,6 +355,8 @@ final class AppEnvironment {
             let owner = sessionStore.ownerID
             await model.restore(sessionID: sessionID)
             guard owner == sessionStore.ownerID else { return }
+            keepDraft()
+            returnDraft(to: model)
             assistantChat = model
         }
         #if os(macOS)
@@ -346,6 +373,8 @@ final class AppEnvironment {
         if navigation.chatPanelPresented {
             navigation.chatPanelPresented = false
         } else {
+            // Command-K is a wish to write, also in an old conversation.
+            navigation.requestComposerFocus()
             showAssistantChat()
         }
         #else

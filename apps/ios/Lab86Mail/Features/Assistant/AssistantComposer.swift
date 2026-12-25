@@ -91,6 +91,10 @@ struct AssistantComposer: View {
                 voice.speak(words)
             }
         }
+        // The conversation keeps its words while the page is away. So the notice
+        // reads them again when the bar comes back, and when the feature starts.
+        .onAppear { rescan(draft) }
+        .onChange(of: environment.secureDetails.isEnabled) { _, _ in rescan(draft) }
         // The notice runs only when Passwords and IDs is on for the user.
         .task { await environment.secureDetails.load(environment.backend, ownerID: environment.sessionStore.ownerID) }
         .sheet(item: $secretEditing) { target in
@@ -243,20 +247,32 @@ struct AssistantComposer: View {
             }
     }
 
+    /// At the largest text sizes three words need the whole line, so the route
+    /// stands over the controls.
     private var controls: some View {
-        HStack(alignment: .center, spacing: 8) {
-            attachButton
-            RouteControl(
-                route: model.route,
-                isPinned: model.routePinned,
-                runAvailable: model.runRouteAvailable,
-                onSelect: { model.presetRoute($0) },
-                onFlip: model.flipRoute
-            )
-            Spacer(minLength: 8)
-            trailingControls
+        VStack(alignment: .leading, spacing: 4) {
+            if dynamicTypeSize.isAccessibilitySize {
+                routeControl
+                    .padding(.horizontal, 4)
+            }
+            HStack(alignment: .center, spacing: 8) {
+                attachButton
+                if !dynamicTypeSize.isAccessibilitySize { routeControl }
+                Spacer(minLength: 8)
+                trailingControls
+            }
         }
         .padding(.horizontal, ComposerShape.gap)
+    }
+
+    private var routeControl: some View {
+        RouteControl(
+            route: model.route,
+            isPinned: model.routePinned,
+            runAvailable: model.runRouteAvailable,
+            onSelect: { model.presetRoute($0) },
+            onFlip: model.flipRoute
+        )
     }
 
     /// Stop while Albatross works. Else dictation, then send, or talk while
@@ -334,7 +350,7 @@ struct AssistantComposer: View {
         Button(action: submit) {
             Image(systemName: "arrow.up")
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(canSend ? ThemeStore.onAccentColor : .white)
                 .frame(width: ComposerShape.control, height: ComposerShape.control)
                 .background(Circle().fill(canSend ? routeTint : Color.secondary.opacity(0.4)))
                 .contentShape(ComposerShape.touch)
@@ -355,6 +371,8 @@ struct AssistantComposer: View {
     /// secret-shaped values while the notice shows (decision 14).
     private func submit() {
         guard !sendDisabled, canSend else { return }
+        // The last look before the words leave, not the one of an older draft.
+        rescan(draft)
         if secretHits.isEmpty {
             voice.prepareReply(in: model.sessionID, lastID: model.messages.last?.id)
             onSubmit()
