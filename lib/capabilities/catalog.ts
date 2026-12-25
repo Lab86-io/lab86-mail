@@ -273,7 +273,8 @@ export const CAPABILITIES: readonly Capability[] = [
     },
     base: 24,
     example: fromItem(
-      (item) => item.kind === 'reply' && isMail(item),
+      // A prepared draft has its own button on Home, so the offer is about a mail without one.
+      (item) => item.kind === 'reply' && isMail(item) && !item.draftReady,
       (item) => `Draft my reply to ${personOf(item)}`,
       (item) =>
         `Draft my reply to ${personOf(item)} about ${titleOf(item)}. Show me the draft and do not send it.`,

@@ -130,6 +130,15 @@ describe('ranking', () => {
     expect(promptOf(rows[0].start)).toContain('do not send it');
   });
 
+  test('a mail with a prepared draft gives its place to the next one', () => {
+    const ready = item({ id: 'a', due: 'today', draftReady: true });
+    const next = item({ id: 'b', asker: 'Sam Ode', title: 'Pick a paper size', due: 'soon' });
+    const labelOf = (items: CapabilityItem[]) =>
+      rankCapabilities(signals({ items })).find((row) => row.id === 'draft-reply');
+    expect(labelOf([ready, next])).toMatchObject({ label: 'Draft my reply to Sam Ode' });
+    expect(labelOf([ready])).toMatchObject({ personal: false });
+  });
+
   test('one item gives its words to one entry only', () => {
     const rows = rankCapabilities(signals({ items: [item({ id: 'a', due: 'today' })] }));
     expect(rows.filter((row) => row.personal)).toHaveLength(1);

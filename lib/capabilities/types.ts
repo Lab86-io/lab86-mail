@@ -49,7 +49,7 @@ export type CapabilityItem = Pick<
   ObligationView,
   'id' | 'kind' | 'state' | 'source' | 'title' | 'asker' | 'due'
 > &
-  Partial<Pick<ObligationView, 'dueAt' | 'workId' | 'snoozedUntil' | 'code' | 'eventStart'>>;
+  Partial<Pick<ObligationView, 'dueAt' | 'workId' | 'snoozedUntil' | 'code' | 'eventStart' | 'draftReady'>>;
 
 export interface CapabilityEvent {
   id: string;
