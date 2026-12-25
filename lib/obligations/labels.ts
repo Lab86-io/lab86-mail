@@ -268,6 +268,12 @@ export function rowLeadKind(obligation: Pick<ObligationView, 'kind' | 'source'>)
   return 'person';
 }
 
+/**
+ * The invitation of a repeated event stands for the whole series, and the item
+ * does not say if the event repeats. So each question about an answer says this.
+ */
+export const SERIES_NOTE = 'If the event repeats, the answer is for every date.';
+
 /** "Tomorrow 3:00 PM": when the event of an rsvp or prepare item starts. Empty without one. */
 export function eventStartLabel(
   obligation: Pick<ObligationView, 'eventStart'>,

@@ -18,6 +18,8 @@ struct ObligationDetailView: View {
     @State private var draft: ObligationDraft?
     @State private var draftText = ""
     @State private var draftRequested = false
+    /// The mail that the user read before they wrote the reply.
+    @State private var readMessageID: String?
     @State private var runner = ItemActionRunner()
     @State private var clock: Date = .now
 
@@ -71,8 +73,13 @@ struct ObligationDetailView: View {
     // MARK: - Actions
 
     private func sendReply(_ obligation: ObligationView) async {
-        if await store.sendReply(id: obligation.id, body: draftText, transport: environment.backend) {
+        let read = readMessageID ?? obligation.messageID
+        if await store.sendReply(id: obligation.id, body: draftText, messageID: read, transport: environment.backend) {
             dismiss()
+        } else if store.actionError == NeedsYouStore.newerMail {
+            // The words stay. The next press is for the mail that shows then.
+            await store.load(environment.backend, force: true)
+            readMessageID = nil
         }
     }
 
@@ -110,7 +117,9 @@ struct ObligationDetailView: View {
     }
 
     private func loadDraft(_ obligation: ObligationView) async {
-        guard NeedsYouPresentation.canSendReply(obligation), obligation.draftReady, !obligation.isClosed, !draftRequested else { return }
+        guard NeedsYouPresentation.canSendReply(obligation), !obligation.isClosed else { return }
+        if readMessageID == nil { readMessageID = obligation.messageID }
+        guard obligation.draftReady, !draftRequested else { return }
         draftRequested = true
         guard let prepared = await store.prepareDraft(id: obligation.id, transport: environment.backend) else { return }
         draft = prepared

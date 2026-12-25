@@ -62,6 +62,9 @@ export type ObligationCloseReason =
   /** A change with nothing to do, closed by itself after CHANGE_AUTO_CLOSE_MS. */
   | 'aged_out';
 
+/** Why a reply did not go out: the conversation has a mail that the user did not read. */
+export const NEWER_MAIL = 'A newer mail came in this conversation. Read it, and then send your reply.';
+
 export const OBLIGATION_KINDS = ['reply', 'action', 'waiting', 'change', 'code', 'rsvp', 'prepare'] as const;
 export const OBLIGATION_STATES = ['open', 'snoozed', 'done', 'resolved', 'dismissed', 'expired'] as const;
 export const OBLIGATION_DUES = ['today', 'soon', 'later', 'none'] as const;

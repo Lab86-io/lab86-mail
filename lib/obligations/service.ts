@@ -13,6 +13,7 @@ import type {
   ObligationReplyResponse,
   ObligationView,
 } from './contract';
+import { NEWER_MAIL } from './contract';
 
 export class ObligationApiError extends Error {
   constructor(
@@ -127,7 +128,9 @@ const actionSchema = z.discriminatedUnion('action', [
     .strict(),
 ]);
 
-const replySchema = z.object({ body: z.string().trim().min(1).max(20_000) }).strict();
+const replySchema = z
+  .object({ body: z.string().trim().min(1).max(20_000), messageId: z.string().min(1).max(512).optional() })
+  .strict();
 
 const ACT_ERRORS: Record<string, [string, number]> = {
   not_found: ['Not found.', 404],
@@ -253,6 +256,9 @@ export async function sendObligationReply(
   if (record.obligation.kind !== 'reply')
     throw new ObligationApiError('Only a reply can be answered here.', 400);
   if (!isOpen(record.obligation)) throw new ObligationApiError('This item is already closed.', 409);
+  // The user answered the mail on the screen. A newer one needs another look first.
+  if (parsed.data.messageId && target.messageId && parsed.data.messageId !== target.messageId)
+    throw new ObligationApiError(NEWER_MAIL, 409);
   const sent = await deps.sendReply(caller, { ...target, body: parsed.data.body });
   // The mail has left. A ledger failure now must not read as a failed send,
   // or a retry sends the mail a second time. The next Jev sync sees the reply

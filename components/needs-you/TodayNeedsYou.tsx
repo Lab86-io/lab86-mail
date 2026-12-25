@@ -37,6 +37,7 @@ import {
   postSeenObligationAlbatross,
   requestNeedsYouItem,
   useNeedsYouSnapshot,
+  useReadMail,
 } from './data';
 import { entryActions, entrySubject } from './entryActions';
 import { type HomeAction, HomeActionRow, HomeActions } from './HomeActions';
@@ -122,6 +123,7 @@ export function TodayNeedsYou({
   }, []);
   const [replyId, setReplyId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<string, DraftState>>(() => new Map());
+  const readMail = useReadMail(items);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const orderRef = useRef<string[]>([]);
@@ -262,6 +264,7 @@ export function TodayNeedsYou({
       clearPreparationFailure(obligation.id);
       setReplyId((current) => (current === obligation.id ? null : obligation.id));
       if (drafts.has(obligation.id)) return;
+      readMail.open(obligation);
       setDrafts((current) => new Map(current).set(obligation.id, { status: 'loading', body: '' }));
       loadDraft(obligation).then(
         (response) =>
@@ -271,7 +274,7 @@ export function TodayNeedsYou({
         () => setDrafts((current) => new Map(current).set(obligation.id, { status: 'error', body: '' })),
       );
     },
-    [drafts, loadDraft, clearPreparationFailure],
+    [drafts, loadDraft, readMail, clearPreparationFailure],
   );
   const [sending, setSending] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -284,7 +287,7 @@ export function TodayNeedsYou({
       setSending(obligation.id);
       setSendError(null);
       try {
-        const response = await sendReply(obligation, body);
+        const response = await readMail.send(obligation, (item) => sendReply(item, body));
         actions.override(response.obligation);
         leave(obligation.id, index, response.undoUntil);
         setReplyId(null);
@@ -296,7 +299,7 @@ export function TodayNeedsYou({
         setSending(null);
       }
     },
-    [drafts, sendReply, actions, leave, clearPreparationFailure],
+    [drafts, sendReply, readMail, actions, leave, clearPreparationFailure],
   );
   /** Starts private work on the item. False when it did not start. */
   const start = useCallback(
@@ -712,7 +715,9 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
             events={events}
             onOpenCalendar={onOpenCalendar}
             loadDraft={(obligation) => postObligationDraft(obligation.id)}
-            sendReply={(obligation, body) => postObligationReply(obligation.id, body)}
+            sendReply={(obligation, body) =>
+              postObligationReply(obligation.id, body, fetch, obligation.messageId)
+            }
             startAlbatross={(obligation, instruction) => postSeenObligationAlbatross(obligation, instruction)}
             onOpenItem={onOpenItem}
             onOpenMail={openHomeThread}

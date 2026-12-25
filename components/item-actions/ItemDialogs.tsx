@@ -19,7 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { askAboutItem } from '@/lib/item-actions/attach';
 import type { ItemAction, ItemKind, ItemSubject } from '@/lib/item-actions/contract';
 import { DELEGATION_PROMISE, INSTRUCTION_MAX, proposedInstruction } from '@/lib/item-actions/delegation';
-import { safeTimeZone } from '@/lib/obligations/labels';
+import { SERIES_NOTE, safeTimeZone } from '@/lib/obligations/labels';
 import { todayRowLine } from '@/lib/obligations/today-page';
 
 /** "Tuesday, November 3, 2:00 PM": the whole date, so the user confirms the right day. */
@@ -64,6 +64,14 @@ const ANSWERS: Partial<Record<ItemAction['id'], string>> = {
   discard: 'Discard this draft?',
 };
 
+/** Who gets an answer to an invitation, and for which dates. A name alone does not say which person. */
+export function answerNote(item: Pick<ItemSubject, 'from' | 'email' | 'obligationId'>): string {
+  const address = item.email && item.email !== item.from ? ` (${item.email})` : '';
+  const who = item.from ? `${item.from}${address} and the calendar get` : 'The organizer gets';
+  const note = `${who} your answer at once. It has no Undo.`;
+  return item.obligationId ? `${note} ${SERIES_NOTE}` : note;
+}
+
 export function ConfirmItemDialog({
   item,
   action,
@@ -87,9 +95,7 @@ export function ConfirmItemDialog({
         <DialogHeader className="text-left">
           <DialogTitle>{ANSWERS[action.id] ?? `${action.label}?`}</DialogTitle>
           <DialogDescription>
-            {action.effect === 'leaves'
-              ? `${item.from ? `${item.from} and the calendar get` : 'The organizer gets'} your answer at once. It has no Undo.`
-              : 'This has no Undo.'}
+            {action.effect === 'leaves' ? answerNote(item) : 'This has no Undo.'}
           </DialogDescription>
         </DialogHeader>
         <ItemCard item={item} timezone={timezone} />

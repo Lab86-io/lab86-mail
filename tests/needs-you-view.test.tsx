@@ -25,7 +25,7 @@ import type {
   ObligationAlbatrossResponse,
   ObligationView,
 } from '../lib/obligations/contract';
-import { UNDO_WINDOW_MS } from '../lib/obligations/contract';
+import { NEWER_MAIL, UNDO_WINDOW_MS } from '../lib/obligations/contract';
 import {
   NEEDS_YOU_FIXTURE_NOW,
   NEEDS_YOU_FIXTURE_TIMEZONE,
@@ -529,6 +529,39 @@ describe('the detail', () => {
     expect(h.toasts[0]).toMatchObject({ kind: 'undo', title: 'Replied' });
     const html = renderToStaticMarkup(<NeedsYouView {...h.props} />);
     expect(html).not.toContain('Draft ready');
+  });
+
+  test('a newer mail while the user writes: the reply waits for another look, and the words stay', async () => {
+    const h = harness();
+    const sent: (string | undefined)[] = [];
+    const list = (messageId: string) =>
+      h.props.items.map((entry) => (entry.id === 'ob_sow' ? { ...entry, messageId } : entry));
+    let newest = 'm_1';
+    const props = {
+      ...h.props,
+      onSendReply: async (obligation: ObligationView, body: string) => {
+        sent.push(obligation.messageId);
+        if (obligation.messageId !== newest) throw new Error(NEWER_MAIL);
+        return h.props.onSendReply(obligation, body);
+      },
+    };
+    const renderer = await mount({ ...props, items: list('m_1') });
+    await act(async () => rowButton(renderer, 'ob_sow').props.onClick());
+    const field = () => renderer.root.findByType('textarea');
+    await act(async () => field().props.onChange({ target: { value: 'Yes, that works.' } }));
+    // The list is live: the new mail takes the place of the old one under the draft.
+    newest = 'm_2';
+    await act(async () => renderer.update(<NeedsYouView {...props} items={list('m_2')} />));
+    await act(async () => buttonNamed(renderer, 'Send reply').props.onClick());
+    expect(sent).toEqual(['m_1']);
+    expect(h.replies).toEqual([]);
+    const alert = renderer.root.findAll((node) => node.type === 'div' && node.props.role === 'alert')[0];
+    expect(alert.children).toContain(NEWER_MAIL);
+    expect(field().props.value).toBe('Yes, that works.');
+    // The user read the sentence and the new mail. Now the reply goes out.
+    await act(async () => buttonNamed(renderer, 'Send reply').props.onClick());
+    expect(sent).toEqual(['m_1', 'm_2']);
+    expect(h.replies).toEqual([{ id: 'ob_sow', body: 'Yes, that works.' }]);
   });
 
   test('Done closes at once with Undo; Undo brings the row back; a reply says no reply was sent', async () => {

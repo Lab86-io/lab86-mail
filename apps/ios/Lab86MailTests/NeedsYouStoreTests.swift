@@ -324,6 +324,10 @@ struct NeedsYouStoreTests {
         #expect(store.actionError == "Write the reply first.")
         #expect(server.recorded.last?.path == draftPath)
 
+        // The reply names the mail that the user read. The server refuses it when a newer one came.
+        #expect(await store.sendReply(id: "ob_1", body: "Yes.", messageID: "m_1", transport: server.backend))
+        #expect(server.recorded.last?.body == .object(["body": .string("Yes."), "messageId": .string("m_1")]))
+
         let at = Date(timeIntervalSince1970: Self.now / 1_000)
         #expect(await store.sendReply(id: "ob_1", body: " \(draft.body) ", transport: server.backend, now: at))
         #expect(server.recorded.last?.path == replyPath)

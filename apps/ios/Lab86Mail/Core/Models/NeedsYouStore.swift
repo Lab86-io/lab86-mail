@@ -290,13 +290,19 @@ final class NeedsYouStore {
 
     /// Sends the reply in the thread; the row closes as replied.
     @discardableResult
-    func sendReply(id: String, body: String, transport: any BackendExchanging, now: Date = .now) async -> Bool {
+    /// `messageID` is the mail that the user read. When a newer one came, the
+    /// server sends nothing and answers with `newerMail`.
+    func sendReply(
+        id: String, body: String, messageID: String? = nil, transport: any BackendExchanging, now: Date = .now
+    ) async -> Bool {
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             actionError = "Write the reply first."
             return false
         }
-        guard let result = await post(id: id, suffix: "reply", body: .object(["body": .string(text)]), transport: transport),
+        var reply: [String: JSONValue] = ["body": .string(text)]
+        if let messageID { reply["messageId"] = .string(messageID) }
+        guard let result = await post(id: id, suffix: "reply", body: .object(reply), transport: transport),
               let outcome = ObligationActionResult(json: result) else { return false }
         replace(outcome.obligation)
         offerUndo(for: outcome, word: "Reply sent", now: now)
@@ -360,6 +366,9 @@ final class NeedsYouStore {
             return nil
         }
     }
+
+    /// The server's words for a reply that it did not send (NEWER_MAIL in lib/obligations/contract.ts).
+    static let newerMail = "A newer mail came in this conversation. Read it, and then send your reply."
 
     /// The words of one failed action. A gone item says so; the rest use
     /// the server's line.

@@ -148,6 +148,8 @@ describe('the requests', () => {
     fetchSpy.mockResolvedValue(Response.json({ obligation: { id: 'ob' } }));
     await postObligationReply('ob', 'Thanks');
     expect(call(1)).toEqual({ url: '/api/obligations/ob/reply', method: 'POST', body: { body: 'Thanks' } });
+    await postObligationReply('ob', 'Thanks', fetch, 'm1');
+    expect(call(2).body).toEqual({ body: 'Thanks', messageId: 'm1' });
   });
 
   test('a failed request throws the server message, or a plain one', async () => {

@@ -6,7 +6,7 @@ import { createObligationActionPost } from '../app/api/obligations/[id]/route';
 import { obligationServiceDefaults } from '../app/api/obligations/shared';
 import { AuthRequiredError } from '../lib/auth/current-user';
 import { briefThreadCorrectionId } from '../lib/brief/steering';
-import { needsYouFlagFor, type ObligationView } from '../lib/obligations/contract';
+import { NEWER_MAIL, needsYouFlagFor, type ObligationView } from '../lib/obligations/contract';
 import type { ObligationRecord, ObligationServiceDependencies } from '../lib/obligations/service';
 import { RateLimitError } from '../lib/rate-limit';
 
@@ -328,6 +328,17 @@ describe('POST /api/obligations/[id]/reply', () => {
       expect(json.obligation).toMatchObject({ id: 'ob1', state: 'done', closeReason: 'sent_reply' });
       expect(json.undoUntil).toBeUndefined();
     }
+  });
+
+  test('a reply to a mail that is no longer the newest does not go out', async () => {
+    const { deps, calls } = harness();
+    const old = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm0' });
+    expect(old.status).toBe(409);
+    expect(old.json.error).toBe(NEWER_MAIL);
+    expect(calls.sendReply).toBeUndefined();
+    const now = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' });
+    expect(now.status).toBe(200);
+    expect(calls.sendReply).toHaveLength(1);
   });
 
   test('an empty reply is 400; a closed item is 409; another kind is 400', async () => {

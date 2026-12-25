@@ -28,6 +28,7 @@ import {
   obligationSentence,
   openInLabel,
   rowLeadKind,
+  SERIES_NOTE,
   safeSourceUrl,
   sourceWord,
   spacedCode,
@@ -488,7 +489,7 @@ export function ObligationDetail({
       ) : obligation.kind === 'rsvp' ? (
         <Actions
           // The pane shows the whole event, so an answer here needs no second question.
-          note="Your answer goes to the organizer at once. It has no Undo."
+          note={`Your answer goes to the organizer at once. It has no Undo. ${SERIES_NOTE}`}
           error={error}
           busy={busy}
           onRetry={onRetry}

@@ -143,8 +143,10 @@ struct ItemActionsTests {
     @Test func theAnswerSaysWhichEventAndWhoGetsIt() {
         let start = Self.now + 24 * NeedsYouClock.hourMillis
         #expect(ItemActions.answerNote(for: item(kind: .rsvp, eventStart: start), timezone: Self.tz)
-            == "Thursday, Oct 29 at 11:05 AM. Dana Whitfield gets your answer. It has no Undo.")
-        #expect(ItemActions.answerNote(for: item(kind: .rsvp), timezone: Self.tz)
-            == "Dana Whitfield gets your answer. It has no Undo.")
+            == "Thursday, Oct 29 at 11:05 AM. Dana Whitfield gets your answer. It has no Undo. If the event repeats, the answer is for every date.")
+        var invitation = item(kind: .rsvp)
+        invitation.askerAddress = "dana@northwind.example"
+        #expect(ItemActions.answerNote(for: invitation, timezone: Self.tz)
+            == "Dana Whitfield (dana@northwind.example) gets your answer. It has no Undo. If the event repeats, the answer is for every date.")
     }
 }
