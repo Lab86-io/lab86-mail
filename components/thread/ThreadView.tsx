@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { toastWithUndo } from '@/components/inbox/mail-undo-toast';
 import {
+  mustReadAgain,
   type ThreadHead,
   ThreadOpening,
   threadHeadKey,
@@ -132,6 +133,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     data: fallbackThreadData,
     isLoading: fallbackThreadLoading,
     error: fallbackThreadError,
+    isFetchedAfterMount: secondReadIsNew,
     refetch: refetchFallbackThread,
   } = useQuery({
     queryKey: ['thread', account, threadId],
@@ -155,10 +157,15 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });
-  const gone = threadIsGone(
-    { status: liveThread.status, hasData: Boolean(liveData) },
-    Boolean(fallbackThreadError),
-  );
+  const liveAnswer = { status: liveThread.status, hasData: Boolean(liveData) };
+  const readAgain = mustReadAgain(liveAnswer, {
+    hasData: Boolean(fallbackThreadData),
+    isNew: secondReadIsNew,
+  });
+  useEffect(() => {
+    if (readAgain) void refetchFallbackThread();
+  }, [readAgain, refetchFallbackThread]);
+  const gone = threadIsGone(liveAnswer, Boolean(fallbackThreadError));
   const kept = useLastSeen<any>(seenKey, liveData || fallbackThreadData || undefined);
   const data = gone ? undefined : kept;
   const isLoading = !data && (liveThread.status === 'pending' || fallbackThreadLoading);

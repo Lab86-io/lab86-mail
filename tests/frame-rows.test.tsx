@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create } from 'react-test-renderer';
-import { mailFrameRows } from '../components/inbox/Inbox';
+import { mailFrameRows, mailListRows } from '../components/inbox/Inbox';
 import { ShellFrame } from '../components/loading-ui/shell-frame';
 import { MailRowsWaiting } from '../components/loading-ui/waiting';
 import { useFrameRows } from '../hooks/use-frame-rows';
@@ -13,6 +13,7 @@ import {
   frameRowsForDisk,
   frameRowsKey,
   frameRowsScript,
+  mailFrameList,
   onFrameOpen,
 } from '../lib/shell/frame-rows';
 import { forgetLastSeen, openLastSeen, rememberSeen, saveLastSeen } from '../lib/shell/last-seen';
@@ -59,14 +60,18 @@ const list = (view: string) =>
 const words = (root: Element, name: string) =>
   [...root.querySelectorAll(`[data-word="${name}"]`)].map((node) => node.textContent).filter(Boolean);
 
+/** The list that the app shows, as the app saves it. */
+const main = { account: 'all', smartCategory: 'main', query: 'in:inbox' };
+const mailKey = frameRowsKey('mail', mailFrameList(main));
+
 /** The rows as the app of `userId` saves them. */
-function savedBy(userId: string, value = rows, view: 'mail' | 'today' = 'mail') {
+function savedBy(userId: string, value = rows) {
   forgetLastSeen();
   loadPage(null);
   openLastSeen(userId);
-  rememberSeen(frameRowsKey(view), value, frameRowsForDisk);
+  rememberSeen(mailKey, value, frameRowsForDisk);
   saveLastSeen();
-  const saved = disk();
+  const saved = disk().set('lab86-mail-ui', JSON.stringify({ state: main, version: 5 }));
   forgetLastSeen();
   return saved;
 }
@@ -99,7 +104,7 @@ describe('the words of the last visit in the first paint', () => {
 
   test('another user, no user, an old copy, or a damaged copy shows only the shape', () => {
     const saved = savedBy('user_1');
-    const key = `lab86-seen-v1:${frameRowsKey('mail')}`;
+    const key = `lab86-seen-v1:${mailKey}`;
     const record = JSON.parse(saved.get(key) as string);
     for (const [userId, raw] of [
       ['user_2', saved.get(key)],
@@ -109,18 +114,60 @@ describe('the words of the last visit in the first paint', () => {
       ['user_1', '{"owner":"user_1"'],
       ['user_1', undefined],
     ] as const) {
-      loadPage(userId, new Map(raw ? [[key, raw]] : []));
+      loadPage(userId, new Map(raw ? [...saved, [key, raw]] : []));
       expect(list('mail').hasAttribute('data-filled')).toBe(false);
       expect(words(list('mail'), 'text')).toEqual([]);
     }
     expect(isAppStorageKey(key)).toBe(true);
   });
 
+  test('a search, a category, or another mailbox does not show the rows of this list', () => {
+    const saved = savedBy('user_1');
+    for (const other of [
+      { ...main, query: 'garden', smartCategory: null },
+      { ...main, smartCategory: 'newsletters' },
+      { ...main, account: 'acct_2' },
+      {},
+    ]) {
+      loadPage('user_1', new Map([...saved, ['lab86-mail-ui', JSON.stringify({ state: other })]]));
+      expect(list('mail').hasAttribute('data-filled')).toBe(false);
+    }
+    loadPage('user_1', new Map([...saved, ['lab86-mail-ui', 'not json']]));
+    expect(list('mail').hasAttribute('data-filled')).toBe(false);
+  });
+
+  test('a sign-out in another tab takes the words and a kept tap away at once', () => {
+    const elsewhere = (key: string | null, newValue: string | null) =>
+      dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key, newValue }));
+    for (const [key, value] of [
+      ['lab86-seen-owner-v1', null],
+      ['lab86-seen-owner-v1', 'user_2'],
+      [null, null],
+    ] as const) {
+      loadPage('user_1', savedBy('user_1'));
+      (list('mail').querySelector('.waiting__row') as HTMLElement).click();
+      // Another tab of the same user changes nothing here.
+      elsewhere('lab86-seen-owner-v1', 'user_1');
+      elsewhere('lab86-mail-ui', '{}');
+      expect(words(list('mail'), 'lead')).toHaveLength(2);
+      elsewhere(key, value);
+      expect(words(list('mail'), 'lead')).toEqual([]);
+      expect(list('mail').hasAttribute('data-filled')).toBe(false);
+      expect(list('mail').querySelectorAll('[data-open],[data-filled],[data-pressed]')).toHaveLength(0);
+      const opened: string[] = [];
+      onFrameOpen((account) => void opened.push(account))();
+      expect(opened).toEqual([]);
+    }
+  });
+
   test('yesterday’s copy has no time and no day, because both can be false now', () => {
     const saved = savedBy('user_1');
-    const key = `lab86-seen-v1:${frameRowsKey('mail')}`;
+    const key = `lab86-seen-v1:${mailKey}`;
     const record = JSON.parse(saved.get(key) as string);
-    loadPage('user_1', new Map([[key, JSON.stringify({ ...record, savedAt: Date.now() - 86_400_000 })]]));
+    loadPage(
+      'user_1',
+      new Map([...saved, [key, JSON.stringify({ ...record, savedAt: Date.now() - 86_400_000 })]]),
+    );
     expect(words(list('mail'), 'lead')).toHaveLength(2);
     expect(words(list('mail'), 'side')).toEqual([]);
     expect(words(list('mail'), 'head')).toEqual([]);
@@ -211,6 +258,31 @@ describe('a tap on a row before the app runs', () => {
     const opened: string[] = [];
     onFrameOpen((account) => void opened.push(account))();
     expect(opened).toEqual([]);
+  });
+});
+
+describe('the rows of one mail list', () => {
+  const row = (id: string, more = {}) => ({ _id: id, account: 'acct_1', ...more }) as any;
+  const page = (list: string, ...items: any[]) => ({ list, items, nextPageTokens: {} });
+  const keyOf = (item: any) => `${item.account}:${item._id}`;
+  const ids = (result: ReturnType<typeof mailListRows>) => result.rows?.map((item) => item._id);
+
+  test('live rows come first, and the pages of this list add the rest', () => {
+    const made = mailListRows([row('a')], [page('main', row('a'), row('b'))], 'main', keyOf, false);
+    expect(ids(made)).toEqual(['a', 'b']);
+    expect(made.own).toBe(true);
+    expect(mailListRows(undefined, undefined, 'main', keyOf, false)).toEqual({ rows: undefined, own: false });
+    // The rank of a search result wins over the live copy of the row.
+    const ranked = mailListRows([row('a')], [page('q', row('a', { searchRank: 2 }))], 'q', keyOf, true);
+    expect(ranked.rows?.[0]).toMatchObject({ searchRank: 2 });
+  });
+
+  test('the rows of another list stay readable, but they never mix or become this list', () => {
+    const before = [page('search', row('old'))];
+    const alone = mailListRows(undefined, before, 'main', keyOf, false);
+    expect([ids(alone), alone.own]).toEqual([['old'], false]);
+    const withLive = mailListRows([row('new')], before, 'main', keyOf, false);
+    expect([ids(withLive), withLive.own]).toEqual([['new'], true]);
   });
 });
 

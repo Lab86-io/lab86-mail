@@ -95,7 +95,7 @@ import {
 } from '@/lib/shared/format';
 import { type BulkMoveResponse, bulkMailMessages, runBulkMove } from '@/lib/shell/bulk-mail';
 import { type BulkTriageResponse, bulkTriageMessage, runBulkTriage } from '@/lib/shell/bulk-triage';
-import type { FrameRow } from '@/lib/shell/frame-rows';
+import { type FrameRow, mailFrameList } from '@/lib/shell/frame-rows';
 import { editSeen, rememberSeen } from '@/lib/shell/last-seen';
 import { accountsForDisk, mailRowsForDisk } from '@/lib/shell/last-seen-rules';
 import { cn } from '@/lib/utils';
@@ -133,8 +133,32 @@ interface SearchThreadsResult {
 }
 
 interface InboxPage {
+  /** The list that these rows belong to. */
+  list: string;
   items: ThreadRow[];
   nextPageTokens: Record<string, string>;
+}
+
+/**
+ * The live rows, then the rows of the HTTP pages that the live answer does not
+ * have. While another list loads, the pages of the list before it stand in. Those
+ * pages never mix with a live answer, and they are not this list's `own` rows.
+ */
+export function mailListRows(
+  live: ThreadRow[] | undefined,
+  pages: InboxPage[] | undefined,
+  list: string,
+  rowKey: (row: ThreadRow) => string,
+  ranked: boolean,
+): { rows: ThreadRow[] | undefined; own: boolean } {
+  if (!live && !pages) return { rows: undefined, own: false };
+  const ownPages = (pages ?? []).filter((page) => page.list === list);
+  const byKey = new Map((live ?? []).map((row) => [rowKey(row), row]));
+  for (const row of (live ? ownPages : (pages ?? [])).flatMap((page) => page.items)) {
+    const key = rowKey(row);
+    if (!byKey.has(key) || (ranked && row.searchRank !== undefined)) byKey.set(key, row);
+  }
+  return { rows: [...byKey.values()], own: Boolean(live) || ownPages.length === pages?.length };
 }
 
 interface AccountRow {
@@ -352,20 +376,20 @@ export function Inbox() {
     args: liveInboxArgs,
   });
 
+  const pageList = [account, query, smartCategory, accountFilter.join(',')].join('|');
   const {
     data,
     isLoading,
     isError,
     error: searchError,
     isFetching,
-    isPlaceholderData,
     isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
     refetch,
   } = useInfiniteQuery({
     // Key layout matters to the placeholderData guard below: [1] = account,
-    // [5] = smartCategory.
+    // [5] = smartCategory, [6] = accountFilter.
     queryKey: [
       'search',
       account,
@@ -422,10 +446,10 @@ export function Inbox() {
             .filter((result) => result.nextPageToken)
             .map((result) => [result.accountId, result.nextPageToken as string]),
         );
-        return { items: merged, nextPageTokens };
+        return { list: pageList, items: merged, nextPageTokens };
       }
       if (scopedQuery.accountIds && !scopedQuery.accountIds.includes(account)) {
-        return { items: [], nextPageTokens: {} };
+        return { list: pageList, items: [], nextPageTokens: {} };
       }
       const result = await callTool<SearchThreadsResult>(
         smartCategory ? 'list_smart_category' : 'search_threads',
@@ -438,6 +462,7 @@ export function Inbox() {
         },
       );
       return {
+        list: pageList,
         items: result.items.map((it) => ({ ...it, account, accountAlias: accountAliasById[account] })),
         nextPageTokens: result.nextPageToken ? { [account]: result.nextPageToken } : {},
       };
@@ -450,12 +475,13 @@ export function Inbox() {
     staleTime: 45_000,
     gcTime: 30 * 60_000,
     // Show the previous list (marked fetching) while a refined query loads —
-    // but NEVER carry one category's (or account's) rows into another view:
+    // but NEVER carry one category's (or mailbox's) rows into another view:
     // that reads as "wrong emails in my category", not as a loading state.
     placeholderData: (previousData: any, previousQuery: any) => {
       const prevKey = previousQuery?.queryKey as unknown[] | undefined;
       if (!prevKey) return undefined;
       if (prevKey[1] !== account || prevKey[5] !== smartCategory) return undefined;
+      if (prevKey[6] !== accountFilter.join(',')) return undefined;
       return previousData;
     },
     refetchOnMount: false,
@@ -497,28 +523,19 @@ export function Inbox() {
   // Each item knows its own account (set by the fan-out above), so row ids remain
   // stable in ALL_ACCOUNTS view and bulk operations can dispatch per mailbox.
   const rowKey = useCallback((item: ThreadRow) => `${item.account || account}:${item._id}`, [account]);
-  const loadedRows = useMemo(() => {
-    if (!liveItems && !data) return undefined;
-    const byKey = new Map<string, ThreadRow>();
-    for (const item of liveItems || []) {
-      byKey.set(`${item.account || account}:${item._id}`, item);
-    }
-    for (const item of data?.pages.flatMap((page) => page.items) || []) {
-      const key = `${item.account || account}:${item._id}`;
-      if (!byKey.has(key) || (!smartCategory && item.searchRank !== undefined)) byKey.set(key, item);
-    }
-    return [...byKey.values()];
-  }, [account, data, liveItems, smartCategory]);
+  const { rows: loadedRows, own } = useMemo(
+    () => mailListRows(liveItems, data?.pages, pageList, rowKey, !smartCategory),
+    [data, liveItems, pageList, rowKey, smartCategory],
+  );
   // The same list as last time stays readable while the new one loads. A
   // search has no such copy: its old rows would answer another question. The
   // Codes list stays in memory only, because each row is there for its code.
   const listKey =
-    smartCategory || query === DEFAULT_QUERY
+    (smartCategory || query === DEFAULT_QUERY) && !scopedQuery.accountIds
       ? `mail-list:${account}:${smartCategory || 'inbox'}:${accountFilter.join(',')}`
       : null;
   const listToDisk = smartCategory === 'codes' ? undefined : mailRowsForDisk<ThreadRow>;
-  // Rows that stand in for another list are not this list's last content.
-  const ownRows = isPlaceholderData && !liveItems ? undefined : loadedRows;
+  const ownRows = own ? loadedRows : undefined;
   const listRows = useLastSeen(listKey, ownRows, listToDisk) ?? loadedRows;
   const { items, relevanceOrdered } = useMemo(() => {
     const active = suppressions.filter((s) => suppressionHides(s, smartCategory));
@@ -538,9 +555,11 @@ export function Inbox() {
   useFrameRows(
     'mail',
     useMemo(() => {
-      if (!listKey || !ownRows) return undefined;
+      // A reload opens the list without the mailbox filter, so only that list has a copy.
+      if (!listKey || !ownRows || accountFilter.length) return undefined;
       return listToDisk ? mailFrameRows(items, account, !relevanceOrdered) : [];
-    }, [account, items, listKey, listToDisk, ownRows, relevanceOrdered]),
+    }, [account, accountFilter, items, listKey, listToDisk, ownRows, relevanceOrdered]),
+    mailFrameList({ account, smartCategory, query }),
   );
   const itemsRef = useRef(items);
   itemsRef.current = items;

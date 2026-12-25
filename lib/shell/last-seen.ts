@@ -10,7 +10,7 @@
 const PREFIX = 'lab86-seen-v1:';
 // The user that this browser is signed in as. Sign-out in any tab removes it,
 // so another tab that did not notice yet cannot write a copy after that.
-const OWNER_KEY = 'lab86-seen-owner-v1';
+export const LAST_SEEN_OWNER_KEY = 'lab86-seen-owner-v1';
 const MAX_AGE_MS = 7 * 24 * 3_600_000;
 // A larger copy costs more in the synchronous parse than it saves.
 const MAX_ENTRY_CHARS = 250_000;
@@ -87,7 +87,7 @@ export function openLastSeen(userId: string) {
   owner = userId;
   removeFromDisk((record) => record.owner === userId && Date.now() - (record.savedAt ?? 0) <= MAX_AGE_MS);
   try {
-    browserStorage()?.setItem(OWNER_KEY, userId);
+    browserStorage()?.setItem(LAST_SEEN_OWNER_KEY, userId);
   } catch {
     // Without the mark nothing goes to the disk.
   }
@@ -109,7 +109,7 @@ export function forgetLastSeen() {
   forgetInMemory();
   removeFromDisk(() => false);
   try {
-    browserStorage()?.removeItem(OWNER_KEY);
+    browserStorage()?.removeItem(LAST_SEEN_OWNER_KEY);
   } catch {
     // Blocked storage has no mark.
   }
@@ -163,7 +163,7 @@ export function editSeen<T>(key: string, value: T, toDisk?: ToDisk<T>) {
 /** False after a sign-out, in this tab or another one. Then nothing of the user goes to the disk. */
 export function mayKeepOnDisk(storage: SeenStorage | null = browserStorage()) {
   try {
-    return Boolean(owner) && storage?.getItem(OWNER_KEY) === owner;
+    return Boolean(owner) && storage?.getItem(LAST_SEEN_OWNER_KEY) === owner;
   } catch {
     return false;
   }
