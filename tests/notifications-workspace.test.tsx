@@ -5,6 +5,7 @@ import {
   INITIAL_NOTIFICATION_VIEW,
   type NotificationRow,
   notificationAction,
+  notificationFilters,
   type PendingQuestion,
   parseNotificationViewState,
   projectNotifications,
@@ -135,7 +136,7 @@ describe('notification attention projection', () => {
     expect(projection.updates).toEqual([]);
   });
 
-  test('dedupe uses durable identity, not title; counts and unread filters agree', () => {
+  test('dedupe uses durable identity, not title, and only new updates count', () => {
     const projection = projectNotifications({
       ...base,
       notifications: [
@@ -147,7 +148,7 @@ describe('notification attention projection', () => {
     expect(projection.updates).toHaveLength(2);
     expect(projection.count).toBe(1);
     expect(projection.unreadUpdates).toBe(1);
-    expect(filterNotificationItems(projection.updates, 'unread')).toHaveLength(1);
+    expect(projection.updates.filter((item) => item.unread)).toHaveLength(1);
   });
 
   test('navigation rejects arbitrary external links and preserves supported context', () => {
@@ -205,7 +206,32 @@ describe('notification attention projection', () => {
     ).toEqual({ filter: 'approval', scrollTop: 80, selectedId: 'approval:a1' });
   });
 
-  test('presentation uses semantic sections, meaningful buttons, and the shared counts', () => {
+  test('a filter shows only when it changes the list, and never with a count', () => {
+    const one = projectNotifications({ ...base, questions: [question()] });
+    expect(notificationFilters(one)).toEqual([]);
+    const two = projectNotifications({ ...base, questions: [question()], notifications: [notice()] });
+    expect(notificationFilters(two).map((filter) => filter.label)).toEqual(['All', 'Questions', 'Updates']);
+    expect(filterNotificationItems([...two.attention, ...two.updates], 'update')).toHaveLength(1);
+    // The old "unread" filter of an open tab falls back to every item.
+    expect(parseNotificationViewState('{"filter":"unread"}').filter).toBe('all');
+  });
+
+  test('an empty page says one thing and names no empty group', () => {
+    const html = renderToStaticMarkup(
+      <NotificationsView
+        projection={projectNotifications(base)}
+        onRead={async () => {}}
+        onDismiss={async () => {}}
+        onAction={() => {}}
+      />,
+    );
+    expect(html).toContain('caught up');
+    expect(html).not.toContain('Needs your attention');
+    expect(html).not.toContain('Filter notifications');
+    expect(html).not.toContain('Notification details');
+  });
+
+  test('presentation uses semantic sections and meaningful buttons', () => {
     const projection = projectNotifications({ ...base, questions: [question()], notifications: [notice()] });
     const html = renderToStaticMarkup(
       <NotificationsView
@@ -216,9 +242,10 @@ describe('notification attention projection', () => {
       />,
     );
     expect(html).toContain('Needs your attention');
-    expect(html).toContain('1 waiting on you · 1 unread updates');
+    expect(html).toContain('1 waiting on you, 1 unread updates');
     expect(html).toContain('Filter notifications');
     expect(html).toContain('Unread');
+    expect(html).not.toContain('Select a notification');
     expect(html).not.toContain('role="listbox"');
     expect(html).not.toContain('Approve</button>');
     expect(html).not.toContain('border-beam');

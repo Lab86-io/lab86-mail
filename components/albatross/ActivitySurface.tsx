@@ -13,23 +13,14 @@ interface OperationRow {
   _id: string;
   agent: 'user' | 'ai';
   tool: string;
-  surface: string;
   summary: string;
   /** Why it happened, when the change recorded a reason. */
   reason?: string;
-  target?: { kind?: string; id?: string; accountId?: string } | null;
   inverse?: { kind: string } | null;
   status: 'applied' | 'undoing' | 'undone' | 'undo_failed';
   error?: string;
   createdAt: number;
 }
-
-const SURFACE_LABEL: Record<string, string> = {
-  mail: 'Mail',
-  calendar: 'Calendar',
-  tasks: 'Tasks',
-  albatross: 'Albatross',
-};
 
 const STATUS_NOTE: Record<OperationRow['status'], string | null> = {
   applied: null,
@@ -39,7 +30,7 @@ const STATUS_NOTE: Record<OperationRow['status'], string | null> = {
 };
 
 function whoActed(row: OperationRow): string {
-  return row.agent === 'ai' ? 'Albatross did this' : 'You did this';
+  return row.agent === 'ai' ? 'Albatross' : 'You';
 }
 
 /** Days as datelines. A record of actions reads by the day they happened. */
@@ -65,20 +56,17 @@ function groupByDay(rows: OperationRow[]): Array<{ key: string; label: string; r
   }));
 }
 
-function whenActed(ms: number): string {
-  const date = new Date(ms);
-  const today = new Date().toDateString() === date.toDateString();
-  return today
-    ? date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+/** The day header names the day, so a row needs only the time. */
+function timeActed(ms: number): string {
+  return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 
 /**
  * Activity.
  *
  * Because Albatross can act on somebody's behalf, this page is not a settings
- * screen — it is the trust surface. What happened, who did it, which surface it
- * touched, and whether it can still be taken back.
+ * screen — it is the trust surface. What happened, who did it, and whether it
+ * can still be taken back.
  */
 export function ActivitySurface() {
   const { isAuthenticated } = useConvexAuth();
@@ -114,9 +102,6 @@ export function ActivitySurface() {
       <header className="border-b border-[var(--color-border)] px-5 py-3">
         <div className="mx-auto max-w-3xl">
           <h1 className="font-serif text-[17px] font-semibold tracking-tight">Activity</h1>
-          <p className="mt-0.5 text-[12px] text-[var(--color-text-faint)]">
-            Everything Albatross and you have changed, and what can still be taken back.
-          </p>
         </div>
       </header>
 
@@ -131,11 +116,7 @@ export function ActivitySurface() {
           {rows.length === 0 ? (
             <div className="mx-auto max-w-md py-20 text-center">
               <AlbatrossMark className="mx-auto size-10 text-[var(--color-text-faint)]" />
-              <h2 className="mt-4 font-serif text-[19px] font-semibold">Nothing has happened yet</h2>
-              <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
-                When Albatross sends something, books something, or changes something on your behalf, it is
-                written down here first.
-              </p>
+              <h2 className="mt-4 font-serif text-[19px] font-semibold">No changes yet</h2>
             </div>
           ) : (
             <div className="relative">
@@ -173,9 +154,7 @@ export function ActivitySurface() {
                             <p className="mt-0.5 text-[12.5px] text-[var(--color-text)]/80">{row.reason}</p>
                           ) : null}
                           <p className="mt-0.5 text-[12px] text-[var(--color-text-muted)]">
-                            {whoActed(row)} · {SURFACE_LABEL[row.surface] || row.surface} ·{' '}
-                            <span className="font-mono tabular-nums">{whenActed(row.createdAt)}</span>
-                            {row.target?.accountId ? ` · ${row.target.accountId}` : ''}
+                            {whoActed(row)}, <span className="tabular-nums">{timeActed(row.createdAt)}</span>
                           </p>
                           {STATUS_NOTE[row.status] ? (
                             <p
@@ -187,7 +166,7 @@ export function ActivitySurface() {
                               )}
                             >
                               {STATUS_NOTE[row.status]}
-                              {row.error ? ` — ${row.error}` : ''}
+                              {row.error ? `. ${row.error}` : ''}
                             </p>
                           ) : null}
                         </div>

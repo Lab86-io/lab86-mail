@@ -239,9 +239,6 @@
   gap: 6px;
   text-align: center;
 }
-.empty svg {
-  color: var(--color-success);
-}
 .list {
   display: grid;
   gap: 1px;
@@ -370,34 +367,8 @@
   margin-bottom: 12px;
   line-height: 1.6;
 }
-.preview {
-  margin-top: 24px;
-  padding-top: 18px;
-  border-top: var(--line);
-  overflow-wrap: anywhere;
-}
-.preview dl {
-  margin: 12px 0;
-  border: var(--line);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.preview dl > div {
-  padding: 7px 10px;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-.preview dl > div + div {
-  border-top: var(--line);
-}
-.preview dd {
-  font-weight: 500;
-}
 @container (max-width: 730px) {
-  .desk[data-reading="true"] > :is(header, nav, .rule, [data-views], small),
-  .preview {
+  .desk[data-reading="true"] > :is(header, nav, .rule, [data-views]) {
     display: none;
   }
   .work[data-detail="true"] .detail {

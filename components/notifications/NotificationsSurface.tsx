@@ -2,7 +2,7 @@
 
 import { useAuth } from '@clerk/nextjs';
 import { useMutation } from 'convex/react';
-import { ArrowUpRight, Bell, Check, ChevronRight, CircleHelp, Clock3, ShieldCheck } from 'lucide-react';
+import { Bell, CircleHelp, Clock3, ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Component, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
@@ -23,16 +23,15 @@ import { cn } from '@/lib/utils';
 import {
   filterNotificationItems,
   INITIAL_NOTIFICATION_VIEW,
-  NOTIFICATION_FILTERS,
   type NotificationAction,
   type NotificationFilter,
   type NotificationItem,
   type NotificationProjection,
   type NotificationViewState,
-  notificationFilterCounts,
+  notificationFilters,
   parseNotificationViewState,
 } from './model';
-import { type CurrentMove, useNotifications } from './useNotifications';
+import { useNotifications } from './useNotifications';
 
 const glyphs = { question: CircleHelp, approval: ShieldCheck, checkin: Clock3, update: Bell };
 
@@ -81,9 +80,7 @@ function ApprovalRowPills({ item }: { item: NotificationItem }) {
 
 export interface NotificationsViewProps {
   projection: NotificationProjection;
-  currentMove?: CurrentMove | null;
   isLoading?: boolean;
-  recentLimitReached?: boolean;
   storageKey?: string;
   onRead: (item: NotificationItem) => Promise<void>;
   onDismiss: (item: NotificationItem) => Promise<void>;
@@ -98,9 +95,7 @@ export interface NotificationsViewProps {
 /** Pure presentation is shared with synthetic browser verification. */
 export function NotificationsView({
   projection,
-  currentMove,
   isLoading = false,
-  recentLimitReached,
   storageKey,
   onRead,
   onDismiss,
@@ -200,10 +195,12 @@ export function NotificationsView({
 
   // Reading an update may remove it from an unread filter. Keep the selected
   // detail visible until the user goes back, without retaining stale contents.
-  const attention = filterNotificationItems([...attentionItems], view.filter);
-  const updates = filterNotificationItems(projection.updates, view.filter);
+  const filters = notificationFilters({ attention: attentionItems, updates: projection.updates });
+  // A filter whose last item is gone must not leave an empty list with no way out.
+  const activeFilter = filters.some((filter) => filter.value === view.filter) ? view.filter : 'all';
+  const attention = filterNotificationItems([...attentionItems], activeFilter);
+  const updates = filterNotificationItems(projection.updates, activeFilter);
   const visibleItems = [...attention, ...updates];
-  const counts = notificationFilterCounts(projection);
   const unreadUpdates = updates.filter((item) => item.unreadNotificationIds.length > 0);
 
   const applyFilter = (filter: NotificationFilter) => {
@@ -296,16 +293,13 @@ export function NotificationsView({
     }
   };
 
-  const section = (title: string, items: NotificationItem[], empty: string, action?: ReactNode) => (
-    <section aria-label={title}>
-      <div className="flex items-baseline justify-between gap-3 border-b border-[var(--color-border)] px-5 pb-2 pt-6">
-        <h2 className="text-[12px] font-semibold text-[var(--color-text-muted)]">
-          {title}
-          <span className="ml-2 font-normal tabular-nums text-[var(--color-text-faint)]">{items.length}</span>
-        </h2>
-        {action}
-      </div>
-      {items.length ? (
+  const section = (title: string, items: NotificationItem[], action?: ReactNode) =>
+    items.length ? (
+      <section aria-label={title}>
+        <div className="flex items-baseline justify-between gap-3 border-b border-[var(--color-border)] px-5 pb-2 pt-6">
+          <h2 className="text-[12px] font-semibold text-[var(--color-text-muted)]">{title}</h2>
+          {action}
+        </div>
         <ul>
           {items.map((item) => {
             const Glyph = glyphs[item.kind];
@@ -324,7 +318,7 @@ export function NotificationsView({
                   onClick={() => openItem(item)}
                   onKeyDown={(event) => onRowKey(event, item.id)}
                   className={cn(
-                    'group flex min-h-20 w-full items-start gap-3 rounded-ui px-5 py-4 text-left transition-colors hover:bg-[var(--color-hover-soft)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)]',
+                    'flex min-h-14 w-full items-start gap-3 rounded-ui px-5 py-3 text-left transition-colors hover:bg-[var(--color-hover-soft)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)]',
                     selected?.id === item.id && 'bg-[var(--color-accent-soft)]',
                   )}
                 >
@@ -340,47 +334,35 @@ export function NotificationsView({
                     >
                       {item.title}
                     </span>
+                    <span className="sr-only">{item.source}</span>
                     {item.approval ? (
                       <ApprovalRowWords item={item} />
-                    ) : (
-                      <span className="mt-1 block truncate text-[11.5px] text-[var(--color-text-faint)]">
+                    ) : item.context ? (
+                      <span className="mt-1 block truncate text-[11.5px] text-[var(--color-text-muted)]">
                         {item.context}
                       </span>
-                    )}
-                    <span className="mt-2 block text-[10.5px] text-[var(--color-text-faint)]">
-                      {item.source}
-                      {item.createdAt ? (
-                        <>
-                          {' '}
-                          ·{' '}
-                          <time dateTime={new Date(item.createdAt).toISOString()}>
-                            {timeLabel(item.createdAt)}
-                          </time>
-                        </>
-                      ) : null}
-                    </span>
+                    ) : item.kind === 'update' && item.createdAt ? (
+                      <time
+                        dateTime={new Date(item.createdAt).toISOString()}
+                        className="mt-1 block text-[11.5px] text-[var(--color-text-muted)]"
+                      >
+                        {timeLabel(item.createdAt)}
+                      </time>
+                    ) : null}
                   </span>
                   {item.unread ? (
                     <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[var(--color-text)]">
                       <span className="sr-only">Unread</span>
                     </span>
-                  ) : (
-                    <ChevronRight
-                      className="mt-0.5 size-3.5 shrink-0 text-[var(--color-text-faint)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-                      aria-hidden
-                    />
-                  )}
+                  ) : null}
                 </button>
                 <ApprovalRowPills item={item} />
               </li>
             );
           })}
         </ul>
-      ) : (
-        <p className="px-5 py-7 text-[12px] leading-relaxed text-[var(--color-text-muted)]">{empty}</p>
-      )}
-    </section>
-  );
+      </section>
+    ) : null;
 
   return (
     <div
@@ -392,48 +374,43 @@ export function NotificationsView({
         <p className="sr-only" aria-live="polite">
           {isLoading
             ? 'Finding what needs you…'
-            : `${projection.attention.length} waiting on you · ${projection.unreadUpdates} unread updates`}
+            : `${projection.attention.length} waiting on you, ${projection.unreadUpdates} unread updates`}
         </p>
-        <fieldset className="flex min-w-0 flex-wrap items-center gap-1 border-0 p-0">
-          <legend className="sr-only">Filter notifications</legend>
-          {NOTIFICATION_FILTERS.map((filter) => {
-            const active = view.filter === filter.value;
-            return (
-              <button
-                key={filter.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => applyFilter(filter.value)}
-                className={cn(
-                  'flex h-9 items-center gap-1.5 rounded-ui px-3 text-[12px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)]',
-                  active
-                    ? 'bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]'
-                    : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover-soft)] hover:text-[var(--color-text)]',
-                )}
-              >
-                {filter.label}
-                <span
+        {filters.length ? (
+          <fieldset className="flex min-w-0 flex-wrap items-center gap-1 border-0 p-0">
+            <legend className="sr-only">Filter notifications</legend>
+            {filters.map((filter) => {
+              const active = activeFilter === filter.value;
+              return (
+                <button
+                  key={filter.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => applyFilter(filter.value)}
                   className={cn(
-                    'min-w-5 rounded-ui px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums',
-                    filter.value === 'question' || filter.value === 'checkin'
-                      ? 'bg-[var(--color-accent-2-soft)] text-[var(--color-accent-2)]'
-                      : filter.value === 'approval'
-                        ? 'bg-[var(--color-accent-3-soft)] text-[var(--color-accent-3)]'
-                        : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]',
+                    'flex h-9 items-center gap-1.5 rounded-ui px-3 text-[12px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)]',
+                    active
+                      ? 'bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]'
+                      : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover-soft)] hover:text-[var(--color-text)]',
                   )}
                 >
-                  {isLoading ? '–' : counts[filter.value]}
-                </span>
-              </button>
-            );
-          })}
-        </fieldset>
+                  {filter.label}
+                </button>
+              );
+            })}
+          </fieldset>
+        ) : null}
         {onOpenActivity && (
           <Button variant="outline" size="sm" onClick={onOpenActivity} className="ml-auto shrink-0">
-            Activity history <ArrowUpRight className="size-3.5" aria-hidden />
+            Activity
           </Button>
         )}
       </header>
+      {error && !selected ? (
+        <p role="alert" className="px-5 pt-3 text-[12px] text-[var(--color-danger)] sm:px-7">
+          {error}
+        </p>
+      ) : null}
       <div className="flex min-h-0 flex-1">
         <div
           ref={listRef}
@@ -446,79 +423,62 @@ export function NotificationsView({
             viewRef.current = { ...viewRef.current, scrollTop };
           }}
           className={cn(
-            'min-h-0 w-full shrink-0 overflow-y-auto overscroll-contain lg:block lg:w-[min(42%,440px)] lg:border-r lg:border-[var(--color-border)]',
-            selected && 'hidden',
+            'min-h-0 w-full shrink-0 overflow-y-auto overscroll-contain',
+            selected && 'hidden lg:block lg:w-[min(42%,440px)] lg:border-r lg:border-[var(--color-border)]',
           )}
         >
-          {isLoading ? (
-            <div role="status" className="space-y-6 px-5 py-8">
-              <span className="sr-only">Loading notifications</span>
-              {[0, 1, 2, 3, 4].map((key) => (
-                <div key={key} className="space-y-2">
-                  <div className="h-3 w-4/5 rounded bg-[var(--color-control)]" />
-                  <div className="h-2.5 w-1/2 rounded bg-[var(--color-control)]" />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <>
-              {section(
-                'Needs your attention',
-                attention,
-                view.filter === 'all'
-                  ? 'Nothing needs you right now.'
-                  : 'No waiting items match this filter.',
-              )}
-              {section(
-                'Updates',
-                updates,
-                view.filter === 'all'
-                  ? 'No new updates. Your history lives in Activity.'
-                  : 'No updates match this filter.',
-                unreadUpdates.length > 0 ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void perform(async () => {
-                        for (const item of unreadUpdates) await onRead(item);
-                      }, 'Could not mark these updates read. They are still unread.')
-                    }
-                    className="text-[11.5px] text-[var(--color-text-muted)] underline-offset-2 hover:text-[var(--color-text)] hover:underline disabled:opacity-60"
-                  >
-                    Mark all read
-                  </button>
-                ) : null,
-              )}
-              <div className="space-y-3 px-5 py-6 text-[11px] text-[var(--color-text-faint)]">
-                {recentLimitReached && (
-                  <p>Showing your 100 most recent deliveries, plus pending decisions.</p>
-                )}
-                {onOpenActivity && (
-                  <Button variant="ghost" size="sm" onClick={onOpenActivity} className="-ml-2 h-11">
-                    View Activity history <ArrowUpRight className="size-3.5" aria-hidden />
-                  </Button>
-                )}
+          <div className={cn(!selected && 'mx-auto max-w-3xl')}>
+            {isLoading ? (
+              <div role="status" className="space-y-6 px-5 py-8">
+                <span className="sr-only">Loading notifications</span>
+                {[0, 1, 2, 3, 4].map((key) => (
+                  <div key={key} className="space-y-2">
+                    <div className="h-3 w-4/5 rounded bg-[var(--color-control)]" />
+                    <div className="h-2.5 w-1/2 rounded bg-[var(--color-control)]" />
+                  </div>
+                ))}
               </div>
-            </>
-          )}
+            ) : (
+              <>
+                {visibleItems.length ? null : (
+                  <p className="px-5 py-16 text-center font-serif text-[20px]">You’re caught up.</p>
+                )}
+                {section('Needs your attention', attention)}
+                {section(
+                  'Updates',
+                  updates,
+                  unreadUpdates.length > 0 ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void perform(async () => {
+                          for (const item of unreadUpdates) await onRead(item);
+                        }, 'Could not mark these updates read. They are still unread.')
+                      }
+                      className="text-[11.5px] text-[var(--color-text-muted)] underline-offset-2 hover:text-[var(--color-text)] hover:underline disabled:opacity-60"
+                    >
+                      Mark all read
+                    </button>
+                  ) : null,
+                )}
+              </>
+            )}
+          </div>
         </div>
-        <section
-          ref={detailRef}
-          tabIndex={-1}
-          aria-label="Notification details"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              goBack();
-            }
-          }}
-          className={cn(
-            'min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain outline-none lg:block',
-            !selected && 'hidden',
-          )}
-        >
-          {selected ? (
+        {selected ? (
+          <section
+            ref={detailRef}
+            tabIndex={-1}
+            aria-label="Notification details"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                goBack();
+              }
+            }}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain outline-none"
+          >
             <div className="mx-auto flex min-h-full max-w-[720px] flex-col px-5 py-5 sm:px-8 sm:py-7">
               <Button
                 variant="ghost"
@@ -528,23 +488,15 @@ export function NotificationsView({
               >
                 Back to notifications
               </Button>
-              <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--color-text-muted)]">
-                {selected.source}
-                {selected.attention && !selected.approval && (
-                  <span className="border-l border-[var(--color-border)] pl-2 normal-case tracking-normal">
-                    Waiting on you
-                  </span>
-                )}
-              </div>
-              <h2 className="mt-3 text-[22px] font-medium leading-snug tracking-tight text-[var(--color-text)]">
+              <h2 className="text-[22px] font-medium leading-snug tracking-tight text-[var(--color-text)]">
                 {selected.title}
               </h2>
-              {selected.approval ? null : (
+              {selected.approval || !selected.context ? null : (
                 <p className="mt-3 text-[12px] leading-relaxed text-[var(--color-text-muted)]">
                   {selected.context}
                 </p>
               )}
-              {selected.createdAt && (
+              {selected.kind === 'update' && selected.createdAt && (
                 <time
                   className="mt-1 text-[11px] text-[var(--color-text-faint)]"
                   dateTime={new Date(selected.createdAt).toISOString()}
@@ -552,15 +504,14 @@ export function NotificationsView({
                   {timeLabel(selected.createdAt)}
                 </time>
               )}
-              <p className="my-7 whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-[var(--color-text)]">
-                {selected.approval ? approvalDetailParts(selected.body).what || selected.body : selected.body}
-              </p>
-              {selected.attention && !selected.approval && (
-                <p className="mb-5 border-l-2 border-[var(--color-border-strong)] pl-3 text-[12px] leading-relaxed text-[var(--color-text-muted)]">
-                  Opening this does not resolve it. It stays here until you handle it.
+              {selected.body ? (
+                <p className="mt-5 whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-[var(--color-text)]">
+                  {selected.approval
+                    ? approvalDetailParts(selected.body).what || selected.body
+                    : selected.body}
                 </p>
-              )}
-              <div className="mt-auto border-t border-[var(--color-border)] pt-5">
+              ) : null}
+              <div className="mt-6">
                 {error && (
                   <div role="alert" className="mb-4 text-[12px] text-[var(--color-danger)]">
                     {error}{' '}
@@ -597,7 +548,6 @@ export function NotificationsView({
                       }
                     >
                       {selected.actionLabel}
-                      <ArrowUpRight className="size-4" aria-hidden />
                     </Button>
                   )}
                   {!selected.attention && selected.notificationIds.length > 0 && (
@@ -614,50 +564,14 @@ export function NotificationsView({
                         }, 'Could not dismiss this update. It is still here.')
                       }
                     >
-                      Dismiss update
+                      Dismiss
                     </Button>
                   )}
                 </div>
               </div>
             </div>
-          ) : (
-            <div className="flex min-h-full flex-col items-center justify-center px-8 py-12 text-center">
-              <Check className="mb-5 size-6 text-[var(--color-text-faint)]" aria-hidden />
-              <p className="font-serif text-[22px] text-[var(--color-text)]">
-                {projection.count ? 'A little attention goes a long way.' : 'You’re caught up.'}
-              </p>
-              <p className="mt-2 max-w-xs text-[12px] leading-relaxed text-[var(--color-text-muted)]">
-                Select a notification to see its context and next step.
-              </p>
-              {currentMove && (
-                <button
-                  type="button"
-                  className="mt-8 max-w-sm border-t border-[var(--color-border)] pt-5 text-left focus-visible:outline-2 focus-visible:outline-[var(--color-ring)]"
-                  onClick={() =>
-                    void perform(async () => {
-                      await onAction({ kind: 'work', workId: currentMove.workId });
-                    }, 'Could not open your next step.')
-                  }
-                >
-                  <span className="text-[11px] font-medium text-[var(--color-text-muted)]">
-                    When you’re ready
-                  </span>
-                  <span className="mt-2 block text-[13px] font-medium">
-                    {currentMove.stepTitle} <ArrowUpRight className="inline size-3.5" aria-hidden />
-                  </span>
-                  <span className="mt-1 block text-[11px] text-[var(--color-text-muted)]">
-                    {currentMove.workTitle}
-                  </span>
-                </button>
-              )}
-              {error && (
-                <p role="alert" className="mt-4 text-[12px] text-[var(--color-danger)]">
-                  {error}
-                </p>
-              )}
-            </div>
-          )}
-        </section>
+          </section>
+        ) : null}
       </div>
     </div>
   );

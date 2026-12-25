@@ -47,7 +47,9 @@ export interface NotificationItem {
   kind: 'question' | 'approval' | 'checkin' | 'update';
   title: string;
   body: string;
+  /** What the item belongs to. Empty when the title says it. */
   context: string;
+  /** The kind in one word, for the Needs you page. */
   source: string;
   createdAt?: number;
   attention: boolean;
@@ -151,7 +153,7 @@ export function projectNotifications(input: {
       id,
       kind: 'question',
       title: row.question.prompt,
-      body: row.question.reason || 'Your answer helps Albatross choose the next step.',
+      body: row.question.reason || '',
       context: `${row.work?.title || row.work?.rawText || row.project?.title || row.routine?.title || 'Albatross'}${closed ? ' · you put this down' : ''}`,
       source: 'Question',
       createdAt: row.question.createdAt,
@@ -164,7 +166,7 @@ export function projectNotifications(input: {
         : row.routine?.areaId || row.project?.areaId
           ? { kind: 'area', areaId: (row.routine?.areaId || row.project?.areaId)! }
           : { kind: 'albatrosses' },
-      actionLabel: 'Answer in Albatross',
+      actionLabel: 'Answer',
     });
   }
   for (const row of input.approvals) {
@@ -201,7 +203,7 @@ export function projectNotifications(input: {
       kind: 'checkin',
       title: 'Close the loop on your day',
       body: 'What moved today? What would you like to do tomorrow?',
-      context: row.localDate,
+      context: '',
       source: 'Daily check-in',
       createdAt: row.createdAt,
       attention: true,
@@ -245,12 +247,7 @@ export function projectNotifications(input: {
       kind: 'update',
       title: row.title,
       body: row.body,
-      context:
-        row.type === 'work_question'
-          ? 'Albatross update'
-          : row.type === 'agent_error'
-            ? 'Agent update'
-            : 'Albatross',
+      context: '',
       source: row.type === 'brief_ready' ? 'Brief' : row.type === 'agent_error' ? 'Agent' : 'Update',
       createdAt: row.createdAt,
       attention: false,
@@ -258,7 +255,7 @@ export function projectNotifications(input: {
       notificationIds: [row._id],
       unreadNotificationIds: unreadStatus(row.status) ? [row._id] : [],
       action,
-      actionLabel: action?.kind === 'today' ? 'Open Today' : 'Open context',
+      actionLabel: action?.kind === 'today' ? 'Open Today' : 'Open',
     });
   }
   const attention = [...items.values()].filter((row) => row.attention);
@@ -269,7 +266,7 @@ export function projectNotifications(input: {
   return { attention, updates, unreadUpdates, count: attention.length + unreadUpdates };
 }
 
-export type NotificationFilter = 'all' | 'unread' | 'question' | 'approval' | 'checkin';
+export type NotificationFilter = 'all' | 'question' | 'approval' | 'checkin' | 'update';
 export interface NotificationViewState {
   filter: NotificationFilter;
   selectedId: string | null;
@@ -286,7 +283,7 @@ export function parseNotificationViewState(raw: string | null): NotificationView
     const value = JSON.parse(raw || 'null');
     if (!value || typeof value !== 'object') return INITIAL_NOTIFICATION_VIEW;
     return {
-      filter: ['all', 'unread', 'question', 'approval', 'checkin'].includes(value.filter)
+      filter: ['all', 'question', 'approval', 'checkin', 'update'].includes(value.filter)
         ? value.filter
         : 'all',
       selectedId:
@@ -299,30 +296,21 @@ export function parseNotificationViewState(raw: string | null): NotificationView
 }
 
 export function filterNotificationItems(items: NotificationItem[], filter: NotificationFilter) {
-  return items.filter(
-    (item) =>
-      filter === 'all' || (filter === 'unread' ? item.unread || item.attention : item.kind === filter),
-  );
+  return items.filter((item) => filter === 'all' || item.kind === filter);
 }
 
-export const NOTIFICATION_FILTERS: ReadonlyArray<{ value: NotificationFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'unread', label: 'Needs you' },
+const NOTIFICATION_FILTERS: ReadonlyArray<{ value: NotificationFilter; label: string }> = [
   { value: 'question', label: 'Questions' },
   { value: 'approval', label: 'Approvals' },
   { value: 'checkin', label: 'Check-ins' },
+  { value: 'update', label: 'Updates' },
 ];
 
-/** How many items each filter would show. The header filter prints these. */
-export function notificationFilterCounts(
-  projection: NotificationProjection,
-): Record<NotificationFilter, number> {
+/** The filters that change the list. One kind of item needs no filter. */
+export function notificationFilters(
+  projection: Pick<NotificationProjection, 'attention' | 'updates'>,
+): ReadonlyArray<{ value: NotificationFilter; label: string }> {
   const items = [...projection.attention, ...projection.updates];
-  return {
-    all: items.length,
-    unread: filterNotificationItems(items, 'unread').length,
-    question: filterNotificationItems(items, 'question').length,
-    approval: filterNotificationItems(items, 'approval').length,
-    checkin: filterNotificationItems(items, 'checkin').length,
-  };
+  const present = NOTIFICATION_FILTERS.filter((filter) => items.some((item) => item.kind === filter.value));
+  return present.length > 1 ? [{ value: 'all', label: 'All' }, ...present] : [];
 }
