@@ -341,7 +341,7 @@ function TeachChat() {
           placeholder={messages.length ? 'Reply…' : 'Name a part of your life…'}
           onSubmit={submit}
           maxHeight={140}
-          className="border-[var(--color-control-border)] bg-[var(--color-control)] shadow-[var(--shadow-control)]"
+          className="bg-[var(--color-control)] shadow-[var(--shadow-control)]"
         >
           <PromptInputActions className="justify-end pt-1">
             <Button

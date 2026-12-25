@@ -37,8 +37,14 @@ export async function enqueueOutbox(
 }
 export const cancelOutbox = (userId: string, key: string) =>
   convexMutation<boolean>(outbox.cancel, { userId, key });
-export const outboxStatus = (userId: string, key: string) =>
-  convexQuery<OutboxReceipt>(outbox.status, { userId, key });
+/** `held` is false when the outbox has no record of this send: it did not arrive, or its record is too old. */
+export async function outboxStatus(userId: string, key: string) {
+  const answer = await convexQuery<Partial<OutboxReceipt> & { status: string }>(outbox.status, {
+    userId,
+    key,
+  });
+  return { ...answer, held: answer.status !== 'unknown' || Boolean(answer.id) };
+}
 export const claimOutbox = (userId: string, key: string) =>
   convexMutation<{ url: string } | null>(outbox.claim, { userId, key });
 export const completeOutbox = (

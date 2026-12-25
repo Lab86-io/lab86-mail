@@ -1600,7 +1600,7 @@ function columnName(index: number) {
   return out;
 }
 
-function DocumentHistory({
+export function DocumentHistory({
   documentId,
   currentRevision,
   blocked,
@@ -1686,9 +1686,10 @@ function DocumentHistory({
                   timeStyle: 'medium',
                 })}
               </time>
-              {revision.revision === currentRevision ? (
-                <span className="text-[var(--color-text-muted)]">Current</span>
-              ) : null}
+              {/* Two saves in one second have the same time and the same words. The number tells them apart. */}
+              <span className="shrink-0 text-[var(--color-text-muted)]">
+                {revision.revision === currentRevision ? 'Current' : `Version ${revision.revision}`}
+              </span>
             </div>
             <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
               {revisionLine(revision.actor, revision.reason)}
@@ -1699,8 +1700,13 @@ function DocumentHistory({
                 variant="outline"
                 size="xs"
                 disabled={blocked || restore.isPending}
+                aria-label={`Restore version ${revision.revision}`}
                 onClick={() => {
-                  if (window.confirm('Restore this version? Your current version stays in this list.'))
+                  if (
+                    window.confirm(
+                      `Restore version ${revision.revision}? Your current version stays in this list.`,
+                    )
+                  )
                     restore.mutate(revision.revision);
                 }}
               >

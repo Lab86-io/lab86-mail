@@ -9,6 +9,7 @@ import {
   needsYouFlagFor,
   type ObligationView,
 } from '@/lib/obligations/contract';
+import { startOfLocalDay } from '@/lib/obligations/rules';
 import { decodeMailText, dedupeSnippet, shortFrom } from '@/lib/shared/format';
 import { stripLoneSurrogates, truncateText } from '@/lib/shared/text';
 import type { WidgetContext } from './session';
@@ -257,18 +258,20 @@ function rowFromObligation(item: ObligationView, thread?: ThreadRow): WidgetInbo
 }
 
 /** When a row is due, for the order. A day without a time counts as the end of it. */
-function dueOrder(row: WidgetInboxRow, at: number): number {
+function dueOrder(row: WidgetInboxRow, at: number, endOfToday: number): number {
   if (row.dueAt) return row.dueAt;
-  if (row.due === 'today') return at + 12 * HOUR;
+  if (row.due === 'today') return endOfToday;
   if (row.due === 'soon') return at + 96 * HOUR;
   return Number.POSITIVE_INFINITY;
 }
 
-/** Due rows first, the earliest due date at the top. Then the newest mail. */
-export function orderReplies(rows: WidgetInboxRow[], at: number): WidgetInboxRow[] {
+/** Due rows first, the earliest due date at the top. Then the newest mail. Today ends in `timezone`. */
+export function orderReplies(rows: WidgetInboxRow[], at: number, timezone: string): WidgetInboxRow[] {
+  // 26 hours after a midnight is in the next day, also on a day of 25 hours.
+  const endOfToday = startOfLocalDay(startOfLocalDay(at, timezone) + 26 * HOUR, timezone) - 1;
   return [...rows].sort((left, right) => {
-    const leftDue = dueOrder(left, at);
-    const rightDue = dueOrder(right, at);
+    const leftDue = dueOrder(left, at, endOfToday);
+    const rightDue = dueOrder(right, at, endOfToday);
     if (leftDue !== rightDue) return leftDue < rightDue ? -1 : 1;
     return right.date - left.date;
   });
@@ -290,7 +293,10 @@ export interface WidgetInboxDependencies {
     limit: number;
   }): Promise<CategoryPage>;
   recent(input: { userId: string; accountId: string; limit: number }): Promise<CategoryPage>;
-  area(input: { userId: string; areaId: string; limit: number }): Promise<any[]>;
+  /** The newest conversations of an Area. `isDone` is false when it has more of them. */
+  area(input: { userId: string; areaId: string; limit: number }): Promise<{ page: any[]; isDone: boolean }>;
+  /** One conversation, or null when the server has no copy of it. */
+  thread(input: { userId: string; accountId: string; providerThreadId: string }): Promise<any>;
   senderNames(userId: string, rows: ThreadRow[]): Promise<ThreadRow[]>;
   now(): number;
 }
@@ -300,14 +306,13 @@ export const widgetInboxDefaults: WidgetInboxDependencies = {
   needsYou: (userId) => convexQuery<NeedsYouSnapshot>(api.obligationViews.snapshotFor, { userId }),
   category: (input) => convexQuery<CategoryPage>(api.mailCorpus.listSmartCategoryThreads, input),
   recent: (input) => convexQuery<CategoryPage>(api.mailCorpus.pageRecentCorpusThreads, input),
-  area: async ({ userId, areaId, limit }) => {
-    const result = await convexQuery<{ page: any[] }>(api.albatross.areaInbox, {
+  area: ({ userId, areaId, limit }) =>
+    convexQuery<{ page: any[]; isDone: boolean }>(api.albatross.areaInbox, {
       userId,
       areaId,
       paginationOpts: { numItems: limit, cursor: null },
-    });
-    return result.page;
-  },
+    }),
+  thread: (input) => convexQuery<any>(api.mailCorpus.getCorpusThread, input),
   senderNames: (userId, rows) => withContactNames(userId, rows, (row) => row.fromAddress, 'senderName'),
   now: () => Date.now(),
 };
@@ -334,8 +339,10 @@ async function scopedThreads(
 ): Promise<{ replies: ThreadRow[]; mail: ThreadRow[]; more: boolean }> {
   const limit = READ_LIMIT;
   if (scope.kind === 'area') {
-    const rows = (await deps.area({ userId, areaId: scope.id, limit })).map((row) => threadRow(row, at));
-    return { replies: rows.filter((row) => row.needsReply), mail: rows, more: false };
+    const { page, isDone } = await deps.area({ userId, areaId: scope.id, limit });
+    const rows = page.map((row) => threadRow(row, at));
+    // A reply can also wait in the older conversations, which this read does not have.
+    return { replies: rows.filter((row) => row.needsReply), mail: rows, more: !isDone };
   }
   const accountId = scope.kind === 'account' ? scope.id : undefined;
   const empty: CategoryPage = { items: [] };
@@ -354,6 +361,32 @@ async function scopedThreads(
     mail: mail.items.map((row) => threadRow(row, at)),
     more: Boolean(page.nextCursor || page.nextBefore),
   };
+}
+
+/**
+ * The replies of one account whose conversation is in the Inbox. An archived
+ * conversation keeps its open item in Needs you, and "Needs reply" shows each
+ * open item. One account shows its Inbox, as one Area does. A conversation
+ * that is not in the recent mail is read by itself, for the first rows only.
+ */
+async function repliesInInbox(
+  rows: WidgetInboxRow[],
+  recent: ThreadRow[],
+  userId: string,
+  at: number,
+  deps: WidgetInboxDependencies,
+): Promise<WidgetInboxRow[]> {
+  const known = new Map(recent.map((row) => [mailSourceKey(row.accountId, row.threadId), row]));
+  const kept = await Promise.all(
+    rows.map(async ({ accountId, threadId }, index) => {
+      const thread = known.get(mailSourceKey(accountId, threadId));
+      if (thread) return inInbox(thread);
+      if (index >= READ_LIMIT) return true;
+      const found = await deps.thread({ userId, accountId, providerThreadId: threadId });
+      return !found || inInbox(threadRow(found, at));
+    }),
+  );
+  return rows.filter((_, index) => kept[index]);
 }
 
 export async function loadWidgetInbox(
@@ -435,7 +468,10 @@ export async function loadWidgetInbox(
         : (await deps.senderNames(userId, read.replies.filter(visible))).map((row) =>
             rowFromThread(row, 'reply'),
           );
-  const ordered = dedupe(orderReplies(replies, at));
+  // Without the ledger no reply has a due time, so the zone changes nothing.
+  const sorted = dedupe(orderReplies(replies, at, snapshot?.timezone ?? 'UTC'));
+  const ordered =
+    ledger && scope.kind === 'account' ? await repliesInInbox(sorted, read.mail, userId, at, deps) : sorted;
 
   // A conversation that the user closed or put off today does not come back as new mail.
   const handled = new Set(

@@ -56,6 +56,7 @@ import {
   buildAttachmentPreviewItem,
   canEmbedAttachmentPreview,
 } from './attachment-preview';
+import { escapeHasAnotherOwner } from './escape-order';
 import { InlineComposer } from './InlineComposer';
 import { MailReasonDialog, useMailReason } from './JevMailDetails';
 import { blockSenderWithUndo, UnsubscribeDialog } from './UnsubscribeDialog';
@@ -167,8 +168,14 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   useEffect(() => {
     if (readAgain) void refetchFallbackThread();
   }, [readAgain, refetchFallbackThread]);
-  const gone = threadIsGone(liveAnswer, Boolean(fallbackThreadError));
-  const kept = useLastSeen<any>(seenKey, liveData || fallbackThreadData || undefined);
+  const gone = threadIsGone(liveAnswer, {
+    isNew: secondReadIsNew,
+    failed: Boolean(fallbackThreadError),
+    messageCount: fallbackThreadData?.messages?.length,
+  });
+  // An answer without messages is no thread, so it never replaces the text of an earlier visit.
+  const secondData = fallbackThreadData?.messages?.length ? fallbackThreadData : undefined;
+  const kept = useLastSeen<any>(seenKey, liveData || secondData);
   const data = gone ? undefined : kept;
   const isLoading = !data && (liveThread.status === 'pending' || fallbackThreadLoading);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
@@ -191,7 +198,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     document.body.style.overflow = 'hidden';
 
     const closePopout = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || escapeHasAnotherOwner(event)) return;
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
@@ -222,21 +229,29 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   }, [account, threadId, liveData]);
 
   const refetchSearch = () => queryClient.invalidateQueries({ queryKey: ['search'] });
-  const archive = useMutation({
-    mutationFn: async () => callTool<{ operationId?: string }>('archive_thread', { account, threadId }),
-    onSuccess: (result) => {
-      toastWithUndo('Archived', result?.operationId, { onUndone: refetchSearch });
+  // An answer can come after the user opened another thread. Each change names
+  // its thread, and it closes the reader only while the reader still shows it.
+  const shown = { account, threadId: threadId || '' };
+  const closeThread = (thread: typeof shown) => {
+    const now = useClientStore.getState();
+    if (now.selectedThreadId === thread.threadId && (now.threadAccount || now.account) === thread.account)
       setSelectedThread(null);
+  };
+  const archive = useMutation({
+    mutationFn: async (thread: typeof shown) => callTool<{ operationId?: string }>('archive_thread', thread),
+    onSuccess: (result, thread) => {
+      toastWithUndo('Archived', result?.operationId, { onUndone: refetchSearch });
+      closeThread(thread);
       refetchSearch();
     },
     onError: () => toast.error('Could not archive this thread. Try again.'),
   });
 
   const trash = useMutation({
-    mutationFn: async () => callTool<{ operationId?: string }>('trash_thread', { account, threadId }),
-    onSuccess: (result) => {
+    mutationFn: async (thread: typeof shown) => callTool<{ operationId?: string }>('trash_thread', thread),
+    onSuccess: (result, thread) => {
       toastWithUndo('Moved to Trash', result?.operationId, { onUndone: refetchSearch });
-      setSelectedThread(null);
+      closeThread(thread);
       refetchSearch();
     },
     onError: () => toast.error('Could not move this thread to Trash. Try again.'),
@@ -252,13 +267,12 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   const mailboxEmail =
     accountsQuery.data?.accounts?.find((row) => row.accountId === account)?.email || account || null;
   const block = useMutation({
-    mutationFn: async () =>
-      blockSenderWithUndo(
-        { account, threadId: threadId || '' },
-        { onUndone: () => queryClient.invalidateQueries({ queryKey: ['search'] }) },
-      ),
-    onSuccess: () => {
-      setSelectedThread(null);
+    mutationFn: async (thread: typeof shown) =>
+      blockSenderWithUndo(thread, {
+        onUndone: () => queryClient.invalidateQueries({ queryKey: ['search'] }),
+      }),
+    onSuccess: (_result, thread) => {
+      closeThread(thread);
       queryClient.invalidateQueries({ queryKey: ['search'] });
     },
     onError: (error: Error) => toast.error(error.message || 'Could not block this sender.'),
@@ -498,9 +512,10 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     );
   }
 
-  if (!data && (loadTimedOut || gone || (liveThread.status === 'error' && fallbackThreadError))) {
-    const detail =
-      fallbackThreadError instanceof Error
+  if (!data && (loadTimedOut || gone || (liveThread.status !== 'pending' && fallbackThreadError))) {
+    const detail = gone
+      ? 'This mailbox has no messages for this thread.'
+      : fallbackThreadError instanceof Error
         ? fallbackThreadError.message
         : liveThread.status === 'error'
           ? 'Albatross could not read this thread.'
@@ -581,10 +596,10 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
           {/* Trash stays out of the strip that holds Close: a one-slot miss
               must not throw mail away. */}
           <div className={SEGMENT_GROUP}>
-            <IconBtn title="Archive (e)" onClick={() => archive.mutate()}>
+            <IconBtn title="Archive (e)" onClick={() => archive.mutate(shown)}>
               <RowIcon icon={ArchiveIcon} size={14} />
             </IconBtn>
-            <IconBtn title="Trash (#)" onClick={() => trash.mutate()}>
+            <IconBtn title="Trash (#)" onClick={() => trash.mutate(shown)}>
               <RowIcon icon={DeleteIcon} size={14} />
             </IconBtn>
             <ItemMenu
@@ -600,7 +615,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
               className="w-56"
               onChanged={refetchSearch}
               onDone={(action) => {
-                if (action.id === 'remind') setSelectedThread(null);
+                if (action.id === 'remind') closeThread(shown);
               }}
               trigger={
                 <Button
@@ -621,7 +636,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
               <DropdownMenuItem
                 className="text-[12.5px]"
                 disabled={block.isPending}
-                onSelect={() => block.mutate()}
+                onSelect={() => block.mutate(shown)}
               >
                 Block sender
               </DropdownMenuItem>

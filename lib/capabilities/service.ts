@@ -12,12 +12,12 @@ import { rankCapabilities } from './rank';
 import type { CapabilityEvent, CapabilityFlag, CapabilityNeed, RankedCapability } from './types';
 
 // Reads the situation of one user and puts the catalogue in order for it.
-// Each read can fail alone: without the items there are no examples, and an
-// unknown connection state never claims that something is missing.
+// Each read can fail alone: without the items there are no examples, and a
+// connection that nobody could read is never called missing.
 
 const READ_MS = 4_000;
-/** Today and tomorrow, in any time zone. */
-const EVENT_WINDOW_MS = 48 * 60 * 60_000;
+/** Today and tomorrow, in any time zone. One of the two can have 25 hours. */
+const EVENT_WINDOW_MS = 49 * 60 * 60_000;
 const EVENT_LIMIT = 40;
 
 const MCP_NEEDS: Record<string, CapabilityNeed> = {
@@ -60,19 +60,24 @@ export const capabilityDefaults = {
 };
 export type CapabilityDependencies = typeof capabilityDefaults;
 
+/** What the user has. Null is a read that failed: what it would show counts as connected. */
 function connectedNeeds(
-  accounts: Array<{ provider: AccountProvider }>,
-  connections: Array<{ server: string; status: string }>,
-  drives: Array<{ status: string }>,
+  accounts: Array<{ provider: AccountProvider }> | null,
+  connections: Array<{ server: string; status: string }> | null,
+  drives: Array<{ status: string }> | null,
 ): CapabilityNeed[] {
-  const needs = new Set<CapabilityNeed>();
-  for (const { provider } of accounts) {
+  const needs = new Set<CapabilityNeed>([
+    ...(accounts ? [] : (['mailbox', 'calendar'] as const)),
+    ...(connections ? [] : Object.values(MCP_NEEDS)),
+    ...(drives ? [] : (['drive'] as const)),
+  ]);
+  for (const { provider } of accounts ?? []) {
     needs.add('mailbox');
     if (capabilitiesForProvider(provider).calendar) needs.add('calendar');
   }
-  for (const { server, status } of connections)
+  for (const { server, status } of connections ?? [])
     if (status === 'connected' && MCP_NEEDS[server]) needs.add(MCP_NEEDS[server]);
-  if (drives.some(({ status }) => status === 'connected')) needs.add('drive');
+  if (drives?.some(({ status }) => status === 'connected')) needs.add('drive');
   return [...needs];
 }
 
@@ -102,7 +107,7 @@ export async function loadCapabilities(
   return rankCapabilities({
     now,
     timezone: snapshot?.timezone || 'UTC',
-    connected: accounts && connections && drives ? connectedNeeds(accounts, connections, drives) : null,
+    connected: connectedNeeds(accounts, connections, drives),
     flags,
     items: snapshot?.enabled ? snapshot.items : [],
     // Without the user's zone, a clock time in a suggestion would be wrong.

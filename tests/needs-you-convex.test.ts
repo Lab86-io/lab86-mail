@@ -744,6 +744,43 @@ describe('user actions (act)', () => {
     expect((await rows(t))[0].state).toBe('open');
   });
 
+  test('the record says when the conversation has a mail that no check read yet', async () => {
+    const t = harness();
+    const id = await openReply(t);
+    const newerMail = async () => (await t.query(ob.get, { ...scope, id })).newerMail;
+    expect(await newerMail()).toBe(false);
+    // The own mail of the user asks nothing.
+    await mail(t, 'm2', 'One moment.', { from: 'Owner <owner@example.test>', at: NOW + 60_000 });
+    expect(await newerMail()).toBe(false);
+    await mail(t, 'm3', 'Please wait, the amount changed.', { at: NOW + 120_000 });
+    expect(await newerMail()).toBe(true);
+    // The item can keep its older question as the evidence after the check read the new mail.
+    await sync(t, {
+      latestMessageId: 'm3',
+      messages: [maya, { ...maya, id: 'm3', body: 'Please wait, the amount changed.' }],
+    });
+    expect((await rows(t))[0]).toMatchObject({ state: 'open', messageId: 'm1', sourceMessageId: 'm3' });
+    expect(await newerMail()).toBe(false);
+  });
+
+  test('an Undo that names one change does not take back the next one', async () => {
+    const t = harness();
+    const id = await openReply(t);
+    const done = await t.mutation(ob.act, { ...scope, id, action: 'done' });
+    await t.mutation(ob.act, { ...scope, id, action: 'undo', undoUntil: done.undoUntil });
+    setSystemTime(new Date(CLOCK + 2_000));
+    const until = CLOCK + 3_600_000;
+    const later = await t.mutation(ob.act, { ...scope, id, action: 'later', until });
+    expect(await t.mutation(ob.act, { ...scope, id, action: 'undo', undoUntil: done.undoUntil })).toEqual({
+      ok: false,
+      error: 'undo_changed',
+    });
+    expect((await rows(t))[0]).toMatchObject({ state: 'snoozed', snoozedUntil: until });
+    expect(
+      await t.mutation(ob.act, { ...scope, id, action: 'undo', undoUntil: later.undoUntil }),
+    ).toMatchObject({ ok: true, obligation: { state: 'open' } });
+  });
+
   test('a saved draft is kept for the current source message only', async () => {
     const t = harness();
     const id = await openReply(t);

@@ -2,16 +2,49 @@
    takes the accent and the field lifts from the page. The controls stand 8 px
    from the edge, so their corners and the corner of the field share a centre. */
 
-.prompt-field {
-  border: 1px solid var(--color-control-border);
-  box-shadow: var(--shadow-soft);
-  transition:
-    border-color var(--duration-normal) var(--ease-default),
-    box-shadow var(--duration-normal) var(--ease-default);
+/* The same order as Tailwind. This file can load before the global styles, and
+   the first file that names a layer sets its place. */
+@layer properties, theme, base, components, utilities;
+
+/* Defaults: a utility class from the caller wins over them. */
+@layer components {
+  .prompt-field {
+    border: 1px solid var(--color-control-border);
+    box-shadow: var(--shadow-soft);
+    transition:
+      border-color var(--duration-normal) var(--ease-default),
+      box-shadow var(--duration-normal) var(--ease-default);
+  }
+
+  .prompt-field:hover {
+    border-color: var(--color-border-strong);
+  }
+
+  .prompt-field__text {
+    min-height: 50px;
+    padding: 14px 16px 6px;
+    font-size: var(--chat-text, 14px);
+    line-height: 1.5;
+  }
+
+  .prompt-field__actions {
+    padding: var(--inset-field);
+    padding-top: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .prompt-field {
+      transition: none;
+    }
+  }
 }
 
-.prompt-field:hover {
-  border-color: var(--color-border-strong);
+/* Outside the layer: no class from a caller can hide the focus or the edge
+   that a person asks for with more contrast. */
+@media (prefers-contrast: more), (forced-colors: active) {
+  .prompt-field {
+    border-color: var(--color-border-strong);
+  }
 }
 
 .prompt-field:focus-within {
@@ -19,28 +52,4 @@
   box-shadow:
     0 0 0 3px color-mix(in oklab, var(--color-accent) 11%, transparent),
     var(--shadow-soft);
-}
-
-.prompt-field__text {
-  min-height: 50px;
-  padding: 14px 16px 6px;
-  font-size: var(--chat-text, 14px);
-  line-height: 1.5;
-}
-
-.prompt-field__actions {
-  padding: var(--inset-field);
-  padding-top: 4px;
-}
-
-@media (prefers-contrast: more), (forced-colors: active) {
-  .prompt-field {
-    border-color: var(--color-border-strong);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .prompt-field {
-    transition: none;
-  }
 }

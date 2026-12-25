@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { suitsWideFrame } from '../lib/mail/art-frame';
 import { ART_STYLES } from '../lib/mail/art-style';
 import { dailyArtCandidates, getDailyArt, highResolutionArtUrl } from '../lib/mail/daily-art';
 import { ART_POOL } from '../lib/mail/daily-art-pool';
@@ -50,6 +51,18 @@ describe('daily art image URLs', () => {
     expect(art.fallbacks).toHaveLength(2);
     expect(art.fallbackArt).toHaveLength(2);
     expect(art.title).toBe('');
+  });
+
+  test('a museum without a wide work never gives the picture of the day', () => {
+    const wide = ART_POOL.find(suitsWideFrame)!;
+    const other = ART_POOL.find((piece) => piece.source !== wide.source)!;
+    const tall = { ...other, sourceUrl: 'https://example.test/not-measured' };
+    for (const pool of [
+      [wide, tall],
+      [tall, wide],
+    ])
+      for (let day = 0; day < 14; day += 1)
+        expect(getDailyArt(Date.UTC(2026, 0, 1 + day), pool).sourceUrl).toBe(wide.sourceUrl);
   });
 
   test('ships a deeper catalog with image palettes, provenance and four working sources', () => {

@@ -133,7 +133,8 @@ export function BriefSourceLine({
   // A healthy brief has no line, and no empty space for one.
   const line =
     health.data && hasSourceLine(health.data) ? <BriefSourceLineView health={health.data} /> : null;
-  const unknown = health.isError && !health.data;
+  // A failed check keeps the last answer. That answer can be healthy and old, so the failure shows too.
+  const unknown = health.isError;
   if (!line && !unknown && !notes.length && !staleNote && !lead) return null;
   return (
     <div className={cn('flex flex-col gap-1', className)}>

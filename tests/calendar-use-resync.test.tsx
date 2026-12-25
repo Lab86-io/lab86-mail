@@ -256,6 +256,40 @@ describe('useCalendarResync', () => {
     expect(latest?.error).toBeNull();
   });
 
+  test('a focus that starts no sync keeps the failure, and the next sync that works clears it', async () => {
+    const host = fakeHost();
+    host.responses.push({ status: 200, body: { ok: true, started: true, lastSyncedAt: T0 - 10 * MIN } });
+    const { update } = await mount(host, [ready('a', T0 - 10 * MIN)]);
+    const failed = { ...ready('a', T0 - 10 * MIN), status: 'error', updatedAt: T0 + 2_000 };
+    await update([failed], T0 + 3_000);
+    expect(latest?.error).toEqual({ kind: 'failed' });
+    host.clock = T0 + VIEW_OPEN_CLIENT_DEBOUNCE_MS;
+    host.responses.push({ status: 200, body: { ok: true, started: false, lastSyncedAt: T0 - 10 * MIN } });
+    await act(async () => host.viewOpen?.());
+    expect(host.requests).toHaveLength(2);
+    expect(latest?.error).toEqual({ kind: 'failed' });
+    // The server starts the next sync. This page did not ask for it.
+    await update([{ ...failed, status: 'syncing' }], T0 + 60_000);
+    expect(latest?.active).toBe(true);
+    await update([ready('a', T0 + 61_000)], T0 + 62_000);
+    expect(latest?.active).toBe(false);
+    expect(latest?.error).toBeNull();
+  });
+
+  test('a later sync that works also clears a manual request that failed', async () => {
+    const host = fakeHost();
+    host.responses.push({ status: 200, body: { ok: true, started: false, lastSyncedAt: T0 - 2 * MIN } });
+    host.responses.push({ status: 500, body: { ok: false, error: 'down' } });
+    const states = [ready('a', T0 - 2 * MIN)];
+    const { update } = await mount(host, states);
+    await act(async () => latest?.resync('manual_http'));
+    expect(latest?.error).toEqual({ kind: 'failed' });
+    await update(states, T0 + 1_000);
+    expect(latest?.error).toEqual({ kind: 'failed' });
+    await update([ready('a', T0 + 60_000)], T0 + 61_000);
+    expect(latest?.error).toBeNull();
+  });
+
   test('an account whose last update failed is a failure without a request from this page', async () => {
     const host = fakeHost();
     const view = await mount(host, [ready('a', T0 - MIN, { status: 'error' }), ready('b', T0 - MIN)]);

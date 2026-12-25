@@ -5,7 +5,8 @@
  */
 const ADDRESS = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;
 // Only endings that a person reads as a web address. "Ph.D" and "Inc.co" stay names.
-const DOMAIN = /\b((?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co\.uk|bank|app|dev))\b/i;
+// A country can follow the ending: "example.com.au" is one address, not "example.com".
+const DOMAIN = /\b((?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co\.uk|bank|app|dev)(?:\.[a-z]{2}\b)?)\b/i;
 
 /** The last two labels: enough to compare mail.shop.example.com with example.com. */
 function site(domain: string): string {

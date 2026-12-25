@@ -38,7 +38,7 @@ import {
 } from '@/components/ai-elements/confirmation';
 import { MailNav } from '@/components/inbox/MailNav';
 import { toastWithUndo, undoMailOperation } from '@/components/inbox/mail-undo-toast';
-import { ItemMenu, mailRowButtons } from '@/components/item-actions/ItemMenu';
+import { ItemMenu, isTouchScreen, mailRowButtons } from '@/components/item-actions/ItemMenu';
 import { OrbitRing } from '@/components/loading-ui/orbit-ring';
 import { Ring } from '@/components/loading-ui/ring';
 import { threadHeadKey } from '@/components/loading-ui/thread-opening';
@@ -72,6 +72,7 @@ import { useClientStore } from '@/lib/client-state';
 import { mailSubject } from '@/lib/item-actions/subjects';
 import { isAttentionView } from '@/lib/jev/contract';
 import { LIST_PREFETCH_MARGIN_PX, shouldRequestNextPage } from '@/lib/mail/list-pagination';
+import { takeRowsOut } from '@/lib/mail/optimistic-move';
 import { resolveAccountScopedQuery } from '@/lib/mail/search/account-scope';
 import { DEFAULT_MAIL_QUERY } from '@/lib/mail/search/constants';
 import { focusMailResult, registerMailSearchFocus } from '@/lib/mail/search/focus-contract';
@@ -81,6 +82,7 @@ import { peekSenderLogo, resolveSenderLogo, senderLogoDomain } from '@/lib/mail/
 import { groupSenderEmailsByAccount } from '@/lib/mail/sender-photo-groups';
 import { labelsForSmartCategory, SMART_CATEGORY_LABELS } from '@/lib/mail/smart-categories';
 import { mailThreadKey } from '@/lib/obligations/surfaces';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import {
   categoricalColor,
   decodeMailText,
@@ -94,7 +96,7 @@ import {
 import { type BulkMoveResponse, bulkMailMessages, runBulkMove } from '@/lib/shell/bulk-mail';
 import { type BulkTriageResponse, bulkTriageMessage, runBulkTriage } from '@/lib/shell/bulk-triage';
 import { type FrameRow, mailFrameList } from '@/lib/shell/frame-rows';
-import { editSeen, rememberSeen } from '@/lib/shell/last-seen';
+import { rememberSeen } from '@/lib/shell/last-seen';
 import { accountsForDisk, mailRowsForDisk } from '@/lib/shell/last-seen-rules';
 import { cn } from '@/lib/utils';
 
@@ -145,6 +147,14 @@ export function liveReach(live: ThreadRow[] | undefined, more = false): number {
   if (!live?.length) return 0;
   return more || live.length >= LIVE_ROW_LIMIT ? Math.min(...live.map(dateOf)) : 0;
 }
+
+/**
+ * Has a row that was in the live list, and is not there now, left the list? Yes
+ * when the live list still covers its date. A full list can cut between two rows
+ * of its last date, and then nobody can tell. Such a row stays: an archived row
+ * that shows until the next refresh is better than a mail that nobody sees.
+ */
+export const leftLiveList = (row: ThreadRow, reaches: number) => !reaches || dateOf(row) > reaches;
 
 /**
  * The live rows, then the rows of the HTTP pages that the live answer does not
@@ -551,7 +561,7 @@ export function Inbox() {
       pageList,
       rowKey,
       !smartCategory,
-      (row) => keys.has(rowKey(row)) && dateOf(row) >= reaches,
+      (row) => keys.has(rowKey(row)) && leftLiveList(row, reaches),
     );
   }, [data, liveItems, liveHasMore, pageList, rowKey, smartCategory]);
   // The same list as last time stays readable while the new one loads. A
@@ -622,9 +632,10 @@ export function Inbox() {
   // an empty live result alone must not flash "Nothing here" while the HTTP
   // page (which can still backfill brand-new accounts) is in flight.
   // Before the accounts arrive nobody knows whether a mailbox is connected.
+  // A search that failed says so at once: the live answer can still be far away.
   const showInitialLoading =
     !items.length &&
-    (!accountsData || isLoading || (authedAccounts.length > 0 && liveInbox.status === 'pending'));
+    (!accountsData || isLoading || (!isError && authedAccounts.length > 0 && liveInbox.status === 'pending'));
   useSurfaceReady('mail', !showInitialLoading);
 
   // --- Infinite scroll: prefetch ahead + pipelined batches -----------------
@@ -659,7 +670,7 @@ export function Inbox() {
   // The observer stays attached while pages load (tearing it down on every
   // isFetching flip is what used to stall fast scrolls); it only triggers the
   // shared decision helper. Re-attach when the list (and its sentinel) remounts.
-  const listMounted = !showInitialLoading && !isError && items.length > 0;
+  const listMounted = !showInitialLoading && items.length > 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: account/smartCategory key the list's motion.div, so a view switch remounts the sentinel node and the observer must re-attach to it.
   useEffect(() => {
     if (!listMounted) return;
@@ -747,28 +758,17 @@ export function Inbox() {
   const accountOfRow = (id: string) => rowForKey(id)?.account || parseRowKey(id)?.account || account;
   const threadIdOfRow = (id: string) => rowForKey(id)?._id || parseRowKey(id)?.threadId || id;
 
-  // Optimistically drop rows from every cached search page so archive/trash
-  // feel instant; a failure invalidates and refetches the truth.
-  const removeRowsFromSearchCache = (ids: string[]) => {
-    const keys = new Set(ids);
-    // The rows of the last visit are on the screen until the live answer arrives.
-    if (listKey && !ownRows && listRows)
-      editSeen(
-        listKey,
-        listRows.filter((item) => !keys.has(rowKey(item))),
-        listToDisk,
-      );
-    queryClient.setQueriesData({ queryKey: ['search'] }, (old: any) => {
-      if (!old?.pages) return old;
-      return {
-        ...old,
-        pages: old.pages.map((page: any) => ({
-          ...page,
-          items: (page.items || []).filter((it: any) => !keys.has(`${it.account || account}:${it._id}`)),
-        })),
-      };
+  // Archive and trash feel instant: the rows leave before the server answers.
+  // The answer puts back the rows that did not move.
+  const removeRows = (ids: string[]) =>
+    takeRowsOut<ThreadRow>({
+      client: queryClient,
+      keys: ids,
+      rowKey,
+      // The rows of the last visit are on the screen until the live answer arrives.
+      seen:
+        listKey && !ownRows && listRows ? { key: listKey, rows: listRows, toDisk: listToDisk } : undefined,
     });
-  };
 
   // One bulk_move_threads call per 100 rows: one Activity entry and one Undo
   // for the whole selection instead of one per thread.
@@ -787,20 +787,23 @@ export function Inbox() {
   const bulkArchive = useMutation({
     mutationFn: async (ids: string[]) => moveRows(ids, 'archive'),
     onMutate: (ids) => {
-      removeRowsFromSearchCache(ids);
+      const putBack = removeRows(ids);
       clearSelected();
+      return { putBack };
     },
-    onSuccess: (outcome) => {
+    onSuccess: (outcome, _ids, { putBack }) => {
       const messages = bulkMailMessages('archive', outcome);
       if (messages.success)
         toastWithUndo(messages.success, outcome.operationIds, { onUndone: refetchSearch });
       if (messages.error) {
         toast.error(messages.error);
         // Bring back only the rows that did not move.
+        putBack(outcome.failed);
         queryClient.invalidateQueries({ queryKey: ['search'] });
       }
     },
-    onError: () => {
+    onError: (_error, ids, context) => {
+      context?.putBack(ids);
       toast.error('Archive failed. The threads are back in the list.');
       queryClient.invalidateQueries({ queryKey: ['search'] });
     },
@@ -809,20 +812,23 @@ export function Inbox() {
   const bulkTrash = useMutation({
     mutationFn: async (ids: string[]) => moveRows(ids, 'trash'),
     onMutate: (ids) => {
-      removeRowsFromSearchCache(ids);
+      const putBack = removeRows(ids);
       clearSelected();
+      return { putBack };
     },
-    onSuccess: (outcome) => {
+    onSuccess: (outcome, _ids, { putBack }) => {
       const messages = bulkMailMessages('trash', outcome);
       if (messages.success)
         toastWithUndo(messages.success, outcome.operationIds, { onUndone: refetchSearch });
       if (messages.error) {
         toast.error(messages.error);
         // Bring back only the rows that did not move.
+        putBack(outcome.failed);
         queryClient.invalidateQueries({ queryKey: ['search'] });
       }
     },
-    onError: () => {
+    onError: (_error, ids, context) => {
+      context?.putBack(ids);
       toast.error('Trash failed. The threads are back in the list.');
       queryClient.invalidateQueries({ queryKey: ['search'] });
     },
@@ -1137,7 +1143,7 @@ export function Inbox() {
               />
             ) : showInitialLoading ? (
               <MailRowsWaiting />
-            ) : isError ? (
+            ) : isError && !items.length ? (
               <SearchErrorState
                 message={(searchError as Error | null)?.message || 'Mail search failed.'}
                 onRetry={() => refetch()}
@@ -1215,6 +1221,14 @@ export function Inbox() {
                 {/* Lightweight placeholders keep the list alive (and scrollable)
                   while the next batch is in flight instead of a dead stop. */}
                 {isFetchingNextPage ? <MailRowsWaiting count={6} group={false} /> : null}
+                {isError && !isFetchingNextPage ? (
+                  <div role="status" className="flex items-center gap-3 px-3 py-2.5 text-[12.5px]">
+                    <span className={DANGER_TEXT}>Some mail did not load.</span>
+                    <Button size="xs" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : null}
               </motion.div>
             )}
           </div>
@@ -1266,14 +1280,16 @@ function useSenderLogo(email: string): string | null {
 export function mailFrameRows(rows: readonly ThreadRow[], account: string, dated: boolean): FrameRow[] {
   let above = '';
   return rows.slice(0, 12).map((row) => {
-    const head = dated ? inboxDateGroupLabel(row.lastDate ?? row.date ?? 0) : '';
+    // The date and the words of the row in the list, so the first paint never says another day.
+    const date = row.lastDate ?? row.date ?? 0;
+    const head = dated ? inboxDateGroupLabel(date) : '';
     const first = head !== above;
     above = head;
     return {
       lead: row.senderName || shortFrom(row.from || row.fromAddress || '') || row.account || '',
       text: decodeMailText(row.subject) || '(no subject)',
       more: dedupeSnippet(row.subject, row.snippet),
-      side: formatDate(row.date || row.lastDate),
+      side: dated ? inboxRowTime(date) : formatDate(date),
       ...(first && { head }),
       unread: Boolean(row.unread),
       account: row.account || account,
@@ -1633,6 +1649,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
                 onCorrect={correct}
                 onCreateLabel={() => createLabelFromThread(item, correct)}
                 onUndoLast={onUndoLast}
+                selected={selected}
+                onToggleSelect={() => onToggleSelect(rowId)}
               />
             )}
           </div>
@@ -1648,6 +1666,21 @@ export const InboxThreadRow = memo(function InboxThreadRow({
   );
 });
 
+/**
+ * The select choice of a row menu on a touch screen. The select button of the
+ * row shows under a pointer only, so without this a finger cannot start a
+ * selection. After the first row, a tap on another row adds it.
+ */
+export function SelectRowItem({ selected, onToggle }: { selected: boolean; onToggle: () => void }) {
+  if (!isTouchScreen()) return null;
+  return (
+    <>
+      <DropdownMenuItem onSelect={onToggle}>{selected ? 'Deselect' : 'Select'}</DropdownMenuItem>
+      <DropdownMenuSeparator />
+    </>
+  );
+}
+
 function QuickFixMenu({
   item,
   account,
@@ -1657,6 +1690,8 @@ function QuickFixMenu({
   onCorrect,
   onCreateLabel,
   onUndoLast,
+  selected,
+  onToggleSelect,
 }: {
   item: ThreadRow;
   account: string;
@@ -1667,6 +1702,8 @@ function QuickFixMenu({
   onCorrect: (action: string, payload?: Record<string, unknown>) => void;
   onCreateLabel: () => void;
   onUndoLast: () => void;
+  selected: boolean;
+  onToggleSelect: () => void;
 }) {
   const queryClient = useQueryClient();
   return (
@@ -1693,6 +1730,7 @@ function QuickFixMenu({
         </button>
       }
     >
+      <SelectRowItem selected={selected} onToggle={onToggleSelect} />
       <DropdownMenuItem onSelectAfterClose={onApplyLabels}>Add labels in Gmail</DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuLabel>Mail from this sender</DropdownMenuLabel>

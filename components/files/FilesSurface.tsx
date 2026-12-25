@@ -1296,12 +1296,25 @@ function FileGrid({ items, onOpen }: { items: CloudFileItem[]; onOpen: (item: Cl
 /** "Open" below the item actions opens a file or a folder in its own way. */
 const FILE_LEFT_OUT = ['open_file', 'open_source'] as const;
 const FOLDER_LEFT_OUT = [...FILE_LEFT_OUT, 'ask', 'make_task'] as const;
+/** An iCloud Drive file stays in this browser, so Albatross cannot read it. */
+const DEVICE_FILE_LEFT_OUT = [...FILE_LEFT_OUT, 'ask'] as const;
 
-function FileActions({ item, onOpen }: { item: CloudFileItem; onOpen: (item: CloudFileItem) => void }) {
+function menuLeftOut(item: CloudFileItem) {
+  if (item.isFolder) return FOLDER_LEFT_OUT;
+  return item.provider === 'icloud' ? DEVICE_FILE_LEFT_OUT : FILE_LEFT_OUT;
+}
+
+export function FileActions({
+  item,
+  onOpen,
+}: {
+  item: CloudFileItem;
+  onOpen: (item: CloudFileItem) => void;
+}) {
   return (
     <ItemMenu
       item={fileSubject(item, providerLabel(item.provider))}
-      exclude={item.isFolder ? FOLDER_LEFT_OUT : FILE_LEFT_OUT}
+      exclude={menuLeftOut(item)}
       trigger={
         <button
           type="button"

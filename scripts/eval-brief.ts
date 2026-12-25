@@ -80,8 +80,8 @@ if (Object.keys(reports).length > 1) print('all', totalScore(all));
 console.log(
   `Classifier: ${book.calls} calls, ${book.inputTokens} input tokens, ${book.live} live ($${book.liveCostUsd.toFixed(4)})`,
 );
-// A part of the sets must not drop the answers of the other parts.
-if (live && !onlySet && !onlyWorld) book.save();
+// A run of one part keeps the answers of the other parts. Only a run of all sets drops the unused ones.
+if (live) book.save({ keepUnused: Boolean(onlySet || onlyWorld) });
 const traced = flag('--trace');
 if (traced)
   for (const { state, answers } of book.trace) {

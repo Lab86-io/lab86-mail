@@ -33,7 +33,7 @@ const order = (over: Partial<StandingOrder>): StandingOrder => ({
 });
 
 describe('Standing orders', () => {
-  test('each group title is a sibling of the card above it, so its top margin holds', () => {
+  const page = () => {
     const query = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     query.setQueryData(
       ['standing-orders'],
@@ -43,13 +43,25 @@ describe('Standing orders', () => {
         order({ id: 'risk:read', group: 'assistant', title: 'Look things up', locked: true }),
       ],
     );
-    const doc = new JSDOM(
+    return new JSDOM(
       renderToStaticMarkup(
         <QueryClientProvider client={query}>
           <StandingOrdersSection />
         </QueryClientProvider>,
       ),
     ).window.document;
+  };
+
+  // An edit of a document has no step in Activity: the document keeps its own versions.
+  test('the note promises Undo only for a change that Activity can undo', () => {
+    const note = page().querySelector('a[href="/?view=activity"]')?.parentElement?.textContent;
+    expect(note).toBe(
+      'Albatross asks before it writes to another person. Activity has an Undo button for each change that it can undo.',
+    );
+  });
+
+  test('each group title is a sibling of the card above it, so its top margin holds', () => {
+    const doc = page();
     const titles = [...doc.querySelectorAll('h3')];
     expect(titles.map((title) => title.textContent)).toEqual([
       'On a schedule',

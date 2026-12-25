@@ -8,6 +8,7 @@ import { visibleWait, Waiting } from '@/components/loading-ui/waiting';
 import { BriefSkeleton } from '@/components/report/BriefSkeleton';
 import { isAppStorageKey } from '@/lib/auth/sign-out-storage';
 import { persistedClientState, useClientStore } from '@/lib/client-state';
+import { LEGACY_PRIMARY_VIEWS } from '@/lib/shared/types';
 import { firstSurface } from '@/lib/shell/first-surface';
 import {
   APP_STATE_KEY,
@@ -96,6 +97,23 @@ describe('the frame of the app before its code', () => {
     for (const shape of [...shaped, 'page']) {
       expect(css).toContain(`[data-frame-view="${shape}"] .shell-frame__view--${shape}`);
       expect(html).toContain(`shell-frame__view--${shape}`);
+    }
+  });
+
+  test('an old or unknown view name gets the frame of the view that opens', () => {
+    const shape = (search: string, primaryView: string) =>
+      runScript(appState({ primaryView }), search).dataset.frameView;
+    for (const [name, view] of Object.entries(LEGACY_PRIMARY_VIEWS)) {
+      expect([name, shape(`?view=${name}`, 'files')]).toEqual([name, shape(`?view=${view}`, 'files')]);
+      expect([name, shape('', name)]).toEqual([name, shape('', view)]);
+    }
+    expect(shape('?view=inbox', 'today')).toBe('mail');
+    expect(shape('?view=daily_report', 'mail')).toBe('today');
+    // An unknown name is no name: the saved view opens, and then Home.
+    for (const name of ['missing', 'constructor', '__proto__']) {
+      expect(firstSurface(`?view=${name}`, { primaryView: 'calendar' }).view).toBe('calendar');
+      expect(shape(`?view=${name}`, 'calendar')).toBe('calendar');
+      expect(shape('', name)).toBe('today');
     }
   });
 

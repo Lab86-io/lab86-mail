@@ -367,6 +367,22 @@ describe('server-enforced approval for tools that reach another person', () => {
     expect(approvalSummary('schedule_send', { to: 'a' }).message).toBeUndefined();
   });
 
+  test('the card reads each HTML reference one time, as the mail of the recipient does', () => {
+    const message = (args: Record<string, unknown>) =>
+      approvalSummary('schedule_send', { to: 'maya@example.test', ...args }).message;
+    expect(message({ html: 'Pay &#36;100 or &#x20AC;90 &mdash; it&rsquo;s your choice&#46;' })).toBe(
+      'Pay $100 or €90 — it’s your choice.',
+    );
+    // The writer shows a reference as text, so it stays text.
+    expect(message({ html: 'Write &amp;#36; and &amp;lt;' })).toBe('Write &#36; and &lt;');
+    // The card hides nothing: a name that it does not know, and a character that turns the text around.
+    expect(message({ html: 'Pay &curren;100 &#8238;001 &#128;5' })).toBe(
+      'Pay &curren;100 &#8238;001 &#128;5',
+    );
+    // Plain words go out as they are.
+    expect(message({ body: 'Pay &#36;100' })).toBe('Pay &#36;100');
+  });
+
   test('the card never shows words that the sender leaves out', () => {
     const card = (args: Record<string, unknown>) =>
       approvalSummary('schedule_send', { to: 'maya@example.test', ...args });
@@ -470,6 +486,17 @@ describe('server-enforced approval for tools that reach another person', () => {
     const second = 'RRULE:FREQ=MONTHLY;BYDAY=2TU';
     expect(repeats({ recurrence: [second] })).toBe(second);
     expect(repeats({ recurrence: ['EXDATE:20310301'] })).toBe('EXDATE:20310301');
+    // The first day of the week changes the dates of "every 2 weeks", and no dates of "every week".
+    const weeks = (last: string) =>
+      repeats({ recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=TU,SU;COUNT=4;${last}`] });
+    expect(weeks('INTERVAL=2;WKST=MO')).toBe(
+      'Every 2 weeks on Tuesday, Sunday, 4 times. A week starts on Monday',
+    );
+    expect(weeks('INTERVAL=2;WKST=SU')).toBe(
+      'Every 2 weeks on Tuesday, Sunday, 4 times. A week starts on Sunday',
+    );
+    expect(weeks('WKST=SU')).toBe('Every week on Tuesday, Sunday, 4 times');
+    expect(weeks('INTERVAL=2;WKST=XX')).toBe('RRULE:FREQ=WEEKLY;BYDAY=TU,SU;COUNT=4;INTERVAL=2;WKST=XX');
     expect(
       approvalSummary('calendar_update_event', { matchTitle: 'Review', location: '' }).metadata,
     ).toContainEqual({ label: 'Where', value: 'No place' });

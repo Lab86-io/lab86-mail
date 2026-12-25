@@ -107,7 +107,7 @@ describe('the rsvp action (phase 4)', () => {
         target: { accountId: 'acct', calendarId: 'cal-1', eventId: 'evt-1', response: 'maybe' },
       },
     ]);
-    expect(calls.act).toEqual([{ userId: 'u1', id: 'ob1', action: 'rsvp' }]);
+    expect(calls.act).toEqual([{ userId: 'u1', id: 'ob1', action: 'rsvp', sourceRevision: '1' }]);
   });
 
   test('an answer to an event that changed on the way does not go out', async () => {

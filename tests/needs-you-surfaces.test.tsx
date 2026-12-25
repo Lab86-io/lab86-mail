@@ -2,8 +2,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test }
 import { readFileSync } from 'node:fs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
+import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { appItemActionDeps } from '../components/item-actions/deps';
+import { ItemActionBar } from '../components/item-actions/ItemActionBar';
+import { ItemActions } from '../components/item-actions/ItemActions';
 import { answerNote, ConfirmItemDialog, DelegateDialog } from '../components/item-actions/ItemDialogs';
 import {
   CALENDAR_NEEDS_YOU_COPY,
@@ -11,6 +15,7 @@ import {
   EventNeedsYou,
   EventNeedsYouMark,
 } from '../components/needs-you/CalendarNeedsYou';
+import { RequestRefused } from '../components/needs-you/data';
 import { entryActions } from '../components/needs-you/entryActions';
 import { homeHandoffs } from '../components/needs-you/HomeActions';
 import { NeedsYouRow } from '../components/needs-you/NeedsYouRow';
@@ -29,7 +34,7 @@ import type { ThreadRow } from '../lib/albatross/threads';
 import type { ItemActionId } from '../lib/item-actions/contract';
 import { NEEDS_YOU_LANE_ID, withoutNeedsYouLane } from '../lib/obligations/brief-region';
 import type { ObligationAction, ObligationView } from '../lib/obligations/contract';
-import { NEWER_MAIL, UNDO_WINDOW_MS } from '../lib/obligations/contract';
+import { NEWER_MAIL, NEWER_MAIL_TO_CLOSE, UNDO_WINDOW_MS } from '../lib/obligations/contract';
 import {
   NEEDS_YOU_FIXTURE_NOW,
   NEEDS_YOU_FIXTURE_TIMEZONE,
@@ -1036,6 +1041,60 @@ describe('the Today list acts in place', () => {
     expect(asked).toEqual(['done', 'undo']);
   });
 
+  test('Undo after a lost answer reaches the server; after a refusal there is nothing to undo', async () => {
+    for (const [failure, expected] of [
+      [new Error('Could not save this change.'), ['done', 'undo']],
+      [new RequestRefused('This item is already closed.'), ['done']],
+    ] as const) {
+      const asked: string[] = [];
+      let answer!: () => void;
+      const waits = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const { props } = todayProps({
+        items: few,
+        extras: [],
+        post: async (obligation, action) => {
+          asked.push(action.action);
+          if (action.action === 'undo')
+            return { obligation: { ...obligation, state: 'open', updatedAt: NOW + 120_000 } };
+          await waits;
+          throw failure;
+        },
+      });
+      const renderer = await mount(props);
+      await press(menuAction(renderer, 'ob_review', 'done'));
+      await press(() => undoOf(renderer, 'ob_review')[0].props.onClick({ stopPropagation() {} }));
+      expect(asked).toEqual(['done']);
+      await press(answer);
+      expect(asked).toEqual([...expected]);
+      expect(menuAction(renderer, 'ob_review', 'done')).toBeDefined();
+    }
+  });
+
+  test('when neither answer arrives, the row says that the change is not certain', async () => {
+    let answer!: () => void;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { props } = todayProps({
+      items: few,
+      extras: [],
+      post: async (_obligation, action) => {
+        if (action.action === 'done') await waits;
+        throw new Error('Could not save this change.');
+      },
+    });
+    const renderer = await mount(props);
+    await press(menuAction(renderer, 'ob_review', 'done'));
+    await press(() => undoOf(renderer, 'ob_review')[0].props.onClick({ stopPropagation() {} }));
+    await press(answer);
+    const alerts = renderer.root.findAll((node) => node.type === 'p' && node.props.role === 'alert');
+    expect(alerts.map((node) => node.props.children)).toEqual([
+      'The connection failed, so this change is not certain. Check the item again.',
+    ]);
+  });
+
   test('Remind me puts the row off through the row menu and says so with Undo', async () => {
     const { props, actions } = todayProps({ items: few, extras: [] });
     const renderer = await mount(props);
@@ -1258,6 +1317,104 @@ describe('the reader strip', () => {
     expect(inbox).toContain('const needsYouMarks = useNeedsYouThreadMarks();');
     expect(inbox).toContain('needsYou={needsYouMarks.get(mailThreadKey(rowAccount, it._id))}');
     expect(inbox).toContain('data-needs-you-mark');
+  });
+});
+
+describe('a change that fails outside the lists', () => {
+  useBrowserGlobals();
+  const mounted: ReactTestRenderer[] = [];
+  const mount = async (element: ReactElement) => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(element);
+    });
+    mounted.push(renderer);
+    return renderer;
+  };
+  afterEach(async () => {
+    await act(async () => {
+      for (const renderer of mounted.splice(0)) renderer.unmount();
+    });
+  });
+  const alerts = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => node.type === 'p' && node.props.role === 'alert')
+      .map((node) => node.props.children);
+  const controls = (renderer: ReactTestRenderer) => renderer.root.findAllByType(ItemActions);
+  const refuse = async () => {
+    throw new RequestRefused(NEWER_MAIL_TO_CLOSE);
+  };
+
+  test('the strip goes at once, comes back, and says why', async () => {
+    let answer!: () => void;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const renderer = await mount(
+      <ThreadNeedsYouStrip
+        items={[byId('ob_sow')]}
+        now={NOW}
+        timezone={TZ}
+        onDraftReply={() => {}}
+        post={async () => {
+          await waits;
+          return refuse();
+        }}
+      />,
+    );
+    let done: unknown;
+    await act(async () => {
+      done = controls(renderer)[0].props.handlers.done({});
+    });
+    // The prediction takes the strip away, and its controls with it.
+    expect(renderer.toJSON()).toBeNull();
+    await act(async () => {
+      answer();
+      await done;
+    });
+    expect(controls(renderer)).toHaveLength(1);
+    expect(alerts(renderer)).toEqual([NEWER_MAIL_TO_CLOSE]);
+  });
+
+  test('the event dialog says why for each kind of item, one time', async () => {
+    const item = { ...byId('ob_prepare'), workId: undefined };
+    const renderer = await mount(
+      <CalendarNeedsYouItems items={[item]} now={NOW} timezone={TZ} post={refuse}>
+        <EventNeedsYou event={{ accountId: String(item.accountId), id: String(item.eventId) }} />
+      </CalendarNeedsYouItems>,
+    );
+    await act(async () => {
+      await controls(renderer)[0].props.handlers.done({});
+    });
+    expect(controls(renderer)).toHaveLength(1);
+    expect(alerts(renderer)).toEqual([NEWER_MAIL_TO_CLOSE]);
+  });
+
+  test('the result of an action goes with its mail: a newer mail of the same item gets its own actions', async () => {
+    const deps = { ...appItemActionDeps, now: () => NOW, startObligation: async () => ({ workId: 'w1' }) };
+    const strip = (patch: Partial<ObligationView>) => (
+      <ThreadNeedsYouStrip
+        items={[{ ...byId('ob_sow'), ...patch }]}
+        now={NOW}
+        timezone={TZ}
+        onDraftReply={() => {}}
+        deps={deps}
+      />
+    );
+    const renderer = await mount(strip({ messageId: 'm1' }));
+    const bars = () => renderer.root.findAllByType(ItemActionBar);
+    const { actions, onRun } = bars()[0].props;
+    await act(async () => onRun(actions.find((action: { id: string }) => action.id === 'ask')));
+    await act(async () => {
+      await renderer.root.findByType(DelegateDialog).props.onStart('Handle it.');
+    });
+    // The word of the start and the way to its work take the place of the buttons.
+    expect(bars()).toHaveLength(0);
+    // A change that is not a new mail, for example a prepared draft, keeps them.
+    await act(async () => renderer.update(strip({ messageId: 'm1', updatedAt: NOW + 1 })));
+    expect(bars()).toHaveLength(0);
+    await act(async () => renderer.update(strip({ messageId: 'm2', updatedAt: NOW + 2 })));
+    expect(bars()).toHaveLength(1);
   });
 });
 

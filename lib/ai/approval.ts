@@ -12,6 +12,8 @@
 // agent stream sends the same summary to native clients as a
 // `data-tool-approval` chunk.
 
+import { decodeMailText } from '../shared/format';
+
 type Rec = Record<string, unknown>;
 
 /**
@@ -192,6 +194,16 @@ function row(label: string, value: string) {
 }
 
 /**
+ * The character of one HTML reference: "&#36;" is "$". A name that is not
+ * known, and a character that shows nothing or turns the text around, stays as
+ * written, so the card hides nothing.
+ */
+function characterOf(reference: string): string {
+  const character = decodeMailText(reference);
+  return /[^\s\P{C}]/u.test(character) ? reference : character;
+}
+
+/**
  * The words that go out. The sender takes the HTML when there is any, also when
  * it has no words, so the card shows the same one. A link shows its address.
  */
@@ -207,12 +219,7 @@ function messageOf(args: Rec): { message?: string } {
     .replace(/<img\b[^>]*>/gi, '[picture]')
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
+    .replace(/&#?\w+;/g, characterOf)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   return words ? { message: words } : {};
@@ -254,12 +261,16 @@ function repeatRule(rule: string): string {
   )
     return rule;
   const every = Number(parts.get('INTERVAL') ?? 1);
+  // "Every 2 weeks" depends on the day that starts a week. Other rules here do not.
+  const weekStart = unit === 'week' && every > 1 && days.length ? parts.get('WKST') : undefined;
+  if (weekStart && !REPEAT_DAYS[weekStart]) return rule;
   const count = Number(parts.get('COUNT') ?? 0);
   return [
     every > 1 ? `Every ${every} ${unit}s` : `Every ${unit}`,
     days.length ? ` on ${days.map((day) => REPEAT_DAYS[day]).join(', ')}` : '',
     count ? `, ${count} times` : '',
     until ? `, until ${until[1]}-${until[2]}-${until[3]}` : '',
+    weekStart ? `. A week starts on ${REPEAT_DAYS[weekStart]}` : '',
   ].join('');
 }
 

@@ -26,14 +26,20 @@ export const widgetActionSchema = z.union([
   // `messageId` is the mail of the row. A widget of an older app does not send it.
   z.object({ action: z.literal('done'), obligationId: id, messageId: id.optional() }),
   z.object({ action: z.literal('archive'), accountId: id, threadId: id, pressId }),
-  z.object({ action: z.literal('undo'), obligationId: id }),
+  // `until` comes from the answer of Done, so Undo names that Done. A widget of an
+  // older app does not send it. The widget sends each value as text.
+  z.object({
+    action: z.literal('undo'),
+    obligationId: id,
+    until: z.coerce.number().int().positive().optional(),
+  }),
   z.object({ action: z.literal('undo'), pressId }),
 ]);
 
 export interface WidgetActionResult {
   ok: true;
   /** What to send with `undo`, while there is something to undo. */
-  undo?: { obligationId: string } | { pressId: string };
+  undo?: { obligationId: string; until: number } | { pressId: string };
   /** How long Undo works, from now. */
   undoForMs?: number;
 }
@@ -78,7 +84,8 @@ async function closeItem(
   obligationId: string,
   action: 'done' | 'undo',
   deps: WidgetActionDependencies,
-  messageId?: string,
+  /** What the row showed: the mail for Done, the end of the Undo window for Undo. */
+  shown: { messageId?: string; until?: number } = {},
 ): Promise<WidgetActionResult> {
   const { userId } = context;
   const record = await deps.obligations.get(userId, obligationId);
@@ -87,17 +94,27 @@ async function closeItem(
   // Undo here reverses a Done and nothing else. Later and Not mine come from
   // the app, and an item that closed with a sent reply has an Undo that recalls
   // the reply. Those decisions belong in the app.
-  if (action === 'undo' && (record.obligation.state !== 'done' || record.undo?.pendingId))
+  const { undo } = record;
+  if (
+    action === 'undo' &&
+    (record.obligation.state !== 'done' ||
+      !undo ||
+      undo.pendingId ||
+      (shown.until !== undefined && shown.until !== undo.until))
+  )
     throw new MobileConflictError('Open Albatross to undo this.');
   try {
     const result = await runObligationAction(
       { userId },
       obligationId,
-      { action, ...(messageId ? { messageId } : {}) },
+      // The Undo names the Done that was checked here. A Later that comes in between stays.
+      action === 'undo'
+        ? { action, until: undo?.until }
+        : { action, ...(shown.messageId ? { messageId: shown.messageId } : {}) },
       { ...deps.obligations, cancelSend: keepTheReply },
     );
     return action === 'done' && result.undoUntil
-      ? { ok: true, undo: { obligationId }, undoForMs: UNDO_WINDOW_MS }
+      ? { ok: true, undo: { obligationId, until: result.undoUntil }, undoForMs: UNDO_WINDOW_MS }
       : { ok: true };
   } catch (error) {
     if (!(error instanceof ObligationApiError)) throw error;
@@ -116,7 +133,7 @@ export async function runWidgetAction(
   deps: WidgetActionDependencies = widgetActionDefaults,
 ): Promise<WidgetActionResult> {
   const input = widgetActionSchema.parse(body);
-  if (input.action === 'done') return closeItem(context, input.obligationId, 'done', deps, input.messageId);
+  if (input.action === 'done') return closeItem(context, input.obligationId, 'done', deps, input);
   if (input.action === 'archive') {
     if (!context.accounts.some((account) => account.id === input.accountId))
       throw new MobileNotFoundError('This account is not connected.');
@@ -131,7 +148,7 @@ export async function runWidgetAction(
       ? { ok: true, undo: { pressId: input.pressId }, undoForMs: UNDO_WINDOW_MS }
       : { ok: true };
   }
-  if ('obligationId' in input) return closeItem(context, input.obligationId, 'undo', deps);
+  if ('obligationId' in input) return closeItem(context, input.obligationId, 'undo', deps, input);
   const made = (await deps.operations(context.userId, batchOf(input.pressId))).filter(
     (operation) => operation.tool === 'archive_thread',
   );

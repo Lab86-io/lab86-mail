@@ -37,13 +37,23 @@ describe('a thread that opens', () => {
     expect(mustReadAgain({ status: 'pending', hasData: false }, { hasData: true, isNew: false })).toBe(false);
   });
 
-  test('is gone only when the server says so and the second read fails', () => {
-    expect(threadIsGone({ status: 'success', hasData: false }, true)).toBe(true);
+  test('is gone only when the server says so and a new read finds no message', () => {
+    const none = { status: 'success', hasData: false };
+    const empty = { isNew: true, failed: false, messageCount: 0 };
+    expect(threadIsGone(none, empty)).toBe(true);
     // The second read can still bring a thread that the live store does not have yet.
-    expect(threadIsGone({ status: 'success', hasData: false }, false)).toBe(false);
-    expect(threadIsGone({ status: 'success', hasData: true }, true)).toBe(false);
+    expect(threadIsGone(none, { ...empty, isNew: false })).toBe(false);
+    expect(threadIsGone(none, { ...empty, messageCount: 3 })).toBe(false);
+    expect(threadIsGone({ status: 'success', hasData: true }, empty)).toBe(false);
     // The connection fails: the text of the last read stays.
-    expect(threadIsGone({ status: 'error', hasData: false }, true)).toBe(false);
-    expect(threadIsGone({ status: 'pending', hasData: false }, true)).toBe(false);
+    expect(threadIsGone({ status: 'error', hasData: false }, empty)).toBe(false);
+    expect(threadIsGone({ status: 'pending', hasData: false }, empty)).toBe(false);
+  });
+
+  test('a new read that failed does not say that the thread is gone', () => {
+    const none = { status: 'success', hasData: false };
+    expect(threadIsGone(none, { isNew: true, failed: true, messageCount: 3 })).toBe(false);
+    expect(threadIsGone(none, { isNew: true, failed: true, messageCount: 0 })).toBe(false);
+    expect(threadIsGone(none, { isNew: true, failed: true })).toBe(false);
   });
 });

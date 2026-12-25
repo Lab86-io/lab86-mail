@@ -138,12 +138,11 @@ export function dateToEpoch(value: number | string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function formatDate(value: number | string | null | undefined): string {
+export function formatDate(value: number | string | null | undefined, now: Date = new Date()): string {
   if (!value) return '';
   const epoch = typeof value === 'number' ? value : dateToEpoch(value);
   if (!epoch) return '';
   const date = new Date(epoch);
-  const now = new Date();
   const sameDay = date.toDateString() === now.toDateString();
   if (sameDay) return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
   if (date.getFullYear() === now.getFullYear())
@@ -188,8 +187,9 @@ export function inboxRowTime(value: number | string, now: Date = new Date()): st
   if (!ts || Number.isNaN(ts)) return '';
   const label = inboxDateGroupLabel(ts, now);
   const date = new Date(ts);
-  if (label === date.toLocaleDateString(undefined, { month: 'long' })) return formatDate(ts);
-  if (label === date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) return formatDate(ts);
+  if (label === date.toLocaleDateString(undefined, { month: 'long' })) return formatDate(ts, now);
+  if (label === date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))
+    return formatDate(ts, now);
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
 }
 

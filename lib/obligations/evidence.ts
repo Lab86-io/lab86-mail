@@ -292,11 +292,18 @@ const NAMED_ZONES: Array<[RegExp, string]> = [
   [/^BST$/i, 'Europe/London'],
   [/^(?:CET|CEST)$/i, 'Europe/Paris'],
 ];
-/** "UTC+2", "GMT -5:30". */
-const OFFSET_AFTER = /^\s*\(?(?:UTC|GMT)\s?([+-])(\d{1,2})(?::?([0-5]\d))?(?!\d)\)?/;
-/** "PT", "Pacific time", "(CET)", "London time", "our time". "Your time" is the time of the reader. */
+/** "UTC+2", "GMT -5:30", "utc+2". */
+const OFFSET_AFTER = /^\s*\(?(?:UTC|GMT)\s?([+-])(\d{1,2})(?::?([0-5]\d))?(?!\d)\)?/i;
+/** The zones of CLOCK, in capitals or not: "PT", "(cet)", "ist", "Pacific time". */
 const ZONE_AFTER =
-  /^\s*\(?(?:((?:[A-Z]{1,4}T|UTC)(?![\p{L}])|(?:[Pp]acific|[Mm]ountain|[Cc]entral|[Ee]astern)(?=\s+(?:standard |daylight )?time\b|\s*(?:[.,;!?)]|$)))(?:\s+(?:standard |daylight )?time\b)?|((?:\p{Lu}[\p{L}]+\s){1,2}|(?:our|my|their|local)\s)time\b)/u;
+  /^\s*\(?((?:(?:[pmce][sd]?|ces?|gm|bs|is|js|aes)t|utc)(?!\p{L})|(?:pacific|mountain|central|eastern)(?=\s+(?:standard |daylight )?time\b|\s*(?:[.,;!?)]|$)))(?:\s+(?:standard |daylight )?time\b)?/iu;
+/**
+ * A place that this file does not know: "SGT", "London time", "our time". The
+ * capitals count here, because "but" and "at" also end in "t". "Your time" is
+ * the time of the reader.
+ */
+const OTHER_ZONE_AFTER =
+  /^\s*\(?(?:[A-Z]{1,4}T(?!\p{L})(?:\s+(?:standard |daylight )?time\b)?|(?:(?:\p{Lu}\p{L}+\s){1,2}|(?:our|my|their|local)\s)time\b)/u;
 
 interface Clock {
   time: string;
@@ -348,7 +355,7 @@ function clockIn(words: string, day?: string): Clock | undefined {
   if (!match) return undefined;
   const rest = sentence.slice(match.index + match[0].length);
   const shift = OFFSET_AFTER.exec(rest);
-  const after = shift ?? ZONE_AFTER.exec(rest);
+  const after = shift ?? ZONE_AFTER.exec(rest) ?? OTHER_ZONE_AFTER.exec(rest);
   const place = shift
     ? Number(shift[2]) <= 14
       ? { offset: `${shift[1]}${shift[2].padStart(2, '0')}:${shift[3] ?? '00'}` }
@@ -536,6 +543,9 @@ const CALENDAR_BODY =
 const PERSON_CHANGED =
   /^\s*(?!(?:we|the|our|your)\b)\p{L}+(?:\s\p{L}+){0,3}\s(?:cancel(?:l)?ed|updated|changed|accepted|declined) this event\b/iu;
 const ASKS = /\?|\b(?:please|let me know|need|sign|approve|confirm|review)\b/i;
+/** A request with no word of ASKS: "Could you send the signed copy", or an order at the start of a sentence. */
+const ASKS_THE_READER =
+  /\b(?:can|could|would|will) you\b|\byou (?:must|have to)\b|(?:^|[.!;:\n])\s*(?:kindly |then |also )?(?:send|return|reply|respond|submit|complete|upload|pay|forward)\b/i;
 
 /**
  * True for the mail that a calendar service sends when an event changes. The
@@ -560,6 +570,8 @@ export function isCalendarNotice(
   if (ASKS.test(body)) return false;
   if (CALENDAR_BODY.test(body) || PERSON_CHANGED.test(body)) return true;
   if (/^\s*(?:event )?updated/i.test(subject)) return false;
+  // A colleague can write "Accepted: the offer letter" and then ask: "Could you send the signed copy by Friday."
+  if (ASKS_THE_READER.test(body)) return false;
   const domainOf = (address: string | null) => address?.split('@')[1]?.toLowerCase();
   const company = domainOf(emailFromHeader(from));
   return Boolean(

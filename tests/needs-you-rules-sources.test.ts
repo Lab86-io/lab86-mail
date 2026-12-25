@@ -252,6 +252,23 @@ describe('phase 1.1 change rules (invented equivalents of the production fill)',
     expect(item.pushLevel).toBe('none');
   });
 
+  test('the 30-day fill keeps the normal level of a reply, so a later check of the same mail is no rise', () => {
+    const body = 'Could you confirm the date today?';
+    const verdict = change('general', body, 0, {
+      purpose: 'conversation',
+      due: 'today',
+      meaningfulChange: false,
+      obligations: [{ kind: 'reply', evidence: { messageId: 'm1', text: body }, probability: 0.97 }],
+    });
+    const level = (fill: boolean) =>
+      mailObligations(verdict, facts('Dates', body, fresh), { ...settings, fill }, at).map(
+        (item) => item.pushLevel,
+      );
+    expect(level(false)).toEqual(['normal']);
+    // The caller of the fill does not push. A lower level here makes the next live check push old mail.
+    expect(level(true)).toEqual(['normal']);
+  });
+
   test('a routine notice drops its action, and keeps a reply that a person asked', () => {
     const verdict = change('finance', 'Your plan will renew on May 3.', 0.95, {
       purpose: 'conversation',

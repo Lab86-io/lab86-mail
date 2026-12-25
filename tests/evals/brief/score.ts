@@ -2,7 +2,7 @@ import type { ObligationView } from '../../../lib/obligations/contract';
 import { groupNeedsYou } from '../../../lib/obligations/groups';
 import { homeQueue, todayRows } from '../../../lib/obligations/today-page';
 import type { WorldReading } from './harness';
-import { type EvalItem, type Place, TIMEZONE } from './types';
+import { type EvalItem, TIMEZONE } from './types';
 
 // The score of one reading of Home against what a good chief of staff picks.
 // Every part is a count of right answers, so a change shows where it helps.
@@ -39,6 +39,8 @@ export interface WorldScore {
   world: string;
   parts: Record<Part, Tally>;
   misses: Miss[];
+  /** Parts that the world asks for, and that no Home row was there to answer. They count as zero. */
+  unanswered: Part[];
   /** A quote or an event name that the source does not hold. Must be empty. */
   ungrounded: string[];
   unstatedDues: string[];
@@ -196,12 +198,16 @@ export function scoreWorld(reading: WorldReading): WorldScore {
 
   // Where each item is now. One matter takes one row, so a second row about it is wrong.
   const leads = rows.map((row) => row.item?.id);
-  const placeOf = (id: string): Place => {
+  const mayJoin = (id: string, lead: string | undefined) =>
+    Boolean(lead && byItem.get(id)?.expect.with?.includes(lead));
+  const placeOf = (id: string): string => {
     if (leads.includes(id)) return 'home';
-    if (joinedAnywhere.has(id)) return 'joined';
+    const lead = joinedAnywhere.get(id);
+    // A join to a row about another matter hides the item, so it is right in no set.
+    if (lead !== undefined) return mayJoin(id, lead) ? 'joined' : `joined to ${lead || 'an unknown item'}`;
     return snapshot.items.some((view) => isOpen(view) && reading.itemOf(view)?.id === id) ? 'list' : 'none';
   };
-  const wanted = (item: EvalItem) =>
+  const wanted = (item: EvalItem): string[] =>
     Array.isArray(item.expect.place) ? item.expect.place : [item.expect.place];
   const repeated = (index: number) => {
     const id = leads[index];
@@ -225,16 +231,16 @@ export function scoreWorld(reading: WorldReading): WorldScore {
     count('precision', right, row.item, `Home row ${index + 1}: ${words(row.lead).what}`, 'not on Home');
   });
 
-  // The row that answers for an expected item: its own, or the one that it joined.
+  // The row that answers for an expected item: its own, or the one that it joined. A row
+  // about the same matter that did not join the item does not answer for it.
   const rowIndex = (id: string) =>
-    rows.findIndex((row) => {
-      const partners = byItem.get(id)?.expect.with ?? [];
-      return row.item?.id === id || row.joined.includes(id) || partners.includes(row.item?.id ?? '');
-    });
+    rows.findIndex((row) => row.item?.id === id || (row.joined.includes(id) && mayJoin(id, row.item?.id)));
+  let required = 0;
   for (const id of world.order) {
     const item = byItem.get(id)!;
     const index = rowIndex(id);
     const optional = wanted(item).includes('list');
+    if (!optional) required += 1;
     if (!optional || index >= 0) count('recall', index >= 0, item, placeOf(id), 'on Home');
     if (index < 0) {
       if (!optional)
@@ -268,6 +274,10 @@ export function scoreWorld(reading: WorldReading): WorldScore {
     world: world.id,
     parts,
     misses,
+    unanswered: [
+      ...(required > 0 && !parts.precision.of ? (['precision'] as const) : []),
+      ...(required > 1 && !parts.order.of ? (['order'] as const) : []),
+    ],
     ungrounded: ungroundedFacts(reading),
     unstatedDues: unstatedDues(reading),
     home: rows.map((row) => ({
@@ -286,6 +296,7 @@ export interface EvalReport {
   worlds: WorldScore[];
 }
 
+/** A part with nothing to compare takes no weight. A part that a missing row left without an answer does. */
 export function totalScore(worlds: WorldScore[]): EvalReport {
   const parts = Object.fromEntries(
     PARTS.map((part) => [
@@ -299,9 +310,13 @@ export function totalScore(worlds: WorldScore[]): EvalReport {
       ),
     ]),
   ) as Record<Part, Tally>;
-  const score = PARTS.reduce(
+  const compared = PARTS.filter(
+    (part) => parts[part].of || worlds.some((world) => world.unanswered.includes(part)),
+  );
+  const weight = compared.reduce((sum, part) => sum + WEIGHTS[part], 0);
+  const points = compared.reduce(
     (sum, part) => sum + (parts[part].of ? (WEIGHTS[part] * parts[part].right) / parts[part].of : 0),
     0,
   );
-  return { score: Math.round(score * 10) / 10, parts, worlds };
+  return { score: weight ? Math.round((points / weight) * 1000) / 10 : 0, parts, worlds };
 }

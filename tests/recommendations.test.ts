@@ -168,6 +168,16 @@ describe('the words of a source', () => {
       ['Can you approve by 5 PM UTC+2 today?', '2026-11-10T10:00'],
       ['Can you approve by 5 PM (GMT-5:30) today?', '2026-11-10T17:30'],
       ['Can you approve by 5 PM UTC+99 today?', '2026-11-10T23:59'],
+      // A writer in a hurry uses no capitals.
+      ['Please confirm by 5 pm utc+2 today.', '2026-11-10T10:00'],
+      ['Please confirm by 5 pm pt today.', '2026-11-10T20:00'],
+      ['Please confirm by 15:00 (cet) today.', '2026-11-10T09:00'],
+      ['Please confirm by 5 PM Pacific Time today.', '2026-11-10T20:00'],
+      ['Please confirm by 5 pm ist today.', '2026-11-10T23:59'],
+      ['Please confirm by 5 PM SGT.', undefined],
+      // These words end in "t" too, and they name no zone.
+      ['Please send it by 5 pm at the latest.', '2026-11-10T17:00'],
+      ['Please send it by 5 pm but skip the annex.', '2026-11-10T17:00'],
       // A time that no clock has.
       ['Please reply by 10:99 today.', '2026-11-10T23:59'],
       ['Please reply by 13/45.', undefined],
@@ -294,6 +304,18 @@ describe('the words of a source', () => {
     // A person writes these subjects too.
     expect(isCalendarNotice('Updated: Q4 budget', 'The new sheet is in the folder.', 'x@y.test')).toBe(false);
     expect(isCalendarNotice('Accepted: offer letter', 'Please sign it by Friday.', 'x@y.test')).toBe(false);
+  });
+  test('a colleague who accepts and asks for something writes no calendar notice', () => {
+    const fromColleague = (body: string) =>
+      isCalendarNotice('Accepted: the offer letter', body, 'Leo <leo@fernhill.test>', ['sam@fernhill.test']);
+    for (const body of [
+      'Could you send the signed copy by Friday.',
+      'Good news.\nSend the signed copy by Friday.',
+      'You have to return the signed copy by Friday.',
+    ])
+      expect([body, fromColleague(body)]).toEqual([body, false]);
+    for (const body of ['', 'I accepted the offer. I start Monday.', "I'll send the agenda on Monday."])
+      expect([body, fromColleague(body)]).toEqual([body, true]);
   });
   test('a cancelled flight or concert is no calendar notice', () => {
     for (const [subject, body] of [
@@ -1233,6 +1255,13 @@ describe('the small calendar and the signals', () => {
     const one = countSignal(old, 'ada@example.test', 'notMine', 1, NOW);
     expect(one).toEqual({ 'ada@example.test': { notMine: 1, at: NOW } });
     expect(countSignal(one, 'ada@example.test', 'notMine', -1, NOW)['ada@example.test'].notMine).toBe(0);
+  });
+  test('a new answer about a sender does not bring back the old ones', () => {
+    const signals = (days: number) => ({ a: { notMine: 1, handled: 2, at: NOW - days * DAY } });
+    expect(countSignal(signals(91), 'a', 'notMine', 1, NOW)).toEqual({ a: { notMine: 1, at: NOW } });
+    expect(countSignal(signals(89), 'a', 'notMine', 1, NOW)).toEqual({
+      a: { notMine: 2, handled: 2, at: NOW },
+    });
   });
   test('an item that names only its app has no sender', () => {
     expect(senderSignalKey({ source: 'slack', asker: 'Slack' })).toBeUndefined();

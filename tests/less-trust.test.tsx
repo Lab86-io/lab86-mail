@@ -167,6 +167,9 @@ describe('one line for a saved version', () => {
     expect(revisionLine('user', 'create')).toBe('You made this');
     expect(revisionLine('user', 'Restored revision 4')).toBe('You brought back an earlier version');
     expect(revisionLine('agent', 'some_new_code')).toBe('Albatross');
+    // A code with the name of an inherited property is an unknown code too.
+    for (const code of ['constructor', 'toString', '__proto__'])
+      expect(revisionLine('agent', code)).toBe('Albatross');
     expect(revisionLine('user', undefined)).toBe('You');
   });
   test('a reason in words stays', () => {

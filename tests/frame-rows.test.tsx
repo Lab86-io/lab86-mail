@@ -2,11 +2,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create } from 'react-test-renderer';
-import { liveReach, mailFrameRows, mailListRows } from '../components/inbox/Inbox';
+import { leftLiveList, liveReach, mailFrameRows, mailListRows } from '../components/inbox/Inbox';
 import { ShellFrame } from '../components/loading-ui/shell-frame';
 import { MailRowsWaiting } from '../components/loading-ui/waiting';
 import { useFrameRows } from '../hooks/use-frame-rows';
 import { isAppStorageKey } from '../lib/auth/sign-out-storage';
+import { formatDate, inboxRowTime } from '../lib/shared/format';
 import {
   type FrameRow,
   fillFrameRows,
@@ -296,6 +297,17 @@ describe('the rows of one mail list', () => {
     );
   });
 
+  test('two rows with the date where the live list ends both stay on the screen', () => {
+    // A new mail came, and the limit cut the second row of the last date.
+    const live = [row('new', { lastDate: 9 }), row('a', { lastDate: 5 })];
+    const pages = [page('main', row('moved', { lastDate: 7 }), row('cut', { lastDate: 5 }))];
+    const reaches = liveReach(live, true);
+    const made = mailListRows(live, pages, 'main', keyOf, false, (item) => leftLiveList(item, reaches));
+    expect(ids(made)).toEqual(['new', 'a', 'cut']);
+    // A live list with all of its rows has no such edge.
+    expect(leftLiveList(row('cut', { lastDate: 5 }), liveReach(live))).toBe(true);
+  });
+
   test('the rows of another list stay readable, but they never mix or become this list', () => {
     const before = [page('search', row('old'))];
     const alone = mailListRows(undefined, before, 'main', keyOf, false);
@@ -350,6 +362,18 @@ describe('what the copy may hold', () => {
     expect(made[1]).not.toHaveProperty('head');
     expect(made[2].head).toBeTruthy();
     expect(mailFrameRows([{ _id: 't1', date: now }] as any, 'acct_1', false)[0]).not.toHaveProperty('head');
+  });
+
+  test('a thread with a new reply shows the date of the reply, as the list does', () => {
+    const now = Date.now();
+    const [made] = mailFrameRows(
+      [{ _id: 't1', date: now - 40 * 86_400_000, lastDate: now }] as any,
+      'acct_1',
+      true,
+    );
+    expect(made).toMatchObject({ head: 'Today', side: inboxRowTime(now) });
+    const [plain] = mailFrameRows([{ _id: 't1', date: 1, lastDate: now }] as any, 'acct_1', false);
+    expect(plain.side).toBe(formatDate(now));
   });
 
   test('the surface writes only live rows, and an empty list removes the copy', () => {

@@ -1048,6 +1048,69 @@ describe('rsvpCalendarEvent', () => {
     });
   });
 
+  describe('the provider confirms the start before the answer goes out', () => {
+    const answerFor = (read: NylasHandlerResult) => async (h: Harness) => {
+      setupBase(h);
+      // The mirror still holds the start that the user saw.
+      h.onConvex('calendarData:getEventByProviderId', () => ({ title: 'Team offsite', startAt: START_AT }));
+      h.onNylas('GET', /\/v3\/grants\/grant_1\/events\/evt_1$/, () => read);
+      h.onNylas('POST', /\/send-rsvp$/, () => ({ json: { request_id: 'req_r', data: {} } }));
+      const error = await rsvpCalendarEvent({
+        userId: 'user_1',
+        accountId: 'acct_1',
+        calendarId: 'cal_primary',
+        eventId: 'evt_1',
+        status: 'yes',
+        expectedStartAt: START_AT,
+      }).then(
+        () => null,
+        (cause: Error) => cause,
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(h.nylasCalls.filter((call) => call.method === 'POST')).toEqual([]);
+      expect(h.convexCalls.some((call) => call.path === 'operations:record')).toBe(false);
+      return error as Error;
+    };
+
+    test('a move that the mirror does not show yet stops the answer, and the mirror gets the new time', async () => {
+      await withHarness(async (h) => {
+        const moved = eventResponse('evt_1', {
+          when: {
+            object: 'timespan',
+            start_time: START_AT / 1000 + 3_600,
+            end_time: END_AT / 1000 + 3_600,
+          },
+        });
+        const error = await answerFor({ json: moved })(h);
+        expect(error.message).toStartWith('The event changed.');
+        const upsert = h.convexCalls.find((call) => call.path === 'calendarData:upsertEventBatch');
+        expect(upsert?.args.events[0]).toMatchObject({
+          providerEventId: 'evt_1',
+          startAt: START_AT + 3_600_000,
+        });
+      });
+    });
+
+    test('an event without a time is a changed event', async () => {
+      await withHarness(async (h) => {
+        const error = await answerFor({ json: { request_id: 'req_e', data: { id: 'evt_1', when: {} } } })(h);
+        expect(error.message).toStartWith('The event changed.');
+      });
+    });
+
+    test('a read that fails is an error that says so, and never a sent answer', async () => {
+      await withHarness(async (h) => {
+        const error = await answerFor({
+          status: 503,
+          json: { request_id: 'req_e', error: { type: 'provider_error', message: 'Service down' } },
+        })(h);
+        expect(error.message).toContain("Couldn't read the time of the event on ann@example.com");
+        expect(error.message).toEndWith('No answer was sent.');
+        expect(isToolRetrySafe(error)).toBe(true);
+      });
+    });
+  });
+
   test('wraps RSVP failures without recording an operation', async () => {
     await withHarness(async (h) => {
       setupBase(h);

@@ -14,12 +14,15 @@ export interface ThreadHead {
 }
 
 /**
- * The server answered that there is no such thread, and the second read failed
- * too. The text of an earlier visit must then not stay in its place. While the
- * connection only fails, that text stays readable.
+ * The live store has no such thread, and a new read of the mailbox answered
+ * that it holds no message of it. The text of an earlier visit must then not
+ * stay in its place. A read that failed proves nothing: that text stays readable.
  */
-export const threadIsGone = (live: { status: string; hasData: boolean }, secondReadFailed: boolean) =>
-  live.status === 'success' && !live.hasData && secondReadFailed;
+export const threadIsGone = (
+  live: { status: string; hasData: boolean },
+  second: { isNew: boolean; failed: boolean; messageCount?: number },
+) =>
+  live.status === 'success' && !live.hasData && second.isNew && !second.failed && second.messageCount === 0;
 
 /**
  * The server says that there is no such thread, and the only text is from an

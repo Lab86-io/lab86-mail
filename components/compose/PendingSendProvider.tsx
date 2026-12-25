@@ -44,6 +44,8 @@ export type DurableComposeDraft = {
 export type DurablePendingSend = Omit<PendingReceipt, 'status'> & {
   draft: DurableComposeDraft;
   status?: 'preparing' | 'sending' | 'pending' | 'sent' | 'failed' | 'cancelled' | 'unknown';
+  /** The server answered that it has no record of this send. */
+  notHeld?: boolean;
 };
 
 type PendingSendContextValue = {
@@ -153,7 +155,7 @@ export function PendingSendProvider({ children }: { children: ReactNode }) {
             toast.success('Message sent');
             fireSendEffect();
           } else if (['pending', 'sending', 'unknown', 'failed', 'cancelled'].includes(result.status)) {
-            const updated = { ...record, status: result.status };
+            const updated = { ...record, status: result.status, notHeld: result.held === false };
             recordsRef.current.set(record.id, updated);
             publish();
             void saveRecord(updated).catch(() => undefined);

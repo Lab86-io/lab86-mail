@@ -33,8 +33,8 @@ import { shapeFinishes, shapeShowsPlan } from '@/components/albatross/shapes/Sha
 import { ShapePicker } from '@/components/albatross/shapes/ShapePicker';
 import {
   postObligationAction,
-  postObligationAlbatross,
   postSeenObligationAction,
+  postSeenObligationAlbatross,
   requestNeedsYouItem,
   useWorkObligations,
 } from '@/components/needs-you/data';
@@ -1253,7 +1253,7 @@ export function WorkThread({ workId }: { workId: string }) {
     async (obligation: ObligationView) => {
       setObligationBusy({ id: obligation.id, error: null });
       try {
-        const response = await postObligationAlbatross(obligation.id);
+        const response = await postSeenObligationAlbatross(obligation);
         overrideObligation(response.obligation);
         setObligationBusy({ id: null, error: null });
         sonnerNeedsYouNotifier.info('Started in Albatross', obligation.title);

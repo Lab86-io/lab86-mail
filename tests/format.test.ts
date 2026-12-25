@@ -167,9 +167,19 @@ describe('inboxRowTime', () => {
   });
   test('a row under a month header shows the date', () => {
     const may = new Date(2026, 4, 9, 12);
-    expect(inboxRowTime(may.getTime(), ref)).toBe(formatDate(may.getTime()));
+    expect(inboxRowTime(may.getTime(), ref)).toBe(formatDate(may.getTime(), ref));
     const lastYear = new Date(2025, 4, 9, 12);
-    expect(inboxRowTime(lastYear.toISOString(), ref)).toBe(formatDate(lastYear.getTime()));
+    expect(inboxRowTime(lastYear.toISOString(), ref)).toBe(formatDate(lastYear.getTime(), ref));
+  });
+  test('a row under a month header shows its date against the same clock as the header', () => {
+    // A mail of today by the clock of the computer, read against a day two months later.
+    const today = new Date();
+    const later = new Date(today.getFullYear(), today.getMonth() + 2, 15, 12);
+    const row = inboxRowTime(today.getTime(), later);
+    expect(inboxDateGroupLabel(today.getTime(), later)).toContain(
+      today.toLocaleDateString(undefined, { month: 'long' }),
+    );
+    expect(row).toContain(today.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
   });
   test('a row with no date shows nothing', () => {
     expect(inboxRowTime(0, ref)).toBe('');

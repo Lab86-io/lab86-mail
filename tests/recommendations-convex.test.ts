@@ -100,11 +100,11 @@ const event = (patch: Record<string, unknown> = {}) => ({
   ],
   ...patch,
 });
-const upsert = (t: T, events: unknown[]) =>
+const upsert = (t: T, events: unknown[], accountId = 'acct') =>
   t.mutation(calendar.upsertEventBatch, {
     ...scope,
-    accountId: 'acct',
-    grantId: 'grant-acct',
+    accountId,
+    grantId: `grant-${accountId}`,
     provider: 'google',
     events,
   });
@@ -185,6 +185,44 @@ describe('the compact calendar', () => {
       await dropAgendaEvents(ctx, USER, rows, NOW);
     });
     expect(await agenda(t)).toEqual([]);
+  });
+
+  test('a meeting in two accounts stays while one of its copies still holds the time', async () => {
+    const t = await harness();
+    await t.run((ctx) =>
+      ctx.db.insert('connectedAccounts', {
+        userId: USER,
+        accountId: 'work',
+        email: 'owner@work.test',
+        provider: 'google',
+        grantId: 'grant-work',
+        status: 'connected',
+        scopes: [],
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+    const drop = (accountId: string) =>
+      t.run(async (ctx) => {
+        const rows = await ctx.db
+          .query('calendarEvents')
+          .withIndex('by_account_event', (q) => q.eq('accountId', accountId).eq('providerEventId', 'evt-1'))
+          .collect();
+        await dropAgendaEvents(ctx, USER, rows, NOW);
+        for (const row of rows) await ctx.db.delete(row._id);
+      });
+    const ids = async () => (await agenda(t)).map((kept: { id: string }) => kept.id);
+    await upsert(t, [event()]);
+    await upsert(t, [event()], 'work');
+    // The two copies are one meeting.
+    expect(await ids()).toEqual(['evt-1']);
+    await upsert(t, [event({ status: 'cancelled' })], 'work');
+    expect(await ids()).toEqual(['evt-1']);
+    await upsert(t, [event({ status: 'confirmed' })], 'work');
+    await drop('acct');
+    expect(await ids()).toEqual(['evt-1']);
+    await drop('work');
+    expect(await ids()).toEqual([]);
   });
 
   test('a pass with no change writes nothing, and a new day writes once, so a live page runs again', async () => {

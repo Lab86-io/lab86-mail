@@ -662,6 +662,25 @@ describe('calendar (phase 4)', () => {
     });
   });
 
+  test('an answer closes only the revision of the event that was answered', async () => {
+    const t = harness();
+    await connect(t);
+    await flag(t);
+    await t.mutation(calendar.upsertEventBatch, batch([event()]));
+    const id = String((await rows(t))[0]._id);
+    const revision = async () => (await t.query(ob.get, { ...scope, id })).sourceMessageId as string;
+    const answered = await revision();
+    // The organizer moves the event while the answer goes out.
+    setSystemTime(new Date(CLOCK + 1_000));
+    const moved = { startAt: CLOCK + 3 * DAY, endAt: CLOCK + 3 * DAY + HOUR };
+    await t.mutation(calendar.upsertEventBatch, batch([event(moved)]));
+    const rsvp = (sourceRevision?: string) =>
+      t.mutation(ob.act, { ...scope, id, action: 'rsvp', ...(sourceRevision ? { sourceRevision } : {}) });
+    expect(await rsvp(answered)).toEqual({ ok: false, error: 'event_changed' });
+    expect((await rows(t))[0]).toMatchObject({ state: 'open', eventStart: moved.startAt });
+    expect(await rsvp(await revision())).toMatchObject({ ok: true, obligation: { state: 'done' } });
+  });
+
   test('an unchanged invitation opens its rsvp on the hourly fill when it enters the 14-day window', async () => {
     const t = harness();
     await connect(t);

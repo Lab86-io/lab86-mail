@@ -110,7 +110,9 @@ export function buildBriefNeedsYouRegion(input: {
   const summary = needsYouSummary(groups);
   const entries = (id: string) => groups.find((group) => group.id === id)?.entries ?? [];
   const today = entries('today');
-  // The picks of Home, in their order. An item without a recommendation stays, after them.
+  // The Now rows come first and then the rows due today, because the lane has
+  // one label for each part. Inside a part, the picks of Home keep their order.
+  // An item without a recommendation stays, after them.
   const rankOf = (item: ObligationView) => item.recommendation?.rank ?? Number.MAX_SAFE_INTEGER;
   const picks = (id: string) =>
     entries(id)

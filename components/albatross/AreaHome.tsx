@@ -31,7 +31,7 @@ import { toast } from 'sonner';
 import { SelectionAssignment } from '@/components/agents/SelectionAssignment';
 import { groupWork, type WorkListItem } from '@/components/albatross/AlbatrossesSurface';
 import { AlbatrossList, AlbatrossRow } from '@/components/albatross/primitives';
-import { InboxThreadRow, type ThreadRow } from '@/components/inbox/Inbox';
+import { InboxThreadRow, SelectRowItem, type ThreadRow } from '@/components/inbox/Inbox';
 import { ItemMenu, mailRowButtons } from '@/components/item-actions/ItemMenu';
 import { useNeedsYouSnapshot } from '@/components/needs-you/data';
 import { BriefCanvas } from '@/components/report/brief-canvas/BriefCanvas';
@@ -1081,6 +1081,19 @@ function AreaInbox({
     }
   }
 
+  /** Archive and Trash of the row menu. The Area keeps the mail, so the list hides the row itself. */
+  const setRowHidden = useCallback((row: AreaMailRow, hidden: boolean) => {
+    const key = areaMailRowKey(row);
+    setHiddenVersions((current) => {
+      if (!hidden && !current.has(key)) return current;
+      const next = new Map(current);
+      if (hidden) next.set(key, areaMailRowVersion(row));
+      else next.delete(key);
+      return next;
+    });
+    if (hidden) setSelectedKeys((current) => current.filter((candidate) => candidate !== key));
+  }, []);
+
   const moveRows = useCallback(
     async (rows: AreaMailRow[], destination: AreaOverviewRow) => {
       if (!rows.length) return;
@@ -1408,6 +1421,11 @@ function AreaInbox({
                             category: inboxRow.smartCategory?.primary,
                           })}
                           exclude={mailRowButtons()}
+                          // Also after Undo and after a failure: the row is back.
+                          onChanged={() => setRowHidden(row, false)}
+                          onDone={(action) => {
+                            if (action.id === 'archive' || action.id === 'trash') setRowHidden(row, true);
+                          }}
                           className="max-h-96 w-64 overflow-y-auto"
                           trigger={
                             <button
@@ -1422,6 +1440,10 @@ function AreaInbox({
                             </button>
                           }
                         >
+                          <SelectRowItem
+                            selected={selectedKeys.includes(key)}
+                            onToggle={() => toggleSelected(key)}
+                          />
                           <AreaChoices areas={destinations} onMove={(area) => void moveRows([row], area)} />
                         </ItemMenu>
                       }

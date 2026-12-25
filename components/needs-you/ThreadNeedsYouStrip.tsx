@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { requestNeedsYouItem, useNeedsYouSnapshot } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
 import { ObligationLead } from './NeedsYouRow';
-import { ObligationActions } from './ObligationActions';
+import { ObligationActions, ObligationError } from './ObligationActions';
 import { useNowMs } from './useNeedsYou';
 import { type ObligationPost, useObligationActions } from './useObligationActions';
 
@@ -87,6 +87,7 @@ export function ThreadNeedsYouStrip({
         {lead.why ? (
           <p className="mt-0.5 text-[12px] leading-[17px] text-[var(--color-text-muted)]">{lead.why}</p>
         ) : null}
+        <ObligationError ledger={actions} id={lead.id} />
       </div>
       <ObligationActions
         obligation={lead}

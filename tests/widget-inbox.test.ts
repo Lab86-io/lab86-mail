@@ -80,7 +80,8 @@ function inboxDeps(extra: Partial<WidgetInboxDependencies> = {}) {
     needsYou: mock(async () => ({ enabled: true, timezone: 'UTC', items: [] as ObligationView[] })),
     category: mock(async () => ({ items: [] as any[] })),
     recent: mock(async () => ({ items: [] as any[] })),
-    area: mock(async () => [] as any[]),
+    area: mock(async () => ({ page: [] as any[], isDone: true })),
+    thread: mock(async (_input: { providerThreadId: string }): Promise<any> => null),
     senderNames: async (_userId: string, rows: any[]) => rows,
     now: () => NOW,
     ...extra,
@@ -233,7 +234,10 @@ describe('what the widget shows', () => {
       providerThreadId: id,
       accountId: 'acct-a',
     });
-    const area = mock(async () => [areaRow('mine', { unread: false }), areaRow('fresh')]);
+    const area = mock(async () => ({
+      page: [areaRow('mine', { unread: false }), areaRow('fresh')],
+      isDone: false,
+    }));
     const deps = inboxDeps({
       flag: () => true,
       area,
@@ -241,6 +245,48 @@ describe('what the widget shows', () => {
     });
     const inbox = await loadWidgetInbox(CONTEXT, { kind: 'area', id: 'area-1' }, 8, deps);
     expect(inbox.rows.map((row) => row.threadId)).toEqual(['mine', 'fresh']);
+    // The Area has older conversations, and a reply can wait in one of them.
+    expect(inbox).toMatchObject({ count: 1, more: true });
+    const all = { ...deps, area: mock(async () => ({ page: [areaRow('mine')], isDone: true })) };
+    expect(await loadWidgetInbox(CONTEXT, { kind: 'area', id: 'area-1' }, 8, all)).toMatchObject({
+      count: 1,
+      more: false,
+    });
+  });
+
+  test('one account leaves out a reply whose conversation is archived', async () => {
+    const archived = { account: 'acct-b', labels: ['CATEGORY_PERSONAL'] };
+    const reply = (id: string) => item(id, { accountId: 'acct-b' });
+    const older: Record<string, any> = {
+      'old-archived': thread('old-archived', archived),
+      'old-kept': thread('old-kept', { account: 'acct-b' }),
+    };
+    const deps = inboxDeps({
+      flag: () => true,
+      needsYou: mock(async () => ({
+        enabled: true,
+        timezone: 'UTC',
+        items: ['kept', 'archived', 'old-kept', 'old-archived', 'unknown'].map(reply),
+      })),
+      recent: mock(async () => ({
+        items: [thread('kept', { account: 'acct-b' }), thread('archived', archived)],
+      })),
+      thread: mock(async (input: { providerThreadId: string }) => older[input.providerThreadId] ?? null),
+    });
+    const inbox = await loadWidgetInbox(CONTEXT, { kind: 'account', id: 'acct-b' }, 8, deps);
+    expect(inbox.rows.map((row) => row.threadId).sort()).toEqual(['kept', 'old-kept', 'unknown']);
+    expect(inbox.count).toBe(3);
+    // The recent mail already says where two of them are.
+    expect((deps.thread as any).mock.calls.map((call: any[]) => call[0])).toEqual(
+      ['old-kept', 'old-archived', 'unknown'].map((providerThreadId) => ({
+        userId: 'user-1',
+        accountId: 'acct-b',
+        providerThreadId,
+      })),
+    );
+    // Needs reply is the list of Needs you, where archive does not close a reply.
+    const all = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
+    expect(all.count).toBe(5);
   });
 
   test('an account or Area that is gone says so and reads no mail', async () => {
@@ -278,8 +324,34 @@ describe('what the widget shows', () => {
           row('late', { due: 'today', dueAt: NOW - HOUR }),
         ],
         NOW,
+        'UTC',
       ).map((entry) => entry.id),
     ).toEqual(['late', 'day', 'soon', 'later']);
+  });
+
+  test('late in the evening, "today" ends at midnight of the person, before a time tomorrow', async () => {
+    // 23:00 in London, 18:00 in New York.
+    const evening = Date.UTC(2026, 11, 25, 23);
+    const order = async (timezone: string) => {
+      const deps = inboxDeps({
+        flag: () => true,
+        now: () => evening,
+        needsYou: mock(async () => ({
+          enabled: true,
+          timezone,
+          items: [
+            item('two-in-the-night', { due: 'soon', dueAt: evening + 3 * HOUR }),
+            item('morning', { due: 'soon', dueAt: evening + 9 * HOUR }),
+            item('day', { due: 'today' }),
+          ],
+        })),
+      });
+      const inbox = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
+      return inbox.rows.map((row) => row.threadId);
+    };
+    expect(await order('Europe/London')).toEqual(['day', 'two-in-the-night', 'morning']);
+    // In New York, that first time is still today, and the day ends after it.
+    expect(await order('America/New_York')).toEqual(['two-in-the-night', 'day', 'morning']);
   });
 });
 
@@ -437,7 +509,7 @@ describe('widget actions', () => {
     const deps = actionDeps();
     expect(await runWidgetAction(CONTEXT, { action: 'done', obligationId: 'ob-1' }, deps)).toEqual({
       ok: true,
-      undo: { obligationId: 'ob-1' },
+      undo: { obligationId: 'ob-1', until: NOW + 10_000 },
       undoForMs: 10_000,
     });
     expect(deps.obligations.act).toHaveBeenCalledWith({ userId: 'user-1', id: 'ob-1', action: 'done' });
@@ -508,11 +580,17 @@ describe('widget actions', () => {
   });
 
   test('Undo reverses a Done, and not a choice that the person made in the app', async () => {
-    const deps = actionDeps({}, { obligation: item('ob-1', { state: 'done' }) });
+    const undo = { until: NOW, pendingId: null };
+    const deps = actionDeps({}, { obligation: item('ob-1', { state: 'done' }), undo });
     await runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, deps);
-    expect(deps.obligations.act).toHaveBeenCalledWith({ userId: 'user-1', id: 'ob-1', action: 'undo' });
+    expect(deps.obligations.act).toHaveBeenCalledWith({
+      userId: 'user-1',
+      id: 'ob-1',
+      action: 'undo',
+      undoUntil: NOW,
+    });
     for (const state of ['snoozed', 'dismissed', 'resolved', 'open'] as const) {
-      const other = actionDeps({}, { obligation: item('ob-1', { state }) });
+      const other = actionDeps({}, { obligation: item('ob-1', { state }), undo });
       await expect(runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, other)).rejects.toThrow(
         'Open Albatross',
       );
@@ -520,12 +598,33 @@ describe('widget actions', () => {
     }
   });
 
+  test('Undo names the Done that the widget showed', async () => {
+    const record = { obligation: item('ob-1', { state: 'done' }), undo: { until: NOW, pendingId: null } };
+    // The widget sends each value as text.
+    for (const until of [NOW, String(NOW)]) {
+      const deps = actionDeps({}, record);
+      const press = { action: 'undo', obligationId: 'ob-1', until };
+      expect(await runWidgetAction(CONTEXT, press, deps)).toEqual({ ok: true });
+    }
+    // The person did it again in the app: that is a different Done.
+    const later = actionDeps({}, record);
+    const old = { action: 'undo', obligationId: 'ob-1', until: String(NOW - 5_000) };
+    await expect(runWidgetAction(CONTEXT, old, later)).rejects.toThrow('Open Albatross');
+    expect(later.obligations.act).not.toHaveBeenCalled();
+    // A Later that comes between the check and the write stays.
+    const race = actionDeps({}, record);
+    race.obligations.act = mock(async () => ({ ok: false, error: 'undo_changed' })) as any;
+    await expect(runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, race)).rejects.toThrow(
+      'This item changed again',
+    );
+  });
+
   test('a reply that the app sends during the Undo stays in the outbox', async () => {
     const deps = actionDeps();
     let reads = 0;
     deps.obligations.get = mock(async () => ({
       obligation: item('ob-1', { state: 'done' }),
-      undo: reads++ ? { until: NOW, pendingId: 'mail-1' } : null,
+      undo: { until: NOW, pendingId: reads++ ? 'mail-1' : null },
     })) as any;
     await expect(runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, deps)).rejects.toThrow(
       'Open Albatross',
@@ -601,6 +700,22 @@ describe('widget routes', () => {
     expect((await end(withToken(TOKEN))).status).toBe(200);
     expect(revoke).toHaveBeenCalledWith(hashWidgetToken(TOKEN));
     expect((await end(withToken(''))).status).toBe(401);
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
+  test('wrong tokens from one address do not stop the sign-out of another phone', async () => {
+    const revoke = mock(async () => undefined);
+    const end = createWidgetInboxDelete((request) => endWidgetSession(request, revoke));
+    const from = (address: string, token: string) =>
+      new Request('https://mail.example.test/api/mobile/widget/inbox', {
+        method: 'DELETE',
+        headers: { [WIDGET_TOKEN_HEADER]: token, 'x-real-ip': address },
+      });
+    const statuses = new Set<number>();
+    for (let index = 0; index < 301; index += 1) statuses.add((await end(from('192.0.2.1', 'wrong'))).status);
+    expect([...statuses]).toEqual([401, 429]);
+    expect((await end(from('192.0.2.1', TOKEN))).status).toBe(429);
+    expect((await end(from('192.0.2.2', TOKEN))).status).toBe(200);
     expect(revoke).toHaveBeenCalledTimes(1);
   });
 

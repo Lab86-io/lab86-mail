@@ -21,7 +21,7 @@ import { normalizeItems } from '../../../lib/mcp/servers';
 import { normalizeSlackMatch } from '../../../lib/mcp/slack';
 import { withOwnerFacts } from '../../../lib/mcp/sync';
 import type { NeedsYouSnapshot, ObligationView } from '../../../lib/obligations/contract';
-import { type EvalItem, type EvalMessage, type EvalWorld, OWNER, TIMEZONE } from './types';
+import { type EvalItem, type EvalMessage, type EvalSource, type EvalWorld, OWNER, TIMEZONE } from './types';
 
 // Drives one invented world through the real path, in the order of time: the
 // mail and connector writes, the Jev sweep, the content cycle, the calendar
@@ -153,9 +153,12 @@ export class AnswerBook {
     return structuredClone(answer);
   };
 
-  /** Writes the answers that this run used, one on each line, in a stable order. */
-  save() {
-    const lines = [...this.used]
+  /**
+   * Writes the answers that this run used, one on each line, in a stable order.
+   * `keepUnused` also keeps the answers that this run did not ask for.
+   */
+  save({ keepUnused = false } = {}) {
+    const lines = (keepUnused ? Object.keys(this.answers) : [...this.used])
       .sort()
       .filter((key) => this.answers[key])
       .map((key) => JSON.stringify([key, compact(this.answers[key])]));
@@ -190,16 +193,20 @@ export interface WorldReading {
 const ownerAddress = (item: EvalItem) =>
   item.source.type === 'mail' && item.source.account === 'home' ? OWNER.home : OWNER.email;
 
+/** The subject that the ledger reads for one message: its own, or the subject of the thread. */
+function subjectOf(source: Extract<EvalSource, { type: 'mail' }>, message: EvalMessage, index: number) {
+  return message.subject ?? (index ? `Re: ${source.subject}` : source.subject);
+}
+
 function mailRow(item: EvalItem, message: EvalMessage, index: number) {
   if (item.source.type !== 'mail') throw new Error('Not a mail item.');
   const own = message.from === 'me';
   const self = `${OWNER.name} <${ownerAddress(item)}>`;
   const counterpart = item.source.messages.find((entry) => entry.from !== 'me')?.from;
-  const subject = message.subject ?? (index ? `Re: ${item.source.subject}` : item.source.subject);
   return {
     providerMessageId: `${item.id}-m${index + 1}`,
     providerThreadId: item.id,
-    subject,
+    subject: subjectOf(item.source, message, index),
     from: own ? self : message.from,
     to: message.to ?? (own ? counterpart || '' : self),
     ...(message.cc ? { cc: message.cc } : {}),
@@ -506,16 +513,7 @@ export async function runWorld(world: EvalWorld, book: AnswerBook): Promise<Worl
       .withIdentity({ subject: USER })
       .query((api as any).obligations.needsYou, {})) as NeedsYouSnapshot;
     const texts = new Map(world.items.map((item) => [item.id, sourceText(item)]));
-    const messages = new Map(
-      world.items.flatMap(({ id, source }) =>
-        source.type === 'mail'
-          ? source.messages.map((entry, index): [string, string] => [
-              `${id}-m${index + 1}`,
-              `${source.subject}\n${entry.body}`,
-            ])
-          : [],
-      ),
-    );
+    const messages = messageTexts(world.items);
     return {
       world,
       snapshot,
@@ -555,10 +553,26 @@ function urlOf(item: EvalItem): string | undefined {
   return connectorItem(item)?.url;
 }
 
-function sourceText(item: EvalItem): string {
+/** The subject and the words of each mail message, by its id. */
+export function messageTexts(items: readonly EvalItem[]): Map<string, string> {
+  return new Map(
+    items.flatMap(({ id, source }) =>
+      source.type === 'mail'
+        ? source.messages.map((entry, index): [string, string] => [
+            `${id}-m${index + 1}`,
+            `${subjectOf(source, entry, index)}\n${entry.body}`,
+          ])
+        : [],
+    ),
+  );
+}
+
+export function sourceText(item: EvalItem): string {
   const { source } = item;
   if (source.type === 'mail')
-    return [source.subject, ...source.messages.map((entry) => entry.body)].join('\n');
+    return source.messages
+      .flatMap((entry, index) => [subjectOf(source, entry, index), entry.body])
+      .join('\n');
   if (source.type === 'event') return [source.title, source.description ?? ''].join('\n');
   if (source.type === 'drive') return [source.title, source.text].join('\n');
   const row = connectorItem(item);

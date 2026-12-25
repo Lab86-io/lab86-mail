@@ -10,7 +10,7 @@ const DONE: Record<string, string> = {
 export function revisionLine(actor: string, reason: string | null | undefined): string {
   const who = actor === 'user' ? 'You' : 'Albatross';
   const text = String(reason ?? '').trim();
-  if (DONE[text]) return `${who} ${DONE[text]}`;
+  if (Object.hasOwn(DONE, text)) return `${who} ${DONE[text]}`;
   if (/^Restored revision \d+$/.test(text)) return `${who} brought back an earlier version`;
   return text && !/^\w+$/.test(text) ? `${who}: ${text}` : who;
 }

@@ -4,6 +4,16 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { callTool } from '@/lib/api-client';
+import type { SmartRule } from '@/lib/shared/types';
+
+/** What a rule looks at. Two rules can have the same name and the same words, and differ only here. */
+const RULE_SCOPES: Record<SmartRule['scope'], string> = {
+  sender: 'Sender',
+  domain: 'Domain',
+  thread: 'Conversation',
+  subject_pattern: 'Subject',
+  header: 'Header',
+};
 
 // Moved out of the navigation rail: configuring smart labels is settings work,
 // not a place to navigate to. The dialog itself is unchanged.
@@ -26,7 +36,7 @@ export function SmartLabelsSettings({
   const { data: rulesData } = useQuery({
     queryKey: ['smart-rules', open],
     queryFn: async () =>
-      callTool<{ rules: any[]; corrections: any[] }>('list_smart_rules', { correctionLimit: 20 }),
+      callTool<{ rules: SmartRule[]; corrections: any[] }>('list_smart_rules', { correctionLimit: 20 }),
     enabled: open,
   });
   const createLabel = useMutation({
@@ -192,7 +202,9 @@ export function SmartLabelsSettings({
                 {(rulesData?.rules || []).slice(0, 12).map((rule) => (
                   <div key={rule._id} className="flex items-center gap-2 rounded-md border p-2 text-[12px]">
                     <span className="font-medium">{rule.name}</span>
-                    <span className="text-[var(--color-text-muted)]">{rule.match}</span>
+                    <span className="min-w-0 break-words text-[var(--color-text-muted)]">
+                      {RULE_SCOPES[rule.scope]}: {rule.match}
+                    </span>
                     <button
                       type="button"
                       onClick={() => disableRule.mutate(rule._id)}

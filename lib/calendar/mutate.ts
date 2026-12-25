@@ -521,8 +521,10 @@ export async function rsvpCalendarEvent(input: {
   const accountId = account.accountId;
   const previous = await getMirrorEvent(input.userId, accountId, input.eventId, input.calendarId);
   // The organizer gets the answer at once, so an answer for the old time never goes out.
-  if (input.expectedStartAt !== undefined && previous?.startAt !== input.expectedStartAt)
-    throw new Error('The event changed. Read it again, and then answer.');
+  if (input.expectedStartAt !== undefined) {
+    if (previous?.startAt !== input.expectedStartAt) throw new Error(EVENT_CHANGED);
+    await requireProviderStart(account, input.calendarId, input.eventId, input.expectedStartAt);
+  }
   try {
     await withNylasRetry(
       () =>
@@ -556,6 +558,35 @@ export async function rsvpCalendarEvent(input: {
   // Refresh the mirrored copy so the surface shows the new own-status.
   void syncEventIntoMirror(account, input.calendarId, input.eventId).catch(() => undefined);
   return { ok: true, operationId };
+}
+
+const EVENT_CHANGED = 'The event changed. Read it again, and then answer.';
+
+/**
+ * The mirror can be behind the provider, so the provider confirms the start.
+ * Without that answer the RSVP stops: a failed read is an error, and nothing goes out.
+ */
+async function requireProviderStart(
+  account: NylasAccountRow,
+  calendarId: string,
+  eventId: string,
+  expectedStartAt: number,
+) {
+  let current: EventInputRow | null;
+  try {
+    current = await readProviderEvent(account, calendarId, eventId);
+  } catch (err: any) {
+    const { message } = calendarMutationError(account, err, 'read the time of the event');
+    throw new ToolFailedBeforeWrite(`${message} No answer was sent.`, {
+      code: `nylas_${nylasErrorStatus(err)}`,
+      errorClass: 'provider',
+      cause: err,
+    });
+  }
+  if (current?.startAt === expectedStartAt) return;
+  // The user reads the event again from the mirror, so the mirror gets the new time first.
+  if (current) await upsertMirror(account, [current]).catch(() => undefined);
+  throw new Error(EVENT_CHANGED);
 }
 
 // ---- undo executors -------------------------------------------------------
@@ -670,7 +701,8 @@ async function deleteWithoutRecording(
   });
 }
 
-async function syncEventIntoMirror(account: NylasAccountRow, calendarId: string, eventId: string) {
+/** The event as the provider has it now. Throws when the provider does not answer. */
+async function readProviderEvent(account: NylasAccountRow, calendarId: string, eventId: string) {
   const response = await withNylasRetry(
     () =>
       requireNylas().events.find({
@@ -681,7 +713,11 @@ async function syncEventIntoMirror(account: NylasAccountRow, calendarId: string,
       }),
     1,
   );
-  const row = toEventInput(response.data as any, calendarId);
+  return response?.data ? toEventInput(response.data as any, calendarId) : null;
+}
+
+async function syncEventIntoMirror(account: NylasAccountRow, calendarId: string, eventId: string) {
+  const row = await readProviderEvent(account, calendarId, eventId);
   if (row) await upsertMirror(account, [row]);
 }
 

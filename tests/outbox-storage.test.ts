@@ -88,4 +88,16 @@ describe('held message storage transport', () => {
     expect(writes[2].args).toMatchObject({ status: 'sent', messageId: 'message' });
     expect(query.mock.calls[0][1]).toEqual({ userId: 'owner', key: 'outbox:key' });
   });
+  test('the status says if the outbox has the send, and keeps the words that the apps know', async () => {
+    const query = spyOn(hosted, 'convexQuery');
+    spies.push(query);
+    const row = { id: 'outbox:key', fireAt: 1, undoSeconds: 10 };
+    query.mockResolvedValueOnce({ status: 'unknown' });
+    expect(await outboxStatus('owner', 'outbox:key')).toEqual({ status: 'unknown', held: false });
+    // The provider got it, and then no answer came back.
+    query.mockResolvedValueOnce({ ...row, status: 'unknown' });
+    expect(await outboxStatus('owner', 'outbox:key')).toEqual({ ...row, status: 'unknown', held: true });
+    query.mockResolvedValueOnce({ ...row, status: 'pending' });
+    expect(await outboxStatus('owner', 'outbox:key')).toMatchObject({ status: 'pending', held: true });
+  });
 });

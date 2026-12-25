@@ -22,7 +22,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useNeedsYouSnapshot } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
-import { ObligationActions } from './ObligationActions';
+import { ObligationActions, ObligationError } from './ObligationActions';
 import { useNowMs } from './useNeedsYou';
 import { type ObligationPost, useObligationActions } from './useObligationActions';
 
@@ -175,7 +175,6 @@ export function EventNeedsYou({ event, deps }: { event: EventItemSource; deps?: 
         // One request at a time across the dialog: an event can hold two items.
         const busy = actions.busyId !== null;
         const invitation = obligation.kind === 'rsvp';
-        const error = invitation && actions.error?.id === obligation.id ? actions.error.text : null;
         const answer = (label: string, response: 'yes' | 'no' | 'maybe') => (
           <Button
             size="sm"
@@ -205,11 +204,7 @@ export function EventNeedsYou({ event, deps }: { event: EventItemSource; deps?: 
                 {obligation.why}
               </p>
             ) : null}
-            {error ? (
-              <p role="alert" className="mt-2 text-[12px] text-[var(--color-danger)]">
-                {error}
-              </p>
-            ) : null}
+            <ObligationError ledger={actions} id={obligation.id} />
             {closed ? (
               <p className="mt-2 text-[12px] font-medium text-[var(--color-success)]">
                 {invitation ? 'Answered' : 'Done'}

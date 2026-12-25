@@ -382,3 +382,31 @@ test('opening a source keeps Home mounted and targets the thread on the right ac
     useClientStore.setState(previous);
   }
 });
+
+test('a scan counts only new matches, so it never says that the tracked ones do not exist', async () => {
+  let queued = 0;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  await act(async () => {
+    tree = create(
+      <AgentWorkspace
+        filter="a"
+        onFilter={() => {}}
+        open={() => {}}
+        data={data}
+        send={async () => ({ queued })}
+      />,
+    );
+  });
+  const scan = async () => {
+    const check = tree.root.findAllByType('button').find((b) => words(b) === 'Check last 20')!;
+    await act(async () => check.props.onClick());
+    return words(tree.root.findByProps({ role: 'status' }));
+  };
+  // The offer that a scan found before is still in the list.
+  expect(await scan()).toBe('No new matches in the last 20 messages.');
+  expect(words(tree.root)).toContain('Offer');
+  queued = 1;
+  expect(await scan()).toBe('1 new match found. The results appear here soon.');
+  queued = 3;
+  expect(await scan()).toBe('3 new matches found. The results appear here soon.');
+});

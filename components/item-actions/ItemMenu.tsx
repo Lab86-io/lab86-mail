@@ -43,7 +43,11 @@ export interface ItemMenuOptions {
   deps?: ItemActionDeps;
   /** The list reads its data again: after a change, a failure, and an Undo. */
   onChanged?: () => void;
-  /** After a change: the reader closes the mail that left the inbox. */
+  /**
+   * After a change: the reader closes the mail that left the inbox. The answer
+   * can come after this row is gone and another item is open, so the surface
+   * acts on the item that it gave here, and never on "the open one".
+   */
   onDone?: (action: ItemAction) => void;
   notify?: Notify;
 }
@@ -51,13 +55,14 @@ export interface ItemMenuOptions {
 const HOVER_BUTTONS: readonly ItemActionId[] = ['archive', 'trash'];
 const NO_BUTTONS: readonly ItemActionId[] = [];
 
-/**
- * The actions that a mail row has as its own buttons. They show when a pointer
- * is over the row. A finger has no such state, so there the menu has them too.
- */
+/** The buttons of a row show when a pointer is over the row. A finger has no such state. */
+export function isTouchScreen(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+}
+
+/** The actions that a mail row has as its own buttons. On a touch screen the menu has them too. */
 export function mailRowButtons(): readonly ItemActionId[] {
-  const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
-  return touch ? NO_BUTTONS : HOVER_BUTTONS;
+  return isTouchScreen() ? NO_BUTTONS : HOVER_BUTTONS;
 }
 
 /** The word of a change in a toast, with its Undo or the work that it started. */

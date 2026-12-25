@@ -256,7 +256,7 @@ async function startProfile({ cdp, name }, label) {
 }
 
 /** Runs one step and returns its numbers. `probes` are the texts it waits for. */
-async function step(session, label, action, probes, { settle = 700, limit = LIMIT } = {}) {
+export async function step(session, label, action, probes, { settle = 700, limit = LIMIT } = {}) {
   const { page, requests } = session;
   requests.clear();
   const film = process.env.BENCH_FILM ? await startFilm(session, label) : null;
@@ -270,11 +270,14 @@ async function step(session, label, action, probes, { settle = 700, limit = LIMI
     })
     .catch(() => undefined);
   const readableBy = Date.now() - startedAt;
+  // The measurement ends here. A text that arrives in the settle time came too late, so it stays null.
+  const read = await page.evaluate(() => ({ ...window.__bench.seen }));
   await profile?.stop();
   const until = [...requests.values()];
   await page.waitForTimeout(settle);
-  const { seen, shift, paint } = await page.evaluate(() => ({
-    seen: { ...window.__bench.seen },
+  const { falseEmpty, shift, paint } = await page.evaluate(() => ({
+    // A false sentence is a fault at any time, so the settle time counts too.
+    falseEmpty: window.__bench.seen.falseEmpty,
     shift: window.__bench.shift,
     paint: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
   }));
@@ -293,12 +296,12 @@ async function step(session, label, action, probes, { settle = 700, limit = LIMI
       // Text is in the page a moment before the browser paints it. The paint counts.
       probes.map((name) => [
         name,
-        seen[name] === undefined
+        read[name] === undefined
           ? null
-          : Math.round(Math.max(seen[name], probes.includes('shell') ? (paint ?? 0) : 0)),
+          : Math.round(Math.max(read[name], probes.includes('shell') ? (paint ?? 0) : 0)),
       ]),
     ),
-    falseEmpty: seen.falseEmpty === undefined ? null : Math.round(seen.falseEmpty),
+    falseEmpty: falseEmpty === undefined ? null : Math.round(falseEmpty),
     layoutShift: Math.round(shift * 1000) / 1000,
     apiRequests: until.filter(isApi).length,
     requests: until.length,
@@ -454,7 +457,8 @@ function compare(first, second) {
 if (import.meta.main) {
   const [command = 'run', ...rest] = process.argv.slice(2);
   if (command === 'build') {
-    const { status } = spawnSync('node_modules/.bin/next', ['build'], {
+    // The build script of the package, so the benchmark measures the build that production makes.
+    const { status } = spawnSync(process.execPath, ['run', 'build'], {
       env: { ...process.env, ...APP_ENV },
       stdio: 'inherit',
     });

@@ -67,14 +67,25 @@ export function onObligationChange(listener: () => void): () => void {
   return () => changeListeners.delete(listener);
 }
 
+/**
+ * The server said no, so nothing changed. Each other error leaves the result
+ * open: the connection can end after the change is saved.
+ */
+export class RequestRefused extends Error {}
+
 async function post<T>(url: string, body: unknown, failure: string, fetcher: Fetch): Promise<T> {
   const response = await fetcher(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+  }).catch(() => {
+    throw new Error(failure);
   });
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new Error((data && typeof data.error === 'string' && data.error) || failure);
+  if (!response.ok) {
+    const reason = (data && typeof data.error === 'string' && data.error) || failure;
+    throw response.status < 500 ? new RequestRefused(reason) : new Error(reason);
+  }
   for (const listener of changeListeners) listener();
   return data as T;
 }
@@ -157,16 +168,18 @@ export function useReadMail(items: readonly MailItem[]) {
  * "Start in Albatross": with a `workId`, the item goes into that thread and a
  * run starts; without one, a new Albatross starts from the item. The
  * instruction is what the user asked for in "Ask Albatross to handle it".
+ * The server refuses the start when the item has a newer mail than `messageId`.
  */
 export function postObligationAlbatross(
   id: string,
   fetcher: Fetch = fetch,
   homeVersion?: number,
   instruction?: string,
+  messageId?: string,
 ): Promise<ObligationAlbatrossResponse> {
   return post(
     `${obligationPath(id)}/albatross`,
-    { homeVersion, ...(instruction ? { instruction } : {}) },
+    { homeVersion, ...(instruction ? { instruction } : {}), ...(messageId ? { messageId } : {}) },
     'Could not start this in Albatross.',
     fetcher,
   );
@@ -175,15 +188,16 @@ export function postObligationAlbatross(
 /**
  * The same, for an item on the screen. An instruction is for the version that
  * the user read. Without one, a press on an item that has work already goes to
- * that work, so it has no version to compare.
+ * that work, so it has no version to compare. The start always names the mail
+ * that the user saw.
  */
 export function postSeenObligationAlbatross(
-  obligation: Pick<ObligationView, 'id' | 'updatedAt' | 'workId'>,
+  obligation: Pick<ObligationView, 'id' | 'updatedAt' | 'workId' | 'messageId'>,
   instruction?: string,
   fetcher: Fetch = fetch,
 ): Promise<ObligationAlbatrossResponse> {
   const version = instruction || !obligation.workId ? obligation.updatedAt : undefined;
-  return postObligationAlbatross(obligation.id, fetcher, version, instruction);
+  return postObligationAlbatross(obligation.id, fetcher, version, instruction, obligation.messageId);
 }
 
 /* A one-shot request to open one item on the page. The arrival toast sets

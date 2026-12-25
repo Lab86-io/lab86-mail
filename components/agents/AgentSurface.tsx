@@ -593,8 +593,8 @@ export function AgentWorkspace({
       tell(
         result.queued !== undefined
           ? result.queued
-            ? `${result.queued} matches found. The results appear here soon.`
-            : 'No matches in the last 20 messages.'
+            ? `${result.queued} new ${result.queued === 1 ? 'match' : 'matches'} found. The results appear here soon.`
+            : 'No new matches in the last 20 messages.'
           : (result.receipt ?? (cmd.op === 'create' ? 'Agent started.' : '')),
       );
       return true;

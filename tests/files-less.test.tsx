@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { DocumentHistory } from '../components/files/DocumentEditor';
 import { DocumentSaveStatus } from '../components/files/DocumentSaveStatus';
-import { ProviderConnectionRow } from '../components/files/FilesSurface';
+import { FileActions, ProviderConnectionRow } from '../components/files/FilesSurface';
+import { ItemActionList, type ItemMenu } from '../components/item-actions/ItemMenu';
 
 const files = readFileSync('components/files/FilesSurface.tsx', 'utf8');
 const quiet = {
@@ -75,5 +78,61 @@ describe('the file list', () => {
     const silent = row({ status: 'error' });
     expect(silent?.textContent).toBe('Albatross cannot read this drive. Connect it again.');
     expect(silent?.className).toContain('--color-danger');
+  });
+});
+
+describe('the menu of a file', () => {
+  /** The item actions that the menu of this file offers. */
+  const offered = (file: { provider: 'icloud' | 'google_drive'; isFolder: boolean }) => {
+    const menu = FileActions({ item: { id: 'f', name: 'Lease.pdf', ...file } as any, onOpen: () => {} });
+    const { item, exclude } = menu.props as Parameters<typeof ItemMenu>[0];
+    const page = new JSDOM(
+      renderToStaticMarkup(<ItemActionList item={item} exclude={exclude} itemClassName="line" />),
+    ).window.document;
+    return [...page.querySelectorAll('button')].map((button) => button.dataset.itemAction);
+  };
+
+  test('a file that is only on this device has no Ask: Albatross cannot read it', () => {
+    expect(offered({ provider: 'google_drive', isFolder: false })).toEqual(['make_task', 'ask']);
+    expect(offered({ provider: 'icloud', isFolder: false })).toEqual(['make_task']);
+    for (const provider of ['icloud', 'google_drive'] as const)
+      expect(offered({ provider, isFolder: true })).toEqual([]);
+  });
+});
+
+describe('the version list', () => {
+  test('two saves in the same second have different marks, and each restore names its version', () => {
+    const client = new QueryClient();
+    const saved = { title: 'Plan', actor: 'user', reason: 'autosave', createdAt: 1_790_000_000_000 };
+    client.setQueryData(['document-history', 'doc', 3], {
+      revisions: [3, 2, 1].map((revision) => ({ ...saved, revision })),
+    });
+    const page = new JSDOM(
+      renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <DocumentHistory
+            documentId="doc"
+            currentRevision={3}
+            blocked={false}
+            onRestoring={() => {}}
+            onClose={() => {}}
+            onRestored={async () => {}}
+          />
+        </QueryClientProvider>,
+      ),
+    ).window.document;
+    const rows = [...page.querySelectorAll('article')];
+    expect(rows.map((row) => row.querySelector('time + span')?.textContent)).toEqual([
+      'Current',
+      'Version 2',
+      'Version 1',
+    ]);
+    expect(rows.map((row) => row.querySelector('button')?.getAttribute('aria-label'))).toEqual([
+      undefined,
+      'Restore version 2',
+      'Restore version 1',
+    ]);
+    // The words of the row stay the same.
+    expect(rows[1].querySelector('p')?.textContent).toBe('You edited this');
   });
 });

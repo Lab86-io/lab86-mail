@@ -376,6 +376,35 @@ describe('the masthead source line', () => {
     expect(html).not.toContain('server text');
   });
 
+  test('a failed check shows over the last good answer, and a good check takes it away', async () => {
+    const source = { id: 's', kind: 'mail', label: 'Mail', detail: null, lastSyncedAt: NOW, status: 'ok' };
+    const page = async (next: object | null, last = source) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+      const health = (item: object) => ({ sources: [item], attention: 0, line: '', checkedAt: NOW });
+      client.setQueryData(['brief-sources', 'none'], health(last));
+      await client
+        .fetchQuery({
+          queryKey: ['brief-sources', 'none'],
+          queryFn: () => (next ? Promise.resolve(health(next)) : Promise.reject(new Error('server text'))),
+          retry: false,
+        })
+        .catch(() => {});
+      return renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <BriefSourceLine />
+        </QueryClientProvider>,
+      );
+    };
+    const failed = await page(null);
+    expect(failed).toContain('Albatross could not check your accounts.');
+    expect(failed).toContain('Try again');
+    // A problem that the last answer named stays on the page with it.
+    const both = await page(null, { ...source, status: 'error', detail: 'Mail has stopped.' } as any);
+    expect(both).toContain('Mail has stopped.');
+    expect(both).toContain('Albatross could not check your accounts.');
+    expect(await page(source)).toBe('');
+  });
+
   test('a source that read only a part says so, and does not say that it is up to date', () => {
     const source = briefSourceHealth(rows(), { now: NOW }).sources.find((item) => item.kind === 'connector');
     const detail = 'Part of the last GitHub sync had a problem. Some items can be missing.';

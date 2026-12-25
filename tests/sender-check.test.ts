@@ -17,6 +17,15 @@ describe('a sender name that disagrees with the real address', () => {
     expect(senderNameDisagrees('example.com', 'orders@shop.example.com')).toBe(false);
     expect(senderNameDisagrees('shop.example.co.uk', 'no-reply@example.co.uk')).toBe(false);
   });
+  test('an address with a country ending is compared in full', () => {
+    expect(senderNameDisagrees('example.com.au', 'support@example.com.au')).toBe(false);
+    expect(senderNameDisagrees('example.gov.uk', 'no-reply@forms.example.gov.uk')).toBe(false);
+    expect(senderNameDisagrees('example.com.au', 'help@pay.example.net')).toBe(true);
+    expect(senderNameDisagrees('example.com', 'help@other.com')).toBe(true);
+    // A known address inside a longer false one is still a disagreement.
+    expect(senderNameDisagrees('example.com.login.xyz', 'help@login.xyz')).toBe(true);
+    expect(senderNameDisagrees('example.com.au-login.xyz', 'help@au-login.xyz')).toBe(true);
+  });
   test('a plain name, an address-only sender, and an empty value never disagree', () => {
     expect(senderNameDisagrees('Maya Chen', 'maya@example.com')).toBe(false);
     expect(senderNameDisagrees('Rosa Lind, Ph.D.', 'rosa@example.org')).toBe(false);

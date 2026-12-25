@@ -265,13 +265,60 @@ describe('POST /api/obligations/[id]: actions', () => {
     const cancelled = harness({ record: pending, act: { ok: true, obligation: view() } });
     expect((await call(createObligationActionPost(cancelled.deps), { action: 'undo' })).status).toBe(200);
     expect(cancelled.calls.cancelSend).toEqual([{ userId: 'u1', pendingId: 'outbox:1' }]);
-    expect(cancelled.calls.act[0]).toEqual({ userId: 'u1', id: 'ob1', action: 'undo', sendCancelled: true });
+    expect(cancelled.calls.act[0]).toEqual({
+      userId: 'u1',
+      id: 'ob1',
+      action: 'undo',
+      undoUntil: NOW + 10_000,
+      sendCancelled: true,
+    });
     const gone = harness({ record: pending, cancel: false });
     expect(await call(createObligationActionPost(gone.deps), { action: 'undo' })).toEqual({
       status: 409,
       json: { ok: false, error: 'The reply already went out.' },
     });
     expect(gone.calls.act).toBeUndefined();
+  });
+
+  test('Undo takes back the change on the screen, and never one that came after it', async () => {
+    const changed = {
+      status: 409,
+      json: { ok: false, error: 'This item changed again, so this Undo is no longer available.' },
+    };
+    const undo = { until: NOW + 10_000, pendingId: 'outbox:1' };
+    const older = harness({ record: record({ undo }) });
+    const press = { action: 'undo', until: NOW + 9_000 };
+    expect(await call(createObligationActionPost(older.deps), press)).toEqual(changed);
+    // The reply that waits belongs to the later change, so it still goes out.
+    expect(older.calls.cancelSend).toBeUndefined();
+    expect(older.calls.act).toBeUndefined();
+    const race = harness({
+      record: record({ undo: { ...undo, pendingId: null } }),
+      act: { ok: false, error: 'undo_changed' },
+    });
+    expect(await call(createObligationActionPost(race.deps), { ...press, until: undo.until })).toEqual(
+      changed,
+    );
+    expect(race.calls.act[0]).toMatchObject({ action: 'undo', undoUntil: undo.until });
+  });
+
+  test('an answer to an invitation closes the revision of the event that was answered', async () => {
+    const invitation = record(
+      { sourceMessageId: '41', calendarId: 'cal' },
+      { kind: 'rsvp', source: 'calendar', eventId: 'evt1', messageId: undefined },
+    );
+    const { deps, calls } = harness({ record: invitation, act: { ok: false, error: 'event_changed' } });
+    const answered: unknown[] = [];
+    deps.service.rsvp = async (_caller, target) => void answered.push(target.eventId);
+    expect(await call(createObligationActionPost(deps), { action: 'rsvp', response: 'yes' })).toEqual({
+      status: 409,
+      json: {
+        ok: false,
+        error: 'The event changed while your answer went out. Read it again, and then answer.',
+      },
+    });
+    expect(answered).toEqual(['evt1']);
+    expect(calls.act).toEqual([{ userId: 'u1', id: 'ob1', action: 'rsvp', sourceRevision: '41' }]);
   });
 
   test('an unexpected fault answers a fixed text', async () => {
@@ -344,8 +391,17 @@ describe('POST /api/obligations/[id]/reply', () => {
     ]);
   });
 
-  test('a mail that comes while the reply leaves keeps its own question', async () => {
-    const { deps } = harness({ recordReply: { ok: false, error: 'newer_mail' } });
+  test('a newer mail stops the reply while it still waits, because the item has no Undo for it', async () => {
+    const { deps, calls } = harness({ recordReply: { ok: false, error: 'newer_mail' } });
+    expect(await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' })).toEqual({
+      status: 409,
+      json: { ok: false, error: NEWER_MAIL },
+    });
+    expect(calls.cancelSend).toEqual([{ userId: 'u1', pendingId: 'outbox:1' }]);
+  });
+
+  test('a mail that comes after the reply left keeps its own question', async () => {
+    const { deps } = harness({ recordReply: { ok: false, error: 'newer_mail' }, cancel: false });
     const { status, json } = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' });
     expect([status, json.obligation.state]).toEqual([200, 'done']);
     // An app keeps the newest of two rows, so this one must not look newer than the question.
@@ -372,6 +428,16 @@ describe('POST /api/obligations/[id]/reply', () => {
     const now = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' });
     expect(now.status).toBe(200);
     expect(calls.sendReply).toHaveLength(1);
+  });
+
+  test('a reply does not go out when the conversation has a mail that no check read yet', async () => {
+    const { deps, calls } = harness({ record: record({ newerMail: true }) });
+    // The item still names m1, so the name of the mail alone cannot stop it.
+    const { status, json } = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' });
+    expect([status, json.error]).toEqual([409, NEWER_MAIL]);
+    expect(calls.sendReply).toBeUndefined();
+    // An installed app that names no mail works as before.
+    expect((await call(createObligationReplyPost(deps), { body: 'Hi' })).status).toBe(200);
   });
 
   test('an empty reply is 400; a closed item is 409; another kind is 400', async () => {

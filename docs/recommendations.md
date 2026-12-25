@@ -170,7 +170,7 @@ must be 0. A due time that a set does not state is in a short list in
 
 | Set | Old rules | New rules, first sight | New rules, now |
 |---|---|---|---|
-| `written`: 5 mornings by hand, one for each known defect | 64.7 | 78.7 | 100 |
+| `written`: 5 mornings by hand, one for each known defect | 62.2 | 78.7 | 100 |
 | `second`: 4 mornings by another model | 57.4 | 76.8 | 95.6 |
 | `third`: 4 mornings by another model | 65.0 | 84.8 | 95.9 |
 

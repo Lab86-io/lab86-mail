@@ -4,7 +4,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { DelegateDialog } from '../components/item-actions/ItemDialogs';
 import { entryActions, laterFor } from '../components/needs-you/entryActions';
-import { arrivalSentence, NeedsYouToast, newArrivals } from '../components/needs-you/NeedsYouArrivals';
+import {
+  arrivalSentence,
+  NeedsYouToast,
+  newArrivals,
+  putOffArrival,
+} from '../components/needs-you/NeedsYouArrivals';
 import { ObligationDetail } from '../components/needs-you/NeedsYouDetail';
 import { dueSentenceWord, joinedWords, NeedsYouRow, rowWords } from '../components/needs-you/NeedsYouRow';
 import { mailThreadOf } from '../components/needs-you/NeedsYouSurface';
@@ -25,7 +30,7 @@ import type {
   ObligationAlbatrossResponse,
   ObligationView,
 } from '../lib/obligations/contract';
-import { NEWER_MAIL, UNDO_WINDOW_MS } from '../lib/obligations/contract';
+import { NEWER_MAIL, NEWER_MAIL_TO_CLOSE, UNDO_WINDOW_MS } from '../lib/obligations/contract';
 import {
   NEEDS_YOU_FIXTURE_NOW,
   NEEDS_YOU_FIXTURE_TIMEZONE,
@@ -972,6 +977,33 @@ describe('the bell and the toast', () => {
     );
     expect(soon).toContain('>Open<');
     expect(soon).not.toContain('>Later<');
+  });
+
+  test('Later on the toast names the mail that it shows, and says why the server refused it', async () => {
+    const sent: unknown[] = [];
+    const told: string[] = [];
+    const undos: (() => Promise<void>)[] = [];
+    const notify: NeedsYouNotifier = {
+      undo: ({ title, description, onUndo }) => {
+        told.push(`${title}: ${description}`);
+        undos.push(onUndo);
+      },
+      info: (message) => void told.push(message),
+      error: (message) => void told.push(message),
+    };
+    const answer = (status: number, body: unknown) =>
+      (async (_url: string, init?: RequestInit) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return Response.json(body, { status });
+      }) as unknown as typeof fetch;
+    const item = { ...byId('ob_sow'), messageId: 'm1' };
+    const option = { id: 'tomorrow_morning', label: 'Tomorrow', until: NOW + 1 } as const;
+    await putOffArrival(item, option, notify, answer(200, { obligation: item, undoUntil: NOW + 5 }));
+    await undos[0]();
+    expect(sent).toEqual([{ action: 'later', until: NOW + 1, messageId: 'm1' }, { action: 'undo' }]);
+    await putOffArrival(item, option, notify, answer(409, { error: NEWER_MAIL_TO_CLOSE }));
+    expect(told).toEqual(['Later: Back tomorrow.', NEWER_MAIL_TO_CLOSE]);
+    expect(undos).toHaveLength(1);
   });
 
   test('the source thread comes from the fields, or from the source key', () => {

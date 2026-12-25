@@ -184,8 +184,9 @@ export function useCalendarResync({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CalendarSyncError | null>(null);
   const [responseSyncedAt, setResponseSyncedAt] = useState<number | null>(null);
-  // The baseline of a kick that hit the hold cap or ended in an error. A sync
-  // can still end well later; the failure sentence then goes away (CAL-9).
+  // The point that the failure sentence started from: a kick that hit the hold
+  // cap or ended in an error, or a request that failed. A sync can still end
+  // well later; the sentence then goes away (CAL-9).
   const [timedOut, setTimedOut] = useState<SyncBaseline | null>(null);
 
   const statesRef = useRef(syncStates);
@@ -207,8 +208,12 @@ export function useCalendarResync({
       if (busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
-      if (reason !== 'view_open') setError(null);
-      setTimedOut(null);
+      // A view-open request can start nothing. The last failure and its baseline
+      // then stay together, so a later sync can still clear the sentence.
+      if (reason !== 'view_open') {
+        setError(null);
+        setTimedOut(null);
+      }
       const result = await postCalendarResync(h.fetch, { reason });
       busyRef.current = false;
       if (!mounted.current) return;
@@ -217,6 +222,7 @@ export function useCalendarResync({
         setResponseSyncedAt(result.lastSyncedAt);
         if (result.started) {
           setError(null);
+          setTimedOut(null);
           setKick({ baseline: takeSyncBaseline(statesRef.current, result.lastSyncedAt), reason });
         }
         return;
@@ -226,7 +232,10 @@ export function useCalendarResync({
         return;
       }
       // A failed view-open kick stays quiet. The user did not ask for it.
-      if (reason !== 'view_open') setError({ kind: 'failed' });
+      if (reason === 'view_open') return;
+      // The next sync that ends well clears this sentence too, also when another page started it.
+      setTimedOut(takeSyncBaseline(statesRef.current, null));
+      setError({ kind: 'failed' });
     },
     [h],
   );

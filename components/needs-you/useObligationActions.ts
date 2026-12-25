@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ObligationAction, ObligationActionResponse, ObligationView } from '@/lib/obligations/contract';
 import { withObligationOverrides } from '@/lib/obligations/groups';
 import { actionToastTitle, canSendReply } from '@/lib/obligations/labels';
-import { postSeenObligationAction } from './data';
+import { postSeenObligationAction, RequestRefused } from './data';
 import type { NeedsYouNotifier } from './NeedsYouView';
 import { sonnerNeedsYouNotifier } from './NeedsYouView';
 
@@ -14,6 +14,11 @@ export type ObligationPost = (
 ) => Promise<ObligationActionResponse>;
 
 const defaultPost: ObligationPost = (obligation, action) => postSeenObligationAction(obligation, action);
+
+/** `unknown`: no answer came, so the server can have the change or not. */
+type Outcome = 'landed' | 'refused' | 'unknown';
+
+const UNKNOWN_CHANGE = 'The connection failed, so this change is not certain. Check the item again.';
 
 /**
  * What a private change makes of the item, before the server answers. An
@@ -68,10 +73,15 @@ export function useObligationActions(
   }, []);
 
   // The last request of each item. Undo waits for it: the server cannot take back what did not land.
-  const running = useRef(new Map<string, Promise<boolean>>());
+  const running = useRef(new Map<string, Promise<Outcome>>());
+
+  const fail = useCallback((id: string, text: string) => {
+    reason.current = text;
+    setError({ id, text });
+  }, []);
 
   const send = useCallback(
-    async (obligation: ObligationView, action: ObligationAction): Promise<boolean> => {
+    async (obligation: ObligationView, action: ObligationAction): Promise<Outcome> => {
       setBusyId(obligation.id);
       setError(null);
       const predicted = predictedObligation(obligation, action, Date.now());
@@ -102,42 +112,45 @@ export function useObligationActions(
             });
           } else notify.info(title, description);
         }
-        return true;
+        return 'landed';
       } catch (caught) {
         // The item comes back as it was.
         if (predicted) override(obligation);
-        reason.current =
-          caught instanceof Error && caught.message ? caught.message : 'Could not save this change.';
-        setError({ id: obligation.id, text: reason.current });
-        return false;
+        fail(
+          obligation.id,
+          caught instanceof Error && caught.message ? caught.message : 'Could not save this change.',
+        );
+        return caught instanceof RequestRefused ? 'refused' : 'unknown';
       } finally {
         setBusyId(null);
       }
     },
-    [post, override, notify],
+    [post, override, notify, fail],
   );
 
   const act = useCallback(
-    (obligation: ObligationView, action: ObligationAction): Promise<boolean> => {
+    async (obligation: ObligationView, action: ObligationAction): Promise<boolean> => {
       const request = send(obligation, action);
       running.current.set(obligation.id, request);
+      const landed = (await request) === 'landed';
       // An Undo that waits has its own hold on the request. A later one belongs
       // to a later change, for example a sent reply, and must reach the server.
-      void request.then((landed) => {
-        if (!landed && running.current.get(obligation.id) === request) running.current.delete(obligation.id);
-      });
-      return request;
+      if (!landed && running.current.get(obligation.id) === request) running.current.delete(obligation.id);
+      return landed;
     },
     [send],
   );
   const undo = useCallback(
     async (obligation: ObligationView): Promise<boolean> => {
-      const last = running.current.get(obligation.id);
-      // The change failed, so the item is back already.
-      if (last && !(await last)) return true;
-      return act(obligation, { action: 'undo' });
+      const last = await running.current.get(obligation.id);
+      // The server refused the change, so the item is back already.
+      if (last === 'refused') return true;
+      const undone = await act(obligation, { action: 'undo' });
+      // No answer came for the change, and none that takes it back.
+      if (!undone && last === 'unknown') fail(obligation.id, UNKNOWN_CHANGE);
+      return undone;
     },
-    [act],
+    [act, fail],
   );
   const merge = useCallback(
     (items: readonly ObligationView[]) => withObligationOverrides(items, overrides),

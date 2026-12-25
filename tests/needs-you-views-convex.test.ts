@@ -452,6 +452,26 @@ describe('obligationViews.linkWork', () => {
     expect(stored?.workId).toBeUndefined();
   });
 
+  test('refuses a row that is no longer the version that the caller read', async () => {
+    const t = harness();
+    const scope = { internalSecret: SECRET, userId: USER };
+    const id = String(await row(t));
+    const workId = String(await work(t));
+    const { updatedAt } = (await t.run((ctx) => ctx.db.get(id as Id<'obligations'>))) as {
+      updatedAt: number;
+    };
+    expect(await t.mutation(views.linkWork, { ...scope, id, workId, version: updatedAt - 1 })).toEqual({
+      ok: false,
+      error: 'changed',
+    });
+    const kept = await t.run((ctx) => ctx.db.get(id as Id<'obligations'>));
+    expect([kept?.workId, kept?.updatedAt]).toEqual([undefined, updatedAt]);
+    expect(await t.mutation(views.linkWork, { ...scope, id, workId, version: updatedAt })).toMatchObject({
+      ok: true,
+      obligation: { workId },
+    });
+  });
+
   test('sets the workId and the workTitle and gives the view', async () => {
     const t = harness();
     const id = String(await row(t));

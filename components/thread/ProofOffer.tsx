@@ -174,6 +174,11 @@ export function ProofOffer({
     }
   };
   const suggestedMatch = matches[0];
+  // Without a named proof, "Yes" files the mail for the work alone. The list then has the proof itself.
+  const canChoose =
+    matches.length > 1 ||
+    suggestedMatch.outstanding.length > 1 ||
+    (!suggestedMatch.proofId && suggestedMatch.outstanding.length > 0);
 
   if (attached) {
     return (
@@ -192,7 +197,7 @@ export function ProofOffer({
           <ProofOfferMatchSummary match={suggestedMatch} />
         </p>
         <div className="flex shrink-0 gap-1.5">
-          {matches.length > 1 || suggestedMatch.outstanding.length > 1 ? (
+          {canChoose ? (
             <Button type="button" size="xs" variant="outline" onClick={() => setPicking((value) => !value)}>
               {picking ? 'Never mind' : 'Choose another'}
             </Button>

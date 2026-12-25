@@ -2,7 +2,12 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { postObligationAction, postObligationDraft, postObligationReply } from '../components/needs-you/data';
+import {
+  postObligationAction,
+  postObligationDraft,
+  postObligationReply,
+  RequestRefused,
+} from '../components/needs-you/data';
 import {
   BrowserAlertsRow,
   browserAlertsDescription,
@@ -158,6 +163,16 @@ describe('the requests', () => {
     await expect(postObligationAction('ob', { action: 'undo' })).rejects.toThrow('Too late to undo.');
     fetchSpy.mockResolvedValue(new Response('nope', { status: 500 }));
     await expect(postObligationDraft('ob')).rejects.toThrow('Could not prepare a draft.');
+  });
+
+  test('only an answer of the server is a refusal; a lost answer leaves the result open', async () => {
+    const failure = () => postObligationAction('ob', { action: 'done' }).catch((error: unknown) => error);
+    fetchSpy.mockResolvedValue(Response.json({ error: 'This item is already closed.' }, { status: 409 }));
+    expect(await failure()).toBeInstanceOf(RequestRefused);
+    fetchSpy.mockResolvedValue(new Response('bad gateway', { status: 502 }));
+    expect(await failure()).not.toBeInstanceOf(RequestRefused);
+    fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await failure()).not.toBeInstanceOf(RequestRefused);
   });
 
   test('the codes switch reads the mobile preferences, changes one flag, and writes them back', async () => {

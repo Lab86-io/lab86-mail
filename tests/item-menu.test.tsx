@@ -229,6 +229,9 @@ describe('the actions in a menu or a card that a surface already has', () => {
       { homeVersion: 41, instruction: 'Add the last line.' },
       {},
     ]);
+    // Each start of a mail item names the mail on the screen, so a newer one stops it.
+    await postSeenObligationAlbatross({ ...row, workId: 'work_9', messageId: 'm1' }, undefined, fetcher);
+    expect(sent.at(-1)).toEqual({ messageId: 'm1' });
   });
 
   test('Archive and Trash are in the menu of a mail row on a touch screen only', () => {
@@ -493,14 +496,13 @@ describe('the day', () => {
 });
 
 describe('a Needs you item outside its list', () => {
-  test('Done and Remind me go through the ledger of the surface, which says why it failed', async () => {
+  test('Done and Remind me go through the ledger of the surface, which holds the reason of a failure', async () => {
     const acts: unknown[] = [];
     const ledger = {
       act: async (_item: unknown, action: { action: string }) => {
         acts.push(action);
         return action.action !== 'not_mine';
       },
-      reason: { current: 'Another device closed it.' },
     } as unknown as Parameters<typeof ledgerHandlers>[1];
     const replies: string[] = [];
     const [item] = TODAY_PREVIEW_ITEMS;
@@ -510,7 +512,8 @@ describe('a Needs you item outside its list', () => {
     await handlers.remind?.({ option: { id: 'friday', label: 'Remind me Friday', until: 9 } });
     expect(acts).toEqual([{ action: 'done' }, { action: 'later', until: 9 }]);
     expect(() => handlers.remind?.({})).toThrow('Choose a time first.');
-    await expect(Promise.resolve(handlers.not_mine?.({}))).rejects.toThrow('Another device closed it.');
+    // The controls can be gone by now, so the surface shows the failure and they do not say it again.
+    expect(await handlers.not_mine?.({})).toBeUndefined();
     handlers.reply?.({});
     handlers.open_draft?.({});
     expect(replies).toEqual([item.id, item.id]);
@@ -520,7 +523,12 @@ describe('a Needs you item outside its list', () => {
 
 describe('a message that waits to go out', () => {
   const draft = { subject: 'Offer for Northwind', to: 'dana@example.com', account: 'acct_alex' };
-  const toast = (status: DurablePendingSend['status'], now = SAMPLE_NOW) =>
+  const pressed: string[] = [];
+  const toast = (
+    status: DurablePendingSend['status'],
+    now = SAMPLE_NOW,
+    more: Partial<DurablePendingSend> = {},
+  ) =>
     render(
       <PendingSendToast
         record={
@@ -530,14 +538,39 @@ describe('a message that waits to go out', () => {
             undoSeconds: 10,
             status,
             draft,
+            ...more,
           } as unknown as DurablePendingSend
         }
         now={now}
         cancelling={false}
-        onUndo={() => undefined}
-        onRestore={() => undefined}
+        onUndo={() => void pressed.push('undo')}
+        onRestore={() => void pressed.push('restore')}
       />,
     );
+
+  test('a send that never reached the server gives the draft back, through the cancel on the server', async () => {
+    pressed.length = 0;
+    const shown = await toast('unknown', SAMPLE_NOW + 60_000, { notHeld: true });
+    expect(textOf(shown.root)).toContain('Not sent. The server did not get this message.');
+    expect(buttons(shown)).not.toContain('Check Sent');
+    expect(shown.root.findByType(ItemMenu).props.item.facts.outcome).toBe('failed');
+    await press(shown, 'Restore draft');
+    // The cancel also stops a request that arrives late, so no second copy goes out.
+    expect(pressed).toEqual(['undo']);
+  });
+
+  test('without that proof the draft does not come back', async () => {
+    // The outbox has the send, and the provider did not answer.
+    expect(buttons(await toast('unknown', SAMPLE_NOW, { notHeld: false }))).not.toContain('Restore draft');
+    // The server deletes its records after a week, so an old send can be out.
+    const old = await toast('unknown', SAMPLE_NOW + 7 * 86_400_000, { notHeld: true });
+    expect(buttons(old)).toContain('Check Sent');
+    expect(buttons(old)).not.toContain('Restore draft');
+    // Before its time the button is still Undo.
+    const early = await toast('unknown', SAMPLE_NOW - 5_000, { notHeld: true });
+    expect(buttons(early)).toContain('Undo send');
+    expect(buttons(early)).not.toContain('Restore draft');
+  });
 
   test('a send that nobody can confirm leads to Sent, and never to a second send', async () => {
     const shown = await toast('unknown');

@@ -37,6 +37,8 @@ export interface ObligationRecord {
   sourceMessageId: string | null;
   /** Calendar items: the calendar of the event, for the RSVP write. */
   calendarId?: string | null;
+  /** An open reply: the conversation has a mail from another person that no check read yet. */
+  newerMail?: boolean;
   undo: { until: number; pendingId: string | null } | null;
   draft: ObligationDraftResponse['draft'] | null;
 }
@@ -93,6 +95,10 @@ export interface ObligationServiceDependencies {
     sendCancelled?: boolean;
     /** The mail that the user saw. The ledger closes nothing when the item has a newer one. */
     messageId?: string;
+    /** Undo: the end of the Undo window of the change to take back. The ledger undoes no other change. */
+    undoUntil?: number;
+    /** `rsvp`: the revision of the event that was answered. The ledger closes no other revision. */
+    sourceRevision?: string;
   }): Promise<ActResult>;
   recordReply(input: {
     userId: string;
@@ -136,7 +142,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('done'), messageId: seenMessage }).strict(),
   z.object({ action: z.literal('later'), until: z.number().finite(), messageId: seenMessage }).strict(),
   z.object({ action: z.literal('not_mine'), messageId: seenMessage }).strict(),
-  z.object({ action: z.literal('undo') }).strict(),
+  // `until` is the end of the Undo window on the screen, so it names one change.
+  z.object({ action: z.literal('undo'), until: z.number().finite().optional() }).strict(),
   z
     .object({
       action: z.literal('rsvp'),
@@ -153,8 +160,11 @@ const ACT_ERRORS: Record<string, [string, number]> = {
   closed: ['This item is already closed.', 409],
   invalid: ['Choose a time in the future, at most 90 days away.', 400],
   undo_expired: ['Undo is no longer available.', 409],
+  undo_changed: ['This item changed again, so this Undo is no longer available.', 409],
   send_pending: ['The reply is still waiting to send.', 409],
   newer_mail: [NEWER_MAIL_TO_CLOSE, 409],
+  // The answer went out, and the event moved at the same time.
+  event_changed: ['The event changed while your answer went out. Read it again, and then answer.', 409],
 };
 
 function failed(result: Extract<ActResult, { ok: false }>): never {
@@ -211,12 +221,22 @@ export async function runObligationAction(
   const seen = 'messageId' in action && action.messageId ? { messageId: action.messageId } : {};
   let result: ActResult;
   if (action.action === 'undo') {
+    const { undo } = record;
+    // The user takes back the change on the screen, and not one that came after it.
+    if (undo && action.until !== undefined && undo.until !== action.until)
+      failed({ ok: false, error: 'undo_changed' });
     // An Undo after Send reply cancels the send first. A reply that already
     // left stays sent, and the item stays closed.
-    const pendingId = record.undo?.pendingId;
+    const pendingId = undo?.pendingId;
     if (pendingId && !(await deps.cancelSend(caller.userId, pendingId)))
       throw new ObligationApiError('The reply already went out.', 409);
-    result = await deps.act({ ...base, action: 'undo', ...(pendingId ? { sendCancelled: true } : {}) });
+    // The ledger looks again: an Undo and a new change can come between the two.
+    result = await deps.act({
+      ...base,
+      action: 'undo',
+      ...(undo ? { undoUntil: undo.until } : {}),
+      ...(pendingId ? { sendCancelled: true } : {}),
+    });
   } else if (action.action === 'not_mine') {
     // Only mail has a Jev correction. A code, a connected source, or a calendar item just closes.
     const mail = record.obligation.source === 'mail' && record.obligation.kind !== 'code';
@@ -238,7 +258,9 @@ export async function runObligationAction(
     };
     // The answer goes first. A failed write leaves the item open; the error says why.
     await (deps.rsvp ? deps.rsvp(caller, target) : sendCalendarRsvp(caller, target));
-    result = await deps.act({ ...base, action: 'rsvp' });
+    // The organizer can move the event during the write. The answer is not for that time.
+    const revision = record.sourceMessageId;
+    result = await deps.act({ ...base, action: 'rsvp', ...(revision ? { sourceRevision: revision } : {}) });
   } else if (action.action === 'later') {
     result = await deps.act({ ...base, action: 'later', until: action.until, ...seen });
   } else {
@@ -286,8 +308,10 @@ export async function sendObligationReply(
   if (record.obligation.kind !== 'reply')
     throw new ObligationApiError('Only a reply can be answered here.', 400);
   if (!isOpen(record.obligation)) throw new ObligationApiError('This item is already closed.', 409);
-  // The user answered the mail on the screen. A newer one needs another look first.
-  if (parsed.data.messageId && target.messageId && parsed.data.messageId !== target.messageId)
+  // The user answered the mail on the screen. A newer one needs another look
+  // first, also when no check read it yet and the item still shows the old question.
+  const seen = parsed.data.messageId;
+  if (seen && ((target.messageId && seen !== target.messageId) || record.newerMail))
     throw new ObligationApiError(NEWER_MAIL, 409);
   const sent = await deps.sendReply(caller, { ...target, body: parsed.data.body });
   // The mail has left. A ledger failure now must not read as a failed send,
@@ -306,10 +330,15 @@ export async function sendObligationReply(
   const result = await deps
     .recordReply({ userId: caller.userId, id, ...sent, ...answered })
     .catch(() => null);
-  // A newer mail came while the reply went out, and the item asks about it now.
-  // The old time lets that question replace this row in the next read.
-  if (result?.ok === false && result.error === 'newer_mail')
+  if (result?.ok === false && result.error === 'newer_mail') {
+    // A newer mail came while the reply went out, and the item asks about it now.
+    // The ledger keeps no Undo for this reply, so a reply that still waits stops here.
+    const { pendingId } = sent;
+    if (pendingId && (await deps.cancelSend(caller.userId, pendingId).catch(() => false)))
+      throw new ObligationApiError(NEWER_MAIL, 409);
+    // It left. The old time lets the new question replace this row in the next read.
     return { obligation: { ...sentView, updatedAt: record.obligation.updatedAt } };
+  }
   if (!result?.ok) return { obligation: sentView };
   return { obligation: result.obligation, ...(result.undoUntil ? { undoUntil: result.undoUntil } : {}) };
 }

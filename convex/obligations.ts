@@ -268,6 +268,46 @@ async function recordSignal(
   return true;
 }
 
+/**
+ * The copies that take the place of kept events that go. One meeting can sit in
+ * two accounts of the user, or in two calendars of one, under the same provider
+ * id, and the compact calendar keeps it one time. A copy that was deleted,
+ * cancelled, or declined must not take the meeting away while a different copy
+ * still holds the time.
+ */
+async function remainingCopies(
+  ctx: MutationCtx,
+  userId: string,
+  lost: readonly AgendaEvent[],
+  changed: readonly EventRow[],
+  at: number,
+): Promise<AgendaEvent[]> {
+  if (!lost.length) return [];
+  const accounts = await ctx.db
+    .query('connectedAccounts')
+    .withIndex('by_user', (q) => q.eq('userId', userId))
+    .collect();
+  const self = accounts.map((account) => String(account.email || '').toLowerCase()).filter(Boolean);
+  const read = new Set(changed.map((row) => row._id));
+  const copies: AgendaEvent[] = [];
+  for (const { id } of lost) {
+    let copy: AgendaEvent | null = null;
+    for (const { accountId } of accounts) {
+      const rows = await ctx.db
+        .query('calendarEvents')
+        .withIndex('by_account_event', (q) => q.eq('accountId', accountId).eq('providerEventId', id))
+        .take(5);
+      for (const row of rows) {
+        if (row.userId !== userId || read.has(row._id) || row.endAt <= at) continue;
+        const event = agendaEvent(eventFacts(row), self);
+        if (event && (!copy || (event.held && !copy.held))) copy = event;
+      }
+    }
+    if (copy) copies.push(copy);
+  }
+  return copies;
+}
+
 /** Keeps the compact calendar in step with changed or deleted events. It writes only when a kept event changes. */
 async function updateAgenda(
   ctx: MutationCtx,
@@ -292,6 +332,10 @@ async function updateAgenda(
       const event = row.endAt > at ? agendaEvent(eventFacts(row), self) : null;
       if (event) events.push(event);
     }
+  const replaced = new Set(events.map((event) => event.id));
+  const leaving = new Set(gone.filter((id) => !replaced.has(id)));
+  const lost = kept.filter((event) => leaving.has(event.id));
+  events.push(...(await remainingCopies(ctx, userId, lost, rows, at)));
   const next = mergeAgenda(kept, { events, gone }, at);
   if (saved?.doc?.day === day && JSON.stringify(next) === JSON.stringify(kept)) return;
   await putSmallDoc(ctx, userId, AGENDA_KIND, saved, { events: next, day }, at);
@@ -859,6 +903,29 @@ async function threadRow(ctx: QueryCtx | MutationCtx, row: Obligation) {
     .unique();
 }
 
+/** True when the user wrote the mail: its From is one of the user's mailboxes. */
+async function isOwnMail(ctx: QueryCtx | MutationCtx, userId: string, header: string) {
+  const from = emailFromHeader(header);
+  return Boolean(from && (await selfAddressesFor(ctx, userId)).includes(from));
+}
+
+/**
+ * True when the thread has a mail from another person that no check read yet, so
+ * the row still shows the older question. `messageId` cannot tell this: it names
+ * the evidence, and the evidence is often not the newest mail of the thread.
+ */
+async function hasUncheckedMail(ctx: QueryCtx | MutationCtx, row: Obligation) {
+  const latest = (await threadRow(ctx, row))?.latestMessageId;
+  if (!latest || !row.sourceMessageId || latest === row.sourceMessageId) return false;
+  const message = await ctx.db
+    .query('mailCorpusMessages')
+    .withIndex('by_user_account_message', (q) =>
+      q.eq('userId', row.userId).eq('accountId', row.accountId!).eq('providerMessageId', latest),
+    )
+    .first();
+  return Boolean(message && !(await isOwnMail(ctx, row.userId, message.from)));
+}
+
 /**
  * True when the newest message of the thread is the user's own and is newer
  * than the evidence: the user replied outside Needs you.
@@ -873,12 +940,7 @@ async function userReplied(ctx: MutationCtx, row: Obligation) {
     .order('desc')
     .take(1);
   if (!newest || newest.providerMessageId === row.messageId) return false;
-  const accounts = await ctx.db
-    .query('connectedAccounts')
-    .withIndex('by_user', (q) => q.eq('userId', row.userId))
-    .collect();
-  const from = emailFromHeader(newest.from);
-  return Boolean(from && accounts.some((account) => account.email?.toLowerCase() === from));
+  return isOwnMail(ctx, row.userId, newest.from);
 }
 
 /** The rows that one user action closes together: the row, and for Not mine the other open rows of its thread. */
@@ -895,6 +957,13 @@ async function threadSiblings(ctx: MutationCtx, row: Obligation) {
  * True when the row asks about a newer mail than the one that the user saw.
  * The check runs in the same transaction as the close, so a sync cannot come
  * between the two. An installed app that names no mail works as before.
+ *
+ * It does not compare with the newest mail of the thread: `messageId` names the
+ * evidence, so an open item can name an older mail for as long as it is open. A
+ * mail that no check read yet can still open the row again after Done
+ * (`closedAtMessage`). Later and Not mine are for the conversation, so they hold
+ * for that mail too, the same as for one that comes after the press. A reply
+ * cannot come back, so the reply route stops for that mail (`newerMail` of `get`).
  */
 function movedOn(row: Obligation, seen: string | undefined) {
   return Boolean(seen && row.messageId && row.messageId !== seen);
@@ -913,7 +982,15 @@ type ActResult =
   | { ok: true; obligation: ObligationView; undoUntil?: number }
   | {
       ok: false;
-      error: 'not_found' | 'closed' | 'invalid' | 'undo_expired' | 'send_pending' | 'newer_mail';
+      error:
+        | 'not_found'
+        | 'closed'
+        | 'invalid'
+        | 'undo_expired'
+        | 'undo_changed'
+        | 'send_pending'
+        | 'newer_mail'
+        | 'event_changed';
       pendingId?: string;
     };
 
@@ -927,6 +1004,8 @@ export const get = query({
       obligation: await viewOf(ctx, row),
       sourceMessageId: row.sourceMessageId ?? null,
       calendarId: row.calendarId ?? null,
+      // Only a reply reads it: a mail that went out cannot come back.
+      newerMail: row.kind === 'reply' && isOpen(row.state) && (await hasUncheckedMail(ctx, row)),
       undo: row.undo ? { until: row.undo.until, pendingId: row.undo.pendingId ?? null } : null,
       draft:
         draftIsCurrent(row) && row.draft
@@ -956,6 +1035,10 @@ export const act = mutation({
     sendCancelled: v.optional(v.boolean()),
     // Done, Later, Not mine: the mail that the user saw.
     messageId: v.optional(v.string()),
+    // Undo: the end of the Undo window that the user saw. It names one change.
+    undoUntil: v.optional(v.number()),
+    // `rsvp`: the revision of the event (`sourceMessageId`) that the answer is for.
+    sourceRevision: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<ActResult> => {
     requireInternalSecret(args.internalSecret);
@@ -968,6 +1051,9 @@ export const act = mutation({
     };
     if (args.action === 'undo') {
       if (!row.undo || row.undo.until < at) return { ok: false, error: 'undo_expired' };
+      // Another change came after the one that the user saw. This Undo is not for it.
+      if (args.undoUntil !== undefined && row.undo.until !== args.undoUntil)
+        return { ok: false, error: 'undo_changed' };
       if (row.undo.pendingId && !args.sendCancelled)
         return { ok: false, error: 'send_pending', pendingId: row.undo.pendingId };
       const undo = row.undo;
@@ -1007,6 +1093,10 @@ export const act = mutation({
     const closedMessageId = closedAtMessage(row, thread?.latestMessageId, args.messageId);
     if (args.action === 'rsvp') {
       if (row.kind !== 'rsvp') return { ok: false, error: 'invalid' };
+      // The event moved while the answer went out. This close holds for good, so
+      // it must not take the question about the new event with it.
+      if (args.sourceRevision !== undefined && row.sourceMessageId !== args.sourceRevision)
+        return { ok: false, error: 'event_changed' };
       await recordSignal(ctx, row, 'handled', 1, at);
       // The organizer has the answer already, so there is no Undo.
       await ctx.db.patch(row._id, {

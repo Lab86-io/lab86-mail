@@ -155,11 +155,11 @@ export function StandingOrdersSection() {
             );
           })}
           <SettingsNote>
-            Albatross asks before it writes to another person. You can undo every other change in{' '}
+            Albatross asks before it writes to another person.{' '}
             <Link href="/?view=activity" className="underline">
               Activity
-            </Link>
-            .
+            </Link>{' '}
+            has an Undo button for each change that it can undo.
           </SettingsNote>
         </>
       )}

@@ -65,8 +65,10 @@ export interface MailObligationSettings {
   /** The probability that a push needs. The default is PUSH_PROBABILITY. */
   pushProbability?: number;
   /**
-   * The 30-day fill (phase 1.1): the rows open in-app only, and no row is
-   * time-sensitive, however new its source is.
+   * The 30-day fill (phase 1.1): the rows open in-app only, because the caller
+   * does not push, and no row is time-sensitive, however new its source is. A
+   * reply or an action of mail keeps its normal level: with a lower one, the
+   * next check of the same old mail is a rise, and a rise pushes.
    */
   fill?: boolean;
 }

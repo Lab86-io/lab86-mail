@@ -120,6 +120,42 @@ describe('loadCapabilities', () => {
     expect(JSON.stringify(errors.mock.calls)).not.toContain('private detail');
   });
 
+  test('one failed read hides nothing that the other reads say', async () => {
+    const down = async () => {
+      throw new Error('private detail');
+    };
+    // No mailbox is a fact, also when nobody could read the drives.
+    const noMail = await loadCapabilities('u1', deps({ accounts: async () => [], drives: down }));
+    expect(byId(noMail, 'draft-reply')).toMatchObject({ state: 'connect', missing: ['mailbox'] });
+    expect(byId(noMail, 'find-file')?.state).toBe('ready');
+    expect(byId(noMail, 'search-jira')?.state).toBe('connect');
+    // The connections are not known, so none of them is missing. The drive is.
+    const noDrive = await loadCapabilities('u1', deps({ drives: async () => [], connections: down }));
+    expect(byId(noDrive, 'search-jira')?.state).toBe('ready');
+    expect(byId(noDrive, 'find-file')).toMatchObject({ state: 'connect', missing: ['drive'] });
+    // The same for the mailboxes and their calendars.
+    const unknownMail = await loadCapabilities('u1', deps({ accounts: down, drives: async () => [] }));
+    expect(byId(unknownMail, 'draft-reply')?.state).toBe('ready');
+    expect(byId(unknownMail, 'find-time')?.state).toBe('ready');
+  });
+
+  test('a meeting late tomorrow shows, also when the clocks go back today', async () => {
+    // 2026-11-01, 0:30 in New York. This day has 25 hours.
+    const now = Date.UTC(2026, 10, 1, 4, 30);
+    const call = { providerEventId: 'e1', title: 'Night call', startAt: Date.UTC(2026, 10, 3, 4, 45) };
+    const rows = await loadCapabilities(
+      'u1',
+      deps({
+        now: () => now,
+        events: async (_userId, startAt, endAt) =>
+          [{ ...call, endAt: call.startAt + HOUR }].filter(
+            (event) => event.endAt > startAt && event.startAt < endAt,
+          ),
+      }),
+    );
+    expect(byId(rows, 'prepare-meeting')?.label).toBe('Get me ready for “Night call” tomorrow at 11:45 PM');
+  });
+
   test('the default switches read the environment', () => {
     expect(typeof capabilityDefaults.web()).toBe('boolean');
     expect(typeof capabilityDefaults.stepRuns()).toBe('boolean');

@@ -76,12 +76,13 @@ export function getDailyArt(at: number = Date.now(), pool: readonly ArtPiece[] =
   }
 
   // Choose the museum first so a larger collection cannot crowd out the others.
-  const sources = [...new Set(pool.map((piece) => piece.source))];
+  // A museum takes part only when one of its works suits the wide frame.
+  const eligible = new Set(pool.filter(suitsWideFrame).map((piece) => piece.source));
+  const sources = [...new Set(pool.map((piece) => piece.source))].filter((name) => eligible.has(name));
   const source = sources[hash % sources.length];
   const collection = pool.filter((piece) => piece.source === source);
   const start = hashString(`art:${key}`) % collection.length;
-  const primary =
-    [...collection.slice(start), ...collection.slice(0, start)].find(suitsWideFrame) ?? collection[start];
+  const [primary] = [...collection.slice(start), ...collection.slice(0, start)].filter(suitsWideFrame);
   const alternates = pickAlternates(primary, hash).map(artCandidate);
   const fallbackArt = [...alternates, ...localArt];
   return {

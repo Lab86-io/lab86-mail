@@ -135,7 +135,9 @@ export function countSignal(
   by: 1 | -1,
   now: number,
 ): Readonly<Record<string, SenderSignals>> {
-  const row = signals[key] ?? { at: now };
+  const saved = signals[key];
+  // Old answers do not count again because a new one came.
+  const row = saved && now - saved.at < SIGNAL_MAX_AGE_MS ? saved : { at: now };
   // One Not mine on a row of five notices closes five items, and that is one
   // answer about the sender. Two quick answers can count as one: the rules then
   // wait for one more before they hide a sender. For Done only "any" counts.
