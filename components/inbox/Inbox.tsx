@@ -66,6 +66,7 @@ import { RefreshCWIcon } from '@/components/ui/refresh-cw';
 import { RowIcon } from '@/components/ui/row-icon';
 import { SearchIcon } from '@/components/ui/search';
 import { api } from '@/convex/_generated/api';
+import { useFrameRows } from '@/hooks/use-frame-rows';
 import { useLastSeen } from '@/hooks/use-last-seen';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { callTool } from '@/lib/api-client';
@@ -93,7 +94,8 @@ import {
 } from '@/lib/shared/format';
 import { type BulkMoveResponse, bulkMailMessages, runBulkMove } from '@/lib/shell/bulk-mail';
 import { type BulkTriageResponse, bulkTriageMessage, runBulkTriage } from '@/lib/shell/bulk-triage';
-import { rememberSeen } from '@/lib/shell/last-seen';
+import type { FrameRow } from '@/lib/shell/frame-rows';
+import { editSeen, rememberSeen } from '@/lib/shell/last-seen';
 import { accountsForDisk, mailRowsForDisk } from '@/lib/shell/last-seen-rules';
 import { cn } from '@/lib/utils';
 
@@ -501,16 +503,16 @@ export function Inbox() {
     return [...byKey.values()];
   }, [account, data, liveItems, smartCategory]);
   // The same list as last time stays readable while the new one loads. A
-  // search has no such copy: its old rows would answer another question.
-  const listRows =
-    useLastSeen(
-      smartCategory || query === DEFAULT_QUERY
-        ? `mail-list:${account}:${smartCategory || 'inbox'}:${accountFilter.join(',')}`
-        : null,
-      // Rows that stand in for another list are not this list's last content.
-      isPlaceholderData && !liveItems ? undefined : loadedRows,
-      mailRowsForDisk,
-    ) ?? loadedRows;
+  // search has no such copy: its old rows would answer another question. The
+  // Codes list stays in memory only, because each row is there for its code.
+  const listKey =
+    smartCategory || query === DEFAULT_QUERY
+      ? `mail-list:${account}:${smartCategory || 'inbox'}:${accountFilter.join(',')}`
+      : null;
+  const listToDisk = smartCategory === 'codes' ? undefined : mailRowsForDisk<ThreadRow>;
+  // Rows that stand in for another list are not this list's last content.
+  const ownRows = isPlaceholderData && !liveItems ? undefined : loadedRows;
+  const listRows = useLastSeen(listKey, ownRows, listToDisk) ?? loadedRows;
   const { items, relevanceOrdered } = useMemo(() => {
     const active = suppressions.filter((s) => suppressionHides(s, smartCategory));
     const rows = (listRows || []).filter((item) => {
@@ -526,6 +528,13 @@ export function Inbox() {
     );
     return { items: rows, relevanceOrdered };
   }, [listRows, suppressions, smartCategory]);
+  useFrameRows(
+    'mail',
+    useMemo(() => {
+      if (!listKey || !ownRows) return undefined;
+      return listToDisk ? mailFrameRows(items, account, !relevanceOrdered) : [];
+    }, [account, items, listKey, listToDisk, ownRows, relevanceOrdered]),
+  );
   const itemsRef = useRef(items);
   itemsRef.current = items;
   useEmptyPageContinuation(items.length, Boolean(hasNextPage), isFetching, isError, fetchNextPage);
@@ -689,6 +698,13 @@ export function Inbox() {
   // feel instant; a failure invalidates and refetches the truth.
   const removeRowsFromSearchCache = (ids: string[]) => {
     const keys = new Set(ids);
+    // The rows of the last visit are on the screen until the live answer arrives.
+    if (listKey && !ownRows && listRows)
+      editSeen(
+        listKey,
+        listRows.filter((item) => !keys.has(rowKey(item))),
+        listToDisk,
+      );
     queryClient.setQueriesData({ queryKey: ['search'] }, (old: any) => {
       if (!old?.pages) return old;
       return {
@@ -1188,6 +1204,26 @@ function useSenderLogo(email: string): string | null {
     };
   }, [domain]);
   return logo;
+}
+
+/** The first rows as plain words, for the first paint of the next page load. */
+export function mailFrameRows(rows: readonly ThreadRow[], account: string, dated: boolean): FrameRow[] {
+  let above = '';
+  return rows.slice(0, 12).map((row) => {
+    const head = dated ? inboxDateGroupLabel(row.lastDate ?? row.date ?? 0) : '';
+    const first = head !== above;
+    above = head;
+    return {
+      lead: row.senderName || shortFrom(row.from || row.fromAddress || '') || row.account || '',
+      text: decodeMailText(row.subject) || '(no subject)',
+      more: dedupeSnippet(row.subject, row.snippet),
+      side: formatDate(row.date || row.lastDate),
+      ...(first && { head }),
+      unread: Boolean(row.unread),
+      account: row.account || account,
+      threadId: row._id,
+    };
+  });
 }
 
 export function InboxDateGroup({ label }: { label: string }) {

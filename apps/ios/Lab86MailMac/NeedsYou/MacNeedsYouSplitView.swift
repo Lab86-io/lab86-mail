@@ -149,6 +149,14 @@ struct MacNeedsYouSplitView: View {
     private var rows: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // The rows can be from the last visit, so a failed read shows.
+                if let error = store.loadError {
+                    TodayProblemLine(message: "Needs you did not refresh.", detail: error) {
+                        await store.load(environment.backend, force: true)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                }
                 if groups.allSatisfy({ $0.id == .closedToday }) {
                     emptyRow
                 }

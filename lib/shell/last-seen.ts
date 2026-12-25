@@ -8,6 +8,9 @@
 // sign-out forgets them (lib/auth/sign-out-storage.ts).
 
 const PREFIX = 'lab86-seen-v1:';
+// The user that this browser is signed in as. Sign-out in any tab removes it,
+// so another tab that did not notice yet cannot write a copy after that.
+const OWNER_KEY = 'lab86-seen-owner-v1';
 const MAX_AGE_MS = 7 * 24 * 3_600_000;
 // A larger copy costs more in the synchronous parse than it saves.
 const MAX_ENTRY_CHARS = 250_000;
@@ -27,6 +30,22 @@ let owner: string | null = null;
 const memory = new Map<string, unknown>();
 const unsaved = new Map<string, { value: unknown; toDisk: ToDisk<any> }>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+// A surface on the screen draws again when the content changes under it: another
+// user, a sign-out, or a row that the reader moved away.
+let version = 0;
+const listeners = new Set<() => void>();
+
+function changed() {
+  version += 1;
+  for (const listener of listeners) listener();
+}
+
+export function subscribeLastSeen(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+export const lastSeenVersion = () => version;
 
 function browserStorage(): SeenStorage | null {
   // Safari private mode and blocked storage throw on access.
@@ -67,6 +86,14 @@ export function openLastSeen(userId: string) {
   forgetInMemory();
   owner = userId;
   removeFromDisk((record) => record.owner === userId && Date.now() - (record.savedAt ?? 0) <= MAX_AGE_MS);
+  try {
+    browserStorage()?.setItem(OWNER_KEY, userId);
+  } catch {
+    // Without the mark nothing goes to the disk.
+  }
+  // A page that goes away inside the write delay keeps its last content too.
+  window.addEventListener?.('pagehide', saveLastSeen);
+  changed();
 }
 
 function forgetInMemory() {
@@ -81,6 +108,12 @@ function forgetInMemory() {
 export function forgetLastSeen() {
   forgetInMemory();
   removeFromDisk(() => false);
+  try {
+    browserStorage()?.removeItem(OWNER_KEY);
+  } catch {
+    // Blocked storage has no mark.
+  }
+  changed();
 }
 
 /** The user that the kept content belongs to. */
@@ -121,6 +154,21 @@ export function rememberSeen<T>(key: string, value: T, toDisk?: ToDisk<T>) {
   timer ??= setTimeout(saveLastSeen, WRITE_DELAY_MS);
 }
 
+/** Changes the kept content at once, before the live answer: a row that the reader moved away. */
+export function editSeen<T>(key: string, value: T, toDisk?: ToDisk<T>) {
+  rememberSeen(key, value, toDisk);
+  changed();
+}
+
+/** False after a sign-out, in this tab or another one. Then nothing of the user goes to the disk. */
+export function mayKeepOnDisk(storage: SeenStorage | null = browserStorage()) {
+  try {
+    return Boolean(owner) && storage?.getItem(OWNER_KEY) === owner;
+  } catch {
+    return false;
+  }
+}
+
 /** Writes the waiting values to disk now. */
 export function saveLastSeen() {
   if (timer) clearTimeout(timer);
@@ -128,7 +176,7 @@ export function saveLastSeen() {
   const storage = browserStorage();
   const waiting = [...unsaved];
   unsaved.clear();
-  if (!storage || !owner) return;
+  if (!storage || !owner || !mayKeepOnDisk(storage)) return;
   for (const [key, { value, toDisk }] of waiting) {
     try {
       const copy = toDisk(value);

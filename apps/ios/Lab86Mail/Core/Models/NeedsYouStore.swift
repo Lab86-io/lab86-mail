@@ -50,6 +50,9 @@ final class NeedsYouStore {
     private var ownerID: String?
     private var cachedEnabled = false
     private var undoTimer: Task<Void, Never>?
+    /// The rows that the server gave back for an action. A read that started
+    /// before the action can answer after it, with the row as it was.
+    private var answered: [String: ObligationView] = [:]
     private let defaults: UserDefaults
     private let cache: NeedsYouCache?
 
@@ -91,6 +94,7 @@ final class NeedsYouStore {
         ownerRevision += 1
         revision += 1
         snapshot = nil
+        answered = [:]
         loaded = false
         isLoading = false
         loadError = nil
@@ -162,11 +166,24 @@ final class NeedsYouStore {
                 loadError = Self.serverMessage(exchange) ?? exchange.errorMessage
                 return
             }
-            apply(snapshot, now: now)
+            apply(keepingNewerAnswers(snapshot), now: now)
         } catch {
             guard revision == requestRevision else { return }
             loadError = error.localizedDescription
         }
+    }
+
+    private func keepingNewerAnswers(_ snapshot: NeedsYouSnapshot) -> NeedsYouSnapshot {
+        var snapshot = snapshot
+        for (index, row) in snapshot.items.enumerated() {
+            guard let answer = answered[row.id] else { continue }
+            if answer.updatedAt > row.updatedAt {
+                snapshot.items[index] = answer
+            } else {
+                answered[row.id] = nil
+            }
+        }
+        return snapshot
     }
 
     /// The app came to the front: a flag user reads again; another user
@@ -396,6 +413,7 @@ final class NeedsYouStore {
 
     private func replace(_ obligation: ObligationView) {
         guard var snapshot else { return }
+        answered[obligation.id] = obligation
         if let index = snapshot.items.firstIndex(where: { $0.id == obligation.id }) {
             snapshot.items[index] = obligation
         } else {

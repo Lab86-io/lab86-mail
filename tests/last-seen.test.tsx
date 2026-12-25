@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { act, create } from 'react-test-renderer';
 import { useLastSeen } from '../hooks/use-last-seen';
-import { clearAppStorage } from '../lib/auth/sign-out-storage';
+import { clearAppStorage, isAppStorageKey } from '../lib/auth/sign-out-storage';
 import { BRIEF_EDITION_CACHE_KEY, writeBriefEditionCache } from '../lib/brief/edition-cache';
 import type { NeedsYouSnapshot, ObligationView } from '../lib/obligations/contract';
+import { preloadChat, readChat } from '../lib/shell/chat-preload';
 import {
+  editSeen,
   forgetLastSeen,
   lastSeenOwner,
+  mayKeepOnDisk,
   openLastSeen,
   readLastSeen,
   rememberSeen,
@@ -48,6 +51,9 @@ const keep = <T,>(value: T) => value;
 const originalWindow = globalThis.window;
 let disk: MemoryStorage;
 
+/** The copies on the disk, without the mark that names the signed-in user. */
+const copies = () => [...disk.values].filter(([key]) => key.startsWith('lab86-seen-v1:'));
+
 /** A page load: the memory is empty, and the disk stays. */
 function reload() {
   const saved = new Map(disk.values);
@@ -80,7 +86,7 @@ describe('the last content of a surface', () => {
     saveLastSeen();
     openLastSeen('user_b');
     expect(readLastSeen('list')).toBeUndefined();
-    expect(disk.values.size).toBe(0);
+    expect(copies()).toHaveLength(0);
   });
 
   test('is unreadable before a user is known', () => {
@@ -108,21 +114,22 @@ describe('the last content of a surface', () => {
     rememberSeen('thread', 'a message');
     saveLastSeen();
     expect(readLastSeen<string>('thread')).toBe('a message');
-    expect(disk.values.size).toBe(0);
+    expect(copies()).toHaveLength(0);
   });
 
   test('goes away after seven days, and so does a damaged copy', () => {
     openLastSeen('user_a');
     rememberSeen('list', ['one'], keep);
     saveLastSeen();
-    const [key, raw] = [...disk.values][0];
+    const [key, raw] = copies()[0];
     disk.values.set(key, JSON.stringify({ ...JSON.parse(raw), savedAt: Date.now() - 8 * 86_400_000 }));
     disk.values.set('lab86-seen-v1:bad', '{');
     disk.values.set('someone-else', '{');
     reload();
     openLastSeen('user_a');
     expect(readLastSeen('list')).toBeUndefined();
-    expect([...disk.values.keys()]).toEqual(['someone-else']);
+    expect(copies()).toHaveLength(0);
+    expect(disk.values.has('someone-else')).toBe(true);
   });
 
   test('a value that is too large or refused removes the old copy', () => {
@@ -131,12 +138,12 @@ describe('the last content of a surface', () => {
     saveLastSeen();
     rememberSeen('list', ['x'.repeat(300_000)], keep);
     saveLastSeen();
-    expect(disk.values.size).toBe(0);
+    expect(copies()).toHaveLength(0);
     rememberSeen('list', ['one'], keep);
     saveLastSeen();
     rememberSeen('list', ['two'], () => null);
     saveLastSeen();
-    expect(disk.values.size).toBe(0);
+    expect(copies()).toHaveLength(0);
   });
 
   test('a full or blocked disk does not stop the page', () => {
@@ -167,11 +174,45 @@ describe('the last content of a surface', () => {
     rememberSeen('list', ['one'], keep);
     clearAppStorage();
     await new Promise((resolve) => setTimeout(resolve, 900));
-    expect(disk.values.size).toBe(0);
+    expect(copies()).toHaveLength(0);
     expect(readLastSeen('list')).toBeUndefined();
     rememberSeen('list', ['two'], keep);
     saveLastSeen();
+    expect(copies()).toHaveLength(0);
+  });
+});
+
+describe('sign-out in another tab', () => {
+  test('a write that waits here does not bring the copy back', () => {
+    openLastSeen('user_1');
+    rememberSeen('list', ['one'], keep);
+    // The other tab clears the storage that both tabs share.
+    for (const key of [...disk.values.keys()]) if (isAppStorageKey(key)) disk.values.delete(key);
+    expect(mayKeepOnDisk()).toBe(false);
+    saveLastSeen();
     expect(disk.values.size).toBe(0);
+    // The next sign-in keeps copies again.
+    forgetLastSeen();
+    openLastSeen('user_1');
+    rememberSeen('list', ['two'], keep);
+    saveLastSeen();
+    expect([...disk.values.keys()].some((key) => key.endsWith('list'))).toBe(true);
+  });
+});
+
+describe('a conversation that Ask read early', () => {
+  test('is not for the next user', async () => {
+    const read: string[] = [];
+    const answer = (value: string) =>
+      (async () => {
+        read.push(value);
+        return { ok: true, json: async () => value };
+      }) as unknown as typeof fetch;
+    openLastSeen('user_a');
+    preloadChat('one', answer('words of user a'));
+    openLastSeen('user_b');
+    expect(await readChat('one', answer('words of user b'))).toBe('words of user b');
+    expect(read).toHaveLength(2);
   });
 });
 
@@ -245,7 +286,7 @@ describe('what the disk may hold', () => {
     const now = Date.now();
     const link = 'https://meet.example.com/pilot?pwd=5531';
     const copy = eventsForDisk([{ title: 'Pilot', startAt: now, endAt: now + 1, joinUrl: link }], now);
-    expect(copy).toEqual([{ title: 'Pilot', startAt: now, endAt: now + 1 }] as any);
+    expect(copy).toEqual([{ title: 'Pilot', startAt: now, endAt: now + 1, readOnly: true }] as any);
   });
 
   test('no empty list that would say nothing waits', () => {
@@ -258,10 +299,25 @@ describe('what the disk may hold', () => {
   test('mail rows without codes, at most forty', () => {
     const rows = Array.from({ length: 60 }, (_, index) => ({ subject: `Plan ${index}`, snippet: 'Notes' }));
     expect(mailRowsForDisk(rows)).toHaveLength(40);
-    expect(mailRowsForDisk([{ subject: 'Hello', snippet: 'Your code: 482910' }])).toBeNull();
-    expect(mailRowsForDisk([{ subject: 'Reset your password' }, { subject: 'Plan' }])).toEqual([
-      { subject: 'Plan' },
-    ]);
+    // The row keeps its place. Only the preview that can carry the code goes.
+    const hello = {
+      _id: 'a',
+      subject: 'Hello',
+      snippet: 'Your code: 482910',
+      body: '482910',
+      smartCategory: { primary: 'main', reason: 'It says 482910', signals: ['482910'] },
+    };
+    expect(mailRowsForDisk([hello])).toEqual([
+      {
+        _id: 'a',
+        subject: 'Hello',
+        snippet: '',
+        smartCategory: { primary: 'main', reason: '', signals: [] },
+      },
+    ] as any);
+    const subjects = (rows: Array<{ subject: string }>) => mailRowsForDisk(rows)?.map((row) => row.subject);
+    expect(subjects([{ subject: 'Reset your password' }, { subject: 'Plan' }])).toEqual(['Plan']);
+    expect(mailRowsForDisk([{ subject: '482910 confirms your identity' }])).toBeNull();
     expect(mailRowsForDisk([])).toBeNull();
   });
 
@@ -282,19 +338,29 @@ describe('what the disk may hold', () => {
       description: 'Dial in with 5531',
       conferencing: { url: 'https://call.example.test/5531' },
       location: 'Room 2',
+      participants: [{ email: 'alex@example.test' }],
+      // The server builds this from all the fields above.
+      searchText: 'Planning Dial in with 5531 https://call.example.test/5531 alex@example.test',
     });
     const copy = eventsForDisk(
       [event('Old', -40), event('Planning', 1), event('Reset the login', 2), event('Far', 90)],
       now,
     );
-    expect(copy).toEqual([{ title: 'Planning', startAt: now + day, endAt: now + day + 3_600_000 }] as any);
+    // Read only: an edit of a copy without its guests would invite a new list.
+    expect(copy).toEqual([
+      { title: 'Planning', startAt: now + day, endAt: now + day + 3_600_000, readOnly: true },
+    ] as any);
     expect(eventsForDisk([event('Far', 90)], now)).toBeNull();
   });
 
   test('the secret check is wide', () => {
     for (const text of ['Your code', 'OTP 123', 'one-time link', '2FA', 'Sign in now', 'Your PIN'])
       expect(mayHoldSecret(text)).toBe(true);
-    expect(mayHoldSecret(undefined, null, '', 'The garden plan')).toBe(false);
+    for (const text of ['Enter 482910 to confirm your identity', 'G-482910', 'Use 482 910', 'It is X7K9QP.'])
+      expect(mayHoldSecret(text)).toBe(true);
+    for (const text of ['The garden plan', 'Plan for 2027', '#48291', 'It costs $1200', 'At 10:30, room 12'])
+      expect(mayHoldSecret(text)).toBe(false);
+    expect(mayHoldSecret(undefined, null, '')).toBe(false);
   });
 });
 
@@ -324,6 +390,29 @@ describe('useLastSeen', () => {
     openLastSeen('user_a');
     render(['first']);
     expect(render([undefined])).toEqual(['first']);
+  });
+
+  test('content on the screen goes away when the user changes', () => {
+    openLastSeen('user_a');
+    rememberSeen('probe', 'words of user a');
+    const Probe = () => <i>{useLastSeen<string>('probe', undefined) ?? 'none'}</i>;
+    let view: ReturnType<typeof create>;
+    act(() => {
+      view = create(<Probe />);
+    });
+    const text = () => JSON.stringify(view!.toJSON());
+    expect(text()).toContain('words of user a');
+    // A row that the reader moved away leaves at once, before the live answer.
+    act(() => editSeen('probe', 'one row less'));
+    expect(text()).toContain('one row less');
+    act(() => openLastSeen('user_b'));
+    expect(text()).toContain('none');
+    act(() => {
+      rememberSeen('probe', 'words of user b');
+    });
+    act(() => forgetLastSeen());
+    expect(text()).toContain('none');
+    act(() => view.unmount());
   });
 
   test('without a key it only passes the live value', () => {

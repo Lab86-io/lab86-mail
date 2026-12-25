@@ -43,12 +43,12 @@ export function BriefSkeleton({ rows = 3, masthead = false }: { rows?: number; m
 
 function HomeSkeleton() {
   return (
-    <Waiting label="Loading Home" className="h-full w-full">
+    <Waiting label="Loading Home" className="h-full w-full" last="today">
       <div
         data-brief-skeleton
         className="@container/brief-canvas brief-canvas brief-canvas--live h-full overflow-hidden bg-[var(--color-content)]"
       >
-        <div className="brief-masthead brief-masthead--canvas">
+        <div className="waiting__late brief-masthead brief-masthead--canvas">
           {/* The painting and its moulding, which stands outside the box. */}
           <div className="h-[220px] bg-[var(--color-bg-muted)] shadow-[0_0_0_var(--frame-w)_var(--color-bg-muted)] @[680px]:h-[284px]" />
           {/* The credit takes one line on a wide page and four on a phone. */}

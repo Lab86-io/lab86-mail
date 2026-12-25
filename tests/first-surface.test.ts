@@ -70,11 +70,11 @@ describe('the assistant code', () => {
 
 describe('the last conversation', () => {
   const calls: string[] = [];
-  const answer = (value: unknown) =>
+  const answer = (value: unknown, ok = true) =>
     (async (url: string) => {
       calls.push(url);
       if (value instanceof Error) throw value;
-      return { json: async () => value };
+      return { ok, status: ok ? 200 : 503, json: async () => value };
     }) as unknown as typeof fetch;
   afterEach(() => {
     calls.length = 0;
@@ -101,5 +101,15 @@ describe('the last conversation', () => {
     preloadChat('three', answer(new Error('offline')));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(await readChat('three', fetcher)).toEqual({ ok: true });
+  });
+
+  test('an error answer of the preload is not shown as the conversation', async () => {
+    const fetcher = answer({ ok: true });
+    preloadChat('one', answer({ error: 'busy' }, false));
+    // Ask opens before the preload failed, and it reads again.
+    expect(await readChat('one', fetcher)).toEqual({ ok: true });
+    preloadChat('one', answer({ error: 'busy' }, false));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await readChat('one', fetcher)).toEqual({ ok: true });
   });
 });

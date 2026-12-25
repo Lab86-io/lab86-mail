@@ -1,6 +1,6 @@
 import { Bell, FileText, MailCheck, MessageCircle, PanelLeft, Search } from 'lucide-react';
 import { BriefSkeleton } from '@/components/report/BriefSkeleton';
-import { MailRowsWaiting } from './waiting';
+import { CalendarWaiting, MailWaiting, PageWaiting } from './waiting';
 import '../shell/assistant-workspace.css';
 import './shell-frame.css';
 
@@ -74,8 +74,14 @@ export function ShellFrame() {
           <div aria-hidden className="shell-frame__view shell-frame__view--today">
             <BriefSkeleton masthead />
           </div>
-          <div aria-hidden className="shell-frame__view shell-frame__view--mail pt-[105px]">
-            <MailRowsWaiting group />
+          <div aria-hidden className="shell-frame__view shell-frame__view--mail">
+            <MailWaiting />
+          </div>
+          <div aria-hidden className="shell-frame__view shell-frame__view--calendar">
+            <CalendarWaiting />
+          </div>
+          <div aria-hidden className="shell-frame__view shell-frame__view--page">
+            <PageWaiting />
           </div>
         </div>
       </div>

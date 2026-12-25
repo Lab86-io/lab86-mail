@@ -1,8 +1,6 @@
 import { addDays, format, isSameDay, isToday, parseISO, startOfWeek } from 'date-fns';
-import { motion } from 'motion/react';
 import { useEffect, useRef } from 'react';
 import { AddEditEventDialog } from '@/components/calendar/engine/add-edit-event-dialog';
-import { fadeIn, staggerContainer, transition } from '@/components/calendar/engine/animations';
 import { useCalendar } from '@/components/calendar/engine/calendar-context';
 import { CalendarTimeline } from '@/components/calendar/engine/calendar-time-line';
 import { DroppableArea } from '@/components/calendar/engine/droppable-area';
@@ -64,34 +62,19 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
   }, [hourHeight, setHourHeight, selectedDate, setSelectedDate]);
 
   return (
-    <motion.div
-      className="flex h-full min-h-0 flex-col"
-      initial="initial"
-      animate="animate"
-      exit="exit"
-      variants={fadeIn}
-      transition={transition}
-    >
-      <motion.div className="flex min-h-0 flex-1 flex-col" variants={staggerContainer}>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <div>
           {/* Week header */}
-          <motion.div
-            className="relative z-20 flex border-b"
-            initial={{ opacity: 0, y: -20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={transition}
-          >
+          <div className="relative z-20 flex border-b">
             {/* Time column header - responsive width */}
             <div className="w-18"></div>
             <div className="grid flex-1 grid-cols-7  border-l">
-              {weekDays.map((day, index) => (
-                <motion.span
+              {weekDays.map((day) => (
+                <span
                   key={day.toISOString()}
                   data-calendar-week-day
                   className="min-w-0 py-1 text-center text-xs font-medium text-t-quaternary @min-[700px]/calendar-view:py-2"
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.05, ...transition }}
                 >
                   {/* Mobile: Show only day abbreviation and number */}
                   <span className="block @min-[700px]/calendar-view:hidden">
@@ -125,10 +108,10 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
                       {format(day, 'd')}
                     </span>
                   </span>
-                </motion.span>
+                </span>
               ))}
             </div>
-          </motion.div>
+          </div>
 
           {/* All-day & multi-day events band, directly under the dates */}
           <WeekViewMultiDayEventsRow selectedDate={selectedDate} multiDayEvents={multiDayEvents} />
@@ -137,16 +120,9 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
         <ScrollArea className="min-h-0 flex-1 overscroll-contain" type="always" ref={scrollRef}>
           <div className="flex">
             {/* Hours column */}
-            <motion.div className="relative w-18" variants={staggerContainer}>
+            <div className="relative w-18">
               {hours.map((hour, index) => (
-                <motion.div
-                  key={hour}
-                  className="relative"
-                  style={{ height: `${hourHeight}px` }}
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: index * 0.02, ...transition }}
-                >
+                <div key={hour} className="relative" style={{ height: `${hourHeight}px` }}>
                   <div className="absolute -top-3 right-2 flex h-6 items-center">
                     {index !== 0 && (
                       <span className="text-xs text-t-quaternary">
@@ -154,14 +130,14 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
                       </span>
                     )}
                   </div>
-                </motion.div>
+                </div>
               ))}
-            </motion.div>
+            </div>
 
             {/* Week grid */}
-            <motion.div className="relative flex-1 border-l" variants={staggerContainer}>
+            <div className="relative flex-1 border-l">
               <div className="grid grid-cols-7 divide-x">
-                {weekDays.map((day, dayIndex) => {
+                {weekDays.map((day) => {
                   const dayEvents = singleDayEvents.filter(
                     (event) =>
                       isSameDay(parseISO(event.startDate), day) || isSameDay(parseISO(event.endDate), day),
@@ -169,22 +145,9 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
                   const groupedEvents = groupEvents(dayEvents);
 
                   return (
-                    <motion.div
-                      key={day.toISOString()}
-                      className="relative"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ delay: dayIndex * 0.1, ...transition }}
-                    >
+                    <div key={day.toISOString()} className="relative">
                       {hours.map((hour, index) => (
-                        <motion.div
-                          key={hour}
-                          className="relative"
-                          style={{ height: `${hourHeight}px` }}
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          transition={{ delay: index * 0.01, ...transition }}
-                        >
+                        <div key={hour} className="relative" style={{ height: `${hourHeight}px` }}>
                           {index !== 0 && (
                             <div className="pointer-events-none absolute inset-x-0 top-0 border-b"></div>
                           )}
@@ -214,20 +177,20 @@ export function CalendarWeekView({ singleDayEvents, multiDayEvents }: IProps) {
                               <div className="absolute inset-0 cursor-pointer transition-colors hover:bg-secondary" />
                             </AddEditEventDialog>
                           </DroppableArea>
-                        </motion.div>
+                        </div>
                       ))}
 
                       <RenderGroupedEvents groupedEvents={groupedEvents} day={day} />
-                    </motion.div>
+                    </div>
                   );
                 })}
               </div>
 
               <CalendarTimeline />
-            </motion.div>
+            </div>
           </div>
         </ScrollArea>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }

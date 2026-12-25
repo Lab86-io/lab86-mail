@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
 import { ShellFrame } from '@/components/loading-ui/shell-frame';
+import { SurfaceErrorBoundary } from '@/components/shell/SurfaceErrorBoundary';
 import { startFirstSurface } from '@/components/shell/surface-loaders';
 import { restoreLastVisit } from '@/lib/shell/last-visit';
 
@@ -27,5 +28,10 @@ export function ClientPage({ clerkEnabled, userId }: { clerkEnabled: boolean; us
   // Before the first render of the shell, so its first paint has content.
   useState(() => restoreLastVisit(client, userId));
   // Today is where a new session lands. A saved view still wins over it.
-  return <AppShell clerkEnabled={clerkEnabled} initialView="today" />;
+  // The code of the shell can fail to load, the same as the code of a surface.
+  return (
+    <SurfaceErrorBoundary surface="Albatross">
+      <AppShell clerkEnabled={clerkEnabled} initialView="today" />
+    </SurfaceErrorBoundary>
+  );
 }

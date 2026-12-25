@@ -32,13 +32,14 @@
   overflow: hidden;
 }
 [data-frame-view="today"] .shell-frame__view--today,
-[data-frame-view="mail"] .shell-frame__view--mail {
+[data-frame-view="mail"] .shell-frame__view--mail,
+[data-frame-view="calendar"] .shell-frame__view--calendar,
+[data-frame-view="page"] .shell-frame__view--page {
   display: block;
 }
 /* The selected row, before the shell knows it. */
 [data-frame-view="today"] .shell-frame__row--today,
-[data-frame-view="mail"] .shell-frame__row--mail,
-[data-frame-view="calendar"] .shell-frame__row--calendar {
+[data-frame-view="mail"] .shell-frame__row--mail {
   background: var(--color-accent-soft);
   color: var(--color-accent);
   font-weight: 500;

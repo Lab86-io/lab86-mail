@@ -55,6 +55,10 @@ const PROBES = {
   threadBody: { selector: '[data-workspace-panel]', text: 'Bench thread body text' },
   calendar: { selector: '[data-workspace-panel]', text: 'Bench planning hour' },
   ask: { selector: 'body', text: 'Bench chat answer' },
+  // The same words in any place of the page: a reload can show them before the
+  // list responds to a tap. The reader reads from here on.
+  homeWords: { selector: 'body', text: 'Bench home first item' },
+  inboxWords: { selector: 'body', text: 'Bench inbox first subject' },
   // A sentence that is false while the accounts load.
   falseEmpty: { selector: '[data-mail-results]', text: 'No mailbox connected' },
 };
@@ -63,15 +67,22 @@ function watchPage(probes) {
   const seen = {};
   const state = { started: 0, seen, shift: 0 };
   window.__bench = state;
+  // The reader can see it: on the screen, and not transparent.
+  const canRead = (element) => {
+    const box = element?.getBoundingClientRect();
+    if (!box?.width || !box.height || box.bottom <= 0 || box.top >= innerHeight) return false;
+    for (let node = element; node; node = node.parentElement)
+      if (Number(getComputedStyle(node).opacity) < 0.5) return false;
+    return element.checkVisibility({ visibilityProperty: true });
+  };
   const holds = (root, text) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       if (!walker.currentNode.nodeValue.includes(text)) continue;
-      const box = walker.currentNode.parentElement?.getBoundingClientRect();
-      if (box?.width && box.height) return true;
+      if (canRead(walker.currentNode.parentElement)) return true;
     }
     return [...root.querySelectorAll('iframe')].some(
-      (frame) => frame.srcdoc?.includes(text) && frame.clientHeight > 0,
+      (frame) => frame.srcdoc?.includes(text) && canRead(frame),
     );
   };
   const look = () => {
@@ -255,7 +266,13 @@ async function step(session, label, action, probes, { settle = 700, limit = LIMI
     // A step inside the page has no first paint of its own.
     ...(probes.includes('shell') ? { firstPaint: paint === undefined ? null : Math.round(paint) } : {}),
     ...Object.fromEntries(
-      probes.map((name) => [name, seen[name] === undefined ? null : Math.round(seen[name])]),
+      // Text is in the page a moment before the browser paints it. The paint counts.
+      probes.map((name) => [
+        name,
+        seen[name] === undefined
+          ? null
+          : Math.round(Math.max(seen[name], probes.includes('shell') ? (paint ?? 0) : 0)),
+      ]),
     ),
     falseEmpty: seen.falseEmpty === undefined ? null : Math.round(seen.falseEmpty),
     layoutShift: Math.round(shift * 1000) / 1000,
@@ -271,9 +288,11 @@ const saveView = (view) => {
   const saved = JSON.parse(localStorage.getItem('lab86-mail-ui') || '{"state":{},"version":0}');
   Object.assign(saved.state, { primaryView: view, lastChatId: 'bench-chat', lastChatAt: Date.now() });
   localStorage.setItem('lab86-mail-ui', JSON.stringify(saved));
-  // The frame of the page keeps its own small copy.
-  const frame = JSON.parse(localStorage.getItem('lab86-frame-v1') || 'null');
-  if (frame) localStorage.setItem('lab86-frame-v1', JSON.stringify({ ...frame, view }));
+  // The page that goes away can still save its own state. It would win over this one.
+  const save = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    if (key !== 'lab86-mail-ui') save.call(this, key, value);
+  };
 };
 
 async function scenario(browser, name, token) {
@@ -290,7 +309,7 @@ async function scenario(browser, name, token) {
   const rows = [];
   const add = async (...args) => rows.push(await step(session, ...args));
   await add('home-first-visit', () => page.goto(ORIGIN, { waitUntil: 'commit' }), ['shell', 'home']);
-  await add('home-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'home']);
+  await add('home-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'homeWords', 'home']);
   await add('inbox-from-home', () => goto('mail'), ['inbox']);
   await add('thread-open', async () => {
     const row = page.locator('[data-mail-results]').getByText('Bench inbox first subject').first();
@@ -304,7 +323,7 @@ async function scenario(browser, name, token) {
   await add('home-return', () => goto('today'), ['home']);
   await add('calendar-return', () => goto('calendar'), ['calendar']);
   await page.evaluate(saveView, 'mail');
-  await add('inbox-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'inbox']);
+  await add('inbox-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'inboxWords', 'inbox']);
   await page.evaluate(saveView, 'calendar');
   await add('calendar-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'calendar']);
   await add('ask-from-calendar', () => goto('chat'), ['ask']);
@@ -373,12 +392,18 @@ async function run(label) {
   }
 }
 
-/** The middle value of the runs. A step without a value in one run has none in the others too. */
+/** The middle value of the runs. A run that showed nothing before the limit counts as the slowest one. */
 export function median(values) {
-  const known = values.filter((value) => typeof value === 'number').sort((a, b) => a - b);
+  const known = values
+    .filter((value) => value !== undefined)
+    .map((value) => value ?? Number.POSITIVE_INFINITY)
+    .sort((a, b) => a - b);
   if (!known.length) return undefined;
   const middle = known.length >> 1;
-  return known.length % 2 ? known[middle] : Math.round((known[middle - 1] + known[middle]) / 2);
+  if (known.length % 2) return known[middle];
+  const mean = (known[middle - 1] + known[middle]) / 2;
+  // Milliseconds are whole. A layout shift is a small fraction.
+  return mean >= 1 ? Math.round(mean) : Number(mean.toFixed(4));
 }
 
 /** Each side is one label, or some with a comma between them. Then the numbers are medians. */
@@ -393,8 +418,9 @@ function compare(first, second) {
     console.table(
       rows.map((row) => {
         const keys = Object.keys(row).filter((key) => key !== 'label' && key !== 'readableBy');
+        const word = (number) => (Number.isFinite(number) ? number : 'not seen');
         const cell = (key) =>
-          `${value(before, name, row.label, key) ?? '-'} → ${value(after, name, row.label, key) ?? '-'}`;
+          `${word(value(before, name, row.label, key))} → ${word(value(after, name, row.label, key))}`;
         return { step: row.label, ...Object.fromEntries(keys.map((key) => [key, cell(key)])) };
       }),
     );

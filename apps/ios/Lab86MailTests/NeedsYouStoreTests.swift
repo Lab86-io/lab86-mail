@@ -140,19 +140,22 @@ struct NeedsYouStoreTests {
             Self.row("ob_code", ["kind": .string("code"), "code": .object(["value": .string("482913")])]),
             Self.row("ob_word", ["title": .string("Your password reset link")]),
             Self.row("ob_quote", ["excerpt": .string("Use passcode 771204 to join.")]),
+            Self.row("ob_digits", ["why": .string("Enter 650318 to confirm your identity.")]),
+            Self.row("ob_letters", ["title": .string("Give X7K9QP at the desk")]),
             Self.row("ob_plain", ["excerpt": .string("Can you confirm Thursday?")]),
         ])
         let cache = makeCache()
         let store = NeedsYouStore(defaults: try makeDefaults(), cache: cache)
         store.activate(ownerID: "owner-1", now: at)
         await store.load(server.backend, now: at)
-        #expect(store.items.count == 4)
+        #expect(store.items.count == 6)
 
         let copy = try #require(cache.load(owner: "owner-1", now: at))
         #expect(copy.items.map(\.id) == ["ob_plain"])
         let file = try #require(try FileManager.default.contentsOfDirectory(at: cache.directory, includingPropertiesForKeys: nil).first)
         let text = try String(contentsOf: file, encoding: .utf8)
-        for secret in ["482913", "771204", "password", "Thursday"] { #expect(!text.contains(secret)) }
+        for plain in ["The plan for 2027", "Review #48291", "It costs $1200"] { #expect(!NeedsYouCache.mayHoldSecret(plain)) }
+        for secret in ["482913", "771204", "650318", "X7K9QP", "password", "Thursday"] { #expect(!text.contains(secret)) }
     }
 
     @Test("One owner never sees another owner's list, and sign-out removes it")
@@ -203,6 +206,27 @@ struct NeedsYouStoreTests {
         #expect(cache.load(owner: "owner-1", now: at.addingTimeInterval(NeedsYouCache.maxAge + 1)) == nil)
         store.apply(NeedsYouSnapshot(enabled: true, timezone: "America/Los_Angeles", items: []), now: at)
         #expect(cache.load(owner: "owner-1", now: at) == nil)
+    }
+
+    @Test("A read that is older than an action does not open the row again")
+    func anOldAnswerLoses() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        server.routes[NeedsYouStore.path] = Self.snapshot([Self.row("ob_1")])
+        server.routes[NeedsYouStore.actionPath(id: "ob_1")] = .object([
+            "obligation": Self.row("ob_1", ["state": .string("done"), "updatedAt": .number(Self.now)]),
+        ])
+        let store = NeedsYouStore(defaults: try makeDefaults())
+        store.activate(ownerID: "owner-1")
+        await store.load(server.backend)
+        #expect(await store.act(.done, on: "ob_1", transport: server.backend))
+        // The same old answer arrives again: it left the server before the action.
+        await store.load(server.backend, force: true)
+        #expect(store.items.first?.state == .done)
+        // A newer answer wins: another device opened the item again.
+        server.routes[NeedsYouStore.path] = Self.snapshot([Self.row("ob_1", ["updatedAt": .number(Self.now + 1)])])
+        await store.load(server.backend, force: true)
+        #expect(store.items.first?.state == .open)
     }
 
     @Test("A failed read keeps the error and the page can retry")
