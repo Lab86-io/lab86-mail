@@ -126,7 +126,7 @@ describe('the daily letter', () => {
     expect(html).toContain('data-brief-region="areas"');
     expect(count(html, 'data-brief-letter-area')).toBe(2);
     expect(html).toContain('>Home</button>');
-    expect(html).toContain(' · Choose the lease option before Friday.');
+    expect(html).toContain(': Choose the lease option before Friday.');
     expect(html).toContain('>Product</button>');
   });
 

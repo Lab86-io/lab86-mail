@@ -8,7 +8,6 @@ export function DocumentSaveStatus({
   error,
   recovered,
   dirty,
-  revision,
   googleBehind,
 }: {
   applying: boolean;
@@ -16,21 +15,20 @@ export function DocumentSaveStatus({
   error: boolean;
   recovered: boolean;
   dirty: boolean;
-  revision: number;
   googleBehind: boolean;
 }) {
   const text =
     (applying
-      ? 'Applying revision…'
+      ? 'Applying…'
       : saving
         ? 'Saving…'
         : error
-          ? 'Save needs attention · draft retained'
+          ? 'Not saved. Your changes are kept here.'
           : recovered
             ? 'Recovered unsaved edits'
             : dirty
               ? 'Unsaved changes'
-              : `Saved · revision ${revision}`) + (googleBehind ? ' · Google version behind' : '');
+              : 'Saved') + (googleBehind ? '. The Google file does not have these changes yet.' : '');
   const Icon = applying || saving ? Loader2 : error || recovered ? CircleAlert : dirty ? Circle : Check;
   return (
     <TooltipProvider>
@@ -39,9 +37,18 @@ export function DocumentSaveStatus({
           <button
             type="button"
             aria-label={text}
-            className="grid size-6 shrink-0 place-items-center rounded-sm text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2"
+            className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 ${error ? 'text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]'}`}
           >
-            <Icon aria-hidden="true" className={`size-3.5 ${applying || saving ? 'animate-spin' : ''}`} />
+            <Icon
+              aria-hidden="true"
+              className={`size-3.5 ${applying || saving ? 'animate-spin motion-reduce:animate-none' : ''}`}
+            />
+            {/* A failed save says so without a hover. */}
+            {error ? (
+              <span aria-hidden className="text-[12px] font-medium">
+                Not saved
+              </span>
+            ) : null}
             <span role="status" aria-live="polite" className="sr-only">
               {text}
             </span>

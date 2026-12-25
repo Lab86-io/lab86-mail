@@ -65,18 +65,9 @@ export function UpdateEntry({ update, latest = false }: { update: ProductUpdate;
       aria-labelledby={`${update.id}-title`}
       className="scroll-mt-8 border-t border-[var(--color-border)] py-7 first:border-t-0 first:pt-0"
     >
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
-        <time dateTime={update.publishedAt}>{formatUpdateDate(update.publishedAt)}</time>
-        {update.version ? <span>· v{update.version}</span> : null}
-        {latest ? (
-          <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 font-medium text-[var(--color-accent)]">
-            Latest
-          </span>
-        ) : null}
-        <span className="ml-auto">
-          {update.changes.length} {update.changes.length === 1 ? 'change' : 'changes'}
-        </span>
-      </div>
+      <time dateTime={update.publishedAt} className="mb-3 block text-[11px] text-[var(--color-text-muted)]">
+        {formatUpdateDate(update.publishedAt)}
+      </time>
       <h2 id={`${update.id}-title`} className="font-display text-[24px] leading-tight tracking-tight">
         {update.title}
       </h2>

@@ -616,7 +616,7 @@ export function WeekAheadText({ text }: { text: string }) {
   );
 }
 
-/* Three area lines: "name · line". The name opens the area. */
+/* Three area lines: "name: line". The name opens the area. */
 function LetterAreas({ node, context }: { node: EntityListNode; context: BriefNodeContext }) {
   if (!node.items.length) return null;
   return (
@@ -646,7 +646,7 @@ function LetterAreas({ node, context }: { node: EntityListNode; context: BriefNo
                 <span className="font-medium text-[var(--color-text)]">{name}</span>
               )}
               {item.framing.reason ? (
-                <span className="text-[var(--color-text-muted)]"> · {item.framing.reason}</span>
+                <span className="text-[var(--color-text-muted)]">: {item.framing.reason}</span>
               ) : null}
             </li>
           );

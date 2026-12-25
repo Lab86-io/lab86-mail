@@ -1,35 +1,27 @@
 import { formatDate } from 'date-fns';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCalendar } from '@/components/calendar/engine/calendar-context';
-import { getEventsCount, navigateDate, rangeText } from '@/components/calendar/engine/helpers';
-import type { IEvent } from '@/components/calendar/engine/interfaces';
+import { navigateDate, rangeText } from '@/components/calendar/engine/helpers';
 import type { TCalendarView } from '@/components/calendar/engine/types';
 import { Button } from '@/components/ui/button';
 
-export function DateNavigator({ view, events }: { view: TCalendarView; events: IEvent[] }) {
+export function DateNavigator({ view }: { view: TCalendarView }) {
   const { selectedDate, setSelectedDate } = useCalendar();
   const range = rangeText(view, selectedDate);
-  const eventCount = getEventsCount(events, selectedDate, view);
   return (
     <div className="flex min-w-0 items-center gap-2">
       <div className="min-w-0">
-        <div className="flex items-baseline gap-2 whitespace-nowrap">
-          <span
-            className="min-w-0 truncate font-display text-[15px] font-medium"
-            title={formatDate(selectedDate, 'MMMM yyyy')}
-          >
-            {formatDate(selectedDate, 'MMMM yyyy')}
-          </span>
-          {/* "0 events" is false while the calendar loads, and it says nothing after. */}
-          {eventCount > 0 ? (
-            <span className="hidden text-[11px] text-[var(--color-text-muted)] @min-[760px]/calendar-toolbar:inline">
-              {eventCount} {eventCount === 1 ? 'event' : 'events'}
-            </span>
-          ) : null}
-        </div>
-        <p className="truncate text-[11px] text-[var(--color-text-muted)]" title={range}>
-          {view === 'week' ? range.replaceAll(/,? \d{4}/g, '').replace(' - ', ' – ') : range}
+        <p
+          className="truncate font-display text-[15px] font-medium"
+          title={formatDate(selectedDate, 'MMMM yyyy')}
+        >
+          {formatDate(selectedDate, view === 'day' ? 'MMMM d, yyyy' : 'MMMM yyyy')}
         </p>
+        {view === 'week' ? (
+          <p className="truncate text-[11px] text-[var(--color-text-muted)]" title={range}>
+            {range.replaceAll(/,? \d{4}/g, '').replace(' - ', ' – ')}
+          </p>
+        ) : null}
       </div>
       <div className="flex shrink-0">
         <Button

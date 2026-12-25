@@ -27,7 +27,7 @@ const renderToStaticMarkup = (node: React.ReactNode) =>
 const NOW = 1_800_000_000_000;
 
 describe('SyncStatus', () => {
-  test('an inline check has the relative status in its accessible tooltip', () => {
+  test('a healthy calendar shows no status, only a way to refresh', () => {
     const html = renderToStaticMarkup(
       <TooltipProvider>
         <SyncStatus
@@ -42,10 +42,24 @@ describe('SyncStatus', () => {
     expect(html).toContain('<button');
     expect(html).toContain('data-sync-status');
     expect(html).toContain('data-state="idle"');
-    expect(html).toContain('title="Synced 4 minutes ago · Sync now"');
-    expect(html).toContain('aria-label="Synced 4 minutes ago · Sync now"');
-    expect(html).not.toContain('>Synced 4 minutes ago<');
-    expect(html).toContain('lucide-check');
+    expect(html).toContain('aria-label="Check for new events"');
+    expect(html).not.toContain('Synced');
+    expect(html).not.toContain('lucide-check');
+  });
+
+  test('a calendar that stopped a day ago says so in words', () => {
+    const html = renderToStaticMarkup(
+      <SyncStatus
+        lastSyncedAt={NOW - 49 * 60 * 60_000}
+        syncing={false}
+        error={null}
+        nowMs={NOW}
+        onResync={() => {}}
+      />,
+    );
+    expect(html).toContain('data-state="stopped"');
+    expect(html).toContain('<span>No update for 2 days. Try again.</span>');
+    expect(html).toContain('text-[var(--color-danger)]');
   });
 
   test('syncing, failed, and limited states', () => {
@@ -66,7 +80,7 @@ describe('SyncStatus', () => {
       </TooltipProvider>,
     );
     expect(failed).toContain('data-state="failed"');
-    expect(failed).toContain('Could not sync. Try again.');
+    expect(failed).toContain('Your calendars did not update. Try again.');
     expect(failed).toContain('text-[var(--color-danger)]');
     const limited = renderToStaticMarkup(
       <TooltipProvider>
@@ -80,7 +94,7 @@ describe('SyncStatus', () => {
       </TooltipProvider>,
     );
     expect(limited).toContain('data-state="limited"');
-    expect(limited).toContain('Too many syncs. Try again in 2 minutes.');
+    expect(limited).toContain('Too many tries. Try again in 2 minutes.');
   });
 
   test('a pending request uses the spinner and disables another request', () => {
@@ -91,12 +105,11 @@ describe('SyncStatus', () => {
     expect(html).toContain('data-state="syncing"');
     expect(html).toContain('lucide-loader-circle');
   });
-  test('a first sync has an honest tooltip without a status sentence in the row', () => {
+  test('before the first read the control only offers a refresh', () => {
     const html = renderToStaticMarkup(
       <SyncStatus lastSyncedAt={null} syncing={false} error={null} nowMs={NOW} onResync={() => {}} />,
     );
-    expect(html).toContain('Waiting for the first calendar sync');
-    expect(html).not.toContain('Not synced yet');
+    expect(html).toContain('Check for new events');
   });
 });
 
@@ -201,10 +214,14 @@ describe('pending events', () => {
 });
 
 describe('CalendarSurface wiring', () => {
-  test('the header contains date controls and leaves sync in the calendar row', () => {
-    const html = renderToStaticMarkup(withCalendar(<CalendarHeader />));
+  test('the header contains date controls and the controls the surface gives it', () => {
+    const html = renderToStaticMarkup(
+      withCalendar(<CalendarHeader controls={<button type="button">Calendars</button>} />),
+    );
     expect(html).toContain('data-calendar-date-controls');
-    expect(html).not.toContain('data-sync-status');
+    expect(html).toContain('>Calendars</button>');
+    // The number of events in a week decides nothing.
+    expect(html).not.toMatch(/\d+ events/);
   });
 
   test('the surface posts view_open through the hook, wires pull and the sentence, and drops the pulse strip', () => {
@@ -213,7 +230,8 @@ describe('CalendarSurface wiring', () => {
     expect(source).toContain("sync.resync('pull')");
     expect(source).toContain("sync.resync('manual_http')");
     expect(source).not.toContain('<SyncLine');
-    expect(source).toContain('colorByCalendar={colorByCalendar} status={syncStatus}');
+    expect(source).toContain('<CalendarList calendars={calendars} colorByCalendar={colorByCalendar} />');
+    expect(source).toContain('{syncStatus}');
     expect(source).toContain('{...pull.handlers}');
     expect(source).toContain('pending: isPendingEventRow(row, syncedAt)');
     expect(source).not.toContain('animate-pulse');

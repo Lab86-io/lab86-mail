@@ -1,6 +1,5 @@
-// Copy and small pure helpers for the calendar sync sentence. The surface
-// shows one line: "Synced 4 minutes ago", "Syncing", "Not synced yet", or an
-// error sentence that is also the retry control.
+// Copy and small pure helpers for the calendar refresh control. A healthy
+// calendar shows no sentence. A problem shows one, which is also the retry control.
 
 export interface CalendarSyncStateView {
   accountId: string;
@@ -20,43 +19,32 @@ function plural(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
-// The relative sentence for the last completed sync.
-export function syncedLine(lastSyncedAt: number | null | undefined, nowMs: number): string {
-  if (typeof lastSyncedAt !== 'number' || !Number.isFinite(lastSyncedAt) || lastSyncedAt <= 0) {
-    return 'Not synced yet';
-  }
-  const age = Math.max(0, nowMs - lastSyncedAt);
-  if (age < MINUTE_MS) return 'Synced just now';
-  if (age < HOUR_MS) return `Synced ${plural(Math.floor(age / MINUTE_MS), 'minute')} ago`;
-  if (age < DAY_MS) return `Synced ${plural(Math.floor(age / HOUR_MS), 'hour')} ago`;
-  return `Synced ${plural(Math.floor(age / DAY_MS), 'day')} ago`;
-}
-
 // The sentence after a 429. It counts down in whole minutes, then seconds.
 export function retryLine(retryAt: number, nowMs: number): string {
   const wait = Math.max(0, retryAt - nowMs);
   if (wait >= MINUTE_MS) {
-    return `Too many syncs. Try again in ${plural(Math.ceil(wait / MINUTE_MS), 'minute')}.`;
+    return `Too many tries. Try again in ${plural(Math.ceil(wait / MINUTE_MS), 'minute')}.`;
   }
-  return `Too many syncs. Try again in ${plural(Math.max(1, Math.ceil(wait / 1000)), 'second')}.`;
+  return `Too many tries. Try again in ${plural(Math.max(1, Math.ceil(wait / 1000)), 'second')}.`;
 }
 
-export const SYNC_FAILED_LINE = 'Could not sync. Try again.';
-export const SYNCING_LINE = 'Syncing';
+export const SYNC_FAILED_LINE = 'Your calendars did not update. Try again.';
 
-// One sentence for the header. Error wins, then the active sync, then the age.
-export function syncStatusLine(input: {
+/**
+ * The one sentence for a problem, or null when the calendars are healthy. A
+ * calendar with no update for a day has stopped: the event list can be wrong.
+ */
+export function calendarProblemLine(input: {
   lastSyncedAt: number | null | undefined;
   nowMs: number;
-  syncing: boolean;
   error: CalendarSyncError | null;
-}): string {
+}): string | null {
   if (input.error?.kind === 'limited' && input.error.retryAt > input.nowMs) {
     return retryLine(input.error.retryAt, input.nowMs);
   }
   if (input.error?.kind === 'failed') return SYNC_FAILED_LINE;
-  if (input.syncing) return SYNCING_LINE;
-  return syncedLine(input.lastSyncedAt, input.nowMs);
+  if (!input.lastSyncedAt || input.nowMs - input.lastSyncedAt < DAY_MS) return null;
+  return `No update for ${plural(Math.floor((input.nowMs - input.lastSyncedAt) / DAY_MS), 'day')}. Try again.`;
 }
 
 // The time every account was fresh: the oldest completed sync. One account

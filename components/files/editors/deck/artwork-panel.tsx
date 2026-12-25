@@ -297,9 +297,7 @@ export function ArtworkPanel({
           <p className="deck-artwork-selected">
             <span className="deck-artwork-selected-title">{selected.title}</span>
             <span className="deck-artwork-selected-meta">
-              {[selected.artist, selected.date].filter(Boolean).join(', ')}
-              {selected.source ? ` · ${selected.source}` : ''}
-              {selected.license ? ` · ${selected.license}` : ''}
+              {[selected.artist, selected.date, selected.source, selected.license].filter(Boolean).join(', ')}
             </span>
           </p>
         ) : (

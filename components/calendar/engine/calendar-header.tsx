@@ -1,6 +1,7 @@
 'use client';
 
 import { MoreHorizontal } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { AddEditEventDialog } from '@/components/calendar/engine/add-edit-event-dialog';
 import { useCalendar } from '@/components/calendar/engine/calendar-context';
 import { DateNavigator } from '@/components/calendar/engine/date-navigator';
@@ -17,17 +18,18 @@ import './calendar-toolbar.css';
 
 /** One control plane. At narrow pane widths the second row contains a named
  * view picker and display options; date navigation and creation never move. */
-export function CalendarHeader() {
-  const { view, events, hourHeight, setHourHeight } = useCalendar();
+export function CalendarHeader({ controls }: { controls?: ReactNode }) {
+  const { view, hourHeight, setHourHeight } = useCalendar();
   return (
     <header data-calendar-toolbar className="calendar-toolbar shrink-0 border-b border-[var(--color-border)]">
       <div className="calendar-toolbar__surface">
         <div data-calendar-date-controls className="calendar-toolbar__date">
           <TodayButton />
-          <DateNavigator view={view} events={events} />
+          <DateNavigator view={view} />
         </div>
         <div className="calendar-toolbar__views">
           <Views />
+          {controls}
           {view === 'week' || view === 'day' ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

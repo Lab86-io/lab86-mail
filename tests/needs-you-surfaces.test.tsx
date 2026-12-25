@@ -205,7 +205,7 @@ describe('the areas', () => {
     expect(areaChooserSentence(1)).toBe('1 plan or task needs you across your areas.');
     expect(areaChooserSentence(3)).toBe('3 plans and tasks need you across your areas.');
     const source = readFileSync('components/albatross/AreaHome.tsx', 'utf8');
-    expect(source).toContain('areaChooserSentence(totals.needsYou)');
+    expect(source).toContain('areaChooserSentence(needsYou)');
     expect(source).toContain('obligationNeedsYouRows(');
     expect(source).toContain("row.kind === 'obligation' && row.workId");
   });
