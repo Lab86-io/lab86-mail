@@ -10,21 +10,22 @@ import {
   type SurfaceLoaders,
   whenBrowserIdle,
 } from '@/lib/shell/surface-preload';
+import { codeOf } from './code-surface';
 
-// One chunk per surface. The shell's dynamic() calls and the preloader share
-// these functions, so a preload makes the later render instant.
-export const loadAgentSurface = () => import('@/components/agents/AgentSurface');
-export const loadActivitySurface = () => import('@/components/albatross/ActivitySurface');
-export const loadAlbatrossesSurface = () => import('@/components/albatross/AlbatrossesSurface');
-export const loadAreaHome = () => import('@/components/albatross/AreaHome');
-export const loadWorkThread = () => import('@/components/albatross/WorkThread');
-export const loadCalendarSurface = () => import('@/components/calendar/CalendarSurface');
-export const loadFilesSurface = () => import('@/components/files/FilesSurface');
-export const loadInbox = () => import('@/components/inbox/Inbox');
-export const loadNeedsYouSurface = () => import('@/components/needs-you/NeedsYouSurface');
-export const loadToday = () => import('@/components/report/Today');
-export const loadTasksSurface = () => import('@/components/tasks/TasksSurface');
-export const loadThreadView = () => import('@/components/thread/ThreadView');
+// One chunk per surface. The shell and the preloader share these functions, so a
+// preload makes the later render instant.
+export const loadAgentSurface = codeOf(() => import('@/components/agents/AgentSurface'));
+export const loadActivitySurface = codeOf(() => import('@/components/albatross/ActivitySurface'));
+export const loadAlbatrossesSurface = codeOf(() => import('@/components/albatross/AlbatrossesSurface'));
+export const loadAreaHome = codeOf(() => import('@/components/albatross/AreaHome'));
+export const loadWorkThread = codeOf(() => import('@/components/albatross/WorkThread'));
+export const loadCalendarSurface = codeOf(() => import('@/components/calendar/CalendarSurface'));
+export const loadFilesSurface = codeOf(() => import('@/components/files/FilesSurface'));
+export const loadInbox = codeOf(() => import('@/components/inbox/Inbox'));
+export const loadNeedsYouSurface = codeOf(() => import('@/components/needs-you/NeedsYouSurface'));
+export const loadToday = codeOf(() => import('@/components/report/Today'));
+export const loadTasksSurface = codeOf(() => import('@/components/tasks/TasksSurface'));
+export const loadThreadView = codeOf(() => import('@/components/thread/ThreadView'));
 const loadAssistant = () => import('./AIBar');
 
 /** Ask: its code, and the conversation that it opens. */

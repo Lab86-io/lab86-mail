@@ -1,14 +1,14 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import dynamic from 'next/dynamic';
 import { useState } from 'react';
 import { ShellFrame } from '@/components/loading-ui/shell-frame';
+import { codeOf, codeSurface } from '@/components/shell/code-surface';
 import { SurfaceErrorBoundary } from '@/components/shell/SurfaceErrorBoundary';
 import { startFirstSurface } from '@/components/shell/surface-loaders';
 import { restoreLastVisit } from '@/lib/shell/last-visit';
 
-const loadShell = () => import('@/components/shell/AppShell');
+const loadShell = codeOf(() => import('@/components/shell/AppShell'));
 
 // The shell and the first surface load side by side. One after the other, the
 // surface waits for the shell to arrive, to run, and to paint.
@@ -17,10 +17,12 @@ if (typeof window !== 'undefined') {
   startFirstSurface();
 }
 
-const AppShell = dynamic(() => loadShell().then((mod) => mod.AppShell), {
-  ssr: false,
-  loading: () => <ShellFrame />,
-});
+const AppShell = codeSurface(
+  loadShell,
+  (mod) => mod.AppShell,
+  () => <ShellFrame />,
+  { hydrates: true },
+);
 
 /** `userId` is the user that the server verified for this page load. */
 export function ClientPage({ clerkEnabled, userId }: { clerkEnabled: boolean; userId?: string | null }) {
