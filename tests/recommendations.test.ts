@@ -189,6 +189,19 @@ describe('the words of a source', () => {
     ])
       expect([text, localDay(due(text)!.at, TZ)]).toEqual([text, '2026-11-13']);
   });
+  test('a day in the past is no limit, and a limit beats a plain day of the question', () => {
+    const asked = (ask: string, ...rest: string[]) => {
+      const reading = dueFromSentences([ask, ...rest], ask, TZ, NOW);
+      return reading && localDay(reading.at, TZ);
+    };
+    expect(asked('Can you send me the photos you took on Saturday?')).toBeUndefined();
+    expect(asked('Can you check the draft that Ben sent on Monday?')).toBeUndefined();
+    expect(asked('Can you send the revised deck on Friday?')).toBe('2026-11-13');
+    expect(asked('Could you cover my shift on Friday?')).toBe('2026-11-13');
+    expect(asked('Could you cover my shift on Friday?', 'I need to know by tomorrow noon.')).toBe(
+      '2026-11-11',
+    );
+  });
   test('no words make the reader fail', () => {
     // Every order of these parts is a sentence that a mail can hold.
     const parts =

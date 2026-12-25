@@ -53,6 +53,9 @@ const AWAY =
 /** What the writer does: "I'll send you the deck by Friday" is no limit for the reader. */
 const WRITER_DOES =
   /\b(?:i|we|they|he|she|it)(?:['’]ll| will| (?:am|are|is) going to| plan to| hope to)\s+(?:(?:also|then|try to|still)\s+)?(?:send|get|share|follow|call|let|reply|answer|respond|come|deliver|arrive|finish|fix|update|have|ship|post|write|pick|drop|bring|provide|return|be (?:back|there|done|ready|finished))\b/i;
+/** A day in the past: "the photos you took on Saturday", "the draft that Ben sent on Monday". */
+const DID =
+  /(?:\b(?:i|you|we|they|he|she|it|that|who)|\b\p{Lu}\p{Ll}+)\s+(?:\p{L}{2,}ed|took|sent|met|said|saw|gave|wrote|made|got|went|came|had|did|was|were|spoke|left|brought|told|held|found|ran)\b[^.?!;,]{0,40}$/u;
 /** "Within 5 days" is a limit only for what the reader must do: "please confirm within 5 days". */
 const READER_DOES =
   /\b(?:please|need|needs|must|have to|has to|can you|could you|reply|respond|confirm|pay|sign|return|submit|complete|renew|act|accept|verify|send|approve)\b[^.?!;]{0,60}$/i;
@@ -126,6 +129,7 @@ function daysIn(sentence: string, reference: Date, zone: string, now: number): F
     if (!date) return;
     const text = match[0].trim();
     if (/^(?:clos|end|expir)/i.test(text) && onlyHours(sentence.slice(0, match.index))) return;
+    if (/^on\b/i.test(text) && DID.test(sentence.slice(0, match.index))) return;
     found.push({
       day: ymd(date),
       text,
@@ -390,7 +394,8 @@ function reading(found: Found, sentence: string, zone: string, now: number): Due
  * - The sentence that asks (`ask`) wins: every day in it counts, and a limit
  *   ("by Friday") wins over a plain day ("on Tuesday").
  * - In the other sentences only a limit counts. "The shop is closed on
- *   Friday" is not a due day.
+ *   Friday" is not a due day. "Can you cover Friday? I need to know by
+ *   Wednesday" is due on Wednesday.
  * - Two different days of the same strength are unclear, so they give none.
  */
 export function dueFromSentences(
@@ -416,11 +421,11 @@ export function dueFromSentences(
   const asked = ask ? read(ask) : [];
   const askedLimit = asked.filter((entry) => entry.limit || NEAR_DAY.test(entry.text));
   if (askedLimit.length) return only(askedLimit);
-  if (asked.length) return only(asked);
   // "I'll send it by Friday" is the plan of the writer. In "reply by Friday and I'll send it", the limit stands first.
   const forReader = ({ sentence, text }: { sentence: string; text: string }) =>
     !WRITER_DOES.test(sentence.slice(0, Math.max(0, sentence.indexOf(text))));
-  return only(sentences.flatMap(read).filter((entry) => entry.limit && forReader(entry)));
+  const limits = sentences.flatMap(read).filter((entry) => entry.limit && forReader(entry));
+  return only(limits.length ? limits : asked);
 }
 
 /**
