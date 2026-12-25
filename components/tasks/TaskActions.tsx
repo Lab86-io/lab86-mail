@@ -44,7 +44,7 @@ export function useDueField(dueAt?: number) {
   const value = dueAt ? toLocalInputValue(dueAt) : '';
   const field = useState(value);
   const [, setDue] = field;
-  useEffect(() => setDue(value), [value, setDue]);
+  useEffect(() => setDue(value), [value]);
   return field;
 }
 
