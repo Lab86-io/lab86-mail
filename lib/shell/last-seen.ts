@@ -30,6 +30,22 @@ let owner: string | null = null;
 const memory = new Map<string, unknown>();
 const unsaved = new Map<string, { value: unknown; toDisk: ToDisk<any> }>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+// A surface on the screen draws again when the content changes under it: another
+// user, a sign-out, or a row that the reader moved away.
+let version = 0;
+const listeners = new Set<() => void>();
+
+function changed() {
+  version += 1;
+  for (const listener of listeners) listener();
+}
+
+export function subscribeLastSeen(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+export const lastSeenVersion = () => version;
 
 function browserStorage(): SeenStorage | null {
   // Safari private mode and blocked storage throw on access.
@@ -75,6 +91,9 @@ export function openLastSeen(userId: string) {
   } catch {
     // Without the mark nothing goes to the disk.
   }
+  // A page that goes away inside the write delay keeps its last content too.
+  window.addEventListener?.('pagehide', saveLastSeen);
+  changed();
 }
 
 function forgetInMemory() {
@@ -94,6 +113,7 @@ export function forgetLastSeen() {
   } catch {
     // Blocked storage has no mark.
   }
+  changed();
 }
 
 /** The user that the kept content belongs to. */
@@ -134,9 +154,16 @@ export function rememberSeen<T>(key: string, value: T, toDisk?: ToDisk<T>) {
   timer ??= setTimeout(saveLastSeen, WRITE_DELAY_MS);
 }
 
-function stillSignedIn(storage: SeenStorage) {
+/** Changes the kept content at once, before the live answer: a row that the reader moved away. */
+export function editSeen<T>(key: string, value: T, toDisk?: ToDisk<T>) {
+  rememberSeen(key, value, toDisk);
+  changed();
+}
+
+/** False after a sign-out, in this tab or another one. Then nothing of the user goes to the disk. */
+export function mayKeepOnDisk(storage: SeenStorage | null = browserStorage()) {
   try {
-    return storage.getItem(OWNER_KEY) === owner;
+    return Boolean(owner) && storage?.getItem(OWNER_KEY) === owner;
   } catch {
     return false;
   }
@@ -149,7 +176,7 @@ export function saveLastSeen() {
   const storage = browserStorage();
   const waiting = [...unsaved];
   unsaved.clear();
-  if (!storage || !owner || !stillSignedIn(storage)) return;
+  if (!storage || !owner || !mayKeepOnDisk(storage)) return;
   for (const [key, { value, toDisk }] of waiting) {
     try {
       const copy = toDisk(value);

@@ -1,6 +1,7 @@
 'use client';
 
 import { type CSSProperties, type ReactNode, useState } from 'react';
+import { type FrameView, fillFrameRows } from '@/lib/shell/frame-rows';
 import { cn } from '@/lib/utils';
 import './waiting.css';
 
@@ -21,15 +22,18 @@ export function visibleWait(root: ParentNode | undefined = globalThis.document):
 
 /**
  * The shape of content that loads. It appears after 300 ms, so a fast answer
- * never flashes a placeholder. `label` is for a screen reader only.
+ * never flashes a placeholder. `label` is for a screen reader only. `last` names
+ * a list whose rows can hold the words of the last visit.
  */
 export function Waiting({
   label,
   className,
+  last,
   children,
 }: {
   label: string;
   className?: string;
+  last?: FrameView;
   children: ReactNode;
 }) {
   const [before] = useState(visibleWait);
@@ -37,6 +41,8 @@ export function Waiting({
     <div
       role="status"
       aria-label={label}
+      ref={last ? fillFrameRows : undefined}
+      data-frame-rows={last}
       data-waiting={before === null ? '' : 'continued'}
       // The server draws the first wait of a page, and it cannot know this.
       suppressHydrationWarning
@@ -55,6 +61,11 @@ export function Waiting({
 /** One line of text, or one mark, that is not here yet. */
 export function WaitingBar({ className }: { className?: string }) {
   return <div className={cn('waiting__bar rounded-full', className)} />;
+}
+
+/** The place of one text of the last visit. `fillFrameRows` writes the text. */
+function Word({ name, className }: { name: string; className?: string }) {
+  return <span data-word={name} className={className} />;
 }
 
 /** Different lengths, so the lines read as text and not as a table. */
@@ -80,23 +91,38 @@ export function HomeListShape() {
     <div className="@container/today">
       <div className="grid gap-x-12 gap-y-8 @[860px]/today:grid-cols-[minmax(0,1fr)_288px]">
         <div className="@container min-w-0">
-          <div className="flex h-[34px] items-start border-b border-[var(--color-border)] pt-1.5">
-            <WaitingBar className="h-3.5 w-24" />
+          <div className="waiting__list-head flex h-[34px] items-start border-b border-[var(--color-border)]">
+            <WaitingBar className="waiting__bars mt-1.5 h-3.5 w-24" />
+            <span className="waiting__words font-display text-[17px] font-medium tracking-tight text-[var(--color-text)]">
+              Needs you
+            </span>
           </div>
           {rowsOf(5).map(({ key, title }) => (
-            <div
-              key={key}
-              className="flex min-h-[113px] items-start gap-4 border-b border-[var(--color-border)] pt-3 @[560px]:min-h-[64px]"
-            >
-              <WaitingBar className="size-7 shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-1">
-                <WaitingBar className="h-2.5 w-28" />
-                <WaitingBar className={cn('h-3', title)} />
+            <div key={key} data-frame-row className="border-b border-[var(--color-border)]">
+              <div className="waiting__row flex min-h-[112px] items-start gap-4 pt-3 @[560px]:min-h-[63px]">
+                <WaitingBar className="size-7 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="waiting__bars flex flex-col gap-2.5 pt-1">
+                    <WaitingBar className="h-2.5 w-28" />
+                    <WaitingBar className={cn('h-3', title)} />
+                  </div>
+                  <div className="waiting__words -mt-0.5 pb-2.5 text-[13px] leading-[18px] text-[var(--color-text-muted)] @[560px]:pr-[180px]">
+                    <Word
+                      name="lead"
+                      className="block truncate font-medium text-[color-mix(in_oklab,var(--color-text)_82%,var(--color-content))]"
+                    />
+                    <Word
+                      name="text"
+                      className="mt-0.5 line-clamp-2 text-pretty text-[15px] font-medium leading-[21px] tracking-[-0.003em] text-[var(--color-text)]"
+                    />
+                    <Word name="more" className="mt-0.5 line-clamp-2" />
+                  </div>
+                </div>
               </div>
             </div>
           ))}
         </div>
-        <div className="hidden min-w-0 @[860px]/today:block">
+        <div className="waiting__late hidden min-w-0 @[860px]/today:block">
           <div className="flex h-[34px] items-start border-b border-[var(--color-border)] pt-1.5">
             <WaitingBar className="h-3.5 w-20" />
           </div>
@@ -111,22 +137,56 @@ export function HomeListShape() {
 }
 
 /** Mail rows: the grid, the 56 px height, and the 28 px mark of a real row. */
-export function MailRowsWaiting({ count = 10, group = true }: { count?: number; group?: boolean }) {
+export function MailRowsWaiting({
+  count = 10,
+  group = true,
+  last,
+}: {
+  count?: number;
+  group?: boolean;
+  last?: 'mail';
+}) {
   return (
-    <Waiting label="Loading mail">
+    <Waiting label="Loading mail" last={last}>
       {/* The place of the first date heading. */}
-      {group ? <div className="h-[33px]" /> : null}
+      {group ? <div className="waiting__first-head h-[33px]" /> : null}
       {rowsOf(count).map(({ key, title }) => (
-        <div
-          key={key}
-          className="relative grid h-14 grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-2.5 px-3 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-[var(--color-list-divider)]"
-        >
-          <WaitingBar className="size-7 justify-self-center" />
-          <div className="flex min-w-0 flex-col gap-2 pl-3">
-            <WaitingBar className="h-2.5 w-24" />
-            <WaitingBar className={cn('h-2.5', title)} />
+        <div key={key} data-frame-row={last && ''}>
+          {last ? (
+            <div className="waiting__head h-[33px] items-center gap-2.5 px-3 font-display text-[12.5px] italic leading-none text-[var(--color-text-muted)]">
+              <Word name="head" />
+              <span className="h-px flex-1 bg-[var(--color-list-divider)]" />
+            </div>
+          ) : null}
+          <div className="waiting__row relative grid h-14 grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-2.5 px-3 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-[var(--color-list-divider)]">
+            <WaitingBar className="size-7 justify-self-center" />
+            <div className="min-w-0">
+              <div className="waiting__bars flex flex-col gap-2 pl-3">
+                <WaitingBar className="h-2.5 w-24" />
+                <WaitingBar className={cn('h-2.5', title)} />
+              </div>
+              {last ? (
+                <div className="waiting__words text-[12.5px] leading-tight text-[var(--color-text)]">
+                  <span className="flex items-center gap-1.5 text-[13.5px] leading-normal">
+                    <span className="waiting__dot size-1.5 shrink-0 rounded-full" />
+                    <Word name="lead" className="truncate font-display" />
+                  </span>
+                  <span className="mt-0.5 block truncate pl-3">
+                    <Word name="text" />
+                    <Word name="more" className="waiting__preview text-[var(--color-text-muted)]" />
+                  </span>
+                </div>
+              ) : null}
+            </div>
+            <div>
+              <WaitingBar className="waiting__bars h-2 w-10" />
+              {last ? (
+                <span className="waiting__words text-[11px] tabular-nums text-[var(--color-text-faint)]">
+                  <Word name="side" />
+                </span>
+              ) : null}
+            </div>
           </div>
-          <WaitingBar className="h-2 w-10" />
         </div>
       ))}
     </Waiting>
@@ -137,7 +197,7 @@ export function MailRowsWaiting({ count = 10, group = true }: { count?: number; 
 export function MailWaiting() {
   return (
     <div className="h-full overflow-hidden pt-[105px]">
-      <MailRowsWaiting />
+      <MailRowsWaiting last="mail" />
     </div>
   );
 }

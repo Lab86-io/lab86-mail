@@ -1,0 +1,250 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { JSDOM } from 'jsdom';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { act, create } from 'react-test-renderer';
+import { mailFrameRows } from '../components/inbox/Inbox';
+import { ShellFrame } from '../components/loading-ui/shell-frame';
+import { MailRowsWaiting } from '../components/loading-ui/waiting';
+import { useFrameRows } from '../hooks/use-frame-rows';
+import { isAppStorageKey } from '../lib/auth/sign-out-storage';
+import {
+  type FrameRow,
+  fillFrameRows,
+  frameRowsForDisk,
+  frameRowsKey,
+  frameRowsScript,
+  onFrameOpen,
+} from '../lib/shell/frame-rows';
+import { forgetLastSeen, openLastSeen, rememberSeen, saveLastSeen } from '../lib/shell/last-seen';
+
+const rows: FrameRow[] = [
+  {
+    lead: 'Dana Whitfield',
+    text: 'The plan for the garden <b>wall</b>',
+    more: 'Two sizes of stone fit.',
+    side: '9:12 AM',
+    head: 'Today',
+    unread: true,
+    account: 'acct_1',
+    threadId: 'thread_1',
+  },
+  { lead: 'Sam Ode', text: 'Lunch on Friday', side: '8:00 AM', account: 'acct_1', threadId: 'thread_2' },
+];
+
+const original = {
+  window: globalThis.window,
+  document: globalThis.document,
+  localStorage: globalThis.localStorage,
+};
+let dom: JSDOM;
+
+/** A page load for `userId`, with the frame and then the script, as the server sends them. */
+function loadPage(userId: string | null, saved = new Map<string, string>()) {
+  const html = renderToStaticMarkup(<ShellFrame />);
+  dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
+    url: 'https://mail.example.test/',
+    runScripts: 'outside-only',
+  });
+  for (const [key, value] of saved) dom.window.localStorage.setItem(key, value);
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    localStorage: dom.window.localStorage,
+  });
+  dom.window.eval(frameRowsScript(userId));
+}
+const disk = () => new Map(Object.entries({ ...dom.window.localStorage }) as Array<[string, string]>);
+const list = (view: string) =>
+  dom.window.document.querySelector(`[data-frame-rows="${view}"]`) as HTMLElement;
+const words = (root: Element, name: string) =>
+  [...root.querySelectorAll(`[data-word="${name}"]`)].map((node) => node.textContent).filter(Boolean);
+
+/** The rows as the app of `userId` saves them. */
+function savedBy(userId: string, value = rows, view: 'mail' | 'today' = 'mail') {
+  forgetLastSeen();
+  loadPage(null);
+  openLastSeen(userId);
+  rememberSeen(frameRowsKey(view), value, frameRowsForDisk);
+  saveLastSeen();
+  const saved = disk();
+  forgetLastSeen();
+  return saved;
+}
+
+beforeAll(() => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+});
+beforeEach(() => loadPage(null));
+afterEach(() => forgetLastSeen());
+afterAll(() => {
+  Object.assign(globalThis, original);
+});
+
+describe('the words of the last visit in the first paint', () => {
+  test('stand in the list before the code of the app', () => {
+    loadPage('user_1', savedBy('user_1'));
+    const mail = list('mail');
+    expect(mail.hasAttribute('data-filled')).toBe(true);
+    expect(words(mail, 'lead')).toEqual(['Dana Whitfield', 'Sam Ode']);
+    // Words are text. A subject cannot add an element.
+    expect(words(mail, 'text')[0]).toBe('The plan for the garden <b>wall</b>');
+    expect(mail.querySelector('b')).toBeNull();
+    expect(words(mail, 'side')).toEqual(['9:12 AM', '8:00 AM']);
+    expect(words(mail, 'head')).toEqual(['Today']);
+    expect(mail.querySelectorAll('[data-frame-row][data-filled]')).toHaveLength(2);
+    expect(mail.querySelectorAll('[data-unread]')).toHaveLength(1);
+    // Home has no copy, so its shape stays a shape.
+    expect(list('today').hasAttribute('data-filled')).toBe(false);
+  });
+
+  test('another user, no user, an old copy, or a damaged copy shows only the shape', () => {
+    const saved = savedBy('user_1');
+    const key = `lab86-seen-v1:${frameRowsKey('mail')}`;
+    const record = JSON.parse(saved.get(key) as string);
+    for (const [userId, raw] of [
+      ['user_2', saved.get(key)],
+      [null, saved.get(key)],
+      ['user_1', JSON.stringify({ ...record, savedAt: Date.now() - 8 * 86_400_000 })],
+      ['user_1', JSON.stringify({ ...record, value: [] })],
+      ['user_1', '{"owner":"user_1"'],
+      ['user_1', undefined],
+    ] as const) {
+      loadPage(userId, new Map(raw ? [[key, raw]] : []));
+      expect(list('mail').hasAttribute('data-filled')).toBe(false);
+      expect(words(list('mail'), 'text')).toEqual([]);
+    }
+    expect(isAppStorageKey(key)).toBe(true);
+  });
+
+  test('yesterday’s copy has no time and no day, because both can be false now', () => {
+    const saved = savedBy('user_1');
+    const key = `lab86-seen-v1:${frameRowsKey('mail')}`;
+    const record = JSON.parse(saved.get(key) as string);
+    loadPage('user_1', new Map([[key, JSON.stringify({ ...record, savedAt: Date.now() - 86_400_000 })]]));
+    expect(words(list('mail'), 'lead')).toHaveLength(2);
+    expect(words(list('mail'), 'side')).toEqual([]);
+    expect(words(list('mail'), 'head')).toEqual([]);
+    // The place of the day heading stays, so the rows do not move.
+    expect(list('mail').querySelectorAll('[data-headed]')).toHaveLength(1);
+  });
+
+  test('a user id cannot end the script', () => {
+    expect(frameRowsScript('</script><script>alert(1)')).not.toContain('</script>');
+    expect(frameRowsScript(null)).toBe('');
+  });
+
+  test('come back when React draws the shape again', () => {
+    loadPage('user_1', savedBy('user_1'));
+    const again = dom.window.document.createElement('div');
+    again.innerHTML = renderToStaticMarkup(<MailRowsWaiting last="mail" />);
+    fillFrameRows(again.firstElementChild);
+    expect(words(again, 'lead')).toEqual(['Dana Whitfield', 'Sam Ode']);
+    expect(() => fillFrameRows(null)).not.toThrow();
+    // A list that waits inside the app has no such words: they belong to another list.
+    expect(renderToStaticMarkup(<MailRowsWaiting />)).not.toContain('data-frame-row');
+  });
+});
+
+describe('a tap on a row before the app runs', () => {
+  const tap = (index: number) =>
+    (list('mail').querySelectorAll('.waiting__row')[index] as HTMLElement).dispatchEvent(
+      new dom.window.MouseEvent('click', { bubbles: true }),
+    );
+
+  test('is kept, shows on the row, and opens the thread once', () => {
+    loadPage('user_1', savedBy('user_1'));
+    tap(0);
+    tap(1);
+    expect(list('mail').querySelectorAll('[data-pressed]')).toHaveLength(1);
+    const opened: string[][] = [];
+    const stop = onFrameOpen((account, threadId) => void opened.push([account, threadId]));
+    expect(opened).toEqual([['acct_1', 'thread_2']]);
+    // The shell is here, and the list still waits for its code.
+    tap(0);
+    expect(opened).toEqual([
+      ['acct_1', 'thread_2'],
+      ['acct_1', 'thread_1'],
+    ]);
+    stop();
+    tap(1);
+    expect(opened).toHaveLength(2);
+  });
+
+  test('a row without words opens nothing', () => {
+    loadPage('user_1', savedBy('user_1'));
+    tap(5);
+    const opened: string[] = [];
+    onFrameOpen((account) => void opened.push(account))();
+    expect(opened).toEqual([]);
+  });
+});
+
+describe('what the copy may hold', () => {
+  test('no code, twelve rows, short texts', () => {
+    const kept = frameRowsForDisk([
+      { lead: 'Bank', text: 'Your code is 482 910' },
+      { lead: 'Bank', text: 'Enter 650318 to confirm' },
+      { lead: 'Dana Whitfield', text: 'Hello', more: 'Use passcode 771204' },
+      ...Array.from({ length: 20 }, () => ({ lead: 'Sam Ode', text: 'Lunch '.repeat(60) })),
+    ]);
+    expect(kept).toHaveLength(12);
+    expect(kept?.[0]).toEqual({ lead: 'Dana Whitfield', text: 'Hello' });
+    expect(kept?.[1].text).toHaveLength(160);
+    expect(JSON.stringify(kept)).not.toMatch(/482|650318|771204/);
+    expect(frameRowsForDisk([])).toBeNull();
+  });
+
+  test('a mail row says what the list says', () => {
+    const now = Date.now();
+    const made = mailFrameRows(
+      [
+        {
+          _id: 't1',
+          subject: 'A &amp; B',
+          from: 'Dana Whitfield <dana@example.test>',
+          unread: true,
+          date: now,
+        },
+        { _id: 't2', subject: '', senderName: 'Sam Ode', account: 'acct_2', date: now },
+        { _id: 't3', subject: 'Old', from: 'x@example.test', date: now - 40 * 86_400_000 },
+      ] as any,
+      'acct_1',
+      true,
+    );
+    expect(made[0]).toMatchObject({
+      lead: 'Dana Whitfield',
+      text: 'A & B',
+      head: 'Today',
+      unread: true,
+      account: 'acct_1',
+      threadId: 't1',
+    });
+    expect(made[1]).toMatchObject({ lead: 'Sam Ode', text: '(no subject)', account: 'acct_2' });
+    // One heading for one day.
+    expect(made[1]).not.toHaveProperty('head');
+    expect(made[2].head).toBeTruthy();
+    expect(mailFrameRows([{ _id: 't1', date: now }] as any, 'acct_1', false)[0]).not.toHaveProperty('head');
+  });
+
+  test('the surface writes only live rows, and an empty list removes the copy', () => {
+    openLastSeen('user_1');
+    function Surface({ value }: { value?: FrameRow[] }) {
+      useFrameRows('today', value);
+      return null;
+    }
+    const stored = () => dom.window.localStorage.getItem(`lab86-seen-v1:${frameRowsKey('today')}`);
+    let tree!: ReturnType<typeof create>;
+    act(() => {
+      tree = create(<Surface />);
+    });
+    saveLastSeen();
+    expect(stored()).toBeNull();
+    act(() => tree.update(<Surface value={rows} />));
+    saveLastSeen();
+    expect(stored()).toContain('Lunch on Friday');
+    act(() => tree.update(<Surface value={[]} />));
+    saveLastSeen();
+    expect(stored()).toBeNull();
+    act(() => tree.unmount());
+  });
+});

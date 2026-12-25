@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { isClerkConfigured } from '@/lib/hosted/env';
 import { CSP_NONCE_HEADER } from '@/lib/security/csp';
 import { FRAME_LOOK_SCRIPT } from '@/lib/shell/frame-look';
+import { frameRowsScript } from '@/lib/shell/frame-rows';
 import { ClientPage } from './client-page';
 
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,13 @@ export default async function HomePage() {
         dangerouslySetInnerHTML={{ __html: FRAME_LOOK_SCRIPT }}
       />
       <ClientPage clerkEnabled={clerkEnabled} userId={userId} />
+      {/* The rows that this user saw last, in the frame that is above this line. */}
+      <script
+        nonce={nonce}
+        suppressHydrationWarning
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: a fixed text from our own code and the user's id as JSON.
+        dangerouslySetInnerHTML={{ __html: frameRowsScript(userId) }}
+      />
     </>
   );
 }

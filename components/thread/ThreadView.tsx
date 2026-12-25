@@ -9,7 +9,12 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { toastWithUndo } from '@/components/inbox/mail-undo-toast';
-import { type ThreadHead, ThreadOpening, threadHeadKey } from '@/components/loading-ui/thread-opening';
+import {
+  type ThreadHead,
+  ThreadOpening,
+  threadHeadKey,
+  threadIsGone,
+} from '@/components/loading-ui/thread-opening';
 import { ThreadNeedsYou } from '@/components/needs-you/ThreadNeedsYouStrip';
 import { MAIL_PUSH_QUERY_KEY, saveMailPushSettings } from '@/components/settings/MailAlertsSettings';
 import { ALL_ACCOUNTS } from '@/components/shell/Rail';
@@ -150,7 +155,12 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });
-  const data = useLastSeen<any>(seenKey, liveData || fallbackThreadData || undefined);
+  const gone = threadIsGone(
+    { status: liveThread.status, hasData: Boolean(liveData) },
+    Boolean(fallbackThreadError),
+  );
+  const kept = useLastSeen<any>(seenKey, liveData || fallbackThreadData || undefined);
+  const data = gone ? undefined : kept;
   const isLoading = !data && (liveThread.status === 'pending' || fallbackThreadLoading);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
 
@@ -473,7 +483,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     );
   }
 
-  if (!data && (loadTimedOut || (liveThread.status === 'error' && fallbackThreadError))) {
+  if (!data && (loadTimedOut || gone || (liveThread.status === 'error' && fallbackThreadError))) {
     const detail =
       fallbackThreadError instanceof Error
         ? fallbackThreadError.message

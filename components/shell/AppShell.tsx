@@ -31,6 +31,7 @@ import {
   resolveInitialPrimaryView,
   workIdFromSearch,
 } from '@/lib/shared/types';
+import { onFrameOpen } from '@/lib/shell/frame-rows';
 import { cn } from '@/lib/utils';
 import { AssistantWorkspace } from './AssistantWorkspace';
 import { KeepFrameLook } from './KeepFrameLook';
@@ -163,6 +164,12 @@ export function AppShell({
   const [panelResizing, setPanelResizing] = useState(false);
   const mobileHistoryThreadRef = useRef<string | null>(null);
   const initialViewAppliedRef = useRef(false);
+  // A tap on a row of the last visit, before this code was here.
+  useEffect(
+    () =>
+      onFrameOpen((threadAccount, id) => useClientStore.setState({ threadAccount, selectedThreadId: id })),
+    [],
+  );
   const [hasSavedPrimaryView] = useState(() => hasPersistedPrimaryView());
   const normalizedPrimaryView = normalizePrimaryView(primaryView);
   const initialPrimaryView = resolveInitialPrimaryView(primaryView, initialView, hasSavedPrimaryView);

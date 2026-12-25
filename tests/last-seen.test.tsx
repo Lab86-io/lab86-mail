@@ -5,9 +5,12 @@ import { useLastSeen } from '../hooks/use-last-seen';
 import { clearAppStorage, isAppStorageKey } from '../lib/auth/sign-out-storage';
 import { BRIEF_EDITION_CACHE_KEY, writeBriefEditionCache } from '../lib/brief/edition-cache';
 import type { NeedsYouSnapshot, ObligationView } from '../lib/obligations/contract';
+import { preloadChat, readChat } from '../lib/shell/chat-preload';
 import {
+  editSeen,
   forgetLastSeen,
   lastSeenOwner,
+  mayKeepOnDisk,
   openLastSeen,
   readLastSeen,
   rememberSeen,
@@ -185,6 +188,7 @@ describe('sign-out in another tab', () => {
     rememberSeen('list', ['one'], keep);
     // The other tab clears the storage that both tabs share.
     for (const key of [...disk.values.keys()]) if (isAppStorageKey(key)) disk.values.delete(key);
+    expect(mayKeepOnDisk()).toBe(false);
     saveLastSeen();
     expect(disk.values.size).toBe(0);
     // The next sign-in keeps copies again.
@@ -193,6 +197,22 @@ describe('sign-out in another tab', () => {
     rememberSeen('list', ['two'], keep);
     saveLastSeen();
     expect([...disk.values.keys()].some((key) => key.endsWith('list'))).toBe(true);
+  });
+});
+
+describe('a conversation that Ask read early', () => {
+  test('is not for the next user', async () => {
+    const read: string[] = [];
+    const answer = (value: string) =>
+      (async () => {
+        read.push(value);
+        return { ok: true, json: async () => value };
+      }) as unknown as typeof fetch;
+    openLastSeen('user_a');
+    preloadChat('one', answer('words of user a'));
+    openLastSeen('user_b');
+    expect(await readChat('one', answer('words of user b'))).toBe('words of user b');
+    expect(read).toHaveLength(2);
   });
 });
 
@@ -333,6 +353,29 @@ describe('useLastSeen', () => {
     openLastSeen('user_a');
     render(['first']);
     expect(render([undefined])).toEqual(['first']);
+  });
+
+  test('content on the screen goes away when the user changes', () => {
+    openLastSeen('user_a');
+    rememberSeen('probe', 'words of user a');
+    const Probe = () => <i>{useLastSeen<string>('probe', undefined) ?? 'none'}</i>;
+    let view: ReturnType<typeof create>;
+    act(() => {
+      view = create(<Probe />);
+    });
+    const text = () => JSON.stringify(view!.toJSON());
+    expect(text()).toContain('words of user a');
+    // A row that the reader moved away leaves at once, before the live answer.
+    act(() => editSeen('probe', 'one row less'));
+    expect(text()).toContain('one row less');
+    act(() => openLastSeen('user_b'));
+    expect(text()).toContain('none');
+    act(() => {
+      rememberSeen('probe', 'words of user b');
+    });
+    act(() => forgetLastSeen());
+    expect(text()).toContain('none');
+    act(() => view.unmount());
   });
 
   test('without a key it only passes the live value', () => {

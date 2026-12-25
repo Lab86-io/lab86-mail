@@ -55,6 +55,10 @@ const PROBES = {
   threadBody: { selector: '[data-workspace-panel]', text: 'Bench thread body text' },
   calendar: { selector: '[data-workspace-panel]', text: 'Bench planning hour' },
   ask: { selector: 'body', text: 'Bench chat answer' },
+  // The same words in any place of the page: a reload can show them before the
+  // list responds to a tap. The reader reads from here on.
+  homeWords: { selector: 'body', text: 'Bench home first item' },
+  inboxWords: { selector: 'body', text: 'Bench inbox first subject' },
   // A sentence that is false while the accounts load.
   falseEmpty: { selector: '[data-mail-results]', text: 'No mailbox connected' },
 };
@@ -299,7 +303,7 @@ async function scenario(browser, name, token) {
   const rows = [];
   const add = async (...args) => rows.push(await step(session, ...args));
   await add('home-first-visit', () => page.goto(ORIGIN, { waitUntil: 'commit' }), ['shell', 'home']);
-  await add('home-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'home']);
+  await add('home-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'homeWords', 'home']);
   await add('inbox-from-home', () => goto('mail'), ['inbox']);
   await add('thread-open', async () => {
     const row = page.locator('[data-mail-results]').getByText('Bench inbox first subject').first();
@@ -313,7 +317,7 @@ async function scenario(browser, name, token) {
   await add('home-return', () => goto('today'), ['home']);
   await add('calendar-return', () => goto('calendar'), ['calendar']);
   await page.evaluate(saveView, 'mail');
-  await add('inbox-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'inbox']);
+  await add('inbox-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'inboxWords', 'inbox']);
   await page.evaluate(saveView, 'calendar');
   await add('calendar-reload', () => page.reload({ waitUntil: 'commit' }), ['shell', 'calendar']);
   await add('ask-from-calendar', () => goto('chat'), ['ask']);
@@ -390,7 +394,10 @@ export function median(values) {
     .sort((a, b) => a - b);
   if (!known.length) return undefined;
   const middle = known.length >> 1;
-  return known.length % 2 ? known[middle] : Math.round((known[middle - 1] + known[middle]) / 2);
+  if (known.length % 2) return known[middle];
+  const mean = (known[middle - 1] + known[middle]) / 2;
+  // Milliseconds are whole. A layout shift is a small fraction.
+  return mean >= 1 ? Math.round(mean) : Number(mean.toFixed(4));
 }
 
 /** Each side is one label, or some with a comma between them. Then the numbers are medians. */

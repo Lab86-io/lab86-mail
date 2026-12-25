@@ -15,6 +15,7 @@ import type { NotificationAction, NotificationItem } from '@/components/notifica
 import { useNotificationActions } from '@/components/notifications/NotificationsSurface';
 import { BriefLiveLayer } from '@/components/report/live-layer';
 import { Button } from '@/components/ui/button';
+import { useFrameRows } from '@/hooks/use-frame-rows';
 import { useClientStore } from '@/lib/client-state';
 import type {
   ObligationAlbatrossResponse,
@@ -26,17 +27,25 @@ import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { groupNeedsYou, isClosedObligation, type LaterOption, laterOptions } from '@/lib/obligations/groups';
 import { canSendReply, closeReasonLabel } from '@/lib/obligations/labels';
 import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
-import { homeQueue, type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
+import {
+  homeQueue,
+  type TodayRow,
+  type TodayScheduleEvent,
+  todayRowLine,
+  todayRows,
+} from '@/lib/obligations/today-page';
+import type { FrameRow } from '@/lib/shell/frame-rows';
 import {
   postObligationAlbatross,
   postObligationDraft,
   postObligationReply,
   requestNeedsYouItem,
+  useNeedsYouIsLive,
   useNeedsYouSnapshot,
 } from './data';
 import { type HomeAction, HomeActionRow, HomeActions } from './HomeActions';
 import { NeedsYouGate } from './NeedsYouGate';
-import { NeedsYouRow } from './NeedsYouRow';
+import { NeedsYouRow, rowWords } from './NeedsYouRow';
 import { COPIED_MS, sonnerNeedsYouNotifier } from './NeedsYouView';
 import { TodaySchedule, useDayEvents } from './TodaySchedule';
 import { useNeedsYou } from './useNeedsYou';
@@ -66,6 +75,8 @@ export interface TodayNeedsYouProps {
   onOpenItem: (id: string) => void;
   homeActions?: readonly HomeAction[];
   moreDecisions?: boolean;
+  /** The server answered in this visit, so the rows are the last content. */
+  live?: boolean;
   footer?: ReactNode;
   onOpenWork: (workId: string) => void;
   onAlbatrossAction: (item: NotificationItem, action: NotificationAction) => void;
@@ -86,6 +97,7 @@ export function TodayNeedsYou({
   onOpenMail,
   homeActions = [],
   moreDecisions = false,
+  live = false,
   onOpenWork,
   onAlbatrossAction,
 }: TodayNeedsYouProps) {
@@ -306,6 +318,26 @@ export function TodayNeedsYou({
   useEffect(() => {
     orderRef.current = visible.map((row) => ('entry' in row ? row.entry.id : row.id));
   }, [visible]);
+  // The same words at the first paint of the next page load. A code never stays.
+  useFrameRows(
+    'today',
+    live
+      ? queue.slice(0, TODAY_NEEDS_YOU_CAP).flatMap((row, index): FrameRow[] => {
+          if (!('entry' in row)) return [{ lead: '', text: row.title, more: row.detail }];
+          const item = row.entry.type === 'obligation' ? row.entry.obligation : null;
+          if (item?.kind === 'code') return [];
+          const { name, line } = rowWords(row.entry, now, timezone);
+          return [
+            {
+              lead: name,
+              text: todayRowLine(line),
+              more: index === 0 ? item?.why?.trim() : undefined,
+              ...(item?.source === 'mail' && { account: item.accountId, threadId: item.threadId }),
+            },
+          ];
+        })
+      : undefined,
+  );
   if (!visible.length && !moreDecisions) return null;
   // A row answers for all of its notices, so a failure of any of them shows on it.
   const errorFor = (row: TodayRow<NotificationItem>) =>
@@ -608,6 +640,7 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
   );
   const onOpenCalendar = useCallback(() => setPrimaryView('calendar'), [setPrimaryView]);
   const snapshot = data.snapshot;
+  const live = useNeedsYouIsLive();
   const events = useDayEvents(data.nowMs, snapshot?.enabled ? snapshot.timezone : undefined);
   if (!snapshot) return null;
   const Page = snapshot.enabled ? TodayLive : TodayColumn;
@@ -619,6 +652,7 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
             homeActions={homeActions}
             footer={footer}
             moreDecisions={moreDecisions}
+            live={live}
             items={snapshot.enabled ? snapshot.items : []}
             extras={data.extras}
             timezone={snapshot.timezone}

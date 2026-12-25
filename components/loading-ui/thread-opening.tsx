@@ -13,6 +13,14 @@ export interface ThreadHead {
   lastDate?: number;
 }
 
+/**
+ * The server answered that there is no such thread, and the second read failed
+ * too. The text of an earlier visit must then not stay in its place. While the
+ * connection only fails, that text stays readable.
+ */
+export const threadIsGone = (live: { status: string; hasData: boolean }, secondReadFailed: boolean) =>
+  live.status === 'success' && !live.hasData && secondReadFailed;
+
 /** The key of a thread's head. The list writes it at the tap, and the reader reads it. */
 export const threadHeadKey = (account: string, threadId: string) => `thread-head:${account}:${threadId}`;
 

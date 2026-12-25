@@ -33,7 +33,58 @@
   border-left: 1px solid var(--color-border);
   background: repeating-linear-gradient(var(--color-border) 0 1px, transparent 1px 64px) 0 32px;
 }
+/* The words of the last visit (lib/shell/frame-rows.ts) take the place of the
+   bars at the first paint. Words do not wait and do not breathe. */
+.waiting__words,
+.waiting__head,
+.waiting[data-filled] .waiting__first-head,
+.waiting[data-filled] :is([data-frame-row][data-filled], .waiting__list-head) .waiting__bars {
+  display: none;
+}
+.waiting[data-filled] :is([data-frame-row], .waiting__list-head) .waiting__words {
+  display: block;
+}
+.waiting[data-filled] [data-frame-row]:not([data-filled]) {
+  visibility: hidden;
+}
+.waiting[data-filled] [data-headed] > .waiting__head {
+  display: flex;
+}
+.waiting[data-filled],
+.waiting[data-filled] > .waiting__shape {
+  animation: none;
+}
+/* What still waits beside the words comes after the usual delay. */
+.waiting[data-filled]:not([data-waiting="continued"]) .waiting__late {
+  animation: waiting-arrive 220ms ease-out 300ms backwards;
+}
+.waiting__preview:not(:empty)::before {
+  content: " \2014  ";
+}
+/* A tap before the app runs is kept, and the row shows it. */
+[data-open] > .waiting__row {
+  cursor: pointer;
+}
+[data-open] > .waiting__row:hover {
+  background: var(--color-hover-soft);
+}
+[data-pressed] > .waiting__row {
+  background: var(--color-selected-soft);
+}
+[data-unread] .waiting__dot {
+  background: var(--color-accent-3);
+}
+[data-unread] [data-word="lead"] {
+  font-weight: 600;
+}
+[data-unread] [data-word="text"] {
+  font-weight: 500;
+}
 @media (prefers-reduced-motion: reduce) {
+  /* The delay stays: a short wait shows nothing. The change is at once. */
+  .waiting {
+    animation-duration: 1ms;
+  }
   .waiting__shape {
     animation: none;
   }
