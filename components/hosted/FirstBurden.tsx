@@ -200,7 +200,7 @@ export function FirstBurden() {
         </div>
       </div>
       {error ? (
-        <p role="alert" className="mt-3 px-[17px] text-[13px] text-[var(--color-danger)]">
+        <p role="alert" className="first-burden__error">
           {error}
         </p>
       ) : null}

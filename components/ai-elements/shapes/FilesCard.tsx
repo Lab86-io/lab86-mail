@@ -25,7 +25,7 @@ export function FilesCard({ shape }: { shape: Extract<ToolShape, { kind: 'files'
                 formatShortDate(item.modifiedIso),
               ]
                 .filter(Boolean)
-                .join(' · ')}
+                .join(', ')}
               actions={<ActionBar rowKey={`${item.connectionId}:${item.fileId}`} actions={item.actions} />}
             />
           </div>

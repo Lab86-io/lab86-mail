@@ -91,10 +91,12 @@ export const BIRD_MOTION = {
   blink: { every: 6400, ms: 170 },
   /** rest: it lifts its bill by `turn` and looks up one time in each cycle. The head never mirrors. */
   glance: { every: 27000, holdMs: 1100, turn: 11 },
-  /** think: two beats of the wings, then a glide. `down` and `hold` are heights of
-      the wings, where 1 is fully raised. The body goes up by `rise` on each beat
-      and points its bill up by `turn`. */
-  fly: { ms: 2400, down: -0.55, hold: 0.62, rise: 2.4, turn: 5 },
+  /** think: two beats of the wings, then a glide. A wing at height h, from 1
+      (raised) to 0 (down), turns by `sweep` * (h - 1) degrees about `wingRoot` and
+      has the scale 1 - `fold` * (1 - h), so it keeps its shape in each frame. The
+      glide holds the wings at `hold`. The body goes up by `rise` on each beat and
+      points its bill up by `turn`. */
+  fly: { ms: 2400, sweep: 85, fold: 0.4, hold: 0.8, rise: 2.4, turn: 5 },
   /** done: it drops `drop`, flattens by `squash` on the water, and settles. Then the owner goes to rest. */
   land: { ms: 620, drop: 9, squash: 0.09, holdMs: 1900 },
 } as const;

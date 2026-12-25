@@ -1,5 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery_experimental as useConvexQuery } from 'convex/react';
 import { useCallback, useSyncExternalStore } from 'react';
+import { api } from '@/convex/_generated/api';
 
 // The rows of an empty chat: two or three things that Albatross can do now.
 // GET /api/capabilities puts them in order and names the user's own items.
@@ -136,8 +138,16 @@ export function useCapabilitySuggestions(enabled: boolean): readonly AssistantSu
   return data?.length ? data : GENERAL_SUGGESTIONS;
 }
 
-/** The subject of the open mail, from the copy that the reader already loaded. */
-export function useOpenMailSubject(threadId: string | null): string | null {
+/**
+ * The subject of the open mail, from the copy that the reader already has: its
+ * live query, which this one shares, or the fetched mail before that arrives.
+ */
+export function useOpenMailSubject(threadId: string | null, account: string | null): string | null {
+  const live = useConvexQuery({
+    query: api.liveMail.getThread,
+    args: account && threadId ? { account, threadId } : 'skip',
+  });
+  const liveSubject = live.status === 'success' ? live.data?.subject?.trim() : '';
   const cache = useQueryClient().getQueryCache();
   const read = () => {
     if (!threadId) return null;
@@ -149,5 +159,6 @@ export function useOpenMailSubject(threadId: string | null): string | null {
     return null;
   };
   const subscribe = useCallback((notify: () => void) => cache.subscribe(notify), [cache]);
-  return useSyncExternalStore(subscribe, read, () => null);
+  const loaded = useSyncExternalStore(subscribe, read, () => null);
+  return threadId ? liveSubject || loaded : null;
 }

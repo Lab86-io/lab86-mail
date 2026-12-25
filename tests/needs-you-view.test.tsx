@@ -650,7 +650,7 @@ describe('the keys', () => {
 
 describe('the bell and the toast', () => {
   test('the bell counts the Now group for a flag user, and attention items for everyone else', () => {
-    expect(bellWords(3, true)).toEqual({ title: 'Needs you · 3 now', label: 'Needs you, 3 now' });
+    expect(bellWords(3, true)).toEqual({ title: 'Needs you, 3 now', label: 'Needs you, 3 now' });
     expect(bellWords(0, true)).toEqual({ title: 'Needs you', label: 'Needs you' });
     expect(bellWords(2, false)).toEqual({
       title: 'Notifications',

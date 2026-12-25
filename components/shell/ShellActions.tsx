@@ -57,16 +57,19 @@ export function AssistantLauncher({
   shortcut,
   line = '',
   working = false,
+  failed = false,
   onOpen,
 }: {
   placement: 'stacked' | 'corner';
   shortcut: string;
   line?: string;
   working?: boolean;
+  /** The last reply stopped with an error, so the bird does not land. */
+  failed?: boolean;
   onOpen: () => void;
 }) {
   const [near, setNear] = useState(false);
-  const pose = useCompanionPose({ working, listening: near });
+  const pose = useCompanionPose({ working, listening: near, failed });
   return (
     <>
       {/* A button hides what changes inside it from a screen reader, so the news has its own place. */}

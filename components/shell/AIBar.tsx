@@ -29,7 +29,12 @@ import {
   type FormReceipt,
   undoPersonalDetails,
 } from '@/components/ai-elements/form-question-card';
-import { HitlPart, isToolApprovalPart, ToolApprovalPart } from '@/components/ai-elements/hitl-parts';
+import {
+  HitlPart,
+  isToolApprovalPart,
+  PassedRequest,
+  ToolApprovalPart,
+} from '@/components/ai-elements/hitl-parts';
 import { SecureRequestCard, type SecureRequestState } from '@/components/ai-elements/secure-request-card';
 import { buildShapeActionDeps } from '@/components/ai-elements/shapes/shape-actions';
 import { ShapeCard } from '@/components/ai-elements/shapes/shape-card';
@@ -69,6 +74,7 @@ import {
   AskHoldComposer,
   type AskHoldComposerProps,
   type DoorRequest,
+  RUN_WORDS_ONLY,
 } from '@/components/shell/AskHoldComposer';
 import { AssistantEmptyAbove, AssistantEmptyBelow } from '@/components/shell/AssistantEmpty';
 import { AssistantTail } from '@/components/shell/AssistantTail';
@@ -266,6 +272,7 @@ export function AIBarTrigger() {
       shortcut={shortcut}
       line={launcherLine(status, unread)}
       working={assistantWorks(status)}
+      failed={status.phase === 'error'}
       onOpen={() => {
         // A chat that starts on an open document or mail stands beside it.
         if ((primaryView === 'files' && assistantDocument) || readerOpen)
@@ -362,6 +369,7 @@ export function AssistantChat({
   const setPresentation = useClientStore((s) => s.setAssistantPresentation);
   const account = useClientStore((s) => s.account);
   const threadAccount = useClientStore((s) => s.threadAccount);
+  const inboxAccount = useClientStore((s) => s.account);
   const selectedThreadId = useClientStore((s) => s.selectedThreadId);
   const pendingBriefResponse = useClientStore((s) => s.assistantBriefRequest);
   const assistantPrompt = useClientStore((s) => s.assistantPrompt);
@@ -825,7 +833,8 @@ export function AssistantChat({
   }, [steerRunId]);
   const composerMode: ThreadComposerMode = threadComposerMode({
     run: steerRun,
-    askInstead: !runRouteOn,
+    // A run takes words only, so a file goes to the chat.
+    askInstead: !runRouteOn || pendingFiles.length > 0,
     redirectRunId,
   });
   const markNote = useCallback(
@@ -1203,7 +1212,10 @@ export function AssistantChat({
         : activeAccount
           ? `Active account: ${activeAccount}`
           : 'Working across all mailboxes (call list_accounts to enumerate).',
-      !inboxLinkIds && selectedThreadId ? `Currently focused thread id: ${selectedThreadId}` : '',
+      // A mail that stays selected behind another page is not the current item.
+      !inboxLinkIds && selectedThreadId && showsReader(useClientStore.getState().primaryView)
+        ? `Currently focused thread id: ${selectedThreadId}`
+        : '',
       chatScopeKind === 'area' && chatScopeAreaId
         ? `This conversation is scoped to Albatross Area ${chatScopeAreaId}. Keep context and questions within that Area unless the user explicitly broadens scope.`
         : '',
@@ -1257,7 +1269,13 @@ export function AssistantChat({
   // The composer's route: the run, the armed redirect, or the chat.
   const sendFromComposer = async (text: string) => {
     if (composerMode === 'run' && steerRun) return steerNote(steerRun.id, text);
-    if (composerMode === 'redirect' && redirectRunId) return redirectSend(redirectRunId, text);
+    if (composerMode === 'redirect' && redirectRunId) {
+      if (pendingFilesRef.current.length) {
+        toast.error(RUN_WORDS_ONLY);
+        return false;
+      }
+      return redirectSend(redirectRunId, text);
+    }
     return send(text);
   };
   // "Send again" on a receipt: to the run that works now, else through the chat.
@@ -1331,7 +1349,10 @@ export function AssistantChat({
   const empty = !thread && messages.length === 0 && !error;
   const [draftLength, setDraftLength] = useState(0);
   // A mail that stays selected behind the calendar or the files is not open.
-  const openMailSubject = useOpenMailSubject(thread || !showsReader(primaryView) ? null : selectedThreadId);
+  const openMailSubject = useOpenMailSubject(
+    thread || !showsReader(primaryView) ? null : selectedThreadId,
+    threadAccount || inboxAccount,
+  );
   const contextRows = contextSuggestions({
     scope: chatScopeKind,
     selectedMail: inboxLinkIds?.length,
@@ -1356,6 +1377,11 @@ export function AssistantChat({
   }, [inThread, activity.phase, activity.text, aiBarOpen]);
   useEffect(() => (inThread ? undefined : () => useAssistantActivity.getState().clear()), [inThread]);
   const lastMessageId = last?.id;
+  const openCallKey = (last?.parts ?? [])
+    .map((part) => (part as { toolCallId?: string }).toolCallId)
+    .filter(Boolean)
+    .join(' ');
+  const openRequests = useMemo(() => new Set(openCallKey.split(' ')), [openCallKey]);
   const holdFor = (message: any, index: number) =>
     message.role === 'assistant' && sessionIdRef.current
       ? {
@@ -1545,51 +1571,56 @@ export function AssistantChat({
           scrollMemory={thread.memory?.scroll}
         >
           <ChatContainerContent data-thread-column className="gap-5 px-4 py-4">
-            <ChatPartContext.Provider value={partHandlers}>
-              {thread.intro}
-              {earlierCount ? <TimelineDivider label={EARLIER_CHAT_DIVIDER} /> : null}
-              {timelineWithExtras.map((item, index) => {
-                if (item.kind === 'extra') {
+            <OpenRequestContext.Provider value={openRequests}>
+              <ChatPartContext.Provider value={partHandlers}>
+                {thread.intro}
+                {earlierCount ? <TimelineDivider label={EARLIER_CHAT_DIVIDER} /> : null}
+                {timelineWithExtras.map((item, index) => {
+                  if (item.kind === 'extra') {
+                    return (
+                      <ChatContainerMessage
+                        key={`extra:${item.extra.id}`}
+                        data-timeline-extra={item.extra.id}
+                      >
+                        {item.extra.node}
+                      </ChatContainerMessage>
+                    );
+                  }
+                  if (item.kind === 'run') {
+                    return (
+                      <ChatContainerMessage key={`run:${item.run.id}`} data-timeline-run={item.run.id}>
+                        {thread.renderRun(item.run, item.continues)}
+                      </ChatContainerMessage>
+                    );
+                  }
+                  const message = item.message as any;
+                  const ownIndex = messageIndex.get(message.id) ?? index;
+                  const receipt =
+                    message.role === 'user'
+                      ? noteReceipt(message, thread.runs, { time: (at) => formatLogTime(at) })
+                      : null;
                   return (
-                    <ChatContainerMessage key={`extra:${item.extra.id}`} data-timeline-extra={item.extra.id}>
-                      {item.extra.node}
+                    <ChatContainerMessage key={message.id}>
+                      <MessageView
+                        message={message}
+                        streaming={streaming && message.id === lastMessageId}
+                        // A message that started a run is a command, not knowledge to hold.
+                        hold={
+                          startedRunIds(message as { parts?: unknown[] }).length
+                            ? undefined
+                            : holdFor(message, ownIndex)
+                        }
+                      />
+                      {receipt ? (
+                        <NoteReceiptLine receipt={receipt} onSendAgain={() => void sendAgain(message)} />
+                      ) : null}
                     </ChatContainerMessage>
                   );
-                }
-                if (item.kind === 'run') {
-                  return (
-                    <ChatContainerMessage key={`run:${item.run.id}`} data-timeline-run={item.run.id}>
-                      {thread.renderRun(item.run, item.continues)}
-                    </ChatContainerMessage>
-                  );
-                }
-                const message = item.message as any;
-                const ownIndex = messageIndex.get(message.id) ?? index;
-                const receipt =
-                  message.role === 'user'
-                    ? noteReceipt(message, thread.runs, { time: (at) => formatLogTime(at) })
-                    : null;
-                return (
-                  <ChatContainerMessage key={message.id}>
-                    <MessageView
-                      message={message}
-                      streaming={streaming && message.id === lastMessageId}
-                      // A message that started a run is a command, not knowledge to hold.
-                      hold={
-                        startedRunIds(message as { parts?: unknown[] }).length
-                          ? undefined
-                          : holdFor(message, ownIndex)
-                      }
-                    />
-                    {receipt ? (
-                      <NoteReceiptLine receipt={receipt} onSendAgain={() => void sendAgain(message)} />
-                    ) : null}
-                  </ChatContainerMessage>
-                );
-              })}
-              {tail}
-              {thread.outro}
-            </ChatPartContext.Provider>
+                })}
+                {tail}
+                {thread.outro}
+              </ChatPartContext.Provider>
+            </OpenRequestContext.Provider>
           </ChatContainerContent>
         </ChatContainer>
       ) : null}
@@ -1628,22 +1659,24 @@ export function AssistantChat({
       ) : (
         <ChatContainer className="relative flex-1">
           <ChatContainerContent className="assistant-column gap-5 pb-8 pt-3">
-            <ChatPartContext.Provider value={partHandlers}>
-              {messages.map((m, i) => {
-                const isLast = i === messages.length - 1;
-                // A reply with no words yet is the companion's line only.
-                if (isLast && !hasVisibleContent(m, streaming)) return null;
-                return (
-                  <ChatContainerMessage key={m.id}>
-                    <MessageView
-                      message={m}
-                      streaming={streaming && isLast}
-                      hold={isLast ? undefined : holdFor(m, i)}
-                    />
-                  </ChatContainerMessage>
-                );
-              })}
-            </ChatPartContext.Provider>
+            <OpenRequestContext.Provider value={openRequests}>
+              <ChatPartContext.Provider value={partHandlers}>
+                {messages.map((m, i) => {
+                  const isLast = i === messages.length - 1;
+                  // A reply with no words yet is the companion's line only.
+                  if (isLast && !hasVisibleContent(m, streaming)) return null;
+                  return (
+                    <ChatContainerMessage key={m.id}>
+                      <MessageView
+                        message={m}
+                        streaming={streaming && isLast}
+                        hold={isLast ? undefined : holdFor(m, i)}
+                      />
+                    </ChatContainerMessage>
+                  );
+                })}
+              </ChatPartContext.Provider>
+            </OpenRequestContext.Provider>
             {tail}
           </ChatContainerContent>
         </ChatContainer>
@@ -1722,7 +1755,7 @@ export function AssistantChat({
                 </div>
               ) : null}
               {pendingFiles.length ? (
-                <div className="flex flex-wrap gap-1.5 px-2 pt-2">
+                <div className="assistant-files">
                   {pendingFiles.map((file, index) => (
                     <span key={`${file.name}-${file.size}-${file.lastModified}`} className="assistant-chip">
                       <span className="truncate">{file.name}</span>
@@ -2191,6 +2224,11 @@ const NO_ANSWER = new Error('No answer came back.');
 type SecureSheetOpener = NonNullable<ChatPartHandlers['secure']>['openSheet'];
 
 export const ChatPartContext = createContext<ChatPartHandlers>({ answer: () => {} });
+/**
+ * The calls of the last message. Only they can take an answer: the chat gives
+ * an answer to its last message. Null outside a conversation, where each is open.
+ */
+export const OpenRequestContext = createContext<ReadonlySet<string> | null>(null);
 
 function TimelineDivider({ label }: { label: string }) {
   return (
@@ -2354,6 +2392,7 @@ const Part = memo(function Part({
   shape?: ToolShape | null;
   streaming?: boolean;
 }) {
+  const openRequests = useContext(OpenRequestContext);
   const type = part.type;
   if (type === 'text') {
     const text = part.text || '';
@@ -2370,6 +2409,10 @@ const Part = memo(function Part({
   }
   if (type === 'dynamic-tool' || (typeof type === 'string' && type.startsWith('tool-'))) {
     const toolName = toolPartName(part);
+    const waits =
+      part.state === 'approval-requested' || (isHitlToolName(toolName) && part.state === 'input-available');
+    if (waits && openRequests && !openRequests.has(part.toolCallId))
+      return <PassedRequest toolName={toolName} part={part} />;
     if (toolName === 'ask_user') return <AskUserPart part={part} />;
     if (toolName === 'ask_form') return <AskFormPart part={part} />;
     if (toolName === 'ask_secure_detail') return <AskSecureDetailPart part={part} />;

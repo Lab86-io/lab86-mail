@@ -99,12 +99,11 @@ struct CompanionView: View {
 
     // Two beats, then a glide. Each time the wings go down, the body goes up.
     private func fly() async {
-        let down = CompanionBird.Motion.flyDown
         let hold = CompanionBird.Motion.flyHold
         let cycle: [(share: Double, wings: CGFloat, lift: CGFloat, turn: Double)] = [
-            (0.14, down, 1, 1),
+            (0.14, 0, 1, 1),
             (0.14, 1, -1, 0.6),
-            (0.14, down, 1, 1),
+            (0.14, 0, 1, 1),
             (0.16, hold, 0, 0.6),
             (0.22, hold, -0.33, 0.4),
             (0.20, 1, -1, 0.6),
@@ -157,7 +156,7 @@ nonisolated struct CompanionIdle: Equatable, Sendable {
     var lid: CGFloat = 1
     /// 1 is the head at its highest look.
     var look: Double = 0
-    /// The height of the raised wings. Below 0 they point down.
+    /// The height of the wings in flight: 1 is raised, 0 is down.
     var wings: CGFloat = 1
     /// 1 is the top of the flight, -1 is the bottom.
     var lift: CGFloat = 0
@@ -214,7 +213,14 @@ private struct CompanionFigure: View {
     private func raised(_ source: String, _ color: Color) -> some View {
         CompanionPart(source: source)
             .fill(color)
-            .scaleEffect(x: 1, y: idle.wings, anchor: anchor(CompanionBird.wingRoot))
+            .scaleEffect(
+                1 - CompanionBird.Motion.flyFold * (1 - idle.wings),
+                anchor: anchor(CompanionBird.wingRoot)
+            )
+            .rotationEffect(
+                .degrees(CompanionBird.Motion.flySweep * Double(idle.wings - 1)),
+                anchor: anchor(CompanionBird.wingRoot)
+            )
             .scaleEffect(max(spec.open, 0.4), anchor: anchor(CompanionBird.wingRoot))
             .opacity(Double(spec.open))
     }

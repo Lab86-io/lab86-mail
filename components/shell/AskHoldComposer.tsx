@@ -30,6 +30,7 @@ export const BAR_PLACEHOLDER = 'Ask, or hand something over';
 export const HOLD_PLACEHOLDER = 'What should Albatross keep for you?';
 /** Why Hold is not available while a file waits in the field. */
 export const HOLD_WORDS_ONLY = 'Hold keeps words only. Remove the file to hold them.';
+export const RUN_WORDS_ONLY = 'A run takes words only. Remove the file to send them there.';
 
 /** A request from the sidebar door: open the bar with the chip on Hold. */
 export interface DoorRequest {
@@ -148,11 +149,12 @@ export function AskHoldComposer({
   valueRef.current = value;
   const prediction = useRoutePrediction({ text: value, predict });
   // The chip's route: Run while the thread holds it, else the bar's own Ask or Hold.
-  const runSelected = Boolean(runRoute?.selected);
+  const runSelected = Boolean(runRoute?.selected) && (!hasFiles || Boolean(runRoute?.locked));
   const chipRoute: ChipRoute = runSelected ? 'run' : hasFiles ? 'ask' : prediction.route;
   const barRoute: BarRoute = chipRoute === 'run' ? 'ask' : chipRoute;
   const routes = chipRoutes(Boolean(runRoute));
-  const offered = hasFiles ? routes.filter((route) => route !== 'hold') : routes;
+  // Only the chat takes a file.
+  const offered = hasFiles ? routes.filter((route) => route === 'ask') : routes;
   const canChoose = !runRoute?.locked && offered.length > 1;
   // Tab goes one time around the choices, then on to the next control. New
   // text, or a new visit to the field, starts the count again.
@@ -359,7 +361,7 @@ export function AskHoldComposer({
               <RouteChip
                 route={chipRoute}
                 routes={routes}
-                unavailable={hasFiles ? { hold: HOLD_WORDS_ONLY } : undefined}
+                unavailable={hasFiles ? { hold: HOLD_WORDS_ONLY, run: RUN_WORDS_ONLY } : undefined}
                 locked={runSelected ? true : prediction.locked}
                 pending={runSelected ? false : prediction.pending}
                 disabled={runRoute?.locked}

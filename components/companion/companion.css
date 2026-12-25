@@ -147,15 +147,15 @@
   0%,
   28%,
   100% {
-    transform: scaleY(1);
+    transform: rotate(0deg) scale(1);
   }
   14%,
   42% {
-    transform: scaleY(-0.55);
+    transform: rotate(-85deg) scale(0.6);
   }
   58%,
   80% {
-    transform: scaleY(0.62);
+    transform: rotate(-17deg) scale(0.92);
   }
 }
 @keyframes companion-fly {
