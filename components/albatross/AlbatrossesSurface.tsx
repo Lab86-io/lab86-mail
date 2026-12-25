@@ -16,7 +16,6 @@ import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { reviewBatch, type WorkShape } from '@/lib/albatross/forgiveness';
 import { isDormant, laterShelf, type WorkHorizon } from '@/lib/albatross/horizon';
 import {
-  listCountSentence,
   listThreadGroups,
   THREAD_FILTER_LABEL,
   THREAD_FILTERS,
@@ -94,7 +93,6 @@ export const LIST_COPY = {
   noArea: 'No area yet',
   allAreas: 'All areas',
   later: 'Later',
-  laterHint: 'Kept, not carried. Each comes back on its date.',
 } as const;
 
 /** The Work the list shows for an area and the "No area yet" pill. */
@@ -170,18 +168,15 @@ export function AlbatrossesSurface() {
       <header className="px-5 pb-2 pt-8">
         <div className="mx-auto max-w-3xl">
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h1 className="font-display text-[34px] font-normal leading-[1.1] tracking-[-0.015em]">
+            <h1 className="flex-1 font-display text-[34px] font-normal leading-[1.1] tracking-[-0.015em]">
               {LIST_COPY.title}
             </h1>
-            <p data-list-count className="flex-1 text-[14px] text-[var(--color-text-muted)]">
-              {loading ? null : listCountSentence(counts.needsYou, counts.working)}
-            </p>
             <button
               type="button"
               onClick={() => useClientStore.getState().setPrimaryView('agents')}
               className="text-[13px] font-medium text-[var(--color-accent)] hover:underline"
             >
-              Agents and decisions
+              Agents
             </button>
             {closedCount ? (
               <button
@@ -286,12 +281,9 @@ export function AlbatrossesSurface() {
 
           {later.length ? (
             <div className="mb-8">
-              <div className="mb-3 flex items-baseline gap-2">
-                <h2 className="text-[13px] font-semibold text-[var(--color-text-muted)]">
-                  {LIST_COPY.later}
-                </h2>
-                <p className="text-[12px] text-[var(--color-text-faint)]">{LIST_COPY.laterHint}</p>
-              </div>
+              <h2 className="mb-3 text-[13px] font-semibold text-[var(--color-text-muted)]">
+                {LIST_COPY.later}
+              </h2>
               <LaterShelf items={later} nowMs={nowMs} onOpen={setSelectedWorkId} />
             </div>
           ) : null}
@@ -380,19 +372,13 @@ function EmptyState({ filter }: { filter: ThreadFilter }) {
     return (
       <div className="mx-auto max-w-md py-20 text-center">
         <h2 className="font-display text-[22px] font-normal">Nothing needs you</h2>
-        <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
-          Albatross is carrying everything that is open. It will ask when it cannot go further on its own.
-        </p>
       </div>
     );
   }
   if (filter === 'working') {
     return (
       <div className="mx-auto max-w-md py-20 text-center">
-        <h2 className="font-display text-[22px] font-normal">No run is in progress</h2>
-        <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
-          Press Handle it in a thread to start one.
-        </p>
+        <h2 className="font-display text-[22px] font-normal">Nothing is in progress</h2>
       </div>
     );
   }
@@ -401,8 +387,7 @@ function EmptyState({ filter }: { filter: ThreadFilter }) {
       <AlbatrossMark className="mx-auto mb-4 size-10 text-[var(--color-text-faint)]" />
       <h2 className="font-display text-[22px] font-normal">Nothing on your shoulders yet</h2>
       <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
-        Tell Albatross what you keep meaning to handle. It works out what you want, finds the context, and
-        carries the parts it can.
+        Tell Albatross what you keep meaning to handle.
       </p>
       <button
         type="button"

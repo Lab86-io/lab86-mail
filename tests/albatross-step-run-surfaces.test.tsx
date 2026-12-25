@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ReadyForYouList, readyForYouCountLine } from '../components/report/ReadyForYou';
+import { ReadyForYouList } from '../components/report/ReadyForYou';
 import { SAVED_SIGN_INS_COPY, SavedSignInsRow, savedSignInsHint } from '../components/settings/SavedSignIns';
 import { handoffFixtures, stepRunFixtures } from '../lib/albatross/step-run-fixtures';
 
@@ -28,21 +28,14 @@ describe('the Brief list', () => {
       <ReadyForYouList items={handoffFixtures(NOW)} onOpenWork={noop} onAct={noop} />,
     );
     expect(html).toContain('Ready for you');
-    // The run at work is not a step that waits for the user.
-    expect(html).toContain('3 steps wait for you.');
-    expect(html).toContain('In progress: Send the dispute letter to the insurer');
+    // The buttons show what waits. A count line repeats them.
+    expect(html).not.toContain('wait for you.');
+    expect(html).toContain('Send the dispute letter to the insurer');
     expect(html).toContain('Renew the office lease');
     expect(buttons(html)).toEqual(['Open the document', 'Sign in', 'Continue']);
     expect(allButtons(html)).toEqual(
       expect.arrayContaining(['Dispute the water damage claim', 'Move the deposit to the new account']),
     );
-  });
-
-  test('the count line names waiting steps, then steps at work', () => {
-    const working = handoffFixtures(NOW).slice(0, 1);
-    const html = renderToStaticMarkup(<ReadyForYouList items={working} onOpenWork={noop} onAct={noop} />);
-    expect(html).toContain('Albatross works on one step.');
-    expect(readyForYouCountLine([])).toBe('Albatross works on 0 steps.');
   });
 
   test('hides when empty', () => {

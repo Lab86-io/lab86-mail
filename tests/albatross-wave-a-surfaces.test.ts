@@ -52,7 +52,6 @@ describe('the Work page splits awake and dormant Work', () => {
     const list = read('components/albatross/AlbatrossesSurface.tsx');
     expect(list.indexOf('<ReviewBatch')).toBeLessThan(list.indexOf('visibleGroups.map'));
     expect(list.indexOf('visibleGroups.map')).toBeLessThan(list.indexOf('<LaterShelf'));
-    expect(list).toContain('Kept, not carried.');
   });
 });
 
