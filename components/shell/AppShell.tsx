@@ -27,6 +27,7 @@ import {
 } from '@/lib/shared/types';
 import { cn } from '@/lib/utils';
 import { AssistantWorkspace } from './AssistantWorkspace';
+import { KeepFrameLook } from './KeepFrameLook';
 import { MobileNavigation } from './MobileNavigation';
 import { Rail } from './Rail';
 import { ShortcutsBinding } from './ShortcutsBinding';
@@ -462,6 +463,7 @@ export function AppShell({
       <ShortcutsBinding />
       <RecordMailboxesConnected />
       <WebSpeedReporter />
+      <KeepFrameLook />
     </TooltipProvider>
   );
 }

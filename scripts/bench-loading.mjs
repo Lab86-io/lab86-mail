@@ -10,10 +10,13 @@
  * so two runs differ only by the client code. The numbers compare builds. They
  * are not production numbers.
  *
- * CHROMIUM names the browser when Playwright did not install one.
+ * CHROMIUM names the browser when Playwright did not install one. BENCH_ONLY=phone
+ * runs one form factor. BENCH_SHOTS=1 saves the end of each step, BENCH_FILM=1
+ * saves each painted frame, and BENCH_PROFILE=<step> prints where the processor
+ * time of one step goes.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -165,10 +168,64 @@ async function openPage(browser, name, token) {
   return { context, page, cdp, requests, profile };
 }
 
+/** Saves each frame that the browser paints in a step, with its time in the name. */
+async function startFilm({ cdp, name }, label) {
+  const folder = `${OUT}/film/${name}-${label}`;
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  const startedAt = Date.now() / 1000;
+  const save = ({ data, metadata, sessionId }) => {
+    const ms = Math.max(0, Math.round((metadata.timestamp - startedAt) * 1000));
+    writeFileSync(`${folder}/${String(ms).padStart(5, '0')}.jpg`, Buffer.from(data, 'base64'));
+    cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined);
+  };
+  cdp.on('Page.screencastFrame', save);
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 70 });
+  return {
+    stop: async () => {
+      await cdp.send('Page.stopScreencast');
+      cdp.off('Page.screencastFrame', save);
+    },
+  };
+}
+
+/** Where the processor time of a step goes: the milliseconds of each script file, the largest first. */
+async function startProfile({ cdp, name }, label) {
+  await cdp.send('Profiler.enable');
+  await cdp.send('Profiler.setSamplingInterval', { interval: 500 });
+  await cdp.send('Profiler.start');
+  return {
+    stop: async () => {
+      const { profile } = await cdp.send('Profiler.stop');
+      const parts = new Map(profile.nodes.map((node) => [node.id, node.callFrame]));
+      const files = new Map();
+      const calls = new Map();
+      const add = (map, key, ms) => map.set(key, (map.get(key) ?? 0) + ms);
+      profile.samples.forEach((id, index) => {
+        const { url, functionName } = parts.get(id);
+        const ms = (profile.timeDeltas[index] ?? 0) / 1000;
+        if (functionName === '(idle)') return;
+        const file = url.split('/').at(-1) || functionName;
+        add(files, file, ms);
+        add(calls, `${functionName || 'anonymous'} ${file}`, ms);
+      });
+      const top = (map) =>
+        [...map]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 14)
+          .map(([key, ms]) => `${Math.round(ms)} ${key}`);
+      console.log(`\n${name} ${label}: processor time by file\n  ${top(files).join('\n  ')}`);
+      console.log(`by function\n  ${top(calls).join('\n  ')}`);
+    },
+  };
+}
+
 /** Runs one step and returns its numbers. `probes` are the texts it waits for. */
 async function step(session, label, action, probes, { settle = 700, limit = LIMIT } = {}) {
   const { page, requests } = session;
   requests.clear();
+  const film = process.env.BENCH_FILM ? await startFilm(session, label) : null;
+  const profile = process.env.BENCH_PROFILE === label ? await startProfile(session, label) : null;
   const startedAt = Date.now();
   await action();
   await page
@@ -178,12 +235,15 @@ async function step(session, label, action, probes, { settle = 700, limit = LIMI
     })
     .catch(() => undefined);
   const readableBy = Date.now() - startedAt;
+  await profile?.stop();
   const until = [...requests.values()];
   await page.waitForTimeout(settle);
-  const { seen, shift } = await page.evaluate(() => ({
+  const { seen, shift, paint } = await page.evaluate(() => ({
     seen: { ...window.__bench.seen },
     shift: window.__bench.shift,
+    paint: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
   }));
+  await film?.stop();
   if (process.env.BENCH_SHOTS) {
     mkdirSync(`${OUT}/shots`, { recursive: true });
     await page.screenshot({ path: `${OUT}/shots/${session.name}-${label}.png` });
@@ -192,6 +252,8 @@ async function step(session, label, action, probes, { settle = 700, limit = LIMI
   const isApi = (item) => new URL(item.url).pathname.startsWith('/api/');
   return {
     label,
+    // A step inside the page has no first paint of its own.
+    ...(probes.includes('shell') ? { firstPaint: paint === undefined ? null : Math.round(paint) } : {}),
     ...Object.fromEntries(
       probes.map((name) => [name, seen[name] === undefined ? null : Math.round(seen[name])]),
     ),
@@ -209,6 +271,9 @@ const saveView = (view) => {
   const saved = JSON.parse(localStorage.getItem('lab86-mail-ui') || '{"state":{},"version":0}');
   Object.assign(saved.state, { primaryView: view, lastChatId: 'bench-chat', lastChatAt: Date.now() });
   localStorage.setItem('lab86-mail-ui', JSON.stringify(saved));
+  // The frame of the page keeps its own small copy.
+  const frame = JSON.parse(localStorage.getItem('lab86-frame-v1') || 'null');
+  if (frame) localStorage.setItem('lab86-frame-v1', JSON.stringify({ ...frame, view }));
 };
 
 async function scenario(browser, name, token) {
@@ -308,20 +373,29 @@ async function run(label) {
   }
 }
 
+/** The middle value of the runs. A step without a value in one run has none in the others too. */
+export function median(values) {
+  const known = values.filter((value) => typeof value === 'number').sort((a, b) => a - b);
+  if (!known.length) return undefined;
+  const middle = known.length >> 1;
+  return known.length % 2 ? known[middle] : Math.round((known[middle - 1] + known[middle]) / 2);
+}
+
+/** Each side is one label, or some with a comma between them. Then the numbers are medians. */
 function compare(first, second) {
-  const [before, after] = [first, second].map((label) =>
-    JSON.parse(readFileSync(`${OUT}/${label}.json`, 'utf8')),
+  const [before, after] = [first, second].map((labels) =>
+    labels.split(',').map((label) => JSON.parse(readFileSync(`${OUT}/${label}.json`, 'utf8'))),
   );
-  for (const [name, rows] of Object.entries(after.profiles)) {
+  const value = (runs, profile, step, key) =>
+    median(runs.map((run) => run.profiles[profile]?.find((item) => item.label === step)?.[key]));
+  for (const [name, rows] of Object.entries(after[0].profiles)) {
     console.log(`\n${name}: ${first} → ${second}`);
     console.table(
       rows.map((row) => {
-        const old = before.profiles[name]?.find((item) => item.label === row.label) ?? {};
         const keys = Object.keys(row).filter((key) => key !== 'label' && key !== 'readableBy');
-        return {
-          step: row.label,
-          ...Object.fromEntries(keys.map((key) => [key, `${old[key] ?? '-'} → ${row[key] ?? '-'}`])),
-        };
+        const cell = (key) =>
+          `${value(before, name, row.label, key) ?? '-'} → ${value(after, name, row.label, key) ?? '-'}`;
+        return { step: row.label, ...Object.fromEntries(keys.map((key) => [key, cell(key)])) };
       }),
     );
   }
