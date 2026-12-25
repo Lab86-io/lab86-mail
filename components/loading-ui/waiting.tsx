@@ -1,24 +1,31 @@
 'use client';
 
-import { type CSSProperties, type ReactNode, useState } from 'react';
+import { type CSSProperties, type ReactNode, useLayoutEffect, useState } from 'react';
 import { type FrameView, fillFrameRows } from '@/lib/shell/frame-rows';
 import { cn } from '@/lib/utils';
 import './waiting.css';
 
+interface VisibleWait {
+  element: Element;
+  /** How far its breath has gone, in milliseconds. */
+  at: number;
+}
+
 /**
- * How far a wait that is on the screen now has gone, in milliseconds, or null.
- * One wait often follows another: the frame of the app, then the shell, then
- * the surface. The next one continues, so the reader sees one wait and not a
- * placeholder that comes and goes.
+ * The wait that is on the screen now, or null. One wait often follows another:
+ * the frame of the app, then the shell, then the surface. The next one
+ * continues, so the reader sees one wait and not a placeholder that comes and goes.
  */
-export function visibleWait(root: ParentNode | undefined = globalThis.document): number | null {
+export function visibleWait(root: ParentNode | undefined = globalThis.document): VisibleWait | null {
   for (const wait of root?.querySelectorAll?.('[data-waiting]') ?? []) {
-    if (!wait.checkVisibility?.() || Number(getComputedStyle(wait).opacity) === 0) continue;
+    if (!isOnScreen(wait) || Number(getComputedStyle(wait).opacity) === 0) continue;
     const breath = wait.firstElementChild?.getAnimations?.()[0]?.currentTime;
-    return typeof breath === 'number' ? breath : 0;
+    return { element: wait, at: typeof breath === 'number' ? breath : 0 };
   }
   return null;
 }
+
+const isOnScreen = (wait: Element) => Boolean(wait.checkVisibility?.());
 
 /**
  * The shape of content that loads. It appears after 300 ms, so a fast answer
@@ -36,7 +43,12 @@ export function Waiting({
   last?: FrameView;
   children: ReactNode;
 }) {
-  const [before] = useState(visibleWait);
+  const [before, setBefore] = useState(visibleWait);
+  // A wait that is still on the screen now is not the one before this one: it
+  // belongs to another place. This one then starts with its own delay.
+  useLayoutEffect(() => {
+    setBefore((wait) => (wait && isOnScreen(wait.element) ? null : wait));
+  }, []);
   return (
     <div
       role="status"
@@ -47,7 +59,7 @@ export function Waiting({
       // The server draws the first wait of a page, and it cannot know this.
       suppressHydrationWarning
       style={
-        before === null ? undefined : ({ '--waiting-from': `${-Math.round(before)}ms` } as CSSProperties)
+        before === null ? undefined : ({ '--waiting-from': `${-Math.round(before.at)}ms` } as CSSProperties)
       }
       className={cn('waiting', className)}
     >

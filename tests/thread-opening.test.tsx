@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ThreadOpening, threadHeadKey, threadIsGone } from '../components/loading-ui/thread-opening';
+import {
+  mustReadAgain,
+  ThreadOpening,
+  threadHeadKey,
+  threadIsGone,
+} from '../components/loading-ui/thread-opening';
 
 describe('a thread that opens', () => {
   test('keeps the subject and the sender of its row on the screen', () => {
@@ -20,6 +25,16 @@ describe('a thread that opens', () => {
     const html = renderToStaticMarkup(<ThreadOpening onClose={() => {}} />);
     const beforeWait = html.slice(0, html.indexOf('data-waiting'));
     expect(beforeWait).not.toContain('waiting__bar');
+  });
+
+  test('text of an earlier read is read again when the server has no such thread', () => {
+    const none = { status: 'success', hasData: false };
+    expect(mustReadAgain(none, { hasData: true, isNew: false })).toBe(true);
+    // One new read is enough, also when it fails.
+    expect(mustReadAgain(none, { hasData: true, isNew: true })).toBe(false);
+    expect(mustReadAgain(none, { hasData: false, isNew: false })).toBe(false);
+    expect(mustReadAgain({ status: 'success', hasData: true }, { hasData: true, isNew: false })).toBe(false);
+    expect(mustReadAgain({ status: 'pending', hasData: false }, { hasData: true, isNew: false })).toBe(false);
   });
 
   test('is gone only when the server says so and the second read fails', () => {

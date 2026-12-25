@@ -2,7 +2,7 @@
 // that lib/shell/last-seen.ts saves. A one-time code, a password, and a meeting
 // passcode never go to the disk; the live answer brings them back in a moment.
 
-import type { NeedsYouSnapshot, ObligationView } from '../obligations/contract';
+import type { NeedsYouSnapshot, ObligationView, Recommendation } from '../obligations/contract';
 
 const SECRET_WORDS =
   /\b(codes?|otp|one[-\s]?time|passcodes?|passwords?|pass\s?phrase|pin|verif(?:y|ication)|2fa|mfa|two[-\s]?factor|magic link|sign[-\s]?in|log[-\s]?in|recovery|reset)\b/i;
@@ -11,15 +11,21 @@ const SECRET_WORDS =
 // digits, "482 910", or "G-482910", but no year, price, or issue number.
 const CODE_DIGITS =
   /(?<![\w.,#$€£/-])(?!(?:19|20)\d\d(?!\d))(?:\d{4,8}|\d{3}[ -]\d{3})(?![\w/-]|[.,]\d)|\b[A-Z]{1,2}-\d{4,8}\b/;
-// "X7K9QP": capitals and digits in one word.
-const CODE_LETTERS = /\b(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{4,12}\b/;
+// "X7K9QP" and "x7k9qp": letters and digits in one word. "10am" is too short for the second one.
+const CODE_LETTERS =
+  /\b(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{4,12}\b|\b(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z\d]{5,}\b/;
+// "WDJB-MJHT" and "x7k9-qp3d": the groups of a device code.
+const CODE_GROUPS = /\b[A-Z\d]{4}(?:-[A-Z\d]{4})+\b|\b(?=[a-z-]*\d)[a-z\d]{4}(?:-[a-z\d]{4})+\b/i;
+// "Enter WXKQPL to confirm": the sentence names the code, not its form.
+const CODE_SENTENCE =
+  /\b(?:enter|type|use|paste)\b.{1,60}\bto\b.{0,24}\b(?:confirm|continue|finish|complete|activate|unlock|access|approve|link|prove)\b|\b(?:confirm|prove)\b.{0,24}\b(?:identity|it['’]?s you|email|account|device)\b/i;
+// A link with a query or a fragment can carry a meeting password or a sign-in token.
+const LINK_WITH_KEY = /\bhttps?:\/\/\S*[?#]\S|[?&](?:pwd|pass\w*|token|key|secret|sig\w*|auth\w*)=/i;
+const SECRET_RULES = [SECRET_WORDS, CODE_DIGITS, CODE_LETTERS, CODE_GROUPS, CODE_SENTENCE, LINK_WITH_KEY];
 
 /** True when the text can carry a secret. It is wide on purpose: a false hit costs only one late row. */
 export function mayHoldSecret(...texts: Array<string | null | undefined>) {
-  return texts.some(
-    (text) =>
-      Boolean(text) && [SECRET_WORDS, CODE_DIGITS, CODE_LETTERS].some((rule) => rule.test(text as string)),
-  );
+  return texts.some((text) => Boolean(text) && SECRET_RULES.some((rule) => rule.test(text as string)));
 }
 
 /** Only the named fields. A field that the server adds later does not reach the disk by accident. */
@@ -28,6 +34,46 @@ function pick<T extends object>(row: T, fields: readonly string[]): T {
 }
 
 const NEEDS_YOU_LIMIT = 60;
+const NEEDS_YOU_FIELDS = [
+  'id',
+  'kind',
+  'state',
+  'source',
+  'sourceKey',
+  'sourceLabel',
+  'accountId',
+  'threadId',
+  'messageId',
+  'title',
+  'asker',
+  'askerAddress',
+  'why',
+  'due',
+  'dueAt',
+  'workId',
+  'workTitle',
+  'eventId',
+  'eventStart',
+  'pushLevel',
+  'probability',
+  'snoozedUntil',
+  'draftReady',
+  'createdAt',
+  'updatedAt',
+  'closedAt',
+  'closeReason',
+] as const satisfies ReadonlyArray<keyof ObligationView>;
+
+/** The facts of a recommendation stay out: they are the exact words of the source, the same as an excerpt. */
+const RECOMMENDATION_FIELDS = [
+  'what',
+  'why',
+  'confidence',
+  'place',
+  'rank',
+  'step',
+  'related',
+] as const satisfies ReadonlyArray<keyof Recommendation>;
 
 const recommendedWords = ({ recommendation }: ObligationView) => [
   recommendation?.what,
@@ -36,21 +82,33 @@ const recommendedWords = ({ recommendation }: ObligationView) => [
   recommendation?.due?.fact.text,
 ];
 
-/** The Needs you list without codes and without the excerpts of the source messages. */
+/**
+ * The Needs you list without codes, without the excerpts of the source messages,
+ * and without links: a link can hold a meeting password or a sign-in token.
+ */
 export function needsYouForDisk(snapshot: NeedsYouSnapshot): NeedsYouSnapshot | null {
   const items = snapshot.items
     .filter(
       (item) =>
         item.kind !== 'code' &&
         !item.code &&
-        !mayHoldSecret(item.title, item.why, item.excerpt, item.asker, ...recommendedWords(item)),
+        !mayHoldSecret(
+          item.title,
+          item.why,
+          item.excerpt,
+          item.asker,
+          item.askerAddress,
+          item.sourceLabel,
+          item.workTitle,
+          ...recommendedWords(item),
+        ),
     )
     .slice(0, NEEDS_YOU_LIMIT)
-    .map(({ excerpt: _excerpt, recommendation, ...item }): ObligationView => {
-      if (!recommendation) return item;
-      // The facts are the exact words of the source, the same as an excerpt.
-      const { fact: _fact, due: _due, ...kept } = recommendation;
-      return { ...item, recommendation: kept };
+    .map(({ recommendation, ...item }) => {
+      const kept = pick(item, NEEDS_YOU_FIELDS);
+      if (!recommendation) return kept;
+      const { url: _url, ...step } = recommendation.step;
+      return { ...kept, recommendation: { ...pick(recommendation, RECOMMENDATION_FIELDS), step } };
     });
   // An old empty list would say that nothing waits, which can be false now.
   return snapshot.enabled && !items.length ? null : { ...snapshot, items };

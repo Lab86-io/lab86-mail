@@ -6,6 +6,8 @@
 // The rows are a copy like each other last content (lib/shell/last-seen.ts):
 // one user, seven days, no code, and sign-out removes them.
 
+import { APP_STATE_KEY } from './frame-look';
+import { LAST_SEEN_OWNER_KEY } from './last-seen';
 import { mayHoldSecret } from './last-seen-rules';
 
 export type FrameView = 'today' | 'mail';
@@ -29,7 +31,18 @@ const FRAME_ROW_LIMIT = 12;
 const MAX_TEXT = 160;
 const MAX_AGE_MS = 7 * 24 * 3_600_000;
 
-export const frameRowsKey = (view: FrameView) => `frame:${view}`;
+export const frameRowsKey = (view: FrameView, list = '') => `frame:${view}${list && `:${list}`}`;
+
+/**
+ * The mail list that a page load opens. Each list has its own copy, so a reload
+ * inside a search or a category never shows the rows of another list. The page
+ * script makes the same name from the saved state of the app.
+ */
+export const mailFrameList = (state: {
+  account?: string | null;
+  smartCategory?: string | null;
+  query?: string | null;
+}) => [state.account, state.smartCategory, state.query].map((part) => part || '').join(':');
 
 /** The rows without a code. A row that can hold one leaves the list, a preview leaves alone. */
 export function frameRowsForDisk(rows: readonly FrameRow[]): FrameRow[] | null {
@@ -74,15 +87,18 @@ export function onFrameOpen(open: (account: string, threadId: string) => void): 
 /**
  * The script after the frame. `userId` is the user that the server verified for
  * this page load: the rows of another user never show. The words go in as text,
- * never as HTML. It is text and not a function, because the build changes the
- * text of a function.
+ * never as HTML. When another tab signs out, the words and a kept tap go away at
+ * once. It is text and not a function, because the build changes the text of a
+ * function.
  */
 export function frameRowsScript(userId: string | null | undefined): string {
   if (!userId) return '';
   const owner = JSON.stringify(userId).replace(/</g, '\\u003c');
   return `(function(u){
-var w=window,d=document,fill=w.__albatrossFill=function(root){try{
-var r=JSON.parse(localStorage.getItem("lab86-seen-v1:frame:"+root.getAttribute("data-frame-rows"))||"null");
+var w=window,d=document,each=function(q,f){d.querySelectorAll(q).forEach(f)},fill=w.__albatrossFill=function(root){try{
+var v=root.getAttribute("data-frame-rows"),s=v==="mail"&&(JSON.parse(localStorage.getItem(${JSON.stringify(APP_STATE_KEY)})||"{}").state||{});
+if(s)v+=":"+[s.account,s.smartCategory,s.query].map(function(p){return p||""}).join(":");
+var r=JSON.parse(localStorage.getItem("lab86-seen-v1:frame:"+v)||"null");
 if(!r||r.owner!==u||!(Date.now()-r.savedAt<${MAX_AGE_MS})||!r.value||!r.value.length)return;
 var today=new Date(r.savedAt).toDateString()===new Date().toDateString(),slots=root.querySelectorAll("[data-frame-row]");
 for(var i=0;i<slots.length&&i<r.value.length;i++){(function(el,row){
@@ -94,9 +110,12 @@ if(row.account&&row.threadId){var o=JSON.stringify([row.account,row.threadId]);e
 el.setAttribute("data-filled","")})(slots[i],r.value[i])}
 root.setAttribute("data-filled","")
 }catch(e){}};
-d.querySelectorAll("[data-frame-rows]").forEach(fill);
+each("[data-frame-rows]",fill);
+w.addEventListener("storage",function(e){if(e.key!==null&&e.key!=="${LAST_SEEN_OWNER_KEY}"||e.newValue===u)return;
+w.__albatrossOpen=undefined;each("[data-frame-rows] [data-word]",function(n){n.textContent=""});
+each("[data-frame-rows],[data-frame-rows] [data-frame-row]",function(n){["filled","open","headed","unread","pressed"].forEach(function(a){n.removeAttribute("data-"+a)})})});
 d.addEventListener("click",function(e){var el=e.target.closest&&e.target.closest("[data-frame-rows] [data-open]");if(!el)return;
-d.querySelectorAll("[data-pressed]").forEach(function(p){p.removeAttribute("data-pressed")});
+each("[data-pressed]",function(p){p.removeAttribute("data-pressed")});
 el.setAttribute("data-pressed","");w.__albatrossOpen=el.getAttribute("data-open");w.dispatchEvent(new Event("${OPEN_EVENT}"))})
 })(${owner})`;
 }

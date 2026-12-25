@@ -6,6 +6,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, use
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { AlbatrossCompanion } from '@/components/albatross/AlbatrossCompanion';
 import { RecordMailboxesConnected } from '@/components/hosted/HostedOnboarding';
+import { AssistantOpening } from '@/components/loading-ui/assistant-opening';
 import {
   CalendarWaiting,
   MailWaiting,
@@ -77,7 +78,14 @@ const AIBarTrigger = dynamic(() => loadAssistantAfterSurface().then((mod) => mod
 });
 const AssistantChat = dynamic(() => loadAssistantAfterSurface().then((mod) => mod.AssistantChat), {
   ssr: false,
+  loading: AssistantArrives,
 });
+// A full panel covers the page, so an open chat shows its shape and a way back.
+function AssistantArrives() {
+  const open = useClientStore((s) => s.aiBarOpen);
+  const setOpen = useClientStore((s) => s.setAiBarOpen);
+  return <AssistantOpening open={open} onClose={() => setOpen(false)} />;
+}
 const paper = () => <SurfacePaper />;
 const Today = codeSurface(
   loadToday,

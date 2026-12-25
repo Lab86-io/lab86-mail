@@ -6,6 +6,9 @@ import { AddEditEventDialog } from '../components/calendar/engine/add-edit-event
 import { CalendarProvider } from '../components/calendar/engine/calendar-context';
 import { CalendarWeekView } from '../components/calendar/engine/calendar-week-view';
 import { DndProvider } from '../components/calendar/engine/dnd-context';
+import { DraggableEvent } from '../components/calendar/engine/draggable-event';
+import type { IEvent } from '../components/calendar/engine/interfaces';
+import { ResizableEvent } from '../components/calendar/engine/resizable-event';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,5 +52,29 @@ describe('the week opens fast', () => {
     // The same button closes it, and the form stays for the next time.
     await act(async () => trigger.onClick({ defaultPrevented: false }));
     expect(page.root.findByType('button').props['aria-expanded']).toBe(false);
+  });
+
+  test('an event of the last visit does not move and does not change its length', () => {
+    const event = {
+      id: 'e1',
+      title: 'Garden plan',
+      startDate: '2030-01-07T09:00:00.000Z',
+      endDate: '2030-01-07T10:00:00.000Z',
+      color: 'blue',
+      description: '',
+      user: { id: 'cal', name: 'Work', picturePath: null },
+    } as IEvent;
+    const htmlOf = (readOnly: boolean) =>
+      renderToStaticMarkup(
+        inCalendar(
+          <ResizableEvent event={{ ...event, readOnly }}>
+            <DraggableEvent event={{ ...event, readOnly }}>Garden plan</DraggableEvent>
+          </ResizableEvent>,
+        ),
+      );
+    expect(htmlOf(false)).toContain('draggable="true"');
+    expect(htmlOf(false)).toContain('ns-resize');
+    expect(htmlOf(true)).toContain('draggable="false"');
+    expect(htmlOf(true)).not.toContain('ns-resize');
   });
 });

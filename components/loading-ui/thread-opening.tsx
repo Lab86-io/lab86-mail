@@ -21,6 +21,15 @@ export interface ThreadHead {
 export const threadIsGone = (live: { status: string; hasData: boolean }, secondReadFailed: boolean) =>
   live.status === 'success' && !live.hasData && secondReadFailed;
 
+/**
+ * The server says that there is no such thread, and the only text is from an
+ * earlier read. That text proves nothing, so the second read runs again.
+ */
+export const mustReadAgain = (
+  live: { status: string; hasData: boolean },
+  second: { hasData: boolean; isNew: boolean },
+) => live.status === 'success' && !live.hasData && second.hasData && !second.isNew;
+
 /** The key of a thread's head. The list writes it at the tap, and the reader reads it. */
 export const threadHeadKey = (account: string, threadId: string) => `thread-head:${account}:${threadId}`;
 

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { act, create } from 'react-test-renderer';
+import { AssistantOpening } from '@/components/loading-ui/assistant-opening';
 import { ShellFrame } from '@/components/loading-ui/shell-frame';
 import { visibleWait, Waiting } from '@/components/loading-ui/waiting';
 import { BriefSkeleton } from '@/components/report/BriefSkeleton';
@@ -107,8 +109,14 @@ describe('the frame of the app before its code', () => {
     const { style } = runScript({ [FRAME_LOOK_KEY]: { 'background-image': 'url(x)', '--ok': '1' } });
     expect([...style.keys()]).toEqual(['--ok']);
     expect(runScript({ [FRAME_LOOK_KEY]: 'not json' }).dataset.frameView).toBe('today');
-    expect(runScript({ [APP_STATE_KEY]: 'not json' }).style.size).toBe(0);
-    expect(runScript('blocked').style.size).toBe(0);
+    // The page still knows its view, so the panel is never blank.
+    for (const page of [
+      runScript({ [APP_STATE_KEY]: 'not json' }, '?view=mail'),
+      runScript('blocked', '?view=mail'),
+    ]) {
+      expect(page.style.size).toBe(0);
+      expect(page.dataset).toEqual({ frameView: 'mail' });
+    }
   });
 
   test('is a picture with one line for a screen reader', () => {
@@ -144,8 +152,8 @@ describe('the frame of the app before its code', () => {
       expect(visibleWait(page())).toBeNull();
       // Still inside its first 300 ms: the next wait keeps its own silence.
       expect(visibleWait(page(wait('0', 100)))).toBeNull();
-      expect(visibleWait(page(wait('1', 1240)))).toBe(1240);
-      expect(visibleWait(page(wait('1', null)))).toBe(0);
+      expect(visibleWait(page(wait('1', 1240)))).toMatchObject({ at: 1240 });
+      expect(visibleWait(page(wait('1', null)))).toMatchObject({ at: 0 });
     } finally {
       globalThis.getComputedStyle = original;
     }
@@ -153,5 +161,57 @@ describe('the frame of the app before its code', () => {
     const html = renderToStaticMarkup(<Waiting label="Loading mail">x</Waiting>);
     expect(html).toContain('data-waiting=""');
     expect(html).toContain('aria-label="Loading mail"');
+  });
+
+  test('a wait in another place does not take away the first 300 ms', () => {
+    const original = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle };
+    const other = {
+      checkVisibility: () => true,
+      opacity: '1',
+      firstElementChild: { getAnimations: () => [{ currentTime: 900 }] },
+    };
+    Object.assign(globalThis, {
+      document: { querySelectorAll: () => [other] },
+      getComputedStyle: (element: unknown) => element,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    const status = () => {
+      let page!: ReturnType<typeof create>;
+      act(() => {
+        page = create(<Waiting label="Loading mail">x</Waiting>);
+      });
+      const { props } = page.root.findByProps({ role: 'status' });
+      act(() => page.unmount());
+      return props;
+    };
+    try {
+      // The other wait is still on the screen after this one arrives.
+      expect(status()['data-waiting']).toBe('');
+      // The wait before this one goes away in the same step, so this one continues it.
+      let looks = 0;
+      other.checkVisibility = () => {
+        looks += 1;
+        return looks === 1;
+      };
+      const next = status();
+      expect(next['data-waiting']).toBe('continued');
+      expect(next.style).toEqual({ '--waiting-from': '-900ms' });
+    } finally {
+      Object.assign(globalThis, original);
+    }
+  });
+
+  test('the chat panel has a way back while its code loads', () => {
+    const closed: string[] = [];
+    let page!: ReturnType<typeof create>;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    act(() => {
+      page = create(<AssistantOpening open onClose={() => void closed.push('closed')} />);
+    });
+    act(() => page.root.findByProps({ 'aria-label': 'Close chat' }).props.onClick());
+    expect(closed).toEqual(['closed']);
+    expect(page.root.findByProps({ role: 'status' }).props['aria-label']).toBe('Loading the chat');
+    act(() => page.update(<AssistantOpening open={false} onClose={() => {}} />));
+    expect(page.toJSON()).toBeNull();
   });
 });

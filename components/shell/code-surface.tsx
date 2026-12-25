@@ -24,17 +24,20 @@ export function codeOf<M>(load: () => Promise<M>): CodeLoader<M> {
  * then keeps that shape for 300 ms. A failed load goes to the error boundary.
  *
  * With `hydrates` the server draws the waiting shape, so the browser starts
- * with the same shape.
+ * with the same shape. `undefined` is in `P` because a surface can give all its
+ * props a default value.
  */
-export function codeSurface<M, P extends object>(
+export function codeSurface<M, P extends object | undefined>(
   load: CodeLoader<M>,
-  pick: (mod: M) => ComponentType<P>,
+  pick: (mod: M) => (props: P) => ReactNode,
   waiting: () => ReactNode = () => null,
   { hydrates = false }: { hydrates?: boolean } = {},
 ) {
-  return function CodeSurface(props: P) {
-    const [Code, setCode] = useState<ComponentType<P> | null>(() =>
-      load.here && !hydrates ? pick(load.here) : null,
+  type Props = NonNullable<P>;
+  const surfaceOf = (mod: M) => pick(mod) as ComponentType<Props>;
+  return function CodeSurface(props: Props) {
+    const [Code, setCode] = useState<ComponentType<Props> | null>(() =>
+      load.here && !hydrates ? surfaceOf(load.here) : null,
     );
     const [failure, setFailure] = useState<{ error: unknown } | null>(null);
     useEffect(() => {
@@ -42,7 +45,7 @@ export function codeSurface<M, P extends object>(
       let mounted = true;
       load().then(
         // The shape stays able to answer a tap while the surface renders.
-        (mod) => mounted && startTransition(() => setCode(() => pick(mod))),
+        (mod) => mounted && startTransition(() => setCode(() => surfaceOf(mod))),
         (error) => mounted && setFailure({ error }),
       );
       return () => {

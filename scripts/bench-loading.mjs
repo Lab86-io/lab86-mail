@@ -53,7 +53,9 @@ const PROBES = {
   home: { selector: '[data-today-needs-you]', text: 'Bench home first item' },
   inbox: { selector: '[data-mail-results]', text: 'Bench inbox first subject' },
   threadBody: { selector: '[data-workspace-panel]', text: 'Bench thread body text' },
-  calendar: { selector: '[data-workspace-panel]', text: 'Bench planning hour' },
+  // The week of a phone has narrow columns, so the title of an event is cut
+  // there. This is the time at which the event stands in its place.
+  calendar: { selector: '[data-workspace-panel]', text: 'Bench planning hour', part: 0.02 },
   ask: { selector: 'body', text: 'Bench chat answer' },
   // The same words in any place of the page: a reload can show them before the
   // list responds to a tap. The reader reads from here on.
@@ -75,11 +77,32 @@ function watchPage(probes) {
       if (Number(getComputedStyle(node).opacity) < 0.5) return false;
     return element.checkVisibility({ visibilityProperty: true });
   };
-  const holds = (root, text) => {
+  // How much of the text is not cut by an ellipsis, by a box above it, or by the screen.
+  const shownPart = (node, text) => {
+    const range = document.createRange();
+    const from = node.nodeValue.indexOf(text);
+    range.setStart(node, from);
+    range.setEnd(node, from + text.length);
+    const box = range.getBoundingClientRect();
+    if (!box.width || !box.height) return 0;
+    let { left, top, right, bottom } = box;
+    const cut = (by) => {
+      left = Math.max(left, by.left);
+      top = Math.max(top, by.top);
+      right = Math.min(right, by.right);
+      bottom = Math.min(bottom, by.bottom);
+    };
+    cut({ left: 0, top: 0, right: innerWidth, bottom: innerHeight });
+    for (let above = node.parentElement; above; above = above.parentElement)
+      if (getComputedStyle(above).overflow !== 'visible') cut(above.getBoundingClientRect());
+    return (Math.max(0, right - left) * Math.max(0, bottom - top)) / (box.width * box.height);
+  };
+  const holds = (root, text, part = 0.9) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       if (!walker.currentNode.nodeValue.includes(text)) continue;
-      if (canRead(walker.currentNode.parentElement)) return true;
+      if (canRead(walker.currentNode.parentElement) && shownPart(walker.currentNode, text) >= part)
+        return true;
     }
     return [...root.querySelectorAll('iframe')].some(
       (frame) => frame.srcdoc?.includes(text) && canRead(frame),
@@ -89,7 +112,8 @@ function watchPage(probes) {
     for (const [name, probe] of Object.entries(probes)) {
       if (seen[name] !== undefined) continue;
       const root = document.querySelector(probe.selector);
-      if (root && (!probe.text || holds(root, probe.text))) seen[name] = performance.now() - state.started;
+      if (root && (!probe.text || holds(root, probe.text, probe.part)))
+        seen[name] = performance.now() - state.started;
     }
   };
   setInterval(look, 16);

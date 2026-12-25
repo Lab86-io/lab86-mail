@@ -59,8 +59,16 @@ struct NeedsYouCache: Sendable {
         // "Enter 482910 to confirm": four to eight digits, "482 910", or
         // "G-482910", but no year, price, or issue number.
         (#"(?<![\w.,#$€£/-])(?!(?:19|20)\d\d(?!\d))(?:\d{4,8}|\d{3}[ -]\d{3})(?![\w/-]|[.,]\d)|\b[A-Z]{1,2}-\d{4,8}\b"#, []),
-        // "X7K9QP": capitals and digits in one word.
-        (#"\b(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{4,12}\b"#, []),
+        // "X7K9QP" and "x7k9qp": letters and digits in one word. "10am" is too
+        // short for the second one.
+        (#"\b(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{4,12}\b|\b(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z\d]{5,}\b"#, []),
+        // "WDJB-MJHT" and "x7k9-qp3d": the groups of a device code.
+        (#"\b[A-Z\d]{4}(?:-[A-Z\d]{4})+\b|\b(?=[a-z-]*\d)[a-z\d]{4}(?:-[a-z\d]{4})+\b"#, .caseInsensitive),
+        // "Enter WXKQPL to confirm": the sentence names the code, not its form.
+        (#"\b(?:enter|type|use|paste)\b.{1,60}\bto\b.{0,24}\b(?:confirm|continue|finish|complete|activate|unlock|access|approve|link|prove)\b|\b(?:confirm|prove)\b.{0,24}\b(?:identity|it['\u2019]?s you|email|account|device)\b"#, .caseInsensitive),
+        // A link with a query or a fragment can carry a meeting password or a
+        // sign-in token.
+        (#"\bhttps?://\S*[?#]\S|[?&](?:pwd|pass\w*|token|key|secret|sig\w*|auth\w*)="#, .caseInsensitive),
     ]
     private static let secrets: [NSRegularExpression] = secretPatterns.compactMap {
         try? NSRegularExpression(pattern: $0.pattern, options: $0.options)
@@ -77,7 +85,9 @@ struct NeedsYouCache: Sendable {
 
     static func mayStore(_ row: ObligationView) -> Bool {
         row.kind != .code && row.code == nil
-            && !mayHoldSecret(row.title, row.asker, row.why, row.excerpt)
+            && !mayHoldSecret(
+                row.title, row.asker, row.askerAddress, row.why, row.excerpt, row.sourceLabel, row.workTitle
+            )
     }
 
     /// The row in the server's own shape, so one reader serves both.
@@ -98,8 +108,8 @@ struct NeedsYouCache: Sendable {
             "updatedAt": .number(row.updatedAt),
         ]
         let texts: [(String, String?)] = [
-            ("sourceLabel", row.sourceLabel), ("url", row.url?.absoluteString),
-            ("accountId", row.accountID), ("threadId", row.threadID), ("messageId", row.messageID),
+            // No link: it can hold a meeting password or a sign-in token.
+            ("sourceLabel", row.sourceLabel), ("accountId", row.accountID), ("threadId", row.threadID), ("messageId", row.messageID),
             ("askerAddress", row.askerAddress), ("why", row.why),
             ("workId", row.workID), ("workTitle", row.workTitle), ("eventId", row.eventID),
             ("closeReason", row.closeReason?.rawValue),

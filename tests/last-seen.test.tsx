@@ -246,10 +246,13 @@ describe('what the disk may hold', () => {
         item({ id: 'text', title: 'Your verification code is 482910' }),
         item({ id: 'why', why: 'The passcode 5531 opens the door.' }),
         item({ id: 'hidden', excerpt: 'Sign in with 482910' }),
+        item({ id: 'label', sourceLabel: 'Room x7k9qp' }),
+        item({ id: 'call', url: 'https://meet.example.test/j/88?pwd=abc', newField: 'later' } as any),
       ]),
     );
-    expect(copy?.items.map((entry) => entry.id)).toEqual(['one']);
-    expect(JSON.stringify(copy)).not.toMatch(/482910|5531|excerpt/);
+    expect(copy?.items.map((entry) => entry.id)).toEqual(['one', 'call']);
+    // A link and a field that the server adds later stay out.
+    expect(JSON.stringify(copy)).not.toMatch(/482910|5531|excerpt|x7k9qp|https|newField/);
   });
 
   test('a recommendation keeps its lines and its button, and loses the quotes of the source', () => {
@@ -262,7 +265,7 @@ describe('what the disk may hold', () => {
       confidence: 0.9,
       place: 'home',
       rank: 1,
-      step: { kind: 'reply', label: 'Reply', prepared: false },
+      step: { kind: 'reply', label: 'Reply', prepared: false, url: 'https://chat.example.test/c/88' },
       related: [],
     };
     const copy = needsYouForDisk(
@@ -279,7 +282,8 @@ describe('what the disk may hold', () => {
       why: 'Maya needs it by Friday.',
       step: { label: 'Reply' },
     });
-    expect(JSON.stringify(copy)).not.toContain('Send the plan by Friday.');
+    // The quote of the source and the link of the step stay out.
+    expect(JSON.stringify(copy)).not.toMatch(/Send the plan by Friday|https/);
   });
 
   test('the call link of an event stays off the disk', () => {
@@ -356,10 +360,32 @@ describe('what the disk may hold', () => {
   test('the secret check is wide', () => {
     for (const text of ['Your code', 'OTP 123', 'one-time link', '2FA', 'Sign in now', 'Your PIN'])
       expect(mayHoldSecret(text)).toBe(true);
-    for (const text of ['Enter 482910 to confirm your identity', 'G-482910', 'Use 482 910', 'It is X7K9QP.'])
-      expect(mayHoldSecret(text)).toBe(true);
-    for (const text of ['The garden plan', 'Plan for 2027', '#48291', 'It costs $1200', 'At 10:30, room 12'])
-      expect(mayHoldSecret(text)).toBe(false);
+    for (const text of [
+      'Enter 482910 to confirm your identity',
+      'G-482910',
+      'Use 482 910',
+      'It is X7K9QP.',
+      'It is x7k9qp.',
+      'Give x7k9-qp3d at the desk',
+      'WDJB-MJHT',
+      'Enter wxkqpl to continue',
+      'Confirm it’s you',
+      'Call: https://meet.example.test/j/88?pwd=abc',
+      'https://app.example.test/#abcdef',
+    ])
+      expect([text, mayHoldSecret(text)]).toEqual([text, true]);
+    for (const text of [
+      'The garden plan',
+      'Plan for 2027',
+      '#48291',
+      'It costs $1200',
+      'At 10:30, room 12',
+      'Lunch at 10am',
+      'Asks you to confirm the start date',
+      'Can you use Friday to plan the wall?',
+      'https://example.test/plan',
+    ])
+      expect([text, mayHoldSecret(text)]).toEqual([text, false]);
     expect(mayHoldSecret(undefined, null, '')).toBe(false);
   });
 });
