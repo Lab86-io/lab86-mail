@@ -966,7 +966,7 @@ function MessageCard({
           onClick={() => setOpen((v) => !v)}
           // min-height keeps the collapse toggle a real target; the bare
           // chevron alone was a sliver.
-          className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 text-[var(--color-text-faint)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
+          className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
           aria-expanded={open}
           title={open ? 'Hide details' : 'Show details'}
         >

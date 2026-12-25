@@ -112,4 +112,8 @@ describe('the last conversation', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(await readChat('one', fetcher)).toEqual({ ok: true });
   });
+
+  test('a refused read is a failure, not a conversation', async () => {
+    await expect(readChat('one', answer({ error: 'busy' }, false))).rejects.toThrow('did not load');
+  });
 });

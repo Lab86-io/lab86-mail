@@ -465,7 +465,7 @@ test('native search translates indexed sources into openable results and preserv
   expect(result.items).toHaveLength(2);
   expect(result.items[0].target).toEqual({ kind: 'document', documentId: 'doc' });
   expect(result.items[1].id).toBe('cloud:drive:file');
-  expect(result.items[1].detail).toContain('Partial content');
+  expect(result.items[1].detail).toContain('(part of the file)');
   expect(result.warnings).toHaveLength(1);
   await expect(
     searchIndexedContent(

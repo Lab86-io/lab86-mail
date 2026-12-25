@@ -72,7 +72,7 @@ function WorkLogComponent({ rows: inputRows, finished, renderRich }: WorkLogProp
         setOpen(next);
       }}
     >
-      {foldable && !header.running ? (
+      {foldable && (!header.running || !open) ? (
         <StepsTrigger className={header.failed ? 'text-[var(--color-danger)]' : undefined}>
           {header.text}
         </StepsTrigger>

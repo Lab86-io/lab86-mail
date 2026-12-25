@@ -92,7 +92,7 @@ describe('the cards', () => {
     const text = card?.textContent ?? '';
     expect(card?.className).toContain('surface-accent');
     expect(text).toContain(THREAD_OBLIGATION_COPY.kicker);
-    expect(text).toContain('Slack · #release');
+    expect(text).toContain('Slack, #release');
     expect(text).toContain('10:02 AM');
     expect(text).toContain('Asks for the Q3 numbers before the Friday review.');
     expect(text).toContain('Priya named you and asked for the numbers.');

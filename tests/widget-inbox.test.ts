@@ -374,7 +374,12 @@ describe('one-time codes never show', () => {
       })),
       category: byCategory(
         [],
-        [thread('text', code), thread('filed', { smartCategory: { primary: 'main', secondary: ['codes'] } })],
+        [
+          thread('text', code),
+          // The provider can send the code with an entity between the digits.
+          thread('entity', { subject: 'Hello', snippet: 'Your code is 482&nbsp;913' }),
+          thread('filed', { smartCategory: { primary: 'main', secondary: ['codes'] } }),
+        ],
       ),
     });
     const inbox = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);

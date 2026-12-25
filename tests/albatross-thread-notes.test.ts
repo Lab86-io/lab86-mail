@@ -94,7 +94,7 @@ describe('the receipt', () => {
     );
     expect(receipt).toEqual({
       kind: 'read',
-      line: 'Read by Albatross · 2:40 PM',
+      line: 'Read by Albatross, 2:40 PM',
       sendAgain: false,
       readAt: Date.UTC(2026, 9, 8, 14, 40, 0),
     });
@@ -160,7 +160,7 @@ describe('the receipt', () => {
     const began = run({ id: 'run_2', state: 'running', parentRunId: 'run_1', startedAt: NOW - 5_000 });
     expect(noteReceipt(redirect, [stopped, began], { time })).toEqual({
       kind: 'read',
-      line: `${NOTE_RECEIPT_COPY.read} · ${time(NOW - 5_000)}`,
+      line: `${NOTE_RECEIPT_COPY.read}, ${time(NOW - 5_000)}`,
       sendAgain: false,
       readAt: NOW - 5_000,
     });

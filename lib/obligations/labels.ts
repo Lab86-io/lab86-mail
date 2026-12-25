@@ -231,10 +231,10 @@ export function sourceWord(obligation: Pick<ObligationView, 'source'>): string {
   return OBLIGATION_SOURCE_LABELS[obligation.source] ?? OBLIGATION_SOURCE_LABELS.mail;
 }
 
-/** "Slack · #release": the source word, then where in the source when the item names it. */
+/** "Slack, #release": the source word, then where in the source when the item names it. */
 export function sourceWords(obligation: Pick<ObligationView, 'source' | 'sourceLabel'>): string {
   const label = obligation.sourceLabel?.trim();
-  return label ? `${sourceWord(obligation)} · ${label}` : sourceWord(obligation);
+  return label ? `${sourceWord(obligation)}, ${label}` : sourceWord(obligation);
 }
 
 /** "Open in Slack": the quiet link that opens the item in its own app. */

@@ -116,7 +116,7 @@ export function ThreadObligationCard({
     whenLabel(obligation.createdAt, now, timeZone),
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
   const button = 'h-9 px-3.5';
   return (
     <article
@@ -184,7 +184,7 @@ export function ThreadObligationCard({
             <span className="font-medium text-[var(--color-success)]">
               {closeReasonLabel(obligation.closeReason)}
             </span>
-            {' · '}
+            {', '}
             {whenLabel(obligation.closedAt ?? obligation.updatedAt, now, timeZone)}
           </p>
         ) : (

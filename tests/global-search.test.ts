@@ -241,7 +241,7 @@ describe('global search sources', () => {
     expect(cloudFileResult({ ...file, isFolder: true })).toBeNull();
     expect(
       cloudFileResult({ ...file, isFolder: true, webUrl: 'https://drive.google.com/f' })?.detail,
-    ).toContain('Folder');
+    ).toContain('folder');
     expect(
       cloudFileResult({
         ...file,

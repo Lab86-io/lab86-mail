@@ -213,8 +213,8 @@ export function ProofTimeline({
                 ) : null}
                 <p className="mt-1 text-[11.5px] text-[var(--color-text-faint)]">
                   {evidenceSourceLabel(row.sourceKind)}
-                  {ruled ? ' · ruled out' : ''}
-                  {row.limits ? ` · ${row.limits}` : ''}
+                  {ruled ? ', ruled out' : ''}
+                  {row.limits ? `, ${row.limits}` : ''}
                 </p>
               </div>
             </li>

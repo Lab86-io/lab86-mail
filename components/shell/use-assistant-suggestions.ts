@@ -94,7 +94,7 @@ export function useOpenMailSubject(threadId: string | null, account: string | nu
   const read = () => {
     if (!threadId) return null;
     for (const query of cache.findAll({ queryKey: ['thread'] })) {
-      if (!query.queryKey.includes(threadId)) continue;
+      if (!query.queryKey.includes(threadId) || (account && !query.queryKey.includes(account))) continue;
       const subject = (query.state.data as { subject?: unknown } | undefined)?.subject;
       if (typeof subject === 'string' && subject.trim()) return subject.trim();
     }

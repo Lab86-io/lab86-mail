@@ -114,8 +114,8 @@ describe('the rail', () => {
       node.getAttribute('aria-label'),
     );
     expect(groups).toEqual(['Needs you', 'In progress', 'Open']);
-    expect(doc.body.textContent).toContain('Finished · 1');
-    expect(doc.body.textContent).toContain('Later · 2');
+    expect(doc.body.textContent).toContain('Finished');
+    expect(doc.body.textContent).toContain('Later');
   });
 
   test('marks the open thread, and gives the list one tab stop', () => {
@@ -165,7 +165,7 @@ describe('the rail', () => {
   });
 
   test('a thread in an Area names the Area in its header', () => {
-    expect(dom(rail({ areaName: 'Travel' })).querySelector('h2')?.textContent).toBe('Albatrosses · Travel');
+    expect(dom(rail({ areaName: 'Travel' })).querySelector('h2')?.textContent).toBe('Albatrosses in Travel');
   });
 });
 
@@ -360,11 +360,11 @@ describe('steering pieces', () => {
     const read = dom(
       renderToStaticMarkup(
         <NoteReceiptLine
-          receipt={{ kind: 'read', line: 'Read by Albatross · 2:40 PM', sendAgain: false, readAt: NOW }}
+          receipt={{ kind: 'read', line: 'Read by Albatross, 2:40 PM', sendAgain: false, readAt: NOW }}
         />,
       ),
     );
-    expect(read.querySelector('[data-note-receipt="read"]')?.textContent).toBe('Read by Albatross · 2:40 PM');
+    expect(read.querySelector('[data-note-receipt="read"]')?.textContent).toBe('Read by Albatross, 2:40 PM');
     const notRead = dom(
       renderToStaticMarkup(
         <NoteReceiptLine

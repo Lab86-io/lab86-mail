@@ -72,7 +72,13 @@ export function holdsSignInCode(subject: string | undefined, text?: string): boo
   return SHOWS_CODE.some((pattern) => pattern.test(words));
 }
 
-const MAIL_KINDS: ReadonlySet<ItemKind> = new Set(['mail_row', 'mail_open', 'snoozed_mail', 'agent_result']);
+const MAIL_KINDS: ReadonlySet<ItemKind> = new Set([
+  'mail_row',
+  'mail_open',
+  'snoozed_mail',
+  'agent_result',
+  'failed_send',
+]);
 
 /** A sign-in code, or the mail that holds one, in any place that shows it. */
 export function isSecretItem(item: ItemSubject): boolean {

@@ -131,7 +131,7 @@ describe('search, chat uploads and documents keep whole emoji at their caps', ()
         ],
       })) as unknown as typeof fetch;
     const group = await searchIndexedContent('launch', false, undefined, fetcher);
-    expect(group.items[0].detail).toBe(`notion · ${'x'.repeat(199)}`);
+    expect(group.items[0].detail).toBe(`notion: ${'x'.repeat(199)}`);
     expectValidJson(group);
 
     const text = `${across(80_000)} ${HIGH}`;

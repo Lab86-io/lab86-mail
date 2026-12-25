@@ -536,7 +536,7 @@ function PrimarySurface({ view, selectedWorkId }: { view: PrimaryView; selectedW
   switch (view) {
     case 'today':
       return (
-        <SurfaceErrorBoundary surface="Today">
+        <SurfaceErrorBoundary surface="Home">
           <Today />
         </SurfaceErrorBoundary>
       );
@@ -599,7 +599,7 @@ function PrimarySurface({ view, selectedWorkId }: { view: PrimaryView; selectedW
       );
     default:
       return (
-        <SurfaceErrorBoundary surface="Mail">
+        <SurfaceErrorBoundary surface="Inbox">
           <Inbox />
         </SurfaceErrorBoundary>
       );

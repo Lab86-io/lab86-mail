@@ -381,7 +381,12 @@ export async function loadWidgetInbox(
     Boolean(row.accountId && row.threadId) &&
     inInbox(row) &&
     !row.categories.includes('codes') &&
-    !mayShowOneTimeCode({ title: row.subject, detail: row.snippet, from: row.fromAddress });
+    !mayShowOneTimeCode({
+      // The check reads the words that the widget shows: "482&nbsp;910" is a code too.
+      title: decodeMailText(row.subject),
+      detail: decodeMailText(row.snippet),
+      from: row.fromAddress,
+    });
   const mail = read.mail.filter(visible);
   const byKey = new Map(mail.map((row) => [mailSourceKey(row.accountId, row.threadId), row]));
 

@@ -290,7 +290,7 @@ describe('sources (phase 2)', () => {
   test('the source word, the place in the source, and the open link', () => {
     expect(sourceWord(item())).toBe('Mail');
     expect(sourceWord(item({ source: 'atlassian' }))).toBe('Jira');
-    expect(sourceWords(item({ source: 'slack', sourceLabel: '#release' }))).toBe('Slack · #release');
+    expect(sourceWords(item({ source: 'slack', sourceLabel: '#release' }))).toBe('Slack, #release');
     expect(sourceWords(item({ source: 'github', sourceLabel: '  ' }))).toBe('GitHub');
     expect(openInLabel(item({ source: 'bitbucket' }))).toBe('Open in Bitbucket');
   });

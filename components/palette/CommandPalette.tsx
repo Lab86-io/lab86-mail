@@ -297,7 +297,7 @@ function SearchContent({ inputRef, onClose, onNavigate }: SearchContentProps) {
           <span className="block truncate text-[13px] font-medium">{result.title}</span>
           <span className="block truncate text-[11px] text-[var(--color-text-muted)]">
             {result.timestamp && result.target.kind === 'calendar'
-              ? `${new Date(result.timestamp).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · `
+              ? `${new Date(result.timestamp).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}, `
               : ''}
             {result.detail}
           </span>
@@ -517,7 +517,7 @@ function SearchContent({ inputRef, onClose, onNavigate }: SearchContentProps) {
             <>
               {scope === 'all' || scope === 'mail'
                 ? section(
-                    accountFilter.length ? 'Mail · selected accounts' : 'Mail',
+                    accountFilter.length ? 'Mail in the selected accounts' : 'Mail',
                     {
                       ...mail,
                       isFetching:
@@ -676,7 +676,7 @@ function SearchContent({ inputRef, onClose, onNavigate }: SearchContentProps) {
             </button>
           ) : null}
           {scope === 'files' ? (
-            <span className="basis-full">Connected drives and recent Albatross files · searches names</span>
+            <span className="basis-full">Searches the names of files in your drives and in Albatross</span>
           ) : null}
         </div>
       </Command>

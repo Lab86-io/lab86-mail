@@ -13,16 +13,17 @@ export const CHAT_RESTORE_WINDOW_MS = 30 * 60_000;
 type Fetch = typeof fetch;
 let waiting: { id: string; at: number; owner: string | null; answer: Promise<unknown> } | null = null;
 
-const read = (id: string, fetcher: Fetch) =>
-  fetcher(`/api/chats?id=${encodeURIComponent(id)}&validateInbox=1`);
+/** The conversation. A refused read is a failure, so that no error text opens as a chat. */
+async function read(id: string, fetcher: Fetch): Promise<any> {
+  const response = await fetcher(`/api/chats?id=${encodeURIComponent(id)}&validateInbox=1`);
+  if (!response.ok) throw new Error(`The conversation did not load (${response.status}).`);
+  return response.json();
+}
 
 /** Starts the read once. A failed read leaves nothing, so the open asks again. */
 export function preloadChat(id: string | null | undefined, fetcher: Fetch = fetch) {
   if (!id || (waiting?.id === id && Date.now() - waiting.at < KEEP_MS)) return;
-  const answer = read(id, fetcher).then((response) => {
-    if (!response.ok) throw new Error(`The conversation did not load (${response.status}).`);
-    return response.json();
-  });
+  const answer = read(id, fetcher);
   const entry = { id, at: Date.now(), owner: lastSeenOwner(), answer };
   waiting = entry;
   entry.answer.catch(() => {
@@ -34,7 +35,7 @@ export function preloadChat(id: string | null | undefined, fetcher: Fetch = fetc
 export function readChat(id: string, fetcher: Fetch = fetch): Promise<any> {
   const entry = waiting;
   waiting = null;
-  const again = () => read(id, fetcher).then((response) => response.json());
+  const again = () => read(id, fetcher);
   if (entry?.id === id && entry.owner === lastSeenOwner() && Date.now() - entry.at < KEEP_MS)
     return entry.answer.catch(again);
   return again();
