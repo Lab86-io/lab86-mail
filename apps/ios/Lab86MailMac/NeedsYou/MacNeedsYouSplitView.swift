@@ -105,9 +105,9 @@ struct MacNeedsYouSplitView: View {
     // MARK: - The states of the list
 
     @ViewBuilder private var listPane: some View {
-        if !store.loaded, store.isLoading {
+        if !store.isReadable, store.isLoading {
             loadingState
-        } else if !store.loaded, let error = store.loadError {
+        } else if !store.isReadable, let error = store.loadError {
             errorState(error)
         } else {
             list

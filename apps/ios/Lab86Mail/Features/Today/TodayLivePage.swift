@@ -108,7 +108,7 @@ struct TodayLivePage: View {
                 TodayProblemLine(message: "Needs you did not load.", detail: error) {
                     await needsYou.load(environment.backend, force: true)
                 }
-            } else if !needsYou.loaded {
+            } else if !needsYou.isReadable {
                 BriefPlaceholderBars().padding(.vertical, 8)
             }
             TodayNeedsYouSection(

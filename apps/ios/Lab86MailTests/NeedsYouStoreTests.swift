@@ -97,6 +97,114 @@ struct NeedsYouStoreTests {
         #expect(!store.loaded)
     }
 
+    // MARK: - The copy on the device
+
+    private func makeCache() -> NeedsYouCache {
+        NeedsYouCache(directory: FileManager.default.temporaryDirectory.appending(path: "needs-you-\(UUID().uuidString)"))
+    }
+
+    @Test("The page opens on the last list before the server answers")
+    func opensFromTheDevice() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        let at = Date(timeIntervalSince1970: Self.now / 1_000)
+        server.routes[NeedsYouStore.path] = Self.snapshot([
+            Self.row("ob_1", ["why": .string("Asks for one date."), "dueAt": .number(Self.now + 60_000), "url": .string("https://example.com/a")]),
+        ])
+        let defaults = try makeDefaults()
+        let cache = makeCache()
+        let first = NeedsYouStore(defaults: defaults, cache: cache)
+        first.activate(ownerID: "owner-1", now: at)
+        #expect(!first.isReadable)
+        await first.load(server.backend, now: at)
+
+        let next = NeedsYouStore(defaults: defaults, cache: cache)
+        next.activate(ownerID: "owner-1", now: at.addingTimeInterval(3_600))
+        #expect(next.isReadable)
+        // The server has not answered: a push target still waits for it.
+        #expect(!next.loaded)
+        #expect(next.timezone == "America/Los_Angeles")
+        #expect(next.items == first.items)
+        // The stored list is not a fresh read, so the load asks the server.
+        await next.load(server.backend, now: at.addingTimeInterval(3_600))
+        #expect(next.loaded)
+        #expect(server.requests.count == 2)
+    }
+
+    @Test("A code, a secret word, and an excerpt never reach the disk")
+    func secretsStayOffTheDisk() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        let at = Date(timeIntervalSince1970: Self.now / 1_000)
+        server.routes[NeedsYouStore.path] = Self.snapshot([
+            Self.row("ob_code", ["kind": .string("code"), "code": .object(["value": .string("482913")])]),
+            Self.row("ob_word", ["title": .string("Your password reset link")]),
+            Self.row("ob_quote", ["excerpt": .string("Use passcode 771204 to join.")]),
+            Self.row("ob_plain", ["excerpt": .string("Can you confirm Thursday?")]),
+        ])
+        let cache = makeCache()
+        let store = NeedsYouStore(defaults: try makeDefaults(), cache: cache)
+        store.activate(ownerID: "owner-1", now: at)
+        await store.load(server.backend, now: at)
+        #expect(store.items.count == 4)
+
+        let copy = try #require(cache.load(owner: "owner-1", now: at))
+        #expect(copy.items.map(\.id) == ["ob_plain"])
+        let file = try #require(try FileManager.default.contentsOfDirectory(at: cache.directory, includingPropertiesForKeys: nil).first)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for secret in ["482913", "771204", "password", "Thursday"] { #expect(!text.contains(secret)) }
+    }
+
+    @Test("One owner never sees another owner's list, and sign-out removes it")
+    func theCopyBelongsToOneOwner() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        server.routes[NeedsYouStore.path] = Self.snapshot([Self.row("ob_1")])
+        let defaults = try makeDefaults()
+        defaults.set(true, forKey: NeedsYouStore.cacheKey(ownerID: "owner-2"))
+        let cache = makeCache()
+        let store = NeedsYouStore(defaults: defaults, cache: cache)
+        store.activate(ownerID: "owner-1")
+        await store.load(server.backend)
+        store.activate(ownerID: "owner-2")
+        #expect(!store.isReadable)
+        store.activate(ownerID: "owner-1")
+        #expect(store.isReadable)
+
+        store.forget()
+        #expect(!store.isReadable)
+        #expect(cache.load(owner: "owner-1") == nil)
+        // The product cache removes the list too, so each way out is covered.
+        store.activate(ownerID: "owner-1")
+        await store.load(server.backend, force: true)
+        #expect(cache.load(owner: "owner-1") != nil)
+        try await ProductCache(directory: cache.directory).remove(owner: "owner-1")
+        #expect(cache.load(owner: "owner-1") == nil)
+    }
+
+    @Test("A closed row stays closed in the copy, and an old or empty list is not kept")
+    func theCopyFollowsTheList() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        let at = Date(timeIntervalSince1970: Self.now / 1_000)
+        server.routes[NeedsYouStore.path] = Self.snapshot([Self.row("ob_1")])
+        server.routes[NeedsYouStore.actionPath(id: "ob_1")] = .object([
+            "obligation": Self.row("ob_1", ["state": .string("done"), "closedAt": .number(Self.now)]),
+        ])
+        let cache = makeCache()
+        let store = NeedsYouStore(defaults: try makeDefaults(), cache: cache)
+        store.activate(ownerID: "owner-1", now: at)
+        await store.load(server.backend, now: at)
+        #expect(await store.act(.done, on: "ob_1", transport: server.backend, now: at))
+        #expect(cache.load(owner: "owner-1")?.items.first?.state == .done)
+
+        let snapshot = try #require(store.snapshot)
+        cache.save(snapshot, owner: "owner-1", now: at)
+        #expect(cache.load(owner: "owner-1", now: at.addingTimeInterval(NeedsYouCache.maxAge + 1)) == nil)
+        store.apply(NeedsYouSnapshot(enabled: true, timezone: "America/Los_Angeles", items: []), now: at)
+        #expect(cache.load(owner: "owner-1", now: at) == nil)
+    }
+
     @Test("A failed read keeps the error and the page can retry")
     func loadError() async throws {
         let server = StubBackendServer()

@@ -87,21 +87,24 @@ struct MacShellView: View {
         }
         .task {
             let ownerID = environment.sessionStore.ownerID
-            _ = await environment.flushCommandOutbox(ownerID: ownerID)
-            if let ownerID {
-                _ = await environment.refreshAccounts(ownerID: ownerID)
-            }
+            // The outbox drain, the account read, and the Needs you read run
+            // beside the bootstrap, the same as on the phone: the bootstrap
+            // paints the last content from this Mac before any answer.
+            async let outbox: Bool = environment.flushCommandOutbox(ownerID: ownerID)
+            async let accounts: Bool = Self.refreshAccounts(environment, ownerID: ownerID)
+            environment.needsYou.activate(ownerID: ownerID)
+            async let needsYou: Void = environment.needsYou.load(environment.backend)
             await environment.store.bootstrap(cacheOwner: ownerID)
+            _ = await (outbox, accounts)
             await environment.notifications.refreshAuthorizationStatus()
             await environment.notifications.retryPendingTextResponses()
             // The cached flag decides where a push tap goes before the first
             // Needs you read lands (phase 5).
-            environment.needsYou.activate(ownerID: ownerID)
             environment.navigation.needsYouEnabled = environment.needsYou.isEnabled
             environment.navigation.consumeAppIntentRequests()
             await ShellNotificationActions.consumePendingMailAction(environment: environment)
             await environment.pendingSends.reconcile(ownerID: environment.sessionStore.ownerID)
-            await environment.needsYou.load(environment.backend)
+            await needsYou
             environment.navigation.needsYouEnabled = environment.needsYou.isEnabled
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -188,6 +191,11 @@ struct MacShellView: View {
         } message: {
             Text(environment.pendingSends.errorMessage ?? "Albatross will check again.")
         }
+    }
+
+    private static func refreshAccounts(_ environment: AppEnvironment, ownerID: String?) async -> Bool {
+        guard let ownerID else { return true }
+        return await environment.refreshAccounts(ownerID: ownerID)
     }
 
     /// ⌥⌘↓, ⌥⌘↑, ⌥⌘↩: the rows the source list shows now, under its filter,
