@@ -165,12 +165,17 @@ describe('the frame of the app before its code', () => {
 
   test('a wait in another place does not take away the first 300 ms', () => {
     const original = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle };
+    // Another test file can leave `document` read-only, so it is defined and not assigned.
+    const put = (values: Record<string, unknown>) => {
+      for (const [name, value] of Object.entries(values))
+        Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    };
     const other = {
       checkVisibility: () => true,
       opacity: '1',
       firstElementChild: { getAnimations: () => [{ currentTime: 900 }] },
     };
-    Object.assign(globalThis, {
+    put({
       document: { querySelectorAll: () => [other] },
       getComputedStyle: (element: unknown) => element,
       IS_REACT_ACT_ENVIRONMENT: true,
@@ -197,7 +202,7 @@ describe('the frame of the app before its code', () => {
       expect(next['data-waiting']).toBe('continued');
       expect(next.style).toEqual({ '--waiting-from': '-900ms' });
     } finally {
-      Object.assign(globalThis, original);
+      put(original);
     }
   });
 

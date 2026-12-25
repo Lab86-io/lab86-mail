@@ -32,11 +32,9 @@ const rows: FrameRow[] = [
   { lead: 'Sam Ode', text: 'Lunch on Friday', side: '8:00 AM', account: 'acct_1', threadId: 'thread_2' },
 ];
 
-const original = {
-  window: globalThis.window,
-  document: globalThis.document,
-  localStorage: globalThis.localStorage,
-};
+// Another test file can leave one of these read-only, so they are defined and not assigned.
+const PAGE_GLOBALS = ['window', 'document', 'localStorage'] as const;
+const original = PAGE_GLOBALS.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 let dom: JSDOM;
 
 /** A page load for `userId`, with the frame and then the script, as the server sends them. */
@@ -47,11 +45,9 @@ function loadPage(userId: string | null, saved = new Map<string, string>()) {
     runScripts: 'outside-only',
   });
   for (const [key, value] of saved) dom.window.localStorage.setItem(key, value);
-  Object.assign(globalThis, {
-    window: dom.window,
-    document: dom.window.document,
-    localStorage: dom.window.localStorage,
-  });
+  const page = { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage };
+  for (const name of PAGE_GLOBALS)
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: page[name] });
   dom.window.eval(frameRowsScript(userId));
 }
 const disk = () => new Map(Object.entries({ ...dom.window.localStorage }) as Array<[string, string]>);
@@ -82,7 +78,11 @@ beforeAll(() => {
 beforeEach(() => loadPage(null));
 afterEach(() => forgetLastSeen());
 afterAll(() => {
-  Object.assign(globalThis, original);
+  PAGE_GLOBALS.forEach((name, index) => {
+    const before = original[index];
+    if (before) Object.defineProperty(globalThis, name, before);
+    else delete (globalThis as Record<string, unknown>)[name];
+  });
 });
 
 describe('the words of the last visit in the first paint', () => {
