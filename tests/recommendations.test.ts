@@ -354,6 +354,43 @@ describe('the item that a source opens', () => {
     expect(open('Can you put the logo at the top by Friday?').dueAt).toBe(at('2026-11-13T23:59') + 59_999);
   });
 
+  test('the line of an own promise says who made it', () => {
+    const own = (body: string) =>
+      mailObligations(
+        assessment({
+          obligations: [
+            { kind: 'action', probability: 0.95, evidence: { messageId: 'm1', text: body } },
+          ] as any,
+          meaningfulChange: false,
+        }),
+        {
+          accountId: 'acct',
+          threadId: 't1',
+          subject: 'The quote',
+          messages: [
+            {
+              id: 'm1',
+              from: owner,
+              to: 'Ada Example <ada@example.test>',
+              subject: 'The quote',
+              body,
+              date: NOW,
+            },
+          ],
+          selfAddresses: [owner],
+        },
+        { vipSenders: [], timezone: TZ },
+        NOW,
+      )[0];
+    expect(own("Thanks. I'll send you the signed quote by tomorrow.")).toMatchObject({
+      title: "You promised: “I'll send you the signed quote by tomorrow”",
+      asker: 'Ada Example',
+      dueAt: at('2026-11-11T23:59') + 59_999,
+    });
+    // An own request is no promise.
+    expect(own('Please send the signed copy back.').title).toBe('Please send the signed copy back.');
+  });
+
   test('a limit in a later message cites that message', () => {
     const thread = (bodies: string[]) =>
       mailObligations(
@@ -489,7 +526,11 @@ describe('one recommendation', () => {
     expect(why(3, NOW - 12 * DAY)).toBe('Ada Example asked 3 times since October 29.');
   });
   test('a promise, a wait, a review, and a failed check each say what they are', () => {
-    const promise = item({ kind: 'action', title: 'I will send the quote.' }, { promise: true }, NOW - DAY);
+    const promise = item(
+      { kind: 'action', title: 'You promised: “I will send the quote”' },
+      { promise: true },
+      NOW - DAY,
+    );
     const late = item(
       { kind: 'waiting', title: 'I will send it by Friday.', dueAt: at('2026-11-06T23:59') },
       { dueText: 'by Friday' },
@@ -505,7 +546,7 @@ describe('one recommendation', () => {
     );
     const picks = run([promise, late, review, checks]);
     expect(picks.get(promise.view.id)).toMatchObject({
-      what: 'Your promise to Ada Example: “I will send the quote.”',
+      what: 'You promised Ada Example: “I will send the quote”',
       why: 'You wrote this yesterday.',
       step: { kind: 'open_thread' },
     });

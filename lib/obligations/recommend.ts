@@ -15,7 +15,14 @@ import {
   type RecommendedStep,
 } from './contract';
 import { localDate, usableZone, ymd } from './evidence';
-import { type CalendarEventFacts, clip, otherPeople, ownParticipant, type RowEvidence } from './rules';
+import {
+  type CalendarEventFacts,
+  clip,
+  otherPeople,
+  ownParticipant,
+  PROMISED,
+  type RowEvidence,
+} from './rules';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -740,7 +747,8 @@ function groupMatters(all: Judged[]): Judged[][] {
 
 function whatLine({ view, evidence }: Judged): string {
   if (view.kind === 'waiting') return clip(`Follow up with ${view.asker}: “${view.title}”`, WHAT_CHARS);
-  if (evidence.promise) return clip(`Your promise to ${view.asker}: “${view.title}”`, WHAT_CHARS);
+  // The line stands alone here, so it names the person too.
+  if (evidence.promise) return clip(view.title.replace(PROMISED, `${PROMISED} ${view.asker}`), WHAT_CHARS);
   return clip(view.title, WHAT_CHARS);
 }
 

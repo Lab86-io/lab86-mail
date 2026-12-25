@@ -107,6 +107,9 @@ export interface RowEvidence {
   refs?: string[];
 }
 
+/** The start of the line of a promise that the user made. */
+export const PROMISED = 'You promised';
+
 /** One obligation that a thread wants, before it is stored. */
 export interface WantedObligation {
   evidence?: RowEvidence;
@@ -687,9 +690,14 @@ export function mailObligations(
     const { asker, askerAddress } = askerOf(message, self);
     const words = mailEvidence(kind, evidence.text, message, facts, self, settings.timezone, now);
     const excerpt = clip(ownText(evidence.text) || evidence.text, EXCERPT_CHARS);
+    const line = requestLine(evidence.text, kind) ?? fallbackTitle(kind, facts.subject);
     return {
       kind,
-      title: requestLine(evidence.text, kind) ?? fallbackTitle(kind, facts.subject),
+      // The row names the other person, so without these words the promise reads as theirs.
+      title:
+        words.evidence.promise && PROMISE_CUE.test(line)
+          ? `${PROMISED}: “${clip(line.replace(/\.$/, ''), TITLE_CHARS - 20)}”`
+          : line,
       asker,
       ...(askerAddress ? { askerAddress } : {}),
       why: whyLine(kind, asker, assessment.subjectKind),
