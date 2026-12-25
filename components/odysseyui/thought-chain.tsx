@@ -3,10 +3,10 @@
 // Adapted from Odyssey UI; see README.md for upstream source and local changes.
 
 import { useControllableState } from '@radix-ui/react-use-controllable-state';
-import { Check, ChevronDown, Circle, CircleAlert, Loader2 } from 'lucide-react';
+import { Check, ChevronDown, Circle, CircleAlert } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import React, { createContext, useContext } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { RevealDot } from '@/components/ai-elements/reveal-dot';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
 import { ShimmerText } from './text-shimmer';
@@ -22,49 +22,19 @@ type StepContextType = {
 
 const StepContext = createContext<StepContextType | null>(null);
 
-const statusStyles: Record<Status, { label: string; line: string; badge: string }> = {
-  failed: { label: 'text-[var(--color-danger)]', line: 'bg-[var(--color-danger)]/30', badge: '' },
-  done: {
-    label: 'text-muted-foreground',
-    line: 'bg-[var(--color-success)]/30',
-    badge: '',
-  },
-  active: {
-    label: 'text-foreground',
-    line: 'bg-[var(--color-accent)]/25',
-    badge: 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]',
-  },
-  pending: {
-    label: 'text-muted-foreground',
-    line: 'bg-border',
-    badge: '',
-  },
+const labelStyles: Record<Status, string> = {
+  failed: 'text-[var(--color-danger)]',
+  done: 'text-muted-foreground',
+  active: 'text-foreground',
+  pending: 'text-muted-foreground',
 };
 
+/** One small mark per step. A list of many steps stays quiet. */
 function StatusIcon({ status }: { status: Status }) {
-  const reduceMotion = useReducedMotion();
-  if (status === 'failed') return <CircleAlert className="size-4 text-[var(--color-danger)]" />;
-  if (status === 'done') {
-    return (
-      <span className="flex size-5 items-center justify-center rounded-full bg-[var(--color-success)]">
-        <Check className="size-3 text-[var(--color-success-foreground)]" strokeWidth={3} />
-      </span>
-    );
-  }
-
-  if (status === 'active') {
-    return (
-      <motion.span
-        animate={reduceMotion ? undefined : { rotate: 360 }}
-        transition={{ repeat: Infinity, duration: 0.75, ease: 'linear' }}
-        className="flex size-5 items-center justify-center"
-      >
-        <Loader2 className="size-5 text-[var(--color-accent)]" />
-      </motion.span>
-    );
-  }
-
-  return <Circle className="size-5 text-muted-foreground" />;
+  if (status === 'failed') return <CircleAlert className="size-3.5 text-[var(--color-danger)]" />;
+  if (status === 'done') return <Check className="size-3.5 text-[var(--color-success)]" strokeWidth={2.5} />;
+  if (status === 'active') return <RevealDot />;
+  return <Circle className="size-2 text-muted-foreground" />;
 }
 
 export function ThoughtChain({ children, ...props }: React.ComponentProps<'div'>) {
@@ -104,7 +74,6 @@ export function ThoughtChainStep({
     defaultProp: defaultOpen,
     onChange: onOpenChange,
   });
-  const styles = statusStyles[status];
 
   return (
     <StepContext.Provider value={{ open, setOpen, status }}>
@@ -116,16 +85,11 @@ export function ThoughtChainStep({
         className={className}
         {...props}
       >
-        <div className="flex min-w-0 gap-2.5">
-          <div className="flex shrink-0 flex-col items-center">
-            <span className="mt-0.5">
-              <StatusIcon status={status} />
-            </span>
-
-            {!_isLast && <span className={cn('mt-1.5 min-h-5 w-0.5 flex-1 rounded-sm', styles.line)} />}
-          </div>
-
-          <div className="min-w-0 flex-1 pb-2">{children}</div>
+        <div className="flex min-w-0 gap-2">
+          <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+            <StatusIcon status={status} />
+          </span>
+          <div className={cn('min-w-0 flex-1', !_isLast && 'pb-1.5')}>{children}</div>
         </div>
       </Collapsible>
     </StepContext.Provider>
@@ -141,14 +105,13 @@ export function ThoughtChainTrigger({
 }) {
   const reduceMotion = useReducedMotion();
   const { open, status } = useContext(StepContext)!;
-  const styles = statusStyles[status];
 
   return (
     <CollapsibleTrigger
       disabled={!expandable}
-      className="flex w-full min-w-0 cursor-pointer select-none flex-wrap items-center gap-1.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
+      className="flex min-h-5 w-full min-w-0 cursor-pointer select-none flex-wrap items-center gap-1.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
     >
-      <span className={cn('min-w-0 break-words text-[12px] font-medium', styles.label)}>
+      <span className={cn('min-w-0 break-words text-[13px] leading-5', labelStyles[status])}>
         {status === 'active' ? (
           typeof children === 'string' ? (
             <ShimmerText text={children} />
@@ -170,14 +133,8 @@ export function ThoughtChainTrigger({
         </motion.span>
       )}
       <span className="sr-only">
-        {status === 'done' ? 'Done' : status === 'failed' ? 'Failed' : status === 'pending' ? 'Pending' : ''}
+        {{ done: 'Done', failed: 'Failed', pending: 'Pending', active: 'In progress' }[status]}
       </span>
-
-      {status === 'active' && (
-        <Badge variant="outline" className={cn(styles.badge, 'border-[var(--color-accent)]/30')}>
-          In progress
-        </Badge>
-      )}
     </CollapsibleTrigger>
   );
 }

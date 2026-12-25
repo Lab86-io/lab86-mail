@@ -18,7 +18,7 @@ import {
   holdTitleFromText,
 } from '../components/shell/HoldLanding';
 import { HOLD_THIS_KEPT, HOLD_THIS_LABEL, HoldThisControl } from '../components/shell/HoldThisControl';
-import { nextChipRoute, RouteChip, routeChipLabel } from '../components/shell/RouteChip';
+import { chipRoutes, nextChipRoute, RouteChip, routeChipLabel } from '../components/shell/RouteChip';
 import { type RoutePrediction, useRoutePrediction } from '../components/shell/useRoutePrediction';
 import {
   HOLD_ERROR,
@@ -456,25 +456,37 @@ describe('the route prediction', () => {
 /* ------------------------------------------------------------------ */
 
 describe('the route chip', () => {
-  test('one word, the route color, a border when locked, dim when pending or blank', () => {
-    const ask = renderToStaticMarkup(<RouteChip route="ask" />);
-    expect(ask).toContain('>Ask<');
-    expect(ask).toContain('--color-accent-soft');
-    expect(ask).toContain('border-transparent');
+  test('both words show, and the mark stands under the current one', () => {
+    const ask = renderToStaticMarkup(<RouteChip route="ask" routes={chipRoutes(false)} />);
+    expect(ask).toContain('data-route="ask"');
+    expect(ask).toContain('--route-count:2;--route-index:0');
+    expect(ask).toMatch(/data-on="true"[^>]*>Ask</);
+    expect(ask).toMatch(/class="route-switch__word">Hold</);
     expect(ask).not.toContain('<svg');
 
-    const hold = renderToStaticMarkup(<RouteChip route="hold" locked pending />);
-    expect(hold).toContain('>Hold<');
-    expect(hold).toContain('--color-accent-2-soft');
-    expect(hold).toContain('border-[var(--color-accent-2)]');
-    expect(hold).toContain('opacity-70');
+    const hold = renderToStaticMarkup(<RouteChip route="hold" routes={chipRoutes(false)} locked pending />);
+    expect(hold).toContain('--route-index:1');
+    expect(hold).toMatch(/data-on="true"[^>]*>Hold</);
+    expect(hold).toContain('data-pending="true"');
     expect(hold).toContain('data-locked="true"');
 
     const blank = renderToStaticMarkup(<RouteChip route="ask" disabled />);
-    expect(blank).toContain('opacity-55');
+    expect(blank).toContain('--route-count:1');
     expect(blank).toContain('aria-disabled="true"');
     expect(routeChipLabel('hold', false)).toBe('Route: Hold. Press Tab to change it.');
     expect(routeChipLabel('ask', true)).toBe('Route: Ask');
+  });
+
+  test('the switch says what Enter does, in the order of Tab', () => {
+    expect(chipRoutes(true)).toEqual(['run', 'ask', 'hold']);
+    for (const hasRun of [true, false]) {
+      const order = chipRoutes(hasRun);
+      for (const [index, route] of order.entries())
+        expect(nextChipRoute(route, hasRun)).toBe(order[(index + 1) % order.length]);
+    }
+    expect(renderToStaticMarkup(<RouteChip route="hold" />)).toContain(
+      'title="Hold: Albatross keeps this as work. Tab changes it."',
+    );
   });
 
   test('a click flips, unless the field is blank', async () => {
@@ -1273,10 +1285,10 @@ describe('the Run route in a thread (docs/albatross-threads.md, one control in t
   });
 
   test('the chip reads Run in the run voice, with the same lock and label rules', () => {
-    const run = renderToStaticMarkup(<RouteChip route="run" locked />);
-    expect(run).toContain('>Run<');
+    const run = renderToStaticMarkup(<RouteChip route="run" routes={chipRoutes(true)} locked />);
+    expect(run).toMatch(/data-on="true"[^>]*>Run</);
     expect(run).toContain('data-route="run"');
-    expect(run).toContain('var(--color-accent-2)');
+    expect(run).toContain('--route-count:3;--route-index:0');
     expect(routeChipLabel('run', false)).toBe('Route: Run. Press Tab to change it.');
   });
 });

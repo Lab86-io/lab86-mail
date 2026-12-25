@@ -937,10 +937,47 @@ function composeSentences(running: string): SentenceBuilder {
   };
 }
 
+/** The verbs in tool names, so a tool without its own sentence still reads as one. */
+const TOOL_VERBS: Record<string, readonly [running: string, done: string]> = {
+  get: ['Reading', 'Read'],
+  read: ['Reading', 'Read'],
+  list: ['Reading', 'Read'],
+  search: ['Searching', 'Searched'],
+  count: ['Counting', 'Counted'],
+  find: ['Finding', 'Found'],
+  create: ['Creating', 'Created'],
+  add: ['Adding', 'Added'],
+  update: ['Updating', 'Updated'],
+  edit: ['Editing', 'Edited'],
+  rename: ['Renaming', 'Renamed'],
+  save: ['Saving', 'Saved'],
+  delete: ['Deleting', 'Deleted'],
+  remove: ['Removing', 'Removed'],
+  restore: ['Restoring', 'Restored'],
+  resolve: ['Closing', 'Closed'],
+  dismiss: ['Dismissing', 'Dismissed'],
+  apply: ['Applying', 'Applied'],
+  move: ['Moving', 'Moved'],
+  record: ['Recording', 'Recorded'],
+  open: ['Opening', 'Opened'],
+  preview: ['Preparing', 'Prepared'],
+};
+
 function genericSentences(toolName: string, output: Record<string, unknown>): ToolSentences {
   const human = humanToolName(toolName);
   const n = resultCount(output);
   const capitalized = human.charAt(0).toUpperCase() + human.slice(1);
+  const words = human.split(' ');
+  const at = words.findIndex((word) => word in TOOL_VERBS);
+  const object = words.filter((_, index) => index !== at).join(' ');
+  if (at >= 0 && object) {
+    const [running, done] = TOOL_VERBS[words[at]];
+    return {
+      running: `${running} ${object}`,
+      done: n != null ? `${done} ${object} — ${n} result${n === 1 ? '' : 's'}` : `${done} ${object}`,
+      failed: `${running} ${object} failed`,
+    };
+  }
   return {
     running: `Running ${human}`,
     done: n != null ? `Finished ${human} — ${n} result${n === 1 ? '' : 's'}` : `Finished ${human}`,

@@ -186,7 +186,8 @@ describe('Odyssey chat integration', () => {
     await act(async () => {
       tree = create(<WorkLog rows={segment.rows} finished={false} />);
     });
-    expect(tree.root.findAllByProps({ 'data-status': 'active' }).length).toBeGreaterThan(0);
+    // The step that runs now is the companion's line, so the log does not repeat it.
+    expect(tree.toJSON()).toBeNull();
     await act(async () => {
       tree.update(<WorkLog rows={segment.rows} finished />);
     });

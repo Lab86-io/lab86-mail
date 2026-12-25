@@ -1,11 +1,9 @@
 'use client';
 
 import { Search } from 'lucide-react';
-import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
-import { CAPTURE_BUTTON_LABEL } from '@/components/albatross/IntentCapture';
+import { useState } from 'react';
+import { Companion, useCompanionPose } from '@/components/companion/Companion';
 import { buttonVariants } from '@/components/ui/button';
-import { LetterSwap } from '@/components/ui/letter-swap';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 import './assistant-workspace.css';
@@ -51,134 +49,50 @@ export function RailPrimaryActions({
 /** The launcher's accessible name never changes, whatever phrase is showing. */
 export const ASSISTANT_LAUNCHER_NAME = 'Ask Albatross or get this off my mind';
 
-/** Idle phrases. Each is an invitation about the next action, never a claim
- * about the person's state of mind or what is in their inbox. The first is
- * the capture vocabulary the rest of the product uses. */
-export const ASSISTANT_LAUNCHER_PHRASES: readonly string[] = [
-  CAPTURE_BUTTON_LABEL,
-  'One thing at a time',
-  'Where do we start?',
-  'Ask, or hold a thought',
-];
-
-export const ASSISTANT_LAUNCHER_ROTATE_MS = 7000;
-
-/** The next phrase index: advances only when the launcher is genuinely idle
- * (not hovered, not focused, window visible, motion allowed). */
-export function nextLauncherPhrase(
-  index: number,
-  state: { idle: boolean; reduceMotion: boolean; count?: number },
-): number {
-  const count = state.count ?? ASSISTANT_LAUNCHER_PHRASES.length;
-  if (count <= 1 || !state.idle || state.reduceMotion) return index;
-  return (index + 1) % count;
-}
-
-function subscribeReducedMotion(onChange: () => void) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
-  const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-  query.addEventListener?.('change', onChange);
-  return () => query.removeEventListener?.('change', onChange);
-}
-
-function readReducedMotion() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-function usePrefersReducedMotion() {
-  // Server and first client paint agree on "no preference"; the real value
-  // lands in an effect so hydration never mismatches.
-  const [reduce, setReduce] = useState(false);
-  useEffect(() => {
-    const sync = () => setReduce(readReducedMotion());
-    sync();
-    return subscribeReducedMotion(sync);
-  }, []);
-  return reduce;
-}
-
-function useDocumentVisible() {
-  const [visible, setVisible] = useState(true);
-  useEffect(() => {
-    const sync = () => setVisible(document.visibilityState !== 'hidden');
-    sync();
-    document.addEventListener('visibilitychange', sync);
-    return () => document.removeEventListener('visibilitychange', sync);
-  }, []);
-  return visible;
-}
-
-/** One floating door for both Ask and Hold. `onOpen` semantics are unchanged:
- * the shell decides what the panel shows. `context` is an optional visible
- * eyebrow (e.g. the attached Area) and never changes the accessible name.
- * `rotateMs` exists for previews and tests. */
+/** One floating door for both Ask and Hold. The companion waits on it.
+ * `line` is what Albatross does now, or that an answer waits; it replaces the
+ * one word and never changes the accessible name. */
 export function AssistantLauncher({
   placement,
   shortcut,
+  line = '',
+  working = false,
   onOpen,
-  context,
-  phrases = ASSISTANT_LAUNCHER_PHRASES,
-  rotateMs = ASSISTANT_LAUNCHER_ROTATE_MS,
 }: {
   placement: 'stacked' | 'corner';
   shortcut: string;
-  onOpen: (phrase: string) => void;
-  context?: string;
-  phrases?: readonly string[];
-  rotateMs?: number;
+  line?: string;
+  working?: boolean;
+  onOpen: () => void;
 }) {
-  const reduceMotion = usePrefersReducedMotion();
-  const documentVisible = useDocumentVisible();
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [phraseIndex, setPhraseIndex] = useState(0);
-  const idle = documentVisible && !hovered && !focused;
-  const rotating = idle && !reduceMotion && phrases.length > 1;
-
-  // A new page starts with its primary invitation without remounting the focused button.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: phrase identity intentionally resets the rotation.
-  useEffect(() => setPhraseIndex(0), [phrases]);
-
-  useEffect(() => {
-    if (!rotating) return;
-    const timer = window.setInterval(
-      () => {
-        setPhraseIndex((index) =>
-          nextLauncherPhrase(index, { idle: true, reduceMotion: false, count: phrases.length }),
-        );
-      },
-      Math.max(250, rotateMs),
-    );
-    return () => window.clearInterval(timer);
-  }, [rotating, rotateMs, phrases.length]);
-
+  const [near, setNear] = useState(false);
+  const pose = useCompanionPose({ working, listening: near });
   return (
-    <motion.button
+    <button
       type="button"
-      onClick={() => onOpen(phrases[phraseIndex % phrases.length])}
-      layout={reduceMotion ? false : 'size'}
-      transition={{ duration: 0.2, ease: 'easeOut' }}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
+      onClick={onOpen}
+      onPointerEnter={() => setNear(true)}
+      onPointerLeave={() => setNear(false)}
+      onFocus={() => setNear(true)}
+      onBlur={() => setNear(false)}
       title={`${ASSISTANT_LAUNCHER_NAME} (${shortcut})`}
       aria-label={ASSISTANT_LAUNCHER_NAME}
+      aria-describedby={line ? 'assistant-launcher-line' : undefined}
       aria-keyshortcuts="Meta+K Control+K"
       data-assistant-launcher=""
       data-placement={placement}
-      data-rotating={rotating ? 'true' : 'false'}
-      data-phrase={phraseIndex}
+      data-working={working ? 'true' : 'false'}
       className="assistant-launcher"
     >
-      <kbd className="control-key assistant-launcher__key shell-key-hint" aria-hidden>
-        {shortcut}
-      </kbd>
-      <span className="assistant-launcher__copy" aria-hidden>
-        <span className="assistant-launcher__eyebrow">{context || 'Ask Albatross'}</span>
-        <LetterSwap phrases={phrases} index={phraseIndex % phrases.length} reduceMotion={reduceMotion} />
+      <Companion pose={pose} size={32} progress={0.35} />
+      <span id="assistant-launcher-line" className="assistant-launcher__copy">
+        {line || 'Ask'}
       </span>
-    </motion.button>
+      {line ? null : (
+        <kbd className="control-key assistant-launcher__key shell-key-hint" aria-hidden>
+          {shortcut}
+        </kbd>
+      )}
+    </button>
   );
 }

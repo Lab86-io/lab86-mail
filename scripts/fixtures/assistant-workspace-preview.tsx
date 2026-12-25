@@ -20,7 +20,6 @@ import { TooltipProvider } from '../../components/ui/tooltip';
 
 const params = new URLSearchParams(location.search);
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark');
-const rotateMs = Number(params.get('rotate')) || undefined;
 
 declare global {
   interface Window {
@@ -263,14 +262,7 @@ function Preview() {
               <SyntheticPage />
             </div>
           </AssistantWorkspace>
-          {open ? null : (
-            <AssistantLauncher
-              placement="corner"
-              shortcut="⌘K"
-              onOpen={() => setOpen(true)}
-              rotateMs={rotateMs}
-            />
-          )}
+          {open ? null : <AssistantLauncher placement="corner" shortcut="⌘K" onOpen={() => setOpen(true)} />}
         </main>
       </div>
     </TooltipProvider>

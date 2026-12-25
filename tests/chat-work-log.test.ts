@@ -80,7 +80,7 @@ describe('chat work log', () => {
     if (segment.kind !== 'work-log') throw new Error('Expected work log');
     expect(shouldCollapseWorkLog(segment.rows, false)).toBe(false);
     expect(shouldCollapseWorkLog(segment.rows, true)).toBe(true);
-    expect(workLogHeader(segment.rows, true, 6000).text).toBe('Did 3 things · 6s');
+    expect(workLogHeader(segment.rows, true, 6000).text).toBe('Did 3 things in 6s');
     segment.rows[0].state = 'running';
     expect(workLogHeader(segment.rows, false).text).toBe('Working');
     segment.rows[0].state = 'failed';

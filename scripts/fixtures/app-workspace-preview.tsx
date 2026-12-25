@@ -11,6 +11,7 @@ import { ThemeProvider } from '../../components/shell/ThemeProvider';
 import { useClientStore } from '../../lib/client-state';
 import { AlbatrossStylesPreview } from './albatross-styles-preview';
 import {
+  previewCapabilities,
   previewFiles,
   previewNarrative,
   previewQueryResults,
@@ -52,8 +53,13 @@ const items = Array.from({ length: 40 }, (_, index) => ({
   manualAgent: (window as any).workspacePreview?.manualAgent ?? false,
   state: () => useClientStore.getState(),
   emitAgent: (event: unknown) => agentStream?.enqueue(encodeEvent(event)),
+  failAgent: (message: string) => {
+    agentStream?.error(new Error(message));
+    agentStream = null;
+  },
   finishAgent: () => {
-    agentStream?.enqueue(encodeEvent({ type: 'text-end', id: 'synthetic-text' }));
+    if ((window as any).workspacePreview.manualAgent !== 'silent')
+      agentStream?.enqueue(encodeEvent({ type: 'text-end', id: 'synthetic-text' }));
     agentStream?.enqueue(encodeEvent({ type: 'finish', finishReason: 'stop' }));
     agentStream?.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
     agentStream?.close();
@@ -74,7 +80,9 @@ globalThis.fetch = (async (input, init) => {
       new ReadableStream<Uint8Array>({
         start(controller) {
           agentStream = controller;
-          controller.enqueue(encodeEvent({ type: 'start', messageId: 'synthetic-assistant' }));
+          controller.enqueue(encodeEvent({ type: 'start', messageId: `synthetic-${requests.length}` }));
+          // 'silent': the script that drives the preview sends every event itself.
+          if ((window as any).workspacePreview.manualAgent === 'silent') return;
           controller.enqueue(encodeEvent({ type: 'text-start', id: 'synthetic-text' }));
           controller.enqueue(
             encodeEvent({
@@ -147,6 +155,8 @@ globalThis.fetch = (async (input, init) => {
     return Response.json({ ok: true, result: { items } });
   if (url.pathname === '/api/tools/list_smart_labels')
     return Response.json({ ok: true, result: { custom: [] } });
+  if (url.pathname === '/api/capabilities')
+    return Response.json({ ok: true, capabilities: previewCapabilities });
   if (url.pathname === '/api/nylas/status') return Response.json({ accounts: [account] });
   if (url.pathname === '/api/chats') {
     if (url.searchParams.get('id') === 'style-chat')

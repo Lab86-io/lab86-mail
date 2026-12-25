@@ -167,3 +167,25 @@ export const previewFiles: (CloudFileItem & { documentId: string; documentKind: 
   modifiedAt: Date.now() - index * 86_400_000,
   owner: 'Local preview',
 }));
+
+/** What GET /api/capabilities answers for the fictional user. */
+export const previewCapabilities = [
+  {
+    id: 'draft-reply',
+    group: 'write',
+    label: 'Draft my reply to Maya Chen',
+    prompt: 'Draft my reply to Maya Chen about “Photography dates”. Show me the draft and do not send it.',
+  },
+  {
+    id: 'prepare-meeting',
+    group: 'plan',
+    label: 'Get me ready for “North House review” at 2:00 PM',
+    prompt: 'Get me ready for “North House review” at 2:00 PM. Who comes, and what do I owe them?',
+  },
+  {
+    id: 'watch-reply',
+    group: 'delegate',
+    label: 'Tell me when Leo Park answers',
+    prompt: 'Watch for the reply from Leo Park about “Opening night guest list” and tell me when it arrives.',
+  },
+].map(({ prompt, ...row }) => ({ ...row, state: 'ready', personal: true, start: { kind: 'ask', prompt } }));

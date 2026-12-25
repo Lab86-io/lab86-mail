@@ -5,7 +5,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, use
 import { useVoiceCapture, VoiceCaptureButton } from '@/components/albatross/IntentCapture';
 import { PromptInput, PromptInputActions } from '@/components/odysseyui/prompt-input';
 import { HoldLanding } from '@/components/shell/HoldLanding';
-import { type ChipRoute, nextChipRoute, RouteChip, RouteTabHint } from '@/components/shell/RouteChip';
+import { type ChipRoute, chipRoutes, nextChipRoute, RouteChip } from '@/components/shell/RouteChip';
 import { type RoutePredictionOptions, useRoutePrediction } from '@/components/shell/useRoutePrediction';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,13 +19,15 @@ import {
 import type { BarRoute } from '@/lib/albatross/route-rules';
 import { cn } from '@/lib/utils';
 
-// One bar for Ask and Hold. The chip at the right edge says where Enter
-// goes. Tab flips it. Cmd+Enter always sends to chat. Enter on Hold turns
+// One bar for Ask and Hold. The switch at the right edge shows both, and
+// marks where Enter goes. Tab moves it. Cmd+Enter always sends to chat. Enter on Hold turns
 // the bar into the parsed Work card, which then moves to the Work rail. A
 // line under the bar then says what was held, with Undo and Ask now, so a
 // Hold never clears the bar with no word.
 
-export const BAR_PLACEHOLDER = 'Find, draft, schedule, label, anything…';
+export const BAR_PLACEHOLDER = 'Ask, or hand something over';
+/** On Hold, Enter keeps the text as work instead of asking for an answer. */
+export const HOLD_PLACEHOLDER = 'What should Albatross keep for you?';
 
 /** A request from the sidebar door: open the bar with the chip on Hold. */
 export interface DoorRequest {
@@ -132,7 +134,7 @@ export function AskHoldComposer({
   now = () => Date.now(),
   before,
   leading,
-  placeholder = BAR_PLACEHOLDER,
+  placeholder,
   className,
 }: AskHoldComposerProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -281,16 +283,16 @@ export function AskHoldComposer({
   const sendLabel = streaming ? 'Stop' : holdRoute ? 'Hold' : 'Send';
 
   return (
-    <div ref={wrapRef} className={cn('p-3 pt-1.5', className)}>
+    <div ref={wrapRef} className={className}>
       <PromptInput
         value={value}
         onValueChange={onValueChange}
-        placeholder={placeholder}
+        placeholder={placeholder ?? (holdRoute ? HOLD_PLACEHOLDER : BAR_PLACEHOLDER)}
         onKeyDown={onKeyDown}
         before={before}
         maxHeight={176}
         data-landing={landing ? 'true' : undefined}
-        className={landing ? 'border-[var(--color-accent-2)]/35' : undefined}
+        className={landing ? 'border-[var(--color-accent-2)]/35 pb-2' : undefined}
         field={
           landing ? (
             <div className="flex items-start gap-2 px-2 pt-1">
@@ -317,19 +319,18 @@ export function AskHoldComposer({
         }
       >
         {landing ? null : (
-          <PromptInputActions className="justify-between pt-1">
+          <PromptInputActions>
             <div className="flex items-center gap-0.5">
               {leading}
               <VoiceCaptureButton voice={voice} disabled={busy} />
             </div>
-            <div className="flex items-center gap-2">
-              <RouteTabHint visible={runRoute ? !runRoute.locked : !prediction.locked} />
+            <div className="flex items-center gap-1.5">
               <RouteChip
                 route={chipRoute}
+                routes={chipRoutes(Boolean(runRoute))}
                 locked={runSelected ? true : prediction.locked}
                 pending={runSelected ? false : prediction.pending}
                 disabled={runRoute?.locked}
-                reduceMotion={reduceMotion}
                 onFlip={cycleRoute}
               />
               <Button
@@ -339,12 +340,12 @@ export function AskHoldComposer({
                 disabled={!streaming && (busy || !canSend)}
                 title={sendLabel}
                 className={cn(
-                  'rounded-ui',
+                  'size-9 rounded-ui',
                   holdRoute && !streaming && 'bg-[var(--color-accent-2)] hover:bg-[var(--color-accent-2)]/90',
                 )}
                 aria-label={sendLabel}
               >
-                {streaming ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-4" />}
+                {streaming ? <Square className="size-3 fill-current" /> : <ArrowUp className="size-[18px]" />}
               </Button>
             </div>
           </PromptInputActions>
@@ -354,7 +355,7 @@ export function AskHoldComposer({
         <div
           role="status"
           data-held-notice
-          className="flex min-w-0 items-baseline gap-2 px-2 pt-1.5 text-[11.5px] text-[var(--color-text-muted)]"
+          className="flex min-w-0 items-baseline gap-2.5 px-4 pt-2 text-[13px] text-[var(--color-text-muted)]"
         >
           <span className="min-w-0 flex-1 truncate" title={heldNotice(held.cards, held.text)}>
             {heldNotice(held.cards, held.text)}
@@ -380,7 +381,7 @@ export function AskHoldComposer({
         </div>
       ) : null}
       {holdError ? (
-        <p role="alert" className="px-2 pt-1.5 text-[11.5px] text-[var(--color-danger)]">
+        <p role="alert" className="px-4 pt-2 text-[13px] text-[var(--color-danger)]">
           {holdError}
         </p>
       ) : null}

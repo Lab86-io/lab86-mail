@@ -13,6 +13,7 @@
 import { ExternalLink, Mail, Paperclip } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { FileResult } from '@/components/ai-elements/shapes/file-result';
+import { showPageBesideChat } from '@/components/shell/page-beside';
 import { Loader } from '@/components/ui/loader';
 import { emailPreviewThreadTarget } from '@/lib/ai/email-preview-routing';
 import { useClientStore } from '@/lib/client-state';
@@ -278,13 +279,8 @@ export function ToolUiDisplayPart({
           if (!path) return;
           event.preventDefault();
           window.history.pushState(window.history.state, '', path);
-          const state = useClientStore.getState();
-          const besideChat =
-            state.aiBarOpen &&
-            window.innerWidth >= 768 &&
-            (document.querySelector('[data-assistant-workspace]')?.clientWidth || 0) >= 646;
-          state.setPrimaryView('files');
-          if (besideChat) state.setAssistantPresentation('split');
+          showPageBesideChat();
+          useClientStore.getState().setPrimaryView('files');
           window.dispatchEvent(new Event('lab86-mail:files-navigate'));
         }}
         className="surface-card surface-accent-2 rounded-card block w-full min-w-0 text-left text-[var(--color-text)] transition hover:border-[var(--color-accent-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
