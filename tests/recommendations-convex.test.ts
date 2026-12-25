@@ -248,6 +248,7 @@ describe('what the user did with a sender', () => {
       (await snapshot(t)).items.find((item) => item.threadId === 'th-3')?.recommendation?.place;
     await act('th-1', 'not_mine');
     expect(await place()).toBe('home');
+    setSystemTime(new Date(NOW + 60_000));
     await act('th-2', 'not_mine');
     expect(await senders(t)).toMatchObject({ 'tomas@weberlaw.test': { notMine: 2 } });
     expect(await place()).toBe('list');

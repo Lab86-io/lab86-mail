@@ -478,6 +478,19 @@ describe('the picks', () => {
     expect(
       run([mail, chat({ title: 'I just sent you an email about lunch.' })]).get('mail')?.related,
     ).toEqual([]);
+    // Two requests about one project, or with the same small words, stay two matters.
+    const budget = item({
+      id: 'mail',
+      title: 'Can you approve the usability panel budget for Marrow Research?',
+    });
+    const schedule = chat({ title: 'Can you send me the usability panel schedule for Marrow Research?' });
+    expect(run([budget, schedule]).get('mail')?.related).toEqual([]);
+    const small = item({
+      id: 'mail',
+      title: 'Can we talk today? We need your answer on the lease this week.',
+    });
+    const other = chat({ title: 'Can we meet today? We need your help with the demo this week.' });
+    expect(run([small, other]).get('mail')?.related).toEqual([]);
     const ask = 'Can you confirm the desk count and the monitor arms for the Mercer floor plan?';
     const doc = item({
       id: 'doc',
@@ -600,6 +613,12 @@ describe('the small calendar and the signals', () => {
     const far = event({ id: 'far', startAt: NOW + 20 * DAY });
     const merged = mergeAgenda(kept, { events: [moved, far], gone: ['b'] }, NOW);
     expect(merged).toEqual([moved]);
+  });
+  test('one tap on a row of many notices is one answer about their sender', () => {
+    let signals: Readonly<Record<string, SenderSignals>> = {};
+    for (let index = 0; index < 5; index += 1) signals = countSignal(signals, 'a', 'notMine', 1, NOW + index);
+    expect(signals.a.notMine).toBe(1);
+    expect(countSignal(signals, 'a', 'notMine', 1, NOW + HOUR).a.notMine).toBe(2);
   });
   test('Undo takes a count back, and old senders leave', () => {
     const old = { 'old@example.test': { notMine: 4, at: NOW - 100 * DAY } };

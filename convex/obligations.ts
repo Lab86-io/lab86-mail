@@ -249,14 +249,8 @@ async function recordSignal(
   if (!key) return;
   const saved = await smallDoc(ctx, row.userId, SIGNALS_KIND);
   const senders = (saved?.doc?.senders ?? {}) as Record<string, SenderSignals>;
-  await putSmallDoc(
-    ctx,
-    row.userId,
-    SIGNALS_KIND,
-    saved,
-    { senders: countSignal(senders, key, kind, by, at) },
-    at,
-  );
+  const next = countSignal(senders, key, kind, by, at);
+  if (next !== senders) await putSmallDoc(ctx, row.userId, SIGNALS_KIND, saved, { senders: next }, at);
 }
 
 /** Keeps the compact calendar in step with changed or deleted events. It writes only when a kept event changes. */

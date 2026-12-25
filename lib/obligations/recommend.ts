@@ -82,6 +82,7 @@ const AGENDA_PEOPLE = 8;
 /** Senders that the signals keep, and for how long. */
 const SIGNAL_SENDERS = 300;
 const SIGNAL_MAX_AGE_MS = 90 * DAY_MS;
+const SAME_TAP_MS = 10_000;
 
 /** The compact form of one calendar event, or null when it takes no time of the user. */
 export function agendaEvent(event: CalendarEventFacts, selfAddresses: readonly string[]): AgendaEvent | null {
@@ -126,8 +127,10 @@ export function countSignal(
   kind: SignalKind,
   by: 1 | -1,
   now: number,
-): Record<string, SenderSignals> {
+): Readonly<Record<string, SenderSignals>> {
   const row = signals[key] ?? { at: now };
+  // One tap on a row of five notices closes five items. That is one answer about the sender.
+  if (by === 1 && (row[kind] ?? 0) > 0 && now - row.at < SAME_TAP_MS) return signals;
   const next = { ...signals, [key]: { ...row, [kind]: Math.max(0, (row[kind] ?? 0) + by), at: now } };
   return Object.fromEntries(
     Object.entries(next)
@@ -550,6 +553,18 @@ function matterKeys(
   return keys;
 }
 
+/** Words that each message can hold, so two messages that share them are not about one thing. */
+const SMALL_WORDS = new Set(
+  'about after again also another any anything asap back because been being both check chance come could does done each else email even ever everything first from give going good have hello here into just know last later least left like little long look made mail make many maybe message mind more most much must need needs next only other over please point question quick quickly really reply right same send sent should since some something soon still sure take tell than thank thanks that their them then there these they thing things this those time today tomorrow tonight under until update very want wants week weeks well were what when where which while will with work would yesterday your yours monday tuesday wednesday thursday friday saturday sunday morning afternoon evening noon'.split(
+    ' ',
+  ),
+);
+
+/** The words of a text that name something. */
+function namingWords(text: string): Set<string> {
+  return new Set([...tokens(text)].filter((word) => word.length > 3 && !SMALL_WORDS.has(word)));
+}
+
 const POINTS_TO_MAIL =
   /\b(?:e-?mailed you|(?:sent|send|dropped) you (?:an?|the) (?:e-?mail|mail|note)|(?:my|the|an?) (?:e-?mail|mail) (?:about|on|re)\b|in your inbox)/i;
 const POINTER_WINDOW_MS = 2 * DAY_MS;
@@ -559,10 +574,11 @@ function pointsTo(judged: Judged, all: readonly Judged[]): number {
   const { view, sourceAt } = judged;
   if (view.source !== 'slack' || !view.asker.trim()) return -1;
   const text = `${view.title} ${view.excerpt ?? ''}`;
-  const own = tokens(text);
+  const own = namingWords(text);
   const name = view.asker.trim().toLowerCase();
-  // "I just sent you an email" needs one shared word. Without it, the words must agree closely.
-  const needed = POINTS_TO_MAIL.test(text) ? 1 : 4;
+  // "I just sent you an email" needs one shared name of a thing. Without it, the words must agree closely.
+  const needed = POINTS_TO_MAIL.test(text) ? 1 : 5;
+  const people = tokens(name);
   let best = -1;
   let most = needed - 1;
   all.forEach((other, index) => {
@@ -574,8 +590,7 @@ function pointsTo(judged: Judged, all: readonly Judged[]): number {
       (other.view.source === 'drive' && written.toLowerCase().includes(name));
     if (!same || (other.view.source !== 'mail' && other.view.source !== 'drive')) return;
     if (Math.abs(other.sourceAt - sourceAt) > POINTER_WINDOW_MS) return;
-    const people = tokens(`${name} ${view.asker}`);
-    const words = tokens(`${written} ${other.view.sourceLabel ?? ''}`);
+    const words = namingWords(`${written} ${other.view.sourceLabel ?? ''}`);
     const count = [...own].filter((word) => words.has(word) && !people.has(word)).length;
     if (count > most) {
       most = count;
