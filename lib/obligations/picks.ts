@@ -62,7 +62,8 @@ export function pickedRows<T extends NeedsYouExtraLike>(
     return {
       entry,
       others,
-      urgent: isUrgent(entry.obligation) || others.some(isUrgent),
+      // The due time of the lead is the earliest one of its matter.
+      urgent: isUrgent(entry.obligation) || (!entry.obligation.recommendation?.due && others.some(isUrgent)),
     };
   });
   const lastUrgent = rows.reduce((last, row, index) => (row.urgent ? index : last), -1);

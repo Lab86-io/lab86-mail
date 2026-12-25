@@ -76,7 +76,9 @@ reason, the page shows who asked and when.
 
 **Order.** Due items lead. On one day the clock decides, and a consequence only
 splits a tie. An item without a due date gets its place from its consequence
-("we cannot order until you pick one"), from its asker, and from its age. A
+("we cannot order until you pick one" follows what is due in the next 3 days),
+from its asker, and from its age. A plain question follows what is due in the
+next 4 days. A
 question of a person whom the user meets today moves up, but not above what has
 a near date.
 
@@ -167,7 +169,7 @@ must be 0. A due time that a set does not state is in a short list in
 
 | Set | Old rules | New rules, first sight | New rules, now |
 |---|---|---|---|
-| `written`: 5 mornings by hand, one for each known defect | 64.7 | 78.7 | 99.7 |
+| `written`: 5 mornings by hand, one for each known defect | 64.7 | 78.7 | 100 |
 | `second`: 4 mornings by another model | 57.4 | 76.8 | 95.6 |
 | `third`: 4 mornings by another model | 65.0 | 84.8 | 95.9 |
 
@@ -180,7 +182,6 @@ now. To measure the next change, write a new set first.
 
 | Item | Miss |
 |---|---|
-| `tue-supplier` | A question of 5 days ago that stops an order is above a payment that is due in 3 days. |
 | `hold-b-vet` | A shop asks the user to fetch a prescription before 5 PM. Jev gives it a low answer, so no row opens. |
 | `hold-b-answered` | The user wrote "I'll fix the wiki link later this week". Home shows this promise. The set wants no row. |
 | `hold-d-06` | A second, weak Slack message about a mail opens no row. The set wants it joined to the mail. |

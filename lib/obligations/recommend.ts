@@ -502,7 +502,8 @@ function pressureOf(judged: Judged, days: Days): number {
     }
   } else if (view.kind === 'change') {
     pressure = !evidence.problem && view.pushLevel === 'none' ? 8 : evidence.problem === 'booking' ? 2 : 0.9;
-  } else if (consequence) pressure = 3.6 - 0.1 * Math.min(age, 5);
+    // After what is due in the next 3 days, and before a plain question.
+  } else if (consequence) pressure = 3.6 - 0.04 * Math.min(age, 5);
   else if (view.kind === 'reply') pressure = 5 - 0.3 * Math.min(age, 7);
   else if (evidence.state === 'checks_failed') pressure = 6;
   else pressure = service ? 5.5 : 4.5;

@@ -1147,7 +1147,11 @@ describe('the small calendar and the signals', () => {
 describe('the rows of Home', () => {
   const withPicks = (items: RecommendItem[]) => {
     const picks = run(items);
-    return items.map(({ view }) => ({ ...view, recommendation: picks.get(view.id) }));
+    // As the snapshot does it (convex/obligations.ts withRecommendations).
+    return items.map(({ view }) => {
+      const recommendation = picks.get(view.id);
+      return { ...view, ...(recommendation?.due ? { dueAt: recommendation.due.at } : {}), recommendation };
+    });
   };
   const question = { id: 'x1', kind: 'question' as const, attention: true, createdAt: NOW - HOUR };
 
@@ -1183,6 +1187,19 @@ describe('the rows of Home', () => {
       'today',
       'thursday',
       'friday',
+    ]);
+    expect(rows.map((row) => row.urgent)).toEqual([true, false, false]);
+  });
+
+  test('a date in the next days leads a question without one, also when an order waits for the answer', () => {
+    const waits = item({ id: 'waits' }, { reason: 'We cannot order until you pick one.' }, NOW - 6 * DAY);
+    const friday = item({ id: 'friday', dueAt: at('2026-11-13T23:59') }, { dueText: 'by Friday' });
+    const monday = item({ id: 'monday', dueAt: at('2026-11-16T23:59') }, { dueText: 'by Monday' });
+    expect(order([item({ id: 'plain' }), monday, waits, friday])).toEqual([
+      'friday',
+      'waits',
+      'plain',
+      'monday',
     ]);
   });
 
