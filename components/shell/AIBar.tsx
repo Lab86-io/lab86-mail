@@ -52,6 +52,7 @@ import {
   threadComposerPlaceholder,
 } from '@/components/albatross/thread/ThreadSteering';
 import { useStartCapability } from '@/components/capabilities/use-capabilities';
+import { WhatAlbatrossCanDo } from '@/components/capabilities/WhatAlbatrossCanDo';
 import {
   ChatContainer,
   ChatContainerContent,
@@ -1337,6 +1338,7 @@ export function AssistantChat({
         <AssistantTail
           status={activity}
           error={error}
+          runWorks={Boolean(steerRun)}
           // Long conversations can hit a limit mid-turn; let the user pick up
           // where it stopped (the server windows the transcript, so the retry fits).
           onContinue={() => sendMessage(undefined, { body: { continuation: true } })}
@@ -1730,6 +1732,7 @@ export function AssistantChat({
             if (suggestion.prompt) void send(suggestion.prompt);
             else if (suggestion.href) startCapability({ kind: 'open', href: suggestion.href });
           }}
+          more={<WhatAlbatrossCanDo className="assistant-start" />}
         />
       )}
       <SecureItemSheet

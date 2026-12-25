@@ -121,6 +121,15 @@ describe('the end of the conversation', () => {
     expect(html).not.toContain('Hold this');
   });
 
+  test('the companion glides while a run works in the thread', () => {
+    const at = (runWorks: boolean) =>
+      renderToStaticMarkup(
+        <AssistantTail status={{ phase: 'idle', text: '' }} runWorks={runWorks} onContinue={() => {}} />,
+      );
+    expect(at(true)).toContain('data-pose="think"');
+    expect(at(false)).toContain('data-pose="rest"');
+  });
+
   test('a question from Albatross hides the action of the reply', () => {
     const html = tail({ phase: 'asking', text: '' }, { action: <i>Hold this</i> });
     expect(html).toContain('data-pose="listen"');
@@ -315,6 +324,9 @@ describe('a tool without its own sentence', () => {
       done: 'Searched calendar events — 2 results',
       failed: 'Searching calendar events failed',
     });
+    expect(toolSentences('calendar_list_events', {}, { events: [] }).done).toBe(
+      'Found nothing on your calendar',
+    );
     expect(toolSentences('tasks_rename_board', {}).done).toBe('Renamed tasks board');
     expect(toolSentences('search', {}).running).toBe('Running search');
   });

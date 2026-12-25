@@ -3,6 +3,7 @@
 import { type QueryClient, useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useCallback, useMemo } from 'react';
+import { showPageBesideChat } from '@/components/shell/page-beside';
 import {
   type CapabilityStart,
   type RankedCapability,
@@ -72,6 +73,8 @@ export function startCapability(start: CapabilityStart, deps: StartDependencies)
 }
 
 function openInShell(href: string) {
+  // Beside the conversation, or in place of it when the window has no room for two.
+  showPageBesideChat();
   window.history.pushState(window.history.state, '', href);
   // AppShell reads the address again on this event (components/palette/CommandPalette.tsx).
   window.dispatchEvent(new CustomEvent('lab86-mail:files-navigate'));

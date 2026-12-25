@@ -398,3 +398,15 @@
 .assistant-launcher-clearance {
   padding-bottom: var(--assistant-launcher-clearance);
 }
+
+/* An open mail beside the chat has the page half to itself. The list keeps its
+   place and its scroll position behind it, so it returns as it was. */
+[data-reader-solo] > [data-panel]:first-child {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+[data-reader-solo] > [data-separator] {
+  display: none;
+}

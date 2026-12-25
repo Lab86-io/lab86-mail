@@ -128,7 +128,8 @@
   flex: 1 1 0;
   flex-direction: column;
   justify-content: flex-end;
-  min-height: 0;
+  /* A tall composer takes the room of the rows below, never of the bird. */
+  min-height: 92px;
   overflow: hidden;
 }
 
@@ -269,6 +270,19 @@
   isolation: isolate;
 }
 
+/* The way to the full list has the shape of a row, in the accent. */
+.assistant-starts__more > button {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 12px 17px;
+  color: var(--color-accent);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
 .assistant-start:hover:not(:disabled) {
   color: var(--color-text);
 }
@@ -372,7 +386,7 @@
 }
 
 /* The last lines of a long reply fade under the composer. */
-.assistant-chat[data-chat-state="active"] .assistant-composer::before {
+.assistant-chat[data-chat-state="active"]:not([data-chat-place="thread"]) .assistant-composer::before {
   content: "";
   position: absolute;
   inset: -28px 0 auto;
