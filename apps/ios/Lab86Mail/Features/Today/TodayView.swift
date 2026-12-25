@@ -5,6 +5,7 @@ struct TodayView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.showsPlaceSwitch) private var showsPlaceSwitch
     @State private var narrative = NarrativeBriefStore()
     @State private var emptyEditionDate = Date.now
     @State private var showsHistory = false
@@ -43,8 +44,8 @@ struct TodayView: View {
     /// margins on each side (D23).
     static let readingWidth: CGFloat = 720
 
-    /// Room under the last row so the floating "+" never covers it (D24).
-    static let bottomReserve: CGFloat = 88
+    /// Room under the last row so the Ask bar and the "+" never cover it (D24).
+    static let bottomReserve: CGFloat = 96
 
     /// On a regular-width iPad the floating "+" sits over the trailing end of
     /// the rows. The column leaves it that room (56 pt button, 20 pt margin).
@@ -122,15 +123,27 @@ struct TodayView: View {
                 }
             }
             #else
-            ToolbarItem(placement: .principal) {
-                Text(dateline)
-                    .font(.headline)
-                    .opacity(showsInlineDate ? 1 : 0)
-                    .animation(.easeInOut(duration: 0.15), value: showsInlineDate)
-                    .accessibilityHidden(!showsInlineDate)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Ask", systemImage: PrimaryTab.chat.symbol) { environment.showAssistantChat() }
+            // On the phone the place switch stands in the middle, and the
+            // painting carries the date.
+            if !showsPlaceSwitch {
+                ToolbarItem(placement: .principal) {
+                    Text(dateline)
+                        .font(.headline)
+                        .opacity(showsInlineDate ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.15), value: showsInlineDate)
+                        .accessibilityHidden(!showsInlineDate)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Ask", systemImage: PrimaryTab.chat.symbol) { environment.showAssistantChat() }
+                }
+            } else if environment.decisionsWait, !showsLivePage {
+                // The live page lists each decision. The edition does not, so
+                // its bar shows that one waits.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Activity, decisions waiting", systemImage: "bell.badge") {
+                        environment.navigation.sheet = .activity
+                    }
+                }
             }
             #endif
             // The live page writes no letter, so it has nothing to write again.
@@ -148,6 +161,11 @@ struct TodayView: View {
                         environment.assistantChat?.voiceBriefing = true
                         environment.assistantChat?.presentsVoice = true
                     }
+                }
+            }
+            if showsPlaceSwitch {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button("Activity", systemImage: "bell") { environment.navigation.sheet = .activity }
                 }
             }
             ToolbarItem(placement: .secondaryAction) {

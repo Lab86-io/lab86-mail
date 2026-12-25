@@ -144,6 +144,31 @@ enum TodayRowAction: Hashable, Sendable {
     case open
     case answer
     case done
+    case handOff
+}
+
+/// An answer to an invitation that waits for one more look: it goes to other
+/// people, and it has no Undo.
+struct TodayInvitationAnswer: Hashable, Sendable {
+    let row: TodayRow
+    let index: Int
+    let response: ObligationAction.RSVPResponse
+
+    var verb: String { response == .no ? "Decline" : "Accept" }
+    var word: String { response == .no ? "Declined" : "Accepted" }
+
+    /// "Friday, January 8 at 3 PM. Dana gets your answer. You cannot undo it."
+    func message(timezone: String?) -> String {
+        var parts: [String] = []
+        if let start = row.entry.obligation?.eventStart {
+            var day = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day()
+            if let zone = NeedsYouClock.safeTimeZone(timezone) { day.timeZone = zone }
+            parts.append("\(NeedsYouClock.date(start).formatted(day)) at \(TodayPage.clockLabel(start, timezone: timezone)).")
+        }
+        let who = ItemWords.shortName(row.entry.obligation?.asker ?? "")
+        parts.append("\(who.isEmpty ? "The organizer" : who) gets your answer. You cannot undo it.")
+        return parts.joined(separator: " ")
+    }
 }
 
 struct TodayRowButton: Identifiable, Hashable, Sendable {
@@ -158,8 +183,22 @@ struct TodayRowButton: Identifiable, Hashable, Sendable {
 struct TodayLeavingRow: Hashable, Sendable {
     let row: TodayRow
     let index: Int
-    /// The word beside Undo: "Done", "Later", "Replied", "Not mine".
+    /// The word beside Undo: "Done", "Put off", "Replied", "Not mine".
     let word: String
+    /// An answer to an invitation has left already. It has no Undo.
+    var canUndo = true
+}
+
+enum TodayScheduleAction: Hashable, Sendable {
+    case prepare
+    case join
+
+    var title: String {
+        switch self {
+        case .prepare: ItemWords.prepare
+        case .join: ItemWords.join
+        }
+    }
 }
 
 enum TodayPage {
@@ -393,8 +432,26 @@ enum TodayPage {
         return lines
     }
 
+    /// A day with no event has no schedule on Home. The calendar is one step
+    /// away. While the first read runs, or after it failed, the section says so.
+    static func showsSchedule(_ events: [TodayScheduleEvent], didLoad: Bool) -> Bool {
+        !didLoad || !liveEvents(events).isEmpty
+    }
+
     static func allDayEvents(_ events: [TodayScheduleEvent]) -> [TodayScheduleEvent] {
         liveEvents(events).filter(\.allDay)
+    }
+
+    /// The one action that shows on a line of the schedule. The meeting that
+    /// runs now has its call; the next one can be prepared. The other lines
+    /// keep their actions in the menu.
+    static func scheduleAction(state: TodayScheduleState, callURL: URL?, startsIn: ObligationMillis) -> TodayScheduleAction? {
+        let hasCall = callURL?.scheme == "https"
+        switch state {
+        case .now: return hasCall ? .join : nil
+        case .next: return hasCall && startsIn <= 10 * NeedsYouClock.minuteMillis ? .join : .prepare
+        case .past, .later: return nil
+        }
     }
 
     // MARK: - The note
@@ -549,7 +606,7 @@ enum TodayPage {
         }
         let first: TodayRowButton
         if obligation.kind == .code {
-            first = TodayRowButton(title: copied ? "Copied" : "Copy", action: .copy, isPrimary: true)
+            first = TodayRowButton(title: copied ? "Copied" : ItemWords.copyCode, action: .copy, isPrimary: true)
         } else if NeedsYouPresentation.canSendReply(obligation) {
             first = TodayRowButton(title: obligation.draftReady ? "Open draft" : "Reply", action: .reply, isPrimary: true)
         } else if obligation.workID != nil {
