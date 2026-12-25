@@ -340,6 +340,18 @@ export function mobileOpenAPIV1() {
           },
         },
       },
+      '/api/mobile/v1/capabilities': {
+        get: {
+          operationId: 'getMobileCapabilities',
+          responses: {
+            '200': {
+              description: 'What Albatross can do for this user now, the most useful first',
+              content: jsonContent('CapabilityList'),
+            },
+            ...errorResponses,
+          },
+        },
+      },
       '/api/mobile/v1/today/summary': {
         get: {
           operationId: 'getMobileTodaySummary',

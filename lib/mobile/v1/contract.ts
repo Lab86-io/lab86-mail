@@ -70,6 +70,36 @@ export const TodaySummarySchema = z
   .strict();
 export type TodaySummary = z.infer<typeof TodaySummarySchema>;
 
+// What Albatross can do for this user now, the most useful first
+// (lib/capabilities): GET /api/mobile/v1/capabilities. `group` and `missing`
+// are open strings, so a new kind never breaks an installed app. A row has a
+// `prompt` for Ask or an `href` for a place in the app. Not `ready` means
+// that the user must connect `missing` first; `href` opens that place.
+export const CapabilityListItemSchema = z
+  .object({
+    id: identifier,
+    group: z.string().min(1).max(40),
+    title: z.string().min(1).max(80),
+    detail: z.string().min(1).max(200),
+    button: z.string().min(1).max(40),
+    ready: z.boolean(),
+    missing: z.array(z.string().max(40)).max(10),
+    // The words for a suggestion row. `personal`: about one of the user's items.
+    label: z.string().min(1).max(200),
+    personal: z.boolean(),
+    prompt: z.string().min(1).max(500).optional(),
+    href: z.string().min(1).max(500).optional(),
+  })
+  .strict();
+export const CapabilityListSchema = z
+  .object({
+    version: z.literal(1),
+    items: z.array(CapabilityListItemSchema).max(60),
+    serverTime: isoTimestamp,
+  })
+  .strict();
+export type CapabilityList = z.infer<typeof CapabilityListSchema>;
+
 export const ProviderSchema = z.enum(['google', 'microsoft', 'icloud', 'imap']);
 
 export const ProviderCapabilitySetSchema = z
@@ -934,6 +964,8 @@ export const MobileContractV1 = {
     AssistantRouteRequest: AssistantRouteRequestSchema,
     AssistantRouteVerdict: AssistantRouteVerdictSchema,
     BriefEditionKind: BriefEditionKindSchema,
+    CapabilityList: CapabilityListSchema,
+    CapabilityListItem: CapabilityListItemSchema,
     TodaySummary: TodaySummarySchema,
     CommandReceipt: CommandReceiptSchema,
     ContactAccountStatus: ContactAccountStatusSchema,
