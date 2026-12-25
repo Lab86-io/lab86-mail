@@ -223,13 +223,18 @@ const FULL_DAYS: Record<string, string> = {
 
 /** A due word alone asks the reader to guess: "Fri" reads "Due Fri"; an invitation says when it starts. */
 export function dueSentenceWord(obligation: Pick<ObligationView, 'kind'>, text: string): string {
+  if (obligation.kind === 'code' && /^\d/.test(text)) return `Expires in ${text}`;
   if (!text || obligation.kind === 'code' || obligation.kind === 'waiting' || /^(over|past)/i.test(text))
     return text;
+  // A change is news about a time. Nobody owes it.
+  if (obligation.kind === 'change') return text.replace(/^(Today|Tomorrow) /, '$1, ');
   const word = /^(Today|Tomorrow|Yesterday)\b/.test(text)
     ? text.charAt(0).toLowerCase() + text.slice(1)
     : (FULL_DAYS[text] ?? text);
   const when = word.replace(/^(today|tomorrow|yesterday) /, '$1, ');
-  return `${obligation.kind === 'rsvp' || obligation.kind === 'prepare' ? 'Starts' : 'Due'} ${when}`;
+  // A preparation without a time is due on a day. The event itself starts at a time.
+  const starts = obligation.kind === 'rsvp' || (obligation.kind === 'prepare' && /\d:\d\d/.test(text));
+  return `${starts ? 'Starts' : 'Due'} ${when}`;
 }
 
 export function NeedsYouRow({
@@ -266,6 +271,8 @@ export function NeedsYouRow({
   const dueWord = obligation && !closed ? dueSentenceWord(obligation, due.text) : due.text;
   const decides = Boolean(approval && approvalView?.canDecide);
   const place = bundled > 0 ? `${bundled + 1} notices` : words.place;
+  // The mark on the picture names the place already. A screen reader still hears it.
+  const marked = Boolean(obligation && obligation.source !== 'mail' && rowLeadKind(obligation) === 'person');
   const showsActions = !result && !closed && Boolean(onAction) && actions.length > 0;
   // A code never goes into a label that a screen reader or a log can keep.
   const name = obligation?.kind === 'code' ? 'sign-in code' : words.line;
@@ -279,11 +286,13 @@ export function NeedsYouRow({
           ? 'font-medium text-[var(--color-accent-2)]'
           : home && due.tone === 'plain'
             ? 'text-[var(--color-text-muted)]'
-            : DUE_TONE[due.tone],
+            : due.tone === 'plain'
+              ? 'text-[var(--color-text-muted)]'
+              : DUE_TONE[due.tone],
       )}
     >
       {dueWord}
-      {due.sub && !home ? ` ${due.sub}` : ''}
+      {due.sub && !home && obligation?.kind !== 'code' ? ` ${due.sub}` : ''}
     </span>
   ) : urgent ? (
     <span data-needs-you-due className="whitespace-nowrap font-medium text-[var(--color-accent-2)]">
@@ -317,7 +326,7 @@ export function NeedsYouRow({
       >
         <span className="relative">
           <RowLead entry={entry} />
-          {obligation && obligation.source !== 'mail' && rowLeadKind(obligation) === 'person' ? (
+          {obligation && marked ? (
             <SourceGlyph
               source={obligation.source}
               size={18}
@@ -347,7 +356,13 @@ export function NeedsYouRow({
               {words.name}
             </span>
             {place ? (
-              <span data-needs-you-source className="min-w-0 truncate text-[var(--color-text-muted)]">
+              <span
+                data-needs-you-source
+                className={cn(
+                  'min-w-0 truncate text-[var(--color-text-muted)]',
+                  home && marked && bundled === 0 && 'sr-only',
+                )}
+              >
                 {place}
               </span>
             ) : null}
@@ -384,7 +399,10 @@ export function NeedsYouRow({
           {home ? null : (
             <span className="mt-1 flex min-w-0 items-baseline gap-x-3 text-[12px] leading-4 text-[var(--color-text-muted)]">
               {dueLine}
-              {words.when ? <span className="whitespace-nowrap tabular-nums">{words.when}</span> : null}
+              {/* One time in a row: when it is due, or when it came. The detail has both. */}
+              {words.when && !dueLine ? (
+                <span className="whitespace-nowrap tabular-nums">{words.when}</span>
+              ) : null}
               {obligation?.workTitle?.trim() ? (
                 <span className="min-w-0 truncate">{obligation.workTitle.trim()}</span>
               ) : null}

@@ -159,6 +159,15 @@ describe('Needs you items', () => {
       forObligation({ ...git, source: 'atlassian', kind: 'action', title: 'Fix the export' })[0].label,
     ).toBe('Open in Jira');
     expect(forObligation({ kind: 'change', title: 'The review moved' })[0].id).toBe('check_impact');
+    // A payment that failed needs a new payment, not a check of the calendar.
+    for (const kind of ['change', 'action'] as const)
+      expect(
+        forObligation({ kind, title: 'Your payment of $36.00 could not be processed.' })[0],
+      ).toMatchObject({
+        id: 'pay',
+        label: 'Fix payment',
+      });
+    expect(forObligation({ kind: 'action', title: 'Please sign the updated NDA' })[0].id).toBe('sign');
     expect(forObligation({ kind: 'change', workId: 'w1' })[0].id).toBe('open_work');
     expect(forObligation({ kind: 'prepare', source: 'calendar', workId: 'w1' })[0].id).toBe('open_work');
     expect(forObligation({ kind: 'waiting' })[0].id).toBe('follow_up');
@@ -244,7 +253,11 @@ describe('the other kinds follow their state', () => {
     const at = (phase: 'later' | 'soon' | 'now' | 'past', patch: Partial<ItemSubject> = {}) =>
       ids(sample('event', { ...patch, facts: { phase, ...patch.facts } }))[0];
     expect(at('soon')).toBe('join');
-    expect(at('now', { joinUrl: undefined })).toBe('prepare');
+    // Nobody prepares for an event that runs.
+    expect(at('now', { joinUrl: undefined })).toBe('make_task');
+    expect(ids(sample('schedule_line', { joinUrl: undefined, facts: { phase: 'now' } }))[0]).toBe(
+      'open_event',
+    );
     expect(at('later', { facts: { invitation: true } })).toBe('accept');
     // Without the calendar of the event, the answer has nowhere to go.
     expect(at('later', { calendarId: undefined, facts: { invitation: true } })).toBe('prepare');

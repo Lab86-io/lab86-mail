@@ -52,6 +52,8 @@ export interface UseItemActionsInput {
   exclude?: readonly ItemActionId[];
   /** After the server confirmed a change. */
   onDone?: (action: ItemAction, outcome: ItemOutcome) => void;
+  /** The line that says why it failed. */
+  onFailed?: (action: ItemAction, text: string) => void;
 }
 
 export function useItemActions({
@@ -61,6 +63,7 @@ export function useItemActions({
   deps = appItemActionDeps,
   exclude,
   onDone,
+  onFailed,
 }: UseItemActionsInput) {
   const [status, setStatus] = useState<ItemStatus>(IDLE);
   // The action that waits for its dialog.
@@ -110,13 +113,15 @@ export function useItemActions({
 
   const show = useCallback(
     (action: ItemAction, result: ItemOutcome | string) => {
+      // A surface that tells the result outside the row hears it even when the row is gone.
+      if (typeof result === 'string') onFailed?.(action, result);
+      else if (!result.opened) onDone?.(action, result);
       if (!mounted.current) return;
       if (typeof result === 'string') return setStatus({ type: 'failed', action, text: result });
       if (result.opened) return setStatus(IDLE);
       const left = LEAVES_LIST.has(action.id);
       const undoable = Boolean(result.undo);
       setStatus({ type: 'done', action, word: result.word, undoable, workId: result.workId, left });
-      onDone?.(action, result);
       // Started work stays in view with its link. Everything else ends with the Undo window.
       if (result.workId) return;
       const wait = result.undoUntil ? result.undoUntil - deps.now() : UNDO_WINDOW_MS;
@@ -131,7 +136,7 @@ export function useItemActions({
         Math.max(0, wait),
       );
     },
-    [deps, onDone],
+    [deps, onDone, onFailed],
   );
 
   /** The press on the button or on a menu item. */

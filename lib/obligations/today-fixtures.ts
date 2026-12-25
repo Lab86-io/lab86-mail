@@ -7,6 +7,9 @@ import type { ObligationView } from './contract';
 import { NEEDS_YOU_FIXTURE_NOW as NOW } from './fixtures';
 import type { TodayScheduleEvent } from './today-page';
 
+/** The ids that a row of the ledger has when it comes from a mail. */
+const mail = (id: string) => ({ accountId: 'acct', threadId: `thread_${id}`, messageId: `message_${id}` });
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -30,6 +33,7 @@ export const TODAY_PREVIEW_ITEMS: ObligationView[] = [
     kind: 'change',
     title: 'Flight HA 220 now departs at 6:40 PM from gate C12.',
     asker: 'Harbor Air',
+    ...mail('flight'),
     pushLevel: 'time_sensitive',
     createdAt: NOW - 40 * 60_000,
     updatedAt: NOW - 40 * 60_000,
@@ -67,6 +71,7 @@ export const TODAY_PREVIEW_ITEMS: ObligationView[] = [
     source: 'github',
     sourceKey: 'github:northwind/web#491',
     sourceLabel: 'northwind/web #491',
+    url: 'https://github.example.com/northwind/web/pull/491',
     due: 'today',
     createdAt: NOW - 5 * HOUR,
     updatedAt: NOW - 5 * HOUR,
@@ -77,6 +82,7 @@ export const TODAY_PREVIEW_ITEMS: ObligationView[] = [
       kind: 'change',
       title: 'Your payment of $36.00 could not be processed.',
       asker: 'Lumen Hosting',
+      ...mail(`pay_${index}`),
       due: 'today',
       createdAt: NOW - (8 + index * 24) * HOUR,
       updatedAt: NOW - (8 + index * 24) * HOUR,
@@ -87,6 +93,7 @@ export const TODAY_PREVIEW_ITEMS: ObligationView[] = [
     kind: 'action',
     title: 'Please sign the updated NDA before the kickoff.',
     asker: 'Tomás Rivera',
+    ...mail('nda'),
     due: 'soon',
     dueAt: NOW + 2 * DAY,
   }),
@@ -95,6 +102,7 @@ export const TODAY_PREVIEW_ITEMS: ObligationView[] = [
     kind: 'change',
     title: 'The card ending 4410 expires next month.',
     asker: 'Bramble Press',
+    ...mail('card'),
     createdAt: NOW - 30 * HOUR,
     updatedAt: NOW - 30 * HOUR,
   }),
@@ -106,6 +114,7 @@ export const TODAY_PREVIEW_ITEMS: ObligationView[] = [
     source: 'slack',
     sourceKey: 'slack:C1:1',
     sourceLabel: '#finance',
+    url: 'https://northwind.example.com/archives/C1/p1',
     createdAt: NOW - 26 * HOUR,
     updatedAt: NOW - 26 * HOUR,
   }),
@@ -117,21 +126,26 @@ function event(
   fromHour: number,
   toHour: number,
   location?: string,
-): TodayScheduleEvent {
+  joinUrl?: string,
+): TodayScheduleEvent & { accountId: string; calendarId: string; joinUrl?: string } {
   // NOW is 11:05 AM, so an hour of the day is an offset from it.
   const start = NOW - (11 + 5 / 60) * HOUR;
   return {
-    id,
+    // As the day read gives it: the account, then the event.
+    id: `acct:${id}`,
+    accountId: 'acct',
+    calendarId: 'alex@example.com',
     title,
     startAt: start + fromHour * HOUR,
     endAt: start + toHour * HOUR,
     ...(location ? { location } : {}),
+    ...(joinUrl ? { joinUrl } : {}),
   };
 }
 
 export const TODAY_PREVIEW_EVENTS: TodayScheduleEvent[] = [
   event('standup', 'Team standup', 9.5, 9.75),
-  event('design', 'Design review', 10.5, 11.5, 'Studio'),
+  event('design', 'Design review', 10.5, 11.5, 'Studio', 'https://meet.example.com/design'),
   event('lunch', 'Lunch with Mara', 12, 13, 'Ostro'),
   event('board', 'Board prep', 15, 16, 'Room 2'),
   event('squash', 'Squash', 19, 20),

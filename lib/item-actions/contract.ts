@@ -116,6 +116,9 @@ export type ItemApproval = 'none' | 'review' | 'confirm';
 export type ItemUndo = 'window' | 'record' | 'none';
 
 /** The verb that a request names, when its title says one. */
+/** What the title of an item says about its state. */
+export type ItemSignal = 'review' | 'checks_failed' | 'payment_failed';
+
 export type ItemVerb = 'pay' | 'sign' | 'review' | 'answer';
 
 /**
@@ -164,7 +167,7 @@ export interface ItemFacts {
   /** `agent_result`, `failed_send`: how it ended. */
   outcome?: 'ready' | 'working' | 'failed' | 'uncertain';
   /** `github`: the item asks for a review, or its checks failed. */
-  signal?: 'review' | 'checks_failed';
+  signal?: ItemSignal;
 }
 
 /** One item, in the words that the user sees, with the ids that the existing routes need. */

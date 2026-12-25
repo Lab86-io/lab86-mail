@@ -627,12 +627,7 @@ export function EmptyDetail({ hasItems }: { hasItems: boolean }) {
     <div className="flex min-h-full flex-col items-center justify-center px-8 py-12 text-center">
       <Check className="mb-5 size-6 text-[var(--color-text-faint)]" aria-hidden />
       <p className="font-serif text-[22px] text-[var(--color-text)]">
-        {hasItems ? 'A little attention goes a long way.' : 'You’re caught up.'}
-      </p>
-      <p className="mt-2 max-w-xs text-[12px] leading-relaxed text-[var(--color-text-muted)]">
-        {hasItems
-          ? 'Select something to see why it needs you and the prepared next step.'
-          : 'When something needs you, it shows here and on your phone.'}
+        {hasItems ? 'Choose an item to read it.' : 'You’re caught up.'}
       </p>
     </div>
   );

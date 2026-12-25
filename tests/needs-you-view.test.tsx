@@ -248,7 +248,7 @@ describe('the list', () => {
     expect(code?.textContent).toBe('482 913');
     expect(code?.className).toContain('text-[22px]');
     expect(html).toContain('Verification code');
-    expect(html).toContain('8 min');
+    expect(html).toContain('Expires in 8 min');
     expect(page.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
     expect(page.querySelectorAll('[data-needs-you-row]')).toHaveLength(19);
   });
@@ -257,14 +257,14 @@ describe('the list', () => {
     const rows = [...page.querySelectorAll('[data-needs-you-row]')].map((node) => node.textContent);
     expect(rows[1]).toContain('Harbor Air');
     expect(rows[1]).toContain('Flight HA 220 now departs');
-    expect(rows[1]).toContain('9:12 AM');
-    expect(rows[1]).toContain('Due today, 6:40 PM');
+    expect(rows[1]).toContain('Today, 6:40 PM');
     expect(rows[2]).toContain('Q3 review deck');
     expect(rows[2]).toContain('Your turn');
     expect(rowText('ob_sow')).toContain('Dana Whitfield');
     expect(rowText('ob_sow')).toContain('Northwind Legal');
-    expect(rowText('ob_sow')).toContain('Yesterday 4:48 PM');
     expect(rowText('ob_sow')).toContain('Due Friday');
+    // One time in a row: when it is due. The detail also says when it came.
+    expect(rowText('ob_sow')).not.toContain('Yesterday');
     // One fact beside the next, never a line of dots.
     expect(rows.some((text) => text?.includes(' · '))).toBe(false);
     expect(rowText('ob_lease')).toContain('Marco Ruiz');
@@ -328,7 +328,7 @@ describe('the list', () => {
   });
 
   test('the empty detail invites a selection; with nothing open it says so', () => {
-    expect(html).toContain('A little attention goes a long way.');
+    expect(html).toContain('Choose an item to read it.');
     const empty = renderToStaticMarkup(
       <NeedsYouView
         {...harness({ items: fixture.items.filter((item) => item.state !== 'open'), extras: [] }).props}
