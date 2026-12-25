@@ -124,8 +124,10 @@ describe('the requests', () => {
   const fetchSpy = spyOn(globalThis, 'fetch');
   afterEach(() => fetchSpy.mockReset());
   afterAll(() => fetchSpy.mockRestore());
+  // A list of offers that a different test file left open also reads again after a change.
   const call = (index = 0) => {
-    const [url, init] = fetchSpy.mock.calls[index] as [string, RequestInit];
+    const own = fetchSpy.mock.calls.filter(([url]) => url !== '/api/capabilities');
+    const [url, init] = own[index] as [string, RequestInit];
     return { url, method: init.method, body: init.body ? JSON.parse(String(init.body)) : null };
   };
 
