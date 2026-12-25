@@ -3595,6 +3595,19 @@ export default defineSchema({
     .index('by_user_device', ['userId', 'platform', 'deviceId'])
     .index('by_token', ['token']),
 
+  // One row for each device with the Inbox widget (convex/widgetSessions.ts).
+  // The widget has no Clerk session. The token itself is never stored here.
+  widgetSessions: defineTable({
+    userId: v.string(),
+    deviceId: v.string(),
+    // SHA-256 (hex) of the token.
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index('by_user', ['userId'])
+    .index('by_token', ['tokenHash']),
+
   notificationDeliveries: defineTable({
     userId: v.string(),
     notificationId: v.id('albatrossNotifications'),
