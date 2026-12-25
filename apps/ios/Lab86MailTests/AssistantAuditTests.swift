@@ -327,6 +327,43 @@ struct AssistantAuditTests {
     }
 
     @Test
+    func aMailShowsAllItsWordsBeforeAYes() throws {
+        let chat = AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil)
+        let reply = chat.appendAssistantReply()
+        let words = "Hi Sam,\n\nWe are 24 people.\n\nCasey"
+        chat.apply(event: event([
+            "type": .string("tool-input-available"), "toolCallId": .string("c1"),
+            "toolName": .string("schedule_send"),
+            "input": .object(["to": .string("sam@example.com"), "body": .string(words)]),
+        ]), to: reply)
+        chat.apply(event: event([
+            "type": .string("tool-approval-request"), "toolCallId": .string("c1"), "approvalId": .string("ap1"),
+        ]), to: reply)
+        // The words of the call show before the server's text arrives.
+        #expect(approvals(chat).first?.message == words)
+
+        chat.apply(event: event([
+            "type": .string("data-tool-approval"), "id": .string("c1"),
+            "data": .object([
+                "approvalId": .string("ap1"), "toolName": .string("schedule_send"),
+                "title": .string("Schedule this email?"), "metadata": .array([]),
+                "message": .string(words + "\nhttps://example.com/map"),
+                "confirmLabel": .string("Schedule"), "denyLabel": .string("Cancel"), "intent": .string("default"),
+            ]),
+        ]), to: reply)
+        #expect(approvals(chat).first?.message == words + "\nhttps://example.com/map")
+    }
+
+    @Test
+    func onlyTheWordsThatGoOutShowOnAnApproval() {
+        // The sender uses the HTML, so the plain body is not what goes out.
+        let mail: JSONValue = .object(["body": .string("Old words"), "html": .string("<p>New words</p>")])
+        #expect(AssistantInlineApproval.plainMessage(toolName: "schedule_send", input: mail) == nil)
+        #expect(AssistantInlineApproval.plainMessage(toolName: "forget", input: .object(["body": .string("x")])) == nil)
+        #expect(AssistantInlineApproval.plainMessage(toolName: "schedule_send", input: .object(["body": .string("  ")])) == nil)
+    }
+
+    @Test
     func aDeclinedCallSaysNothingRan() throws {
         let chat = AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil)
         let reply = chat.appendAssistantReply()

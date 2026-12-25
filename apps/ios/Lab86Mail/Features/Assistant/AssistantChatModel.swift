@@ -109,6 +109,8 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
     var title: String
     var description: String?
     var metadata: [Metadata]
+    /// The words that go out, in full, when the call sends a mail.
+    var message: String? = nil
     var confirmLabel: String
     var denyLabel: String
     var destructive: Bool
@@ -150,9 +152,18 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
             guard let label = row["label"]?.stringValue, let value = row["value"]?.stringValue else { return nil }
             return Metadata(label: label, value: value)
         }
+        message = data["message"]?.stringValue?.nilIfBlank ?? Self.plainMessage(toolName: toolName, input: input)
         if let confirm = data["confirmLabel"]?.stringValue?.nilIfBlank { confirmLabel = confirm }
         if let deny = data["denyLabel"]?.stringValue?.nilIfBlank { denyLabel = deny }
         destructive = data["intent"]?.stringValue == "destructive"
+    }
+
+    /// The words of the call itself, for the time before the server's text
+    /// arrives. The sender uses the HTML when there is any, so a mail with HTML
+    /// has no plain words here.
+    static func plainMessage(toolName: String, input: JSONValue) -> String? {
+        guard toolName == "schedule_send", (input["html"]?.stringValue ?? "").isEmpty else { return nil }
+        return input["body"]?.stringValue?.nilIfBlank
     }
 
     /// A short card title for a gated call, used until the server summary
@@ -1368,6 +1379,7 @@ final class AssistantChatModel {
                 title: AssistantInlineApproval.gatedTitle(toolName: toolName, input: input),
                 description: nil,
                 metadata: [],
+                message: AssistantInlineApproval.plainMessage(toolName: toolName, input: input),
                 confirmLabel: "Approve",
                 denyLabel: "Cancel",
                 destructive: AssistantInlineApproval.destructiveGatedTools.contains(toolName),
