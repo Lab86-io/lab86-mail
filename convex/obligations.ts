@@ -641,7 +641,9 @@ async function applyWanted(ctx: MutationCtx, input: SourceSync): Promise<string[
   for (const row of rows) {
     if (kinds.has(row.kind) || !isOpen(row.state)) continue;
     const close = input.closeGone(row);
-    if (close.reason === 'sent_reply' && !close.closedAt) await recordSignal(ctx, row, 'handled', 1, at);
+    // `closedAt` marks the repair of an old row, and that is no answer of today.
+    if (!close.closedAt && close.reason === 'sent_reply') await recordSignal(ctx, row, 'handled', 1, at);
+    if (!close.closedAt && close.reason === 'aged_out') await recordSignal(ctx, row, 'ignored', 1, at);
     await ctx.db.patch(row._id, {
       ...sourceClose(close.state, close.reason, close.closedAt ?? at),
       ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}),

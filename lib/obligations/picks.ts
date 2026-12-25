@@ -51,6 +51,9 @@ export function pickedRows<T extends NeedsYouExtraLike>(
         !joined.has(id) && (obligation.recommendation ? obligation.recommendation.place === 'home' : true),
     )
     .sort((a, b) => rankOf(a.obligation) - rankOf(b.obligation));
+  // A new time-sensitive notice is in Now also when its words say "by Friday". That date gives its place here.
+  const isUrgent = ({ id, pushLevel, kind, recommendation }: ObligationView) =>
+    urgentIds.has(id) && !(kind === 'change' && pushLevel === 'time_sensitive' && recommendation?.due);
   const rows = picks.map((entry): PickedRow<T> => {
     // An answer to an invitation does not prepare the meeting: that item gets its own row after the answer.
     const others = (entry.obligation.recommendation?.related ?? [])
@@ -59,10 +62,14 @@ export function pickedRows<T extends NeedsYouExtraLike>(
     return {
       entry,
       others,
-      urgent: urgentIds.has(entry.id) || others.some((other) => urgentIds.has(other.id)),
+      // The due time of the lead is the earliest one of its matter.
+      urgent: isUrgent(entry.obligation) || (!entry.obligation.recommendation?.due && others.some(isUrgent)),
     };
   });
   const lastUrgent = rows.reduce((last, row, index) => (row.urgent ? index : last), -1);
+  // The page puts the urgent rows first. The rank has that order already, so a
+  // row above an urgent one keeps its place.
+  for (const row of rows.slice(0, lastUrgent)) row.urgent = true;
   const mine = extras.map((entry): PickedRow<T> => ({ entry, others: [], urgent: urgentIds.has(entry.id) }));
   rows.splice(lastUrgent + 1, 0, ...mine);
   return {

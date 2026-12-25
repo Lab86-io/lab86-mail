@@ -3458,6 +3458,7 @@ export default defineSchema({
         problem: v.optional(v.string()),
         state: v.optional(v.union(v.literal('review_requested'), v.literal('checks_failed'))),
         refs: v.optional(v.array(v.string())),
+        topic: v.optional(v.string()),
       }),
     ),
     workId: v.optional(v.string()),

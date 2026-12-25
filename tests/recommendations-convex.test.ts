@@ -308,7 +308,7 @@ describe('what the user did with a sender', () => {
     expect(await senders(t)).toEqual({ 'news@shop.test': { ignored: 1, at: NOW } });
   });
 
-  test('one tap on two notices counts once, and its Undo takes back one; any name is a sender', async () => {
+  test('an Undo takes back only its own count, and any name is a sender', async () => {
     const t = await harness();
     const add = (id: string) =>
       t.run((ctx) =>
@@ -336,12 +336,45 @@ describe('what the user did with a sender', () => {
     setSystemTime(new Date(NOW + 60_000));
     await act(first, 'done');
     await act(second, 'done');
-    expect(await handled()).toBe(2);
+    expect(await handled()).toBe(3);
     setSystemTime(new Date(NOW + 65_000));
     await act(first, 'undo');
+    // The other quick answer stays.
+    expect(await handled()).toBe(2);
     await act(second, 'undo');
     expect(await handled()).toBe(1);
     // The snapshot reads the saved list again.
     expect((await snapshot(t)).items.filter((item) => item.state === 'open')).toHaveLength(2);
+  });
+
+  test('one Not mine on two notices counts once, and Undo of both takes back one', async () => {
+    const t = await harness();
+    const add = (id: string) =>
+      t.run((ctx) =>
+        ctx.db.insert('obligations', {
+          userId: USER,
+          kind: 'action',
+          source: 'slack',
+          sourceKey: `slack:${id}`,
+          title: 'Can you look at the draft?',
+          asker: 'Ines Example',
+          why: 'Ines Example asks.',
+          due: 'none',
+          probability: 0.9,
+          state: 'open',
+          pushLevel: 'none',
+          openedAt: NOW - HOUR,
+          createdAt: NOW - HOUR,
+          updatedAt: NOW - HOUR,
+        } as any),
+      );
+    const [first, second] = [await add('1'), await add('2')];
+    const act = (id: unknown, action: string) => t.mutation(ob.act, { ...scope, id: String(id), action });
+    await act(first, 'not_mine');
+    await act(second, 'not_mine');
+    expect(await senders(t)).toMatchObject({ 'slack:ines example': { notMine: 1 } });
+    await act(first, 'undo');
+    await act(second, 'undo');
+    expect(await senders(t)).toMatchObject({ 'slack:ines example': { notMine: 0 } });
   });
 });

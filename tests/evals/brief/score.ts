@@ -1,6 +1,6 @@
 import type { ObligationView } from '../../../lib/obligations/contract';
 import { groupNeedsYou } from '../../../lib/obligations/groups';
-import { todayRows } from '../../../lib/obligations/today-page';
+import { homeQueue, todayRows } from '../../../lib/obligations/today-page';
 import type { WorldReading } from './harness';
 import { type EvalItem, type Place, TIMEZONE } from './types';
 
@@ -56,10 +56,12 @@ interface HomeRow {
 function homeRows(reading: WorldReading): { rows: HomeRow[]; joinedAnywhere: Map<string, string> } {
   const { snapshot, now } = reading;
   const page = todayRows(groupNeedsYou(snapshot.items, [], now, snapshot.timezone));
+  // The last step of the page: it puts the urgent rows first.
+  const queue = homeQueue(page.rows, []) as typeof page.rows;
   const byId = new Map(snapshot.items.map((view) => [view.id, view]));
   const rows: HomeRow[] = [];
   const joinedAnywhere = new Map<string, string>();
-  for (const row of page.rows) {
+  for (const row of queue) {
     if (row.entry.type !== 'obligation') continue;
     const lead = row.entry.obligation;
     const item = reading.itemOf(lead);
@@ -159,14 +161,22 @@ function ungroundedFacts(reading: WorldReading): string[] {
   return bad;
 }
 
-/** Each due time that the set does not state: "item time". A person read this list once, and the test keeps it. */
+/**
+ * Each due time that the set does not state: "item time". A set that states
+ * only the day does not state a clock time. A person read this list once, and
+ * the test keeps it.
+ */
 function unstatedDues({ snapshot, itemOf, now }: WorldReading): string[] {
   return snapshot.items
     .filter((view) => isOpen(view) && view.recommendation?.due)
     .flatMap((view) => {
       const item = itemOf(view);
       const shown = shownDue(view, now);
-      if (!item || !shown || (item.expect.due !== undefined && dueRight(shown, item.expect.due))) return [];
+      if (!item || !shown) return [];
+      const options = [item.expect.due].flat();
+      const stated =
+        options.includes(shown) || (shown.endsWith('T23:59') && options.includes(shown.slice(0, 10)));
+      if (stated) return [];
       return [`${item.id} ${shown}`];
     })
     .sort();
