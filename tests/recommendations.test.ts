@@ -129,6 +129,42 @@ describe('the words of a source', () => {
     // No limit, and no request: the hours of a shop are not a due time.
     expect(due('Their shop opens at 9.')).toBeUndefined();
   });
+  test('the ways to write a date; a date that can be two days gives none', () => {
+    const cases: Array<[string, string | undefined]> = [
+      ['Can you confirm by 2026-11-20?', '2026-11-20'],
+      ['Can you confirm by 11/20?', '2026-11-20'],
+      ['Can you confirm by 20/11?', '2026-11-20'],
+      ['Can you confirm by 11/12?', undefined],
+      ['Could you reply before the 15th?', '2026-11-15'],
+      ['Could you reply by the 5th?', '2026-12-05'],
+      ['Can you review it by the end of the month?', '2026-11-30'],
+      ['Could you look within 48 hours?', '2026-11-12'],
+      ['Please sign it in the next two days.', '2026-11-12'],
+      ['Can you confirm by January 5?', '2027-01-05'],
+      ['The invoice was due on October 3.', '2026-10-03'],
+      ['We need it by October 3.', undefined],
+      ['Can you send it by end of next week?', undefined],
+    ];
+    for (const [text, day] of cases)
+      expect([text, due(text) && localDay(due(text)!.at, TZ)]).toEqual([text, day]);
+  });
+  test('the hours of a place and the days of an absence are no limit', () => {
+    for (const text of [
+      'Our office closes early today for the holiday.',
+      'The meeting ends at 5pm today.',
+      'I am on leave until Friday.',
+      "I'm out until Friday.",
+      'She will be back by Thursday, can you cover until then?',
+    ])
+      expect([text, due(text)]).toEqual([text, undefined]);
+    for (const text of [
+      'Can you send it back by Friday?',
+      'Could you sign off on it by Friday?',
+      'The offer letter expires on Friday.',
+    ])
+      expect([text, localDay(due(text)!.at, TZ)]).toEqual([text, '2026-11-13']);
+    expect(localDay(due('Can you check it before the office closes today?')!.at, TZ)).toBe('2026-11-10');
+  });
   test('a clock time alone counts only in a request, and only while it is to come', () => {
     expect(due('Let me know which way you want to go before our 3pm pickup.')).toMatchObject({
       at: at('2026-11-10T15:00'),

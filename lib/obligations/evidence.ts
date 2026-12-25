@@ -39,6 +39,14 @@ const PLANNED =
 /** Verbs that make a later day the limit: "the hold expires today", "movers are locking the plan at 3pm today". */
 const RUNS_OUT =
   '(?:closes?|closing|ends?|ending|expires?|expiring|locks?|locking|shuts?|lapses?|freezes?|cuts? off|runs? out)';
+/** What closes or ends on a day without a limit for the reader: "Our office closes early today". */
+const ONLY_HOURS =
+  /\b(?:offices?|schools?|buildings?|stores?|branch(?:es)?|librar(?:y|ies)|gym|call|meeting|event|session|sale|game|show)\b[^.?!;]{0,20}$/i;
+/** "Before the office closes today" is a limit again. */
+const onlyHours = (before: string) => ONLY_HOURS.test(before) && !/\bbefore\b[^.?!;,]{0,40}$/i.test(before);
+/** A person who is away: "I am on leave until Friday", "she will be back by Thursday". */
+const AWAY =
+  /(?:\b(?:am|is|are|be|been|was|were)|['’](?:m|s|re))\s+(?:\p{L}+\s+)?(?:out|away|off|back|here|there|on (?:leave|vacation|holiday|pto|a trip)|travell?ing|in (?:town|the office)|unavailable|visiting|staying|open)\b[^.?!;,]{0,20}?\b(?:until|till|by|before)\b/iu;
 /** Days that are a limit by themselves when the asking sentence names them. */
 const NEAR_DAY =
   /\b(?:today|tonight|this (?:morning|afternoon|evening)|end of|eod|eow|cob|close of business)\b/i;
@@ -99,7 +107,12 @@ function daysIn(sentence: string, reference: Date): Found[] {
   const add = (match: RegExpMatchArray, date: Date | undefined) => {
     if (!date) return;
     const text = match[0].trim();
-    found.push({ day: ymd(date), text, limit: new RegExp(`^${LIMIT}\\b`, 'i').test(text) });
+    if (/^(?:clos|end|expir)/i.test(text) && onlyHours(sentence.slice(0, match.index))) return;
+    found.push({
+      day: ymd(date),
+      text,
+      limit: new RegExp(`^(?:${LIMIT}|within|in the next)\\b`, 'i').test(text),
+    });
   };
   const each = (pattern: string, read: (match: RegExpMatchArray) => Date | undefined) => {
     for (const match of sentence.matchAll(new RegExp(pattern, 'gi'))) add(match, read(match));
@@ -109,10 +122,13 @@ function daysIn(sentence: string, reference: Date): Found[] {
     const number = Number.parseInt(day, 10);
     const date = new Date(Date.UTC(reference.getUTCFullYear(), index, number, 12));
     if (date.getUTCMonth() !== index) return undefined;
-    // A date before the message is in the next year ("by January 5" in December).
-    return date.getTime() < reference.getTime()
+    if (date.getTime() >= reference.getTime()) return date;
+    // "Was due on October 3" is late. "By January 5", written in December, is
+    // in the next year. Another date of the last months is not clear.
+    if (/\b(?:was|were) due\b/i.test(sentence)) return date;
+    return reference.getTime() - date.getTime() > 180 * 86_400_000
       ? new Date(Date.UTC(reference.getUTCFullYear() + 1, index, number, 12))
-      : date;
+      : undefined;
   };
   const weekday = (name: string) =>
     addDays(reference, (WEEKDAYS.indexOf(name.toLowerCase()) - reference.getUTCDay() + 7) % 7);
@@ -154,13 +170,14 @@ function daysIn(sentence: string, reference: Date): Found[] {
   limits(`\\b(${WEEKDAY})(?:'s)?,? ${END_OF_DAY}\\b`);
   // "The movers are locking the plan at 3pm today", "the batch closes tomorrow".
   for (const match of sentence.matchAll(
-    new RegExp(`\\b${RUNS_OUT}\\b[^.?!;]{0,45}?\\b(today|tonight|tomorrow)\\b`, 'gi'),
+    new RegExp(`\\b${RUNS_OUT}\\b(?! early)[^.?!;]{0,45}?\\b(today|tonight|tomorrow)\\b`, 'gi'),
   ))
-    found.push({
-      day: ymd(/^tomorrow$/i.test(match[1]) ? addDays(reference, 1) : reference),
-      text: match[0],
-      limit: true,
-    });
+    if (!onlyHours(sentence.slice(0, match.index)))
+      found.push({
+        day: ymd(/^tomorrow$/i.test(match[1]) ? addDays(reference, 1) : reference),
+        text: match[0],
+        limit: true,
+      });
   // "before the freeze starts Friday Dec 18", "they close after Thursday Dec 17".
   for (const match of sentence.matchAll(
     new RegExp(
@@ -178,9 +195,39 @@ function daysIn(sentence: string, reference: Date): Found[] {
   const before = `(?:\\b${LIMIT_AT}|\\bon)\\s+(?:(?:${WEEKDAY}),?\\s+)?(?:the\\s+)?`;
   each(`${before}(${MONTH})\\.?\\s+(${DAY_NUMBER})\\b`, (match) => dated(match[1], match[2]));
   each(`${before}(${DAY_NUMBER})\\s+(?:of\\s+)?(${MONTH})\\b`, (match) => dated(match[2], match[1]));
+  // "by 2026-11-20", "by 11/20". "11/12" can be two days, so it gives none.
+  each(`\\b${LIMIT}\\s+(\\d{4})-(\\d{2})-(\\d{2})\\b`, (match) => {
+    const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+    return date.getUTCDate() === Number(match[3]) ? date : undefined;
+  });
+  each(`\\b${LIMIT}\\s+(\\d{1,2})/(\\d{1,2})(?:/\\d{2,4})?\\b`, (match) => {
+    const [first, second] = [Number(match[1]), Number(match[2])];
+    if (first <= 12 && (second > 12 || first === second)) return dated(MONTHS[first - 1] ?? '', match[2]);
+    if (second <= 12 && first > 12) return dated(MONTHS[second - 1] ?? '', match[1]);
+    return undefined;
+  });
+  // "before the 15th": the next one.
+  each(`\\b${LIMIT}\\s+the\\s+(\\d{1,2})(?:st|nd|rd|th)\\b(?!\\s+(?:of|${MONTH}))`, (match) => {
+    const number = Number(match[1]);
+    const month = reference.getUTCMonth() + (number < reference.getUTCDate() ? 1 : 0);
+    const date = new Date(Date.UTC(reference.getUTCFullYear(), month, number, 12));
+    return date.getUTCDate() === number ? date : undefined;
+  });
+  each(
+    `\\b${LIMIT}\\s+(?:the )?(?:end of (?:the |this )?month|eom)\\b`,
+    () => new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth() + 1, 0, 12)),
+  );
+  // "within 48 hours", "in the next two days".
+  each('\\b(?:within|in) (?:the next )?(\\d{1,2}|one|two|three|four|five) (hours?|days?)\\b', (match) => {
+    if (/^in \S+ (?:hours?|days?)$/i.test(match[0])) return undefined;
+    const count =
+      Number(match[1]) || ['one', 'two', 'three', 'four', 'five'].indexOf(match[1].toLowerCase()) + 1;
+    return addDays(reference, /^hour/i.test(match[2]) ? Math.floor(count / 24) : count);
+  });
   // "by EOD" means today, but in "by Thursday EOD" the day is Thursday.
   if (!found.length) each(`(?:\\b${LIMIT}\\s+)?\\b${END_OF_DAY}\\b`, () => reference);
-  return found;
+  // The day that a person is away or back is not a limit, so the sentence gives none.
+  return AWAY.test(sentence) ? [] : found;
 }
 
 /**
