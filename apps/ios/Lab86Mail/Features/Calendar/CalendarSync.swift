@@ -102,7 +102,7 @@ struct CalendarSyncState: Equatable, Sendable {
     // Increments on each completed sync. The view keys the haptic on it.
     var completionToken = 0
 
-    static let failureCopy = "Could not sync. Pull to try again."
+    static let failureCopy = "Did not update. Pull to try again."
 
     func lastSyncedAt(forAccount accountID: String) -> Date? {
         rows.first(where: { $0.accountID == accountID })?.lastSyncedAt ?? lastSyncedAt

@@ -89,7 +89,16 @@ struct MailAgentDesk: Decodable {
         let workId, title: String
         let remaining: Int
         let until: Double
+        /// How the last check of this watch ended. Older servers do not send it.
+        let status: String?
         var id: String { workId }
+
+        /// A watch that failed or has a result says so. A watch that works says when it ends.
+        var line: String {
+            if let status, status == "Needs retry" || status == "Ready for you" { return status }
+            let end = Date(timeIntervalSince1970: until / 1000)
+            return "Until \(end.formatted(.dateTime.month(.abbreviated).day()))"
+        }
     }
     let monitors: [Monitor]?
     let recentWork: [Assignment]?
@@ -365,12 +374,8 @@ struct MailAgentsView: View {
                     Section("Watching for changes") {
                         ForEach(watches) { watch in
                             VStack(alignment: .leading, spacing: 6) {
-                                if let latest = desk.recentWork?.first(where: { $0.id == watch.id }) {
-                                    Text(latest.status).font(.caption).foregroundStyle(.tint)
-                                }
                                 Button(watch.title) { environment.navigation.openWork(id: watch.id, title: watch.title) }
-                                Text("\(watch.remaining) left until \(Date(timeIntervalSince1970: watch.until / 1000), style: .date)")
-                                    .foregroundStyle(.secondary).font(.caption)
+                                Text(watch.line).foregroundStyle(.secondary).font(.caption)
                                 Button("Stop watching") {
                                     Task { _ = await model.submit(.object(["op": .string("stopMonitoring"), "workId": .string(watch.id)]), environment: environment) }
                                 }.disabled(model.busy)
@@ -586,7 +591,7 @@ struct AgentReview: View {
                 }
                 TextField(research ? "Investigation" : reply ? "Reply" : "Title", text: $text, axis: .vertical).lineLimit(2...12)
                 if paused { Text("Resume checks to approve.").foregroundStyle(.secondary) }
-                Button(research ? "Approve & investigate" : reply ? "Approve & send" : "Approve & create task") {
+                Button(research ? "Approve & investigate" : reply ? "Send reply" : "Create task") {
                     submit(research ? "delegate" : "approve")
                 }
                     .disabled(paused || account == nil || text.nilIfBlank == nil || text.utf16.count > (research ? 2000 : reply ? 4000 : 240))
