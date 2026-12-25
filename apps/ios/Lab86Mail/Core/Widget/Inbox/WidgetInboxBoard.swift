@@ -36,9 +36,12 @@ struct WidgetInboxBoard: Equatable, Sendable {
             switch phase {
             case .open, .closed: nil
             case .waiting: "Not sent yet"
-            case .refused: row.action == .archive ? "Not archived" : "Not closed"
+            case .refused: row.action == .archive ? "Not archived" : "Not done"
             }
         }
+
+        /// The result has the word of the button: "Done" or "Archive".
+        var closedWord: String { row.action == .archive ? "Archived" : "Done" }
     }
 
     var date: Date
@@ -207,6 +210,10 @@ extension WidgetInboxBoard {
         default: isStale ? "Nothing needed a reply" : "Nothing needs a reply"
         }
     }
+
+    /// The lines for a title with large text. A title of two words gets two lines, so a
+    /// word that is too wide makes the title smaller and does not break.
+    static func titleLines(_ title: String) -> Int { min(3, title.split(separator: " ").count) }
 
     /// "at 8:05 AM" for a read of today, and "yesterday" for an older one.
     private var whenRead: String? {

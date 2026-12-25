@@ -125,8 +125,26 @@ struct InboxWidgetBoardTests {
         #expect(board(.sent).status == .clear)
         #expect(board(.sending).items.map(\.note) == ["Not sent yet"])
         #expect(board(.sending).count == 1)
-        #expect(board(.refused).items.map(\.note) == ["Not closed"])
+        #expect(board(.refused).items.map(\.note) == ["Not done"])
         #expect(board(.refused, letter("new", group: .new, action: .archive)).items.map(\.note) == ["Not archived"])
+    }
+
+    @Test
+    func theResultHasTheWordOfTheButton() {
+        func words(_ action: WidgetInboxRow.Action) -> [String] {
+            let row = letter("first", group: action == .archive ? .new : .reply, action: action)
+            return boards(page([row]), closes: [pressed(row)])[0].items.map(\.closedWord)
+        }
+        #expect(words(.done) == ["Done"])
+        #expect(words(.archive) == ["Archived"])
+    }
+
+    @Test
+    func aTitleHasNoMoreLinesThanWords() {
+        // One line more, and a word that is too wide breaks: "Albatros" and then "s".
+        #expect(WidgetInboxBoard.titleLines("Open Albatross") == 2)
+        #expect(WidgetInboxBoard.titleLines("Inbox") == 1)
+        #expect(WidgetInboxBoard.titleLines("Nothing needs a reply") == 3)
     }
 
     @Test

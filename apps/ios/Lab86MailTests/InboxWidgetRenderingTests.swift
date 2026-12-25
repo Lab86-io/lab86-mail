@@ -178,8 +178,12 @@ final class InboxWidgetRenderingTests: XCTestCase {
         let saved = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.removeObject(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
-        try await draw("inbox-widget-add-invitation", wall: nil) {
-            List { AddInboxWidgetView(theme: theme) }
+        // Home has the card in the margin of the page, on the paper.
+        try await draw("inbox-widget-add-invitation", wall: theme.paperColor) {
+            AddInboxWidgetView(theme: theme)
+                .padding(.horizontal, TodayLiveMasthead.pageMargin)
+                .padding(.top, 20)
+                .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 

@@ -29,7 +29,7 @@ The person chooses the content in Edit Widget: Needs reply (the default), Main, 
 - When the Undo ends and the server did not answer, the row comes back with "Not sent yet". The next read sends the change again. After 24 hours without a connection, the change is dropped.
 - Each press has its own id, and the server keeps it with the archive. When the answer is lost, Undo can still find the change.
 - Undo reverses a Done and nothing else. When the person chose Later, Not mine, or a reply in the app, the widget cannot change that.
-- When the server refuses the change, the row comes back with "Not closed" or "Not archived".
+- When the server refuses the change, the row comes back with "Not done" or "Not archived".
 - **Reply** opens the conversation in the app, and then the reply to the message that the widget shows. The widget cannot send mail.
 - **Ask Albatross** opens Ask. There is no link that starts a voice conversation yet.
 
