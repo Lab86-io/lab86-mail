@@ -20,6 +20,7 @@ import {
   previewWorkspace,
 } from './app-preview-data';
 import { chatStyleDocuments, chatStyleMessages } from './chat-style-data';
+import { CompanionPreview } from './companion-preview';
 import { previewBriefResponseEvents } from './preview-brief-response';
 
 (globalThis as any).__appPreviewQueryResults = previewQueryResults;
@@ -270,6 +271,8 @@ previewRoot.render(
         <NativeFilesWorkspace clerkEnabled={false} />
       ) : new URLSearchParams(location.search).get('review') === 'styles' ? (
         <AlbatrossStylesPreview />
+      ) : new URLSearchParams(location.search).get('review') === 'companion' ? (
+        <CompanionPreview />
       ) : new URLSearchParams(location.search).get('review') === 'frames' ? (
         <FrameGallery />
       ) : new URLSearchParams(location.search).get('review') === 'controls' ? (

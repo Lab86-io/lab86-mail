@@ -1,0 +1,191 @@
+/* The companion's colors and its idle movement. The poses come from bird.ts as
+   inline transforms; the loops here sit on inner groups, so a pose change never
+   restarts a breath. Only `data-live` birds move. */
+.companion {
+  --bird-coat: var(--color-accent);
+  --bird-down: color-mix(in oklab, #fff 97%, var(--color-accent));
+  --bird-ink: color-mix(in oklab, var(--color-accent) 45%, #0c1210);
+  --bird-brow: color-mix(in oklab, var(--bird-ink) 62%, var(--bird-down));
+  --bird-bill: oklch(from var(--color-accent-2) max(l, 0.61) calc(c * 1.12) h);
+  display: inline-block;
+  flex: none;
+  overflow: visible;
+  vertical-align: middle;
+}
+
+.dark .companion {
+  --bird-down: color-mix(in oklab, #fff 90%, var(--color-accent));
+  --bird-ink: color-mix(in oklab, var(--color-accent) 22%, #0c1210);
+  --bird-bill: oklch(from var(--color-accent-2) max(l, 0.76) calc(c * 1.2) h);
+}
+
+.companion__outline {
+  fill: none;
+  stroke: var(--bird-coat);
+  stroke-width: var(--bird-outline);
+  stroke-linejoin: round;
+}
+.companion__down {
+  fill: var(--bird-down);
+}
+.companion__coat {
+  fill: var(--bird-coat);
+}
+.companion__bill {
+  fill: var(--bird-bill);
+}
+.companion__brow {
+  fill: var(--bird-brow);
+}
+.companion__eye {
+  fill: var(--bird-ink);
+}
+.companion__mouth,
+.companion__lid,
+.companion__feet {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.companion__mouth {
+  stroke: color-mix(in oklab, var(--bird-bill) 62%, #000);
+}
+.companion__lid {
+  stroke: var(--bird-ink);
+}
+.companion__feet {
+  stroke: var(--bird-bill);
+}
+
+.companion g {
+  transform-box: view-box;
+}
+.companion [data-pose-part] {
+  transition:
+    transform var(--bird-pose-ms) var(--bird-pose-curve),
+    opacity 160ms linear;
+}
+.companion [data-idle="body"],
+.companion [data-idle="land"] {
+  transform-origin: 29px 57px;
+}
+.companion [data-idle="glance"] {
+  transform-origin: 36.5px 22px;
+}
+.companion [data-idle="blink"] {
+  transform-origin: 43.2px 20.4px;
+}
+.companion [data-idle="flex"] {
+  transform-origin: 33px 33px;
+}
+.companion [data-idle="glide"] {
+  transform-origin: 33px 33px;
+}
+
+.companion[data-live][data-pose="rest"] [data-idle="body"],
+.companion[data-live][data-pose="listen"] [data-idle="body"] {
+  animation: companion-breath var(--bird-breath-ms) ease-in-out infinite;
+}
+.companion[data-live][data-pose="rest"] [data-idle="nod"] {
+  animation: companion-nod var(--bird-breath-ms) ease-in-out infinite;
+}
+.companion[data-live][data-pose="rest"] [data-idle="glance"] {
+  animation: companion-glance var(--bird-glance-ms) linear infinite;
+}
+.companion[data-live]:is([data-pose="rest"], [data-pose="listen"]) [data-idle="blink"] {
+  animation: companion-blink var(--bird-blink-ms) linear infinite;
+}
+.companion[data-live][data-pose="think"] [data-idle="glide"] {
+  animation: companion-glide var(--bird-glide-ms) ease-in-out infinite;
+}
+.companion[data-live][data-pose="think"] [data-idle="flex"] {
+  animation: companion-flex var(--bird-glide-ms) ease-in-out infinite;
+}
+.companion[data-live][data-pose="done"] [data-idle="land"] {
+  animation: companion-land var(--bird-land-ms) cubic-bezier(0.3, 0, 0.3, 1) both;
+}
+
+@keyframes companion-breath {
+  50% {
+    transform: scaleY(1.02);
+  }
+}
+@keyframes companion-nod {
+  50% {
+    transform: translateY(-0.7px);
+  }
+}
+@keyframes companion-blink {
+  0%,
+  96%,
+  100% {
+    transform: scaleY(1);
+  }
+  97.4% {
+    transform: scaleY(0.08);
+  }
+}
+/* A flat 2D turn: the head passes through thin and comes out on the other side. */
+@keyframes companion-glance {
+  0%,
+  46%,
+  52%,
+  100% {
+    transform: scaleX(1);
+  }
+  46.8%,
+  51.2% {
+    transform: scaleX(-1);
+  }
+}
+@keyframes companion-glide {
+  0%,
+  100% {
+    transform: translateY(1.1px) rotate(-1.4deg);
+  }
+  50% {
+    transform: translateY(-1.1px) rotate(1.1deg);
+  }
+}
+@keyframes companion-flex {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.86);
+  }
+}
+@keyframes companion-land {
+  0% {
+    transform: translateY(-9px);
+  }
+  46% {
+    transform: translateY(0) scale(1.05, 0.91);
+  }
+  72% {
+    transform: translateY(-1.5px) scale(0.985, 1.03);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion [data-pose-part] {
+    transition: none;
+  }
+  .companion[data-live][data-pose] [data-idle] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .companion {
+    --bird-coat: CanvasText;
+    --bird-down: Canvas;
+    --bird-ink: CanvasText;
+    --bird-brow: CanvasText;
+    --bird-bill: CanvasText;
+  }
+}
