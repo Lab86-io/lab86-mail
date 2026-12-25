@@ -70,6 +70,19 @@ import Testing
         #expect(desk.recentWork?.last?.status == "Ready for you")
     }
 
+    @Test func aWatchSaysOnlyWhatNeedsThePerson() throws {
+        func line(_ status: String?) throws -> String {
+            let field = status.map { ",\"status\":\"\($0)\"" } ?? ""
+            let data = "{\"workId\":\"w1\",\"title\":\"Quotes\",\"remaining\":3,\"until\":1798700400000\(field)}"
+            return try JSONDecoder().decode(MailAgentDesk.Monitor.self, from: Data(data.utf8)).line
+        }
+        #expect(try line("Needs retry") == "Needs retry")
+        #expect(try line("Ready for you") == "Ready for you")
+        // A watch that works, and an older server, show the end date.
+        #expect(try line("No changes").hasPrefix("Until "))
+        #expect(try line(nil).hasPrefix("Until "))
+    }
+
     @Test func theSameSelectionRetriesButAChangedWatchNeedsItsOwnIdentity() {
         var request = AgentWorkRequest()
         let first = request.command(text: "Compare", item: nil, selection: .object(["limit": .number(1)]))
