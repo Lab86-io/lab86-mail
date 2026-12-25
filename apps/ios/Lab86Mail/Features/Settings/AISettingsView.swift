@@ -121,6 +121,7 @@ struct AISettingsView: View {
                 }
             }
         }
+        .paperPage()
         .navigationTitle("Intelligence")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

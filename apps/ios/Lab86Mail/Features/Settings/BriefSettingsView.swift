@@ -75,6 +75,7 @@ struct BriefSettingsView: View {
                 }
             }
         }
+        .paperPage()
         .navigationTitle("Daily brief")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(isSaving)

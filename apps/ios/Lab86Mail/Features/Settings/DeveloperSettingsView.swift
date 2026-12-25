@@ -65,6 +65,7 @@
                         : "Already running against this address.")
                 }
             }
+            .paperPage()
             .navigationTitle("Development")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { draft = storedOverride }

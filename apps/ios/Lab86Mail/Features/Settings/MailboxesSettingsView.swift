@@ -87,6 +87,7 @@ struct MailboxesSettingsView: View {
                 }
             }
         }
+        .paperPage()
         .navigationTitle("Mailboxes")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }

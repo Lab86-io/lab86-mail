@@ -114,6 +114,7 @@ struct MailAlertsSettingsView: View {
                 Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
             }
         }
+        .paperPage()
         .navigationTitle("Mail alerts")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(isSaving)
@@ -290,6 +291,7 @@ struct VoiceProfileSettingsView: View {
                 Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
             }
         }
+        .paperPage()
         .navigationTitle("How you write")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

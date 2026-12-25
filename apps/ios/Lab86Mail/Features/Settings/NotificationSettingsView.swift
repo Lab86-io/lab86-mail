@@ -119,6 +119,7 @@ struct NotificationSettingsView: View {
                 }
             }
         }
+        .paperPage()
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(!isLoaded || isSaving)

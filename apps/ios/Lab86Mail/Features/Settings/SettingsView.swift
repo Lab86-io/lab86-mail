@@ -136,6 +136,7 @@ struct SettingsView: View {
                     Text(DataExport.description)
                 }
             }
+            .paperPage()
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -276,6 +277,7 @@ private struct AccountDeletionView: View {
                     }
                 }
             }
+            .paperPage()
             .navigationTitle("Delete account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

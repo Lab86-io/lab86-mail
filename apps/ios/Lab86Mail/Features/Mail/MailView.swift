@@ -882,7 +882,7 @@ struct MailView: View {
         }
         .lineLimit(1)
         .fixedSize()
-        .foregroundStyle(selected ? environment.theme.accentColor : .secondary)
+        .foregroundStyle(selected ? environment.theme.accentColor : environment.theme.quietTextColor)
         .padding(.horizontal, 13)
         .padding(.vertical, 7)
         .background(
@@ -1412,7 +1412,7 @@ private struct MailDateline: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(environment.theme.displayType.displayItalicFont(size: 15))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(environment.theme.quietTextColor)
             Divider()
         }
         .padding(.top, 2)
@@ -1475,7 +1475,7 @@ private struct MailThreadRow: View {
         Text(thread.date, format: MailRowTime.format(thread.date))
             .font(.footnote)
             .monospacedDigit()
-            .foregroundStyle(thread.unread ? environment.theme.accentColor : Color.secondary)
+            .foregroundStyle(thread.unread ? environment.theme.accentColor : environment.theme.quietTextColor)
     }
 
     @ViewBuilder private var headline: some View {
@@ -1495,7 +1495,7 @@ private struct MailThreadRow: View {
 
     /// The status word, then the start of the mail: "Needs reply  Can you…".
     private var textLine: some View {
-        let snippet = Text(thread.snippet).foregroundStyle(.secondary)
+        let snippet = Text(thread.snippet).foregroundStyle(environment.theme.quietTextColor)
         let line = badges.first.map { badge in
             let word = Text(badge).fontWeight(.medium).foregroundStyle(environment.theme.accent3Color)
             return Text("\(word)  \(snippet)")

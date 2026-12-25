@@ -73,6 +73,7 @@ struct SavedSignInsView: View {
                 Text(SavedSignInsCopy.forgetDetail)
             }
         }
+        .paperPage()
         .navigationTitle(SavedSignInsCopy.title)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }

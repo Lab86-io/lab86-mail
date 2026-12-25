@@ -129,6 +129,7 @@ struct SmartLabelsSettingsView: View {
                 }
             }
         }
+        .paperPage()
         .navigationTitle("Smart labels")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -206,6 +207,7 @@ struct SmartLabelsSettingsView: View {
                     Text(errorMessage).font(.footnote).foregroundStyle(.red)
                 }
             }
+            .paperPage()
             .navigationTitle(presented.existingID == nil ? "New smart label" : "Edit smart label")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

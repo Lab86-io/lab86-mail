@@ -139,7 +139,7 @@ struct GoalRunPresentationTests {
         #expect(ThreadState.needsAnswer.planLine(stepNumber: nil, total: 0, goal: true) == "Needs your answer")
         #expect(ThreadState.done.planLine(stepNumber: nil, total: 0, goal: true) == "Done")
         // A step Work keeps its position and its words.
-        #expect(ThreadState.running.planLine(stepNumber: 1, total: 2) == "Step 1 of 2 · Albatross works")
+        #expect(ThreadState.running.planLine(stepNumber: 1, total: 2) == "Step 1 of 2: Albatross works")
     }
 
     // MARK: - The block

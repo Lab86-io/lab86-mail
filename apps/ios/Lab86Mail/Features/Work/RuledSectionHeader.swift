@@ -21,7 +21,7 @@ struct RuledSectionHeader: View {
                     headingRow
                     Text(hint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(environment.theme.quietTextColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
@@ -30,7 +30,7 @@ struct RuledSectionHeader: View {
                     if let hint {
                         Text(hint)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(environment.theme.quietTextColor)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -53,7 +53,8 @@ struct RuledSectionHeader: View {
                 // Capped: at the largest text sizes an uncapped heading ran
                 // to two lines of about 50 pt and pushed the rows away.
                 .font(environment.theme.displayType.fixedDisplayFont(size: min(headingSize, 28)))
-                .foregroundStyle(.primary)
+                // Absolute: a list header fades the plain style to grey.
+                .foregroundStyle(Color.primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

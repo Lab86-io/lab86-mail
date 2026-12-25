@@ -269,6 +269,7 @@ struct ConnectionsSettingsView: View {
                 }
             }
         }
+        .paperPage()
         .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -288,6 +289,7 @@ struct ConnectionsSettingsView: View {
                         Text(errorMessage).font(.footnote).foregroundStyle(.red)
                     }
                 }
+                .paperPage()
                 .navigationTitle("Connect \(server.label)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

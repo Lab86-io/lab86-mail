@@ -127,8 +127,9 @@ private struct DeskOfferLabel: View {
                 .background(environment.theme.accentSoftColor, in: Circle())
                 .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        .padding(.vertical, large ? 10 : 2)
+        // The room is around the words, so a title of two lines has it too.
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .padding(.vertical, 12)
         .contentShape(.rect)
     }
 }

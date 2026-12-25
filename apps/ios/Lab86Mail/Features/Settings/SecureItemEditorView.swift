@@ -119,6 +119,7 @@ struct SecureItemEditorView: View {
                     }
                 }
             }
+            .paperPage()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

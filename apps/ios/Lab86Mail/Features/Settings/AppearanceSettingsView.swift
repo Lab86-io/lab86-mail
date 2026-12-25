@@ -74,6 +74,7 @@ struct AppearanceSettingsView: View {
                 Text("Grain turns off with Reduce Transparency.")
             }
         }
+        .paperPage()
         .navigationTitle("Appearance")
         .navigationBarTitleDisplayMode(.inline)
     }

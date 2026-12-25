@@ -261,7 +261,7 @@ struct DayTimelineView: View {
                 }
                 .frame(width: max(0, width - gutter + 4))
                 .offset(x: gutter - 4, y: y - 3.5)
-                Text(context.date.formatted(date: .omitted, time: .shortened))
+                Text(HourAxis.nowLabel(context.date))
                     .font(.system(size: HourAxis.labelFontSize(scaled: hourLabelSize), weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(accent)

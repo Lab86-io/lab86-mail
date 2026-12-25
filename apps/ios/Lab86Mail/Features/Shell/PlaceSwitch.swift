@@ -136,7 +136,7 @@ struct HomeAskBar: View {
                     CompanionView(size: 32)
                     Text(ComposerCopy.askPlaceholder)
                         .font(.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(environment.theme.quietTextColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
@@ -161,6 +161,28 @@ struct HomeAskBar: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 16)
+        .padding(.top, Self.fade)
+        .padding(.bottom, 24)
+        .background { ground }
+    }
+
+    private static let fade: CGFloat = 32
+
+    /// The page fades into its own paper behind the foot. Glass alone lets the
+    /// words of a row show through the words of the bar.
+    private var ground: some View {
+        let paper = environment.theme.paperColor
+        return LinearGradient(
+            stops: [
+                .init(color: paper.opacity(0), location: 0),
+                .init(color: paper.opacity(0.94), location: 0.32),
+                .init(color: paper, location: 0.6),
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 #endif

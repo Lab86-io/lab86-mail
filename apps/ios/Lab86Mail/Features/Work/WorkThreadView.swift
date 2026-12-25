@@ -35,6 +35,7 @@ struct WorkThreadView: View {
     @State private var showsReleaseSheet = false
     @State private var signInOffer: SignInSaveOffer?
     @State private var atBottom = true
+    @State private var isLongThread = false
     @State private var announced: String?
     @FocusState private var composerFocused: Bool
 
@@ -153,6 +154,20 @@ struct WorkThreadView: View {
 
     // MARK: - Content
 
+    /// A lazy stack guesses the height of a row that it did not draw. A form is
+    /// taller than the guess, and then the page can open on an empty place. So
+    /// only a long thread is lazy. The choice stays while the page is open:
+    /// a change makes each row new, and the words in a form go with it.
+    @ViewBuilder private func threadStack(@ViewBuilder rows: () -> some View) -> some View {
+        if isLongThread {
+            LazyVStack(alignment: .leading, spacing: 20, content: rows)
+        } else {
+            VStack(alignment: .leading, spacing: 20, content: rows)
+        }
+    }
+
+    private static let longThread = 40
+
     private func content(_ model: WorkThreadModel) -> some View {
         // Computed once for the list (C7): the timeline merge and the
         // streaming flags do not run again for each row.
@@ -162,7 +177,7 @@ struct WorkThreadView: View {
         let latestReplyID = model.chat.latestReplyID
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                threadStack {
                     ForEach(items) { item in
                         itemView(item, model: model, streaming: streaming, lastID: lastID, latestReplyID: latestReplyID)
                             .id(item.id)
@@ -176,6 +191,9 @@ struct WorkThreadView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.detail != nil, initial: true) { _, loaded in
+                if loaded { isLongThread = items.count > Self.longThread }
+            }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
             } action: { _, isAtBottom in
@@ -753,6 +771,7 @@ struct WorkThreadView: View {
 /// when the user is above the newest item, or the answer line while a
 /// pending form is off screen. iOS and the Mac share it.
 struct ThreadJumpControl: View {
+    @Environment(AppEnvironment.self) private var environment
     let text: String
     let action: () -> Void
 
@@ -773,13 +792,17 @@ struct ThreadJumpControl: View {
             } else {
                 Text(text)
                     .font(.footnote.weight(.medium))
+                    .lineLimit(1)
                     .padding(.horizontal, 14)
-                    .frame(height: 36)
+                    .frame(minHeight: 36)
                     .contentShape(Capsule())
             }
         }
         .buttonStyle(.plain)
+        // Paper under the glass: a row does not show through the words.
+        .paperUnderGlass(environment.theme.paperColor, in: .capsule)
         .glassEffect(.regular.interactive(), in: .capsule)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityLabel(Self.showsGlyph(text) ? Self.jumpLabel : text)
     }
 }

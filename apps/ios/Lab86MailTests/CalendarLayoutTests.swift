@@ -236,6 +236,19 @@ struct CalendarLayoutTests {
         #expect(labels.allSatisfy { $0.count <= widest.count })
     }
 
+    /// The gutter is as wide as "12 AM". A time with AM or PM was cut to
+    /// "10:19…" there.
+    @Test
+    func theNowLabelFitsTheHourGutter() {
+        let morning = Date(timeIntervalSince1970: 1_785_234_240) // 10:24 in UTC
+        let afternoon = morning.addingTimeInterval(6 * 3_600)
+        let utc = TimeZone(identifier: "UTC") ?? .gmt
+        let american = Locale(identifier: "en_US")
+        #expect(HourAxis.nowLabel(morning, locale: american, timeZone: utc) == "10:24")
+        #expect(HourAxis.nowLabel(afternoon, locale: american, timeZone: utc) == "4:24")
+        #expect(HourAxis.nowLabel(afternoon, locale: Locale(identifier: "de_DE"), timeZone: utc) == "16:24")
+    }
+
     @Test
     func theTimelineOpensBeforeNowOnceTodayIsUnderWay() {
         let now = date(2026, 7, 28, 14, 10)

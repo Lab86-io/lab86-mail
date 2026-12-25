@@ -447,6 +447,7 @@ struct TodayView: View {
                     .modifier(TodayColumn(trailingReserve: trailingReserve))
             }
         }
+        .paperPage()
         .contentMargins(.bottom, Self.bottomReserve, for: .scrollContent)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             Self.mastheadScrolledPast(

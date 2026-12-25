@@ -21,7 +21,7 @@ struct AssistantComposer: View {
     var placeholder: String? = nil
     /// The thread is its own context: it hides the scope line.
     var hidesContextChip = false
-    /// "To the run · Step 2, Renew online" while the route is Run
+    /// "To the run: Step 2, Renew online" while the route is Run
     /// (docs/albatross-threads.md, lead decision 5).
     var routeLine: String? = nil
     /// "Stop and redirect" armed the composer: the strip says so, with Cancel.
@@ -67,6 +67,7 @@ struct AssistantComposer: View {
         }
         .padding(.top, isOpen ? 4 : ComposerShape.gap)
         .padding(.bottom, ComposerShape.gap)
+        .paperUnderGlass(environment.theme.paperColor, in: .rect(cornerRadius: ComposerShape.radius))
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: ComposerShape.radius))
         .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: isOpen)
         .frame(maxWidth: ChatLayout.composerMeasure)

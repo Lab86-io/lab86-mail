@@ -408,7 +408,7 @@ struct SubmitButton: View {
     var body: some View {
         HStack {
             Spacer(minLength: 0)
-            Button(label, action: action)
+            Button(action: action) { Text(label).onSolidAccent() }
                 .buttonStyle(.borderedProminent)
                 .actionShape()
                 .tint(environment.theme.accentColor)

@@ -363,8 +363,8 @@ struct ThreadRowPresentationTests {
 
     @Test("The route line and the words of the thread")
     func threadWords() {
-        #expect(RunBlockCopy.runRouteLine(stepNumber: 2, title: "Renew online") == "To the run · Step 2, Renew online")
-        #expect(RunBlockCopy.runRouteLine(stepNumber: nil, title: "Renew online") == "To the run · Renew online")
+        #expect(RunBlockCopy.runRouteLine(stepNumber: 2, title: "Renew online") == "To the run: Step 2, Renew online")
+        #expect(RunBlockCopy.runRouteLine(stepNumber: nil, title: "Renew online") == "To the run: Renew online")
         // A goal run, as on the web: the checklist names the current item.
         #expect(RunBlockCopy.runRouteLine(stepNumber: 2, title: "Bill Harbor Design for the quarter", goal: true) == "To the run")
         #expect(RunBlockCopy.replyInProgress == "Reply in progress")
@@ -375,7 +375,7 @@ struct ThreadRowPresentationTests {
     @Test("The banner line and its announcement")
     func bannerWords() {
         let one = [Self.live("w", status: .needsAnswer)]
-        #expect(NeedsYouBannerCopy.line(one) == "Renew the car registration · Needs your answer")
+        #expect(NeedsYouBannerCopy.line(one) == "Renew the car registration: Needs your answer")
         #expect(NeedsYouBannerCopy.announcement(one) == "Renew the car registration needs your answer.")
         let two = [Self.live("a", status: .needsAnswer), Self.live("b", status: .yourTurn)]
         #expect(NeedsYouBannerCopy.line(two) == "2 Albatrosses need you")
@@ -385,7 +385,7 @@ struct ThreadRowPresentationTests {
     @Test("The quick-steer subtitle")
     func steerSubtitle() {
         let row = Self.row(Self.live("w", status: .inProgress, stepTitle: "Pay the bill on the city site"))
-        #expect(QuickSteerCopy.subtitle(row: row, redirect: false) == "In progress · Pay the bill on the city site")
+        #expect(QuickSteerCopy.subtitle(row: row, redirect: false) == "In progress: Pay the bill on the city site")
         #expect(QuickSteerCopy.subtitle(row: row, redirect: true) == QuickSteerCopy.redirectLine)
         #expect(QuickSteerCopy.subtitle(row: Self.row(Self.live("w", status: .inProgress)), redirect: false) == "In progress")
     }

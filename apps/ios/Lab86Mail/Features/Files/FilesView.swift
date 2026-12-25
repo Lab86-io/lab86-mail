@@ -59,6 +59,7 @@ struct FilesView: View {
                 fileList
             }
         }
+        .paperPage()
         .navigationTitle("Files")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search files")
@@ -181,68 +182,72 @@ struct FilesView: View {
 
     private var fileListRows: some View {
         List {
-            if folderStack.count > 1 {
-                Button {
-                    folderStack.removeLast()
-                } label: {
-                    Label("Back to \(folderStack.dropLast().last?.name ?? "Drive")", systemImage: "chevron.left")
+            Group {
+                if folderStack.count > 1 {
+                    Button {
+                        folderStack.removeLast()
+                    } label: {
+                        Label("Back to \(folderStack.dropLast().last?.name ?? "Drive")", systemImage: "chevron.left")
+                    }
                 }
-            }
 
-            if !visibleDocuments.isEmpty {
-                Section("Albatross") {
-                    ForEach(visibleDocuments) { document in
-                        Button {
-                            environment.navigation.openDocument(id: document.id)
-                        } label: {
-                            FileRow(
-                                symbol: document.kind.symbol,
-                                title: document.title,
-                                detail: documentDetail(document),
-                                tint: tint(document.kind)
-                            )
+                if !visibleDocuments.isEmpty {
+                    Section("Albatross") {
+                        ForEach(visibleDocuments) { document in
+                            Button {
+                                environment.navigation.openDocument(id: document.id)
+                            } label: {
+                                FileRow(
+                                    symbol: document.kind.symbol,
+                                    title: document.title,
+                                    detail: documentDetail(document),
+                                    tint: tint(document.kind)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens the editable \(document.kind.title.lowercased())")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Opens the editable \(document.kind.title.lowercased())")
+                    }
+                }
+
+                if !visibleUploads.isEmpty {
+                    Section("Uploads") {
+                        ForEach(visibleUploads) { item in
+                            Button {
+                                if let url = item.webURL { openURL(url) }
+                            } label: {
+                                FileRow(
+                                    symbol: "doc",
+                                    title: item.name,
+                                    detail: fileDetail(item),
+                                    tint: .secondary
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if !visibleCloudItems.isEmpty {
+                    Section(locationTitle) {
+                        ForEach(visibleCloudItems) { item in
+                            Button {
+                                Task { await openCloudItem(item) }
+                            } label: {
+                                FileRow(
+                                    symbol: item.isFolder ? "folder.fill" : cloudSymbol(item),
+                                    title: item.name,
+                                    detail: fileDetail(item),
+                                    tint: item.provider == "google_drive" ? .blue : .cyan
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
-
-            if !visibleUploads.isEmpty {
-                Section("Uploads") {
-                    ForEach(visibleUploads) { item in
-                        Button {
-                            if let url = item.webURL { openURL(url) }
-                        } label: {
-                            FileRow(
-                                symbol: "doc",
-                                title: item.name,
-                                detail: fileDetail(item),
-                                tint: .secondary
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            if !visibleCloudItems.isEmpty {
-                Section(locationTitle) {
-                    ForEach(visibleCloudItems) { item in
-                        Button {
-                            Task { await openCloudItem(item) }
-                        } label: {
-                            FileRow(
-                                symbol: item.isFolder ? "folder.fill" : cloudSymbol(item),
-                                title: item.name,
-                                detail: fileDetail(item),
-                                tint: item.provider == "google_drive" ? .blue : .cyan
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            // The rows stand on the paper of the page.
+            .listRowBackground(Color.clear)
         }
         .listStyle(.plain)
     }

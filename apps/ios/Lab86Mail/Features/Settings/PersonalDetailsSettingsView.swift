@@ -69,6 +69,7 @@ struct PersonalDetailsSettingsView: View {
                 Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
             }
         }
+        .paperPage()
         .navigationTitle(PersonalDetailsCopy.title)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.load(environment.backend, force: true) }
@@ -289,6 +290,7 @@ struct PersonalDetailEditorView: View {
             } message: {
                 Text(PersonalDetailsCopy.deleteDetail)
             }
+            .paperPage()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

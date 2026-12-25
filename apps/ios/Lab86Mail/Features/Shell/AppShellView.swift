@@ -286,7 +286,6 @@ struct AppShellView: View {
             // Home on the phone: write to Albatross, or make something.
             if showsPlaces, selected == .today {
                 HomeAskBar()
-                    .padding(.bottom, 24)
             }
         }
         .overlay(alignment: .bottomTrailing) {

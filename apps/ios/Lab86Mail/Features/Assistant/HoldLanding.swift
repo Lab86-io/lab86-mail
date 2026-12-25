@@ -7,10 +7,10 @@ struct HoldCardModel: Identifiable, Equatable, Sendable {
     let shapeWord: String
     let horizonLine: String?
 
-    /// "Quick · By the trip", or just the shape word when there is no horizon.
+    /// "Quick. By the trip", or just the shape word when there is no horizon.
     var secondLine: String {
         guard let horizonLine, !horizonLine.isEmpty else { return shapeWord }
-        return "\(shapeWord) · \(horizonLine)"
+        return "\(shapeWord). \(horizonLine)"
     }
 }
 

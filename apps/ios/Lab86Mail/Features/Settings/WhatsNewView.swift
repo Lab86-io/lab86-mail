@@ -39,6 +39,7 @@ struct WhatsNewView: View {
                 }
             }
         }
+        .paperPage()
         .navigationTitle("What’s new")
         .navigationBarTitleDisplayMode(.inline)
         .task {
