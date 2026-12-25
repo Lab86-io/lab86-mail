@@ -34,7 +34,7 @@ Open **http://localhost:18847**. The preview shows the real app with an invented
 
 ## Email and follow-ups
 
-Open an Area to see its mail. Use **Ask about mail** for the whole inbox or select conversations to ask about a specific decision. **Watch for reply** tracks an outgoing message and links you back to the answer. On iPhone, the Inbox widget opens your latest unread conversations. See [Area mail and follow-ups](docs/area-mail-and-follow-ups.md) for the workflow, background checks and privacy boundaries.
+Open an Area to see its mail. Use **Ask about mail** for the whole inbox or select conversations to ask about a specific decision. **Watch for reply** tracks an outgoing message and links you back to the answer. On iPhone, the [Inbox widget](docs/inbox-widget.md) shows who needs a reply and closes a conversation without the app. See [Area mail and follow-ups](docs/area-mail-and-follow-ups.md) for the workflow, background checks and privacy boundaries.
 
 ## Run it with your own accounts
 
