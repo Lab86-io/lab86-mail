@@ -99,7 +99,7 @@ export function HomeActionRow({ action }: { action: HomeAction }) {
           type="button"
           disabled={action.disabled}
           onClick={action.act}
-          aria-label={`${action.verb} · ${action.title}`}
+          aria-label={`${action.verb}: ${action.title}`}
           className="min-h-11 min-w-[120px] max-w-full [overflow-wrap:anywhere] rounded-[var(--radius-control)] bg-[var(--color-accent-soft)] px-2 text-[13px] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-foreground)] @[560px]:min-h-8"
         >
           {action.verb}
@@ -147,7 +147,7 @@ export function HomeActions({
     <div className="text-[13px] text-[var(--color-text-muted)] empty:hidden">
       {attention.status === 'error' ? (
         <button type="button" className="block py-3" onClick={openAgents}>
-          Decisions unavailable · Open Agents
+          Decisions could not load. Open Agents
         </button>
       ) : null}
       {runs.status === 'error' ? (
@@ -159,7 +159,7 @@ export function HomeActions({
       {working.length > 0 ? (
         <details>
           <summary className="cursor-pointer truncate py-3">
-            {working.length} in progress · {working[0].workTitle}
+            {working.length} in progress: {working[0].workTitle}
           </summary>
           {working.map((row) => (
             <button

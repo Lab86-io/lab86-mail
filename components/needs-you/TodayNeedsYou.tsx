@@ -30,7 +30,7 @@ import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { groupNeedsYou, isClosedObligation } from '@/lib/obligations/groups';
 import { canSendReply, closeReasonLabel } from '@/lib/obligations/labels';
 import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
-import { homeQueue, type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
+import { homeQueue, type TodayRow, todayRows } from '@/lib/obligations/today-page';
 import {
   postObligationAlbatross,
   postObligationDraft,
@@ -43,7 +43,7 @@ import { type HomeAction, HomeActionRow, HomeActions } from './HomeActions';
 import { NeedsYouGate } from './NeedsYouGate';
 import { type NeedsYouListEntry, NeedsYouRow } from './NeedsYouRow';
 import { COPIED_MS, sonnerNeedsYouNotifier } from './NeedsYouView';
-import { TodaySchedule, useDayEvents } from './TodaySchedule';
+import { type ScheduleEvent, TodaySchedule, useDayEvents } from './TodaySchedule';
 import { useNeedsYou } from './useNeedsYou';
 import { type ObligationPost, useObligationActions } from './useObligationActions';
 import { TodayWorthKnowing, WorthKnowing } from './WorthKnowing';
@@ -572,7 +572,7 @@ export function TodayLive({
   onOpenCalendar,
   ...list
 }: TodayNeedsYouProps & {
-  events: readonly TodayScheduleEvent[] | undefined;
+  events: readonly ScheduleEvent[] | undefined;
   onOpenCalendar: () => void;
 }) {
   const { timezone, now } = list;
@@ -582,8 +582,14 @@ export function TodayLive({
       <div data-today-grid className="grid gap-x-12 gap-y-8 @[860px]/today:grid-cols-[minmax(0,1fr)_288px]">
         <TodayColumn {...list} />
         <div data-today-aside className="flex min-w-0 flex-col gap-8">
-          <TodaySchedule events={events} now={now} timezone={timezone} onOpen={onOpenCalendar} />
-          <WorthKnowing items={worthKnowing} />
+          <TodaySchedule
+            events={events}
+            now={now}
+            timezone={timezone}
+            onOpen={onOpenCalendar}
+            deps={list.deps}
+          />
+          <WorthKnowing items={worthKnowing} now={now} timezone={timezone} deps={list.deps} />
         </div>
       </div>
     </div>

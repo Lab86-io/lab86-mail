@@ -1115,13 +1115,13 @@ describe('the Today list acts in place', () => {
           .find((node) => node.props['aria-label'] === label)
           ?.props.onClick();
       });
-    await click('Open files · Invoice');
-    await click('Review reply · Quote 7');
+    await click('Open files: Invoice');
+    await click('Review reply: Quote 7');
     expect(calls).toEqual(['files']);
     await act(async () => {
       buttons()[0].props.onClick();
     });
-    await click('Review reply · Quote 7');
+    await click('Review reply: Quote 7');
     expect(calls).toEqual(['files', 'review:7']);
   });
 });
@@ -1129,31 +1129,29 @@ describe('the Today list acts in place', () => {
 describe('the reader strip', () => {
   const dana = [byId('ob_sow')];
   const html = renderToStaticMarkup(
-    <ThreadNeedsYouStrip items={dana} now={NOW} timezone={TZ} onDraftReply={() => {}} onOpen={() => {}} />,
+    <ThreadNeedsYouStrip items={dana} now={NOW} timezone={TZ} onDraftReply={() => {}} />,
   );
   const page = doc(html);
 
-  test('it says what the user owes, why, and offers Draft reply, Done, Later as text', () => {
+  test('it says what the user owes, why, and offers its best action and a menu', () => {
     const strip = page.querySelector('[data-thread-needs-you="ob_sow"]');
     expect(strip).not.toBeNull();
     expect(strip?.textContent).toContain(THREAD_STRIP_COPY.kicker);
     expect(strip?.textContent).toContain(byId('ob_sow').title);
     expect(strip?.textContent).toContain(byId('ob_sow').why as string);
     const labels = [...(strip?.querySelectorAll('button') ?? [])].map((node) => node.textContent);
-    expect(labels).toEqual([THREAD_STRIP_COPY.draftReply, THREAD_STRIP_COPY.done, THREAD_STRIP_COPY.later]);
-    expect(strip?.querySelector('button svg')).toBeNull();
+    expect(labels).toEqual(['Reply', '']);
+    expect(strip?.querySelector('[data-item-more]')?.getAttribute('aria-label')).toBe(
+      `More actions for ${byId('ob_sow').title}`,
+    );
+    // No icon before the words of a button.
+    expect(strip?.querySelector('[data-item-action] svg')).toBeNull();
   });
 
   test('a thread without an open item has no strip; a closed item does not count', () => {
     expect(
       renderToStaticMarkup(
-        <ThreadNeedsYouStrip
-          items={[byId('ob_kickoff')]}
-          now={NOW}
-          timezone={TZ}
-          onDraftReply={() => {}}
-          onOpen={() => {}}
-        />,
+        <ThreadNeedsYouStrip items={[byId('ob_kickoff')]} now={NOW} timezone={TZ} onDraftReply={() => {}} />,
       ),
     ).toBe('');
   });
@@ -1180,21 +1178,17 @@ describe('the calendar', () => {
   );
   const page = doc(html);
 
-  test('an event with an item gets one mark; the dialog shows Yes No Maybe for an invitation and Done for preparation', () => {
+  test('an event with an item gets one mark; the dialog shows the three answers for an invitation and the best action for preparation', () => {
     expect(page.querySelectorAll('[data-needs-you-event-mark]').length).toBe(1);
     const rsvp = page.querySelector('[data-event-obligation="ob_rsvp"]');
     const labels = [...(rsvp?.querySelectorAll('button') ?? [])].map((node) => node.textContent);
-    expect(labels).toEqual([
-      CALENDAR_NEEDS_YOU_COPY.yes,
-      CALENDAR_NEEDS_YOU_COPY.no,
-      CALENDAR_NEEDS_YOU_COPY.maybe,
-      CALENDAR_NEEDS_YOU_COPY.later,
-    ]);
+    expect(labels).toEqual(['Accept', 'Maybe', 'Decline', '']);
     expect(rsvp?.textContent).toContain(CALENDAR_NEEDS_YOU_COPY.rsvpNote);
     const prepare = page.querySelector('[data-event-obligation="ob_prepare"]');
+    // This meeting already has an Albatross that prepares it.
     expect([...(prepare?.querySelectorAll('button') ?? [])].map((node) => node.textContent)).toEqual([
-      CALENDAR_NEEDS_YOU_COPY.done,
-      CALENDAR_NEEDS_YOU_COPY.later,
+      'Open work',
+      '',
     ]);
   });
 
