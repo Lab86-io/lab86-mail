@@ -1113,7 +1113,7 @@ describe('the Today list acts in place', () => {
       act(async () => {
         buttons()
           .find((node) => node.props['aria-label'] === label)
-          ?.props.onClick();
+          ?.props.onClick({ stopPropagation() {} });
       });
     await click('Open files: Invoice');
     await click('Review reply: Quote 7');

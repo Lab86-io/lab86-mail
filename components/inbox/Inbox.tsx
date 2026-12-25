@@ -38,6 +38,7 @@ import {
 } from '@/components/ai-elements/confirmation';
 import { MailNav } from '@/components/inbox/MailNav';
 import { toastWithUndo, undoMailOperation } from '@/components/inbox/mail-undo-toast';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { OrbitRing } from '@/components/loading-ui/orbit-ring';
 import { Ring } from '@/components/loading-ui/ring';
 import { threadHeadKey } from '@/components/loading-ui/thread-opening';
@@ -49,15 +50,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
@@ -71,6 +69,7 @@ import { useLastSeen } from '@/hooks/use-last-seen';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { mailSubject } from '@/lib/item-actions/subjects';
 import { isAttentionView } from '@/lib/jev/contract';
 import { LIST_PREFETCH_MARGIN_PX, shouldRequestNextPage } from '@/lib/mail/list-pagination';
 import { resolveAccountScopedQuery } from '@/lib/mail/search/account-scope';
@@ -1579,6 +1578,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
               actionMenu
             ) : (
               <QuickFixMenu
+                item={item}
+                account={rowAccount}
                 customLabels={customLabels}
                 filedBecause={smart?.filedUnder ? undefined : smart?.reason}
                 onApplyLabels={() => onApplyLabels(item)}
@@ -1600,7 +1601,12 @@ export const InboxThreadRow = memo(function InboxThreadRow({
   );
 });
 
+/** The row has its own buttons for these. */
+const ROW_BUTTONS = ['archive', 'trash'] as const;
+
 function QuickFixMenu({
+  item,
+  account,
   customLabels,
   filedBecause,
   onApplyLabels,
@@ -1608,6 +1614,8 @@ function QuickFixMenu({
   onCreateLabel,
   onUndoLast,
 }: {
+  item: ThreadRow;
+  account: string;
   customLabels: any[];
   /** Why the mail is in its category: the fact that decides a move. */
   filedBecause?: string;
@@ -1616,9 +1624,18 @@ function QuickFixMenu({
   onCreateLabel: () => void;
   onUndoLast: () => void;
 }) {
+  const queryClient = useQueryClient();
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <ItemMenu
+      item={mailSubject('mail_row', {
+        accountId: account,
+        threadId: item._id,
+        subject: item.subject,
+        from: item.senderName || shortFrom(item.from || item.fromAddress || ''),
+      })}
+      exclude={ROW_BUTTONS}
+      onChanged={() => void queryClient.invalidateQueries({ queryKey: ['search'] })}
+      trigger={
         <button
           type="button"
           onClick={(event) => event.stopPropagation()}
@@ -1628,42 +1645,41 @@ function QuickFixMenu({
           <MoreHorizontal className="size-3.5" />
           <span className="sr-only">More actions</span>
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
-        <DropdownMenuItem onSelectAfterClose={onApplyLabels}>Add labels in Gmail</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Mail from this sender</DropdownMenuLabel>
-        {filedBecause ? (
-          <p className="max-w-60 px-2 pb-1.5 text-[12px] text-[var(--color-text-muted)]">{filedBecause}</p>
-        ) : null}
-        <DropdownMenuItem onSelect={() => onCorrect('never_main')}>Keep out of Main</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onCorrect('always_noise')}>Always put in Noise</DropdownMenuItem>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>Move to...</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            {/* Needs reply is an attention view, not a place mail can be moved to:
+      }
+    >
+      <DropdownMenuItem onSelectAfterClose={onApplyLabels}>Add labels in Gmail</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Mail from this sender</DropdownMenuLabel>
+      {filedBecause ? (
+        <p className="max-w-60 px-2 pb-1.5 text-[12px] text-[var(--color-text-muted)]">{filedBecause}</p>
+      ) : null}
+      <DropdownMenuItem onSelect={() => onCorrect('never_main')}>Keep out of Main</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onCorrect('always_noise')}>Always put in Noise</DropdownMenuItem>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>Move to...</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent>
+          {/* Needs reply is an attention view, not a place mail can be moved to:
                 a rule with that primary hid the sender's mail from every view. */}
-            {(['main', 'codes', 'orders', 'finance_admin', 'review', 'noise'] as const).map((category) => (
-              <DropdownMenuItem key={category} onSelect={() => onCorrect('move_to', { category })}>
-                {SMART_CATEGORY_LABELS[category]}
-              </DropdownMenuItem>
-            ))}
-            {customLabels.length ? <DropdownMenuSeparator /> : null}
-            {customLabels.map((label) => (
-              <DropdownMenuItem
-                key={label._id}
-                onSelect={() => onCorrect('move_to', { customLabelId: label._id })}
-              >
-                {label.name}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuItem onSelect={onCreateLabel}>Create label from this</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onUndoLast}>Undo the last rule</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {(['main', 'codes', 'orders', 'finance_admin', 'review', 'noise'] as const).map((category) => (
+            <DropdownMenuItem key={category} onSelect={() => onCorrect('move_to', { category })}>
+              {SMART_CATEGORY_LABELS[category]}
+            </DropdownMenuItem>
+          ))}
+          {customLabels.length ? <DropdownMenuSeparator /> : null}
+          {customLabels.map((label) => (
+            <DropdownMenuItem
+              key={label._id}
+              onSelect={() => onCorrect('move_to', { customLabelId: label._id })}
+            >
+              {label.name}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuItem onSelect={onCreateLabel}>Create label from this</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={onUndoLast}>Undo the last rule</DropdownMenuItem>
+    </ItemMenu>
   );
 }
 

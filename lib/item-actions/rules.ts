@@ -12,6 +12,7 @@ import {
   type ItemAction,
   type ItemActionId,
   type ItemKind,
+  type ItemSignal,
   type ItemSubject,
   type ItemVerb,
   JOIN_EARLY_MS,
@@ -51,8 +52,21 @@ const VERBS: Array<[RegExp, ItemVerb]> = [
 ];
 
 export function verbOf(title: string): ItemVerb | undefined {
-  const words = title.trim();
+  const words = title.trim().replace(/^(?:please|kindly)\s+/i, '');
   return VERBS.find(([pattern]) => pattern.test(words))?.[1];
+}
+
+const SIGNALS: Array<[RegExp, ItemSignal]> = [
+  [/\b(?:checks?|build|pipeline|tests?) (?:have |has )?failed\b/i, 'checks_failed'],
+  [
+    /\bpayments?\b.*\b(?:failed|declined|(?:could|did|was|were) not|(?:could|did|was|were)n[’']t)\b/i,
+    'payment_failed',
+  ],
+  [/\breview\b/i, 'review'],
+];
+
+function signalOf(title: string): ItemSignal | undefined {
+  return SIGNALS.find(([pattern]) => pattern.test(title))?.[1];
 }
 
 /** Where an event is in time. Without an end, an event counts as one hour. */
@@ -123,11 +137,7 @@ export function obligationSubject(obligation: ObligationView): ItemSubject {
       ...(step ? { step } : {}),
       draftReady: Boolean(obligation.draftReady || (step?.kind === 'reply' && step.prepared)),
       inAlbatross: Boolean(obligation.workId),
-      signal: /\b(?:checks?|build|pipeline|tests?) (?:have |has )?failed\b/i.test(obligation.title)
-        ? 'checks_failed'
-        : /\breview\b/i.test(obligation.title)
-          ? 'review'
-          : undefined,
+      signal: signalOf(obligation.title),
     },
   };
 }
@@ -219,6 +229,12 @@ function recommended(item: ItemSubject, step: NextStep): ItemAction | null {
   }
 }
 
+/** A payment that failed: the notice, or its page, is where the user corrects it. */
+function fixPayment(item: ItemSubject): ItemAction | null {
+  if (item.facts?.signal !== 'payment_failed') return null;
+  return item.url || (item.threadId && item.accountId) ? action('pay', { label: 'Fix payment' }) : null;
+}
+
 const OWES_BEST: Partial<Record<ObligationKind, (item: ItemSubject) => ItemAction | null>> = {
   reply(item) {
     if (item.threadId && item.accountId) return action(item.facts?.draftReady ? 'open_draft' : 'reply');
@@ -230,8 +246,13 @@ const OWES_BEST: Partial<Record<ObligationKind, (item: ItemSubject) => ItemActio
     return item.url ? action('open_source', { label: `Follow up in ${item.place}` }) : null;
   },
   prepare: (item) => action(item.facts?.inAlbatross ? 'open_work' : 'prepare'),
-  change: (item) => action(item.facts?.inAlbatross ? 'open_work' : 'check_impact'),
+  change(item) {
+    if (item.facts?.inAlbatross) return action('open_work');
+    return fixPayment(item) ?? action('check_impact');
+  },
   action(item) {
+    const payment = fixPayment(item);
+    if (payment) return payment;
     if (item.facts?.signal === 'checks_failed' && item.url)
       return action('open_source', { label: 'See failed checks' });
     if (item.facts?.verb === 'pay' && (item.url || item.threadId)) return action('pay');
@@ -282,7 +303,8 @@ function eventActions(item: ItemSubject): Array<ItemAction | null> {
     item.facts?.invitation && item.calendarId
       ? [action('accept'), action('maybe'), action('decline')]
       : [null];
-  const prepare = action(item.facts?.inAlbatross ? 'open_work' : 'prepare');
+  // It is too late to prepare when the event runs.
+  const prepare = item.facts?.inAlbatross ? action('open_work') : phase === 'now' ? null : action('prepare');
   const soon = phase === 'soon' || phase === 'now';
   return [
     ...(soon && join ? [join] : []),

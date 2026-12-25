@@ -44,8 +44,9 @@ import { cn } from '@/lib/utils';
 export type NeedsYouListEntry = NeedsYouEntry<NotificationItem>;
 
 const DUE_TONE: Record<DueTone, string> = {
-  plain: 'text-[var(--color-text-faint)]',
-  today: 'font-medium text-[var(--color-accent-3)]',
+  plain: 'text-[var(--color-text-muted)]',
+  // Time is short: the same colour on Home, on the page, and in the detail.
+  today: 'font-medium text-[var(--color-accent-2)]',
   hot: 'font-medium text-[var(--color-accent-2)]',
   done: 'font-medium text-[var(--color-success)]',
 };
@@ -166,7 +167,7 @@ export function rowWords(entry: NeedsYouListEntry, now: number, timezone: string
   return {
     name: obligation.asker,
     place: placeWord(obligation),
-    line: obligation.kind === 'code' && closed ? 'Verification code.' : obligation.title,
+    line: obligation.kind === 'code' && closed ? 'Verification code.' : todayRowLine(obligation.title),
     when:
       obligation.kind === 'code' && !closed
         ? agoLabel(obligation.createdAt, now)
@@ -208,6 +209,8 @@ export interface NeedsYouRowProps {
   home?: boolean;
   /** How many more items this row stands for: notices of one sender, or one matter in more places. */
   bundled?: number;
+  /** Something under the row belongs to it, and draws the line. */
+  undivided?: boolean;
   /** The first row of the Home list: only its first action has the solid fill. */
   lead?: boolean;
   /** A row of the Home list that is not due today: its first action stays neutral. */
@@ -227,13 +230,18 @@ const FULL_DAYS: Record<string, string> = {
 
 /** A due word alone asks the reader to guess: "Fri" reads "Due Fri"; an invitation says when it starts. */
 export function dueSentenceWord(obligation: Pick<ObligationView, 'kind'>, text: string): string {
+  if (obligation.kind === 'code' && /^\d/.test(text)) return `Expires in ${text}`;
   if (!text || obligation.kind === 'code' || obligation.kind === 'waiting' || /^(over|past)/i.test(text))
     return text;
-  const word = /^(Today|Tomorrow|Yesterday)\b/.test(text)
+  // A change is news about a time. Nobody owes it.
+  if (obligation.kind === 'change') return text.replace(/^(Today|Tomorrow) /, '$1, ');
+  const word = /^(Today|Tomorrow|Yesterday|Soon|Later)\b/.test(text)
     ? text.charAt(0).toLowerCase() + text.slice(1)
     : (FULL_DAYS[text] ?? text);
   const when = word.replace(/^(today|tomorrow|yesterday) /, '$1, ');
-  return `${obligation.kind === 'rsvp' || obligation.kind === 'prepare' ? 'Starts' : 'Due'} ${when}`;
+  // A preparation without a time is due on a day. The event itself starts at a time.
+  const starts = obligation.kind === 'rsvp' || (obligation.kind === 'prepare' && /\d:\d\d/.test(text));
+  return `${starts ? 'Starts' : 'Due'} ${when}`;
 }
 
 /** A row that stands for more items: notices of one sender, or one matter in more than one place. */
@@ -262,6 +270,7 @@ export function NeedsYouRow({
   lead,
   quiet,
   registerRef,
+  undivided = false,
 }: NeedsYouRowProps) {
   const approval = entry.type === 'albatross' ? entry.item.approval : undefined;
   const approvalView = useApprovalView(approval);
@@ -276,24 +285,18 @@ export function NeedsYouRow({
   const dueWord = obligation && !closed ? dueSentenceWord(obligation, due.text) : due.text;
   const decides = Boolean(approval && approvalView?.canDecide);
   const place = bundled > 0 ? joinedWords(entry, bundled) : words.place;
+  // The mark on the picture names the place already. A screen reader still hears it.
+  const marked = Boolean(obligation && obligation.source !== 'mail' && rowLeadKind(obligation) === 'person');
   const showsActions = !result && !closed && Boolean(onAction) && actions.length > 0;
   // A code never goes into a label that a screen reader or a log can keep.
   const name = obligation?.kind === 'code' ? 'sign-in code' : words.line;
   const dueLine = result ? null : dueWord ? (
     <span
       data-needs-you-due
-      className={cn(
-        'whitespace-nowrap',
-        // On the Home list a due word says one thing: time is short.
-        home && due.tone !== 'done' && (due.tone !== 'plain' || urgent)
-          ? 'font-medium text-[var(--color-accent-2)]'
-          : home && due.tone === 'plain'
-            ? 'text-[var(--color-text-muted)]'
-            : DUE_TONE[due.tone],
-      )}
+      className={cn('whitespace-nowrap', urgent && due.tone === 'plain' ? DUE_TONE.hot : DUE_TONE[due.tone])}
     >
       {dueWord}
-      {due.sub && !home ? ` ${due.sub}` : ''}
+      {due.sub && !home && obligation?.kind !== 'code' ? ` ${due.sub}` : ''}
     </span>
   ) : urgent ? (
     <span data-needs-you-due className="whitespace-nowrap font-medium text-[var(--color-accent-2)]">
@@ -303,7 +306,10 @@ export function NeedsYouRow({
   return (
     <li
       data-needs-you-row={entry.id}
-      className="group relative border-b border-[var(--color-list-divider,var(--color-border))]"
+      className={cn(
+        'group relative border-[var(--color-list-divider,var(--color-border))]',
+        !undivided && 'border-b',
+      )}
     >
       <button
         type="button"
@@ -327,7 +333,7 @@ export function NeedsYouRow({
       >
         <span className="relative">
           <RowLead entry={entry} />
-          {obligation && obligation.source !== 'mail' && rowLeadKind(obligation) === 'person' ? (
+          {obligation && marked ? (
             <SourceGlyph
               source={obligation.source}
               size={18}
@@ -343,7 +349,7 @@ export function NeedsYouRow({
               home
                 ? 'flex-wrap text-[13px]'
                 : // The actions sit at the end of this line. The title under it has the whole width.
-                  cn('text-[12px]', showsActions && 'min-h-7 items-center pr-[158px]'),
+                  cn('text-[12px]', showsActions && 'min-h-7 items-center pr-[158px] pointer-coarse:pr-0'),
             )}
           >
             <span
@@ -357,7 +363,13 @@ export function NeedsYouRow({
               {words.name}
             </span>
             {place ? (
-              <span data-needs-you-source className="min-w-0 truncate text-[var(--color-text-muted)]">
+              <span
+                data-needs-you-source
+                className={cn(
+                  'min-w-0 truncate text-[var(--color-text-muted)]',
+                  home && marked && bundled === 0 && 'sr-only',
+                )}
+              >
                 {place}
               </span>
             ) : null}
@@ -383,7 +395,7 @@ export function NeedsYouRow({
                 closed ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]',
               )}
             >
-              {home ? todayRowLine(words.line) : words.line}
+              {words.line}
             </span>
           )}
           {reason && reason !== words.line && reason !== obligation?.title ? (
@@ -394,7 +406,10 @@ export function NeedsYouRow({
           {home ? null : (
             <span className="mt-1 flex min-w-0 items-baseline gap-x-3 text-[12px] leading-4 text-[var(--color-text-muted)]">
               {dueLine}
-              {words.when ? <span className="whitespace-nowrap tabular-nums">{words.when}</span> : null}
+              {/* One time in a row: when it is due, or when it came. The detail has both. */}
+              {words.when && !dueLine ? (
+                <span className="whitespace-nowrap tabular-nums">{words.when}</span>
+              ) : null}
               {obligation?.workTitle?.trim() ? (
                 <span className="min-w-0 truncate">{obligation.workTitle.trim()}</span>
               ) : null}
@@ -417,7 +432,11 @@ export function NeedsYouRow({
             'flex items-center gap-1',
             home
               ? 'flex-wrap pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:-translate-y-1/2 @[560px]:flex-nowrap @[560px]:pb-0 @[560px]:pl-0'
-              : cn('absolute top-[9px]', flush ? 'right-0' : 'right-3'),
+              : // A thumb needs 44 px, and that covers the title. So on a touch screen they stand under it.
+                cn(
+                  'absolute top-[9px] pointer-coarse:static pointer-coarse:pb-2.5',
+                  flush ? 'right-0 pointer-coarse:pl-10' : 'right-3 pointer-coarse:pl-[60px]',
+                ),
           )}
         >
           {approval && decides ? (

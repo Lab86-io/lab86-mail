@@ -20,6 +20,7 @@ import { askAboutItem } from '@/lib/item-actions/attach';
 import type { ItemAction, ItemKind, ItemSubject } from '@/lib/item-actions/contract';
 import { DELEGATION_PROMISE, INSTRUCTION_MAX, proposedInstruction } from '@/lib/item-actions/delegation';
 import { safeTimeZone } from '@/lib/obligations/labels';
+import { todayRowLine } from '@/lib/obligations/today-page';
 
 /** "Tuesday, November 3, 2:00 PM": the whole date, so the user confirms the right day. */
 export function eventTime(startAt: number, timezone?: string) {
@@ -42,7 +43,7 @@ function ItemCard({ item, timezone }: { item: ItemSubject; timezone?: string }) 
       className="min-w-0 rounded-ui border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-3.5 py-3"
     >
       <p className="line-clamp-3 text-pretty font-display text-[15px] font-medium leading-snug text-[var(--color-text)]">
-        {item.title}
+        {todayRowLine(item.title)}
       </p>
       {item.startAt ? (
         <p className="mt-1 text-[13px] text-[var(--color-text)]">{eventTime(item.startAt, timezone)}</p>

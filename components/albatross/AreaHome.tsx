@@ -32,6 +32,7 @@ import { SelectionAssignment } from '@/components/agents/SelectionAssignment';
 import { groupWork, type WorkListItem } from '@/components/albatross/AlbatrossesSurface';
 import { AlbatrossList, AlbatrossRow } from '@/components/albatross/primitives';
 import { InboxThreadRow, type ThreadRow } from '@/components/inbox/Inbox';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { useNeedsYouSnapshot } from '@/components/needs-you/data';
 import { BriefCanvas } from '@/components/report/brief-canvas/BriefCanvas';
 import { OptionList } from '@/components/tool-ui/option-list';
@@ -94,6 +95,7 @@ import { isBriefArtifactReadyMessage } from '@/lib/albatross/artifact-ready';
 import { WORK_STATE_HINT, WORK_STATE_LABEL } from '@/lib/albatross/work-state';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { mailSubject } from '@/lib/item-actions/subjects';
 import { createSelectionStarter } from '@/lib/mail/agent-client';
 import { areaChooserSentence, obligationNeedsYouRows, owedByWork } from '@/lib/obligations/surfaces';
 import { withFrameNonce } from '@/lib/security/frame-nonce';
@@ -1396,11 +1398,30 @@ function AreaInbox({
                       onUndoLast={() => undefined}
                       customLabels={[]}
                       actionMenu={
-                        <AreaMoveMenu
-                          areas={destinations}
-                          disabled={pendingKeys.includes(key)}
-                          onMove={(area) => void moveRows([row], area)}
-                        />
+                        <ItemMenu
+                          item={mailSubject('mail_row', {
+                            accountId: row.accountId,
+                            threadId: row.providerThreadId,
+                            subject: row.subject,
+                            from: inboxRow.senderName || shortFrom(row.fromAddress || ''),
+                          })}
+                          exclude={ROW_BUTTONS}
+                          className="max-h-96 w-64 overflow-y-auto"
+                          trigger={
+                            <button
+                              type="button"
+                              disabled={pendingKeys.includes(key)}
+                              onClick={(event) => event.stopPropagation()}
+                              className={AREA_MENU_BUTTON}
+                              title="More actions"
+                            >
+                              <MoreHorizontal className="size-3.5" />
+                              <span className="sr-only">More actions</span>
+                            </button>
+                          }
+                        >
+                          <AreaChoices areas={destinations} onMove={(area) => void moveRows([row], area)} />
+                        </ItemMenu>
                       }
                     />
                   </Fragment>
@@ -1454,6 +1475,11 @@ function AreaInbox({
   );
 }
 
+/** The row has its own buttons for these. */
+const ROW_BUTTONS = ['archive', 'trash'] as const;
+const AREA_MENU_BUTTON =
+  'grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-45';
+
 function AreaMoveMenu({
   areas,
   disabled,
@@ -1463,7 +1489,7 @@ function AreaMoveMenu({
   areas: AreaOverviewRow[];
   disabled?: boolean;
   onMove: (area: AreaOverviewRow) => void;
-  trigger?: ReactNode;
+  trigger: ReactNode;
 }) {
   return (
     <DropdownMenu>
@@ -1475,39 +1501,44 @@ function AreaMoveMenu({
           if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
         }}
       >
-        {trigger || (
-          <button
-            type="button"
-            className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-45"
-            title="Move to another Area"
-          >
-            <MoreHorizontal className="size-3.5" />
-            <span className="sr-only">Move to another Area</span>
-          </button>
-        )}
+        {trigger}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
         className="max-h-80 w-64 overflow-y-auto"
         onClick={(event) => event.stopPropagation()}
       >
-        <DropdownMenuLabel>Move to Area</DropdownMenuLabel>
-        <p className="px-2 pb-2 text-[10.5px] leading-relaxed text-[var(--color-text-faint)]">
-          This corrects the filing and strengthens future Area matches.
-        </p>
-        <DropdownMenuSeparator />
-        {areas.length ? (
-          areas.map((area) => (
-            <DropdownMenuItem key={area._id} onSelect={() => onMove(area)} className="gap-2.5">
-              <AreaMark area={area} />
-              <span className="min-w-0 flex-1 truncate">{area.name}</span>
-            </DropdownMenuItem>
-          ))
-        ) : (
-          <DropdownMenuItem disabled>No other active Areas</DropdownMenuItem>
-        )}
+        <AreaChoices areas={areas} onMove={onMove} />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function AreaChoices({
+  areas,
+  onMove,
+}: {
+  areas: AreaOverviewRow[];
+  onMove: (area: AreaOverviewRow) => void;
+}) {
+  return (
+    <>
+      <DropdownMenuLabel>Move to Area</DropdownMenuLabel>
+      <p className="px-2 pb-2 text-[10.5px] leading-relaxed text-[var(--color-text-faint)]">
+        This corrects the filing and strengthens future Area matches.
+      </p>
+      <DropdownMenuSeparator />
+      {areas.length ? (
+        areas.map((area) => (
+          <DropdownMenuItem key={area._id} onSelect={() => onMove(area)} className="gap-2.5">
+            <AreaMark area={area} />
+            <span className="min-w-0 flex-1 truncate">{area.name}</span>
+          </DropdownMenuItem>
+        ))
+      ) : (
+        <DropdownMenuItem disabled>No other active Areas</DropdownMenuItem>
+      )}
+    </>
   );
 }
 

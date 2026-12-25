@@ -52,6 +52,8 @@ export interface UseItemActionsInput {
   exclude?: readonly ItemActionId[];
   /** After the server confirmed a change. */
   onDone?: (action: ItemAction, outcome: ItemOutcome) => void;
+  /** The line that says why it failed. */
+  onFailed?: (action: ItemAction, text: string) => void;
 }
 
 export function useItemActions({
@@ -61,6 +63,7 @@ export function useItemActions({
   deps = appItemActionDeps,
   exclude,
   onDone,
+  onFailed,
 }: UseItemActionsInput) {
   const [status, setStatus] = useState<ItemStatus>(IDLE);
   // The action that waits for its dialog.
@@ -68,6 +71,8 @@ export function useItemActions({
   // The request of the last action. Undo reads it, so an Undo before the answer waits for the answer.
   const request = useRef<Promise<ItemOutcome | null> | null>(null);
   const busy = useRef(false);
+  // The user pressed Undo before the answer: the change that lands is on its way back already.
+  const takenBack = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -92,6 +97,7 @@ export function useItemActions({
     async (action: ItemAction, input: ItemRunInput): Promise<ItemOutcome | string> => {
       const own = handlers?.[action.id];
       busy.current = true;
+      takenBack.current = false;
       const running = (async () =>
         own
           ? ((await own(input)) ?? { word: action.done, opened: true })
@@ -110,13 +116,17 @@ export function useItemActions({
 
   const show = useCallback(
     (action: ItemAction, result: ItemOutcome | string) => {
+      // Undo follows this change, so the row does not say Done a second time.
+      if (takenBack.current && typeof result !== 'string' && result.undo) return;
+      // A surface that tells the result outside the row hears it even when the row is gone.
+      if (typeof result === 'string') onFailed?.(action, result);
+      else if (!result.opened) onDone?.(action, result);
       if (!mounted.current) return;
       if (typeof result === 'string') return setStatus({ type: 'failed', action, text: result });
       if (result.opened) return setStatus(IDLE);
       const left = LEAVES_LIST.has(action.id);
       const undoable = Boolean(result.undo);
       setStatus({ type: 'done', action, word: result.word, undoable, workId: result.workId, left });
-      onDone?.(action, result);
       // Started work stays in view with its link. Everything else ends with the Undo window.
       if (result.workId) return;
       const wait = result.undoUntil ? result.undoUntil - deps.now() : UNDO_WINDOW_MS;
@@ -131,7 +141,7 @@ export function useItemActions({
         Math.max(0, wait),
       );
     },
-    [deps, onDone],
+    [deps, onDone, onFailed],
   );
 
   /** The press on the button or on a menu item. */
@@ -162,7 +172,8 @@ export function useItemActions({
    */
   const confirm = useCallback(
     async (action: ItemAction, instruction?: string): Promise<string | null> => {
-      if (busy.current) return null;
+      // Null would close the dialog as if the answer went out.
+      if (busy.current) return 'The last change is not saved yet. Try again.';
       const result = await attempt(action, { confirmed: true, ...(instruction ? { instruction } : {}) });
       if (typeof result === 'string') return result;
       show(action, result);
@@ -176,9 +187,12 @@ export function useItemActions({
     const { action } = status;
     if (timer.current) clearTimeout(timer.current);
     setStatus(IDLE);
+    if (busy.current) takenBack.current = true;
     const outcome = await request.current;
     // Without an outcome the action itself failed, and `show` already said why.
     if (!outcome?.undo) return;
+    // The next change waits: it must not reach the server before this Undo.
+    busy.current = true;
     try {
       await outcome.undo();
       if (mounted.current) setStatus(IDLE);
@@ -190,6 +204,8 @@ export function useItemActions({
           action,
           text: `Couldn’t undo it. ${reason || 'Try again in Activity.'}`,
         });
+    } finally {
+      busy.current = false;
     }
   }, [status]);
 

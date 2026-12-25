@@ -359,7 +359,6 @@ function MailSurfacePreview({ server }: { server: FixtureServer }) {
             timezone={server.fixture.timezone}
             post={server.onObligationAction}
             onDraftReply={say('Draft reply opens on the page')}
-            onOpen={say('Open in Needs you')}
           />
           <div className="space-y-3 px-5 py-4 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
             <p className="font-medium text-[var(--color-text)]">Dana Whitfield, yesterday at 4:48 PM</p>

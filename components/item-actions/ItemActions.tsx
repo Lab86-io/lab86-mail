@@ -24,6 +24,10 @@ export interface ItemActionsProps {
   exclude?: readonly ItemActionId[];
   handlers?: ItemActionHandlers;
   deps?: ItemActionDeps;
+  /** The surface has its own words for the best action: "Open comparison". */
+  bestLabel?: string;
+  /** The surface already works on this item. */
+  busy?: boolean;
   onDone?: (action: ItemAction, outcome: ItemOutcome) => void;
   className?: string;
   /** Classes of the button and menu only. The result and the error always show. */
@@ -81,6 +85,8 @@ export function ItemActions({
   exclude,
   handlers,
   deps,
+  bestLabel,
+  busy = false,
   onDone,
   className,
   barClassName,
@@ -106,9 +112,9 @@ export function ItemActions({
           tone={tone}
           size={size}
           menuOnly={menuOnly}
-          busy={status.type === 'working'}
+          busy={busy || status.type === 'working'}
           bestLabel={
-            status.type === 'working' && status.action.id === state.actions[0]?.id ? 'Starting…' : undefined
+            status.type === 'working' && status.action.id === state.actions[0]?.id ? 'Starting…' : bestLabel
           }
           onRun={state.run}
           className={barClassName}

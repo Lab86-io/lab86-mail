@@ -90,6 +90,27 @@ export function menuGroups(actions: readonly ItemAction[]): MenuEntry[][] {
     .filter((group) => group.length > 0);
 }
 
+/** The choices of a menu, with a line between the parts. */
+export function ItemMenuEntries({ groups, onRun }: { groups: MenuEntry[][]; onRun: RunItemAction }) {
+  return groups.map((group, index) => (
+    <Fragment key={group[0].key}>
+      {index > 0 ? <DropdownMenuSeparator /> : null}
+      {group.map((item) => (
+        <DropdownMenuItem
+          key={item.key}
+          data-item-action={item.key}
+          variant={item.action.danger ? 'destructive' : 'default'}
+          className="pointer-coarse:min-h-11"
+          // An action can open a dialog, so it runs after the menu gave the focus back.
+          onSelectAfterClose={() => onRun(item.action, item.option)}
+        >
+          {item.label}
+        </DropdownMenuItem>
+      ))}
+    </Fragment>
+  ));
+}
+
 export interface ItemActionBarProps {
   actions: readonly ItemAction[];
   /** The words of the item, for "More actions for …". */
@@ -160,7 +181,8 @@ export function ItemActionBar({
               onClick={(event) => event.stopPropagation()}
               className={cn(
                 'grid shrink-0 place-items-center rounded-[var(--radius-control)] text-[color-mix(in_oklab,var(--color-text)_78%,var(--color-content))] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] disabled:opacity-60 data-[state=open]:bg-[var(--color-control-hover)]',
-                FOCUS,
+                // Inside the button: it can stand at the clipped edge of a list.
+                'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)]',
                 SIZES[size].more,
               )}
             >
@@ -172,23 +194,7 @@ export function ItemActionBar({
             className="min-w-[13rem] max-w-[min(20rem,calc(100vw-2rem))]"
             onClick={(event) => event.stopPropagation()}
           >
-            {groups.map((group, index) => (
-              <Fragment key={group[0].key}>
-                {index > 0 ? <DropdownMenuSeparator /> : null}
-                {group.map((item) => (
-                  <DropdownMenuItem
-                    key={item.key}
-                    data-item-action={item.key}
-                    variant={item.action.danger ? 'destructive' : 'default'}
-                    className="pointer-coarse:min-h-11"
-                    // An action can open a dialog, so it runs after the menu gave the focus back.
-                    onSelectAfterClose={() => onRun(item.action, item.option)}
-                  >
-                    {item.label}
-                  </DropdownMenuItem>
-                ))}
-              </Fragment>
-            ))}
+            <ItemMenuEntries groups={groups} onRun={onRun} />
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}

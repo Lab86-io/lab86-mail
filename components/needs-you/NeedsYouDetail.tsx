@@ -19,6 +19,7 @@ import { isClosedObligation, type LaterOption } from '@/lib/obligations/groups';
 import {
   canSendReply,
   closeReasonLabel,
+  dueLabel,
   dueSentence,
   eventStartLabel,
   expiryFraction,
@@ -32,7 +33,9 @@ import {
   spacedCode,
   whenLabel,
 } from '@/lib/obligations/labels';
+import { todayRowLine } from '@/lib/obligations/today-page';
 import { cn } from '@/lib/utils';
+import { dueSentenceWord } from './NeedsYouRow';
 
 export interface DraftState {
   status: 'loading' | 'ready' | 'error';
@@ -173,15 +176,12 @@ function ErrorLine({ error, busy, onRetry }: { error: string | null; busy: boole
 
 function Actions({
   children,
-  end,
   note,
   error,
   busy,
   onRetry,
 }: {
   children: ReactNode;
-  /** A quiet link at the right end of the button row. */
-  end?: ReactNode;
   note: string;
   error: string | null;
   busy: boolean;
@@ -190,10 +190,7 @@ function Actions({
   return (
     <div className="mt-auto flex flex-col gap-2.5 border-t border-[var(--color-border)] pt-5">
       <ErrorLine error={error} busy={busy} onRetry={onRetry} />
-      <div className="flex flex-wrap items-center gap-2">
-        {children}
-        {end ? <span className="ml-auto pl-2">{end}</span> : null}
-      </div>
+      <div className="flex flex-wrap items-center gap-2">{children}</div>
       <p className="text-[12px] text-[var(--color-text-faint)]">{note}</p>
     </div>
   );
@@ -272,15 +269,17 @@ export function ObligationDetail({
 }: ObligationDetailProps) {
   const closed = isClosedObligation(obligation);
   const hot = obligation.pushLevel === 'time_sensitive' || obligation.kind === 'code';
-  const due = dueSentence(obligation, now, timezone);
+  const label = dueLabel(obligation, now, timezone);
+  // The words of the row: a change has a time, and an invitation starts.
+  const due = dueSentence(obligation, now, timezone) && dueSentenceWord(obligation, label.text);
   const mail = obligation.source === 'mail';
   const calendar = obligation.source === 'calendar';
-  const label = obligation.sourceLabel?.trim();
+  const place = obligation.sourceLabel?.trim();
   const parts: SourcePart[] = [
     { key: 'source', node: sourceWord(obligation) },
     { key: 'asker', node: obligation.asker },
   ];
-  if (label && label !== obligation.asker) parts.push({ key: 'label', node: label });
+  if (place && place !== obligation.asker) parts.push({ key: 'label', node: place });
   parts.push({
     key: 'kind',
     node: (
@@ -289,7 +288,13 @@ export function ObligationDetail({
       </span>
     ),
   });
-  if (due) parts.push({ key: 'due', node: <span className="text-[var(--color-accent-3)]">{due}</span> });
+  if (due) {
+    const short = label.tone !== 'plain';
+    parts.push({
+      key: 'due',
+      node: short ? <span className="text-[var(--color-accent-2)]">{due}</span> : due,
+    });
+  }
   if (closed) {
     parts.push({
       key: 'closed',
@@ -303,7 +308,7 @@ export function ObligationDetail({
   );
   const sourceCard = calendar ? (
     <Card kicker="The event" sub={eventStartLabel(obligation, now, timezone)} end={openSource}>
-      <p className="font-display text-[15px] font-medium leading-snug">{label || obligation.title}</p>
+      <p className="font-display text-[15px] font-medium leading-snug">{place || obligation.title}</p>
       {obligation.excerpt ? (
         <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-[var(--color-text-muted)]">
           {obligation.excerpt}
@@ -313,7 +318,7 @@ export function ObligationDetail({
   ) : (
     <Card
       kicker={mail ? 'From the mail' : `From ${sourceWord(obligation)}`}
-      sub={mail ? obligation.askerAddress : label}
+      sub={mail ? obligation.askerAddress : place}
       end={openSource}
     >
       {!mail && rowLeadKind(obligation) === 'person' ? (
@@ -325,13 +330,7 @@ export function ObligationDetail({
           </span>
         </div>
       ) : null}
-      {obligation.excerpt ? (
-        <p className="whitespace-pre-wrap break-words">{obligation.excerpt}</p>
-      ) : (
-        <p className="text-[var(--color-text-muted)]">
-          {mail ? 'The mail is in the thread.' : `The message is in ${sourceWord(obligation)}.`}
-        </p>
-      )}
+      <p className="whitespace-pre-wrap break-words">{obligation.excerpt}</p>
     </Card>
   );
   const workCard = obligation.workId ? (
@@ -373,7 +372,20 @@ export function ObligationDetail({
     </Button>
   );
   const askAction = actions.find((action) => action.id === 'ask');
-  const ask = askAction ? <QuietLink onClick={() => onAction(askAction)}>{askAction.label}</QuietLink> : null;
+  const ask = askAction ? (
+    <Button variant="ghost" className="h-11" disabled={busy} onClick={() => onAction(askAction)}>
+      {askAction.label}
+    </Button>
+  ) : null;
+  // Without words from the source there is no card, only the way to it, and
+  // not even that when the first button goes there.
+  const leadOpensSource = Boolean(lead && ['open_mail', 'open_source', 'pay', 'sign'].includes(lead.id));
+  const source =
+    calendar || obligation.excerpt ? (
+      sourceCard
+    ) : leadOpensSource && !closed ? null : (
+      <div className="mt-4 empty:hidden">{openSource}</div>
+    );
 
   if (obligation.kind === 'code') {
     const expiresAt = obligation.code?.expiresAt;
@@ -410,7 +422,7 @@ export function ObligationDetail({
             )}
           </p>
         ) : null}
-        {sourceCard}
+        {source}
         <p className="mt-5 text-[12px] leading-[1.5] text-[var(--color-text-muted)]">
           This closes itself when you use the code or when it expires.
         </p>
@@ -432,9 +444,9 @@ export function ObligationDetail({
   return (
     <>
       <SourceLine parts={parts} when={whenLabel(obligation.createdAt, now, timezone)} />
-      <Title>{obligationSentence(obligation)}</Title>
+      <Title>{todayRowLine(obligationSentence(obligation))}</Title>
       {obligation.why ? <Why>{obligation.why}</Why> : null}
-      {sourceCard}
+      {source}
       {workCard}
       {canSendReply(obligation) && !closed ? (
         <Card
@@ -480,7 +492,6 @@ export function ObligationDetail({
           error={error}
           busy={busy}
           onRetry={onRetry}
-          end={ask}
         >
           <Button className="h-11 min-w-20" disabled={busy} onClick={() => onRsvp('yes')}>
             Accept
@@ -493,6 +504,7 @@ export function ObligationDetail({
           </Button>
           {later}
           {notMine}
+          {ask}
         </Actions>
       ) : (
         <Actions
@@ -504,7 +516,6 @@ export function ObligationDetail({
           error={error}
           busy={busy}
           onRetry={onRetry}
-          end={ask}
         >
           {reply ? (
             <Button
@@ -520,6 +531,7 @@ export function ObligationDetail({
           {done(!reply && !lead)}
           {later}
           {notMine}
+          {ask}
         </Actions>
       )}
     </>
@@ -627,12 +639,7 @@ export function EmptyDetail({ hasItems }: { hasItems: boolean }) {
     <div className="flex min-h-full flex-col items-center justify-center px-8 py-12 text-center">
       <Check className="mb-5 size-6 text-[var(--color-text-faint)]" aria-hidden />
       <p className="font-serif text-[22px] text-[var(--color-text)]">
-        {hasItems ? 'A little attention goes a long way.' : 'You’re caught up.'}
-      </p>
-      <p className="mt-2 max-w-xs text-[12px] leading-relaxed text-[var(--color-text-muted)]">
-        {hasItems
-          ? 'Select something to see why it needs you and the prepared next step.'
-          : 'When something needs you, it shows here and on your phone.'}
+        {hasItems ? 'Choose an item to read it.' : 'You’re caught up.'}
       </p>
     </div>
   );

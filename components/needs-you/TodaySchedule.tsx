@@ -85,20 +85,22 @@ export function scheduleSubject(event: ScheduleEvent, now: number): ItemSubject 
 
 /**
  * The actions of one line. What runs now and what is next show their best
- * action. The other lines keep a quiet menu at the right edge: it shows under
- * the pointer and the keyboard, and always on a touch screen.
+ * action. The other lines have a quiet menu at the right edge. What passed
+ * shows it under the pointer and the keyboard, and always on a touch screen.
  */
 function LineActions({
   event,
   now,
   timezone,
   lead,
+  past,
   deps,
 }: {
   event: ScheduleEvent;
   now: number;
   timezone: string;
   lead: boolean;
+  past: boolean;
   deps?: ItemActionDeps;
 }) {
   const minute = Math.floor(now / 60_000) * 60_000;
@@ -114,7 +116,11 @@ function LineActions({
       barClassName={
         lead
           ? undefined
-          : 'absolute right-0 top-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100'
+          : cn(
+              'absolute right-0 top-0.5',
+              past &&
+                'opacity-0 transition-opacity focus-within:opacity-100 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100',
+            )
       }
     />
   );
@@ -135,8 +141,15 @@ export function TodaySchedule({
   /** The app behind the actions. The tests give their own. */
   deps?: ItemActionDeps;
 }) {
-  const actions = (event: ScheduleEvent, lead: boolean): ReactNode => (
-    <LineActions event={event} now={now} timezone={timezone} lead={lead} deps={deps} />
+  const actions = (event: ScheduleEvent, state: ScheduleState): ReactNode => (
+    <LineActions
+      event={event}
+      now={now}
+      timezone={timezone}
+      lead={state === 'now' || state === 'next'}
+      past={state === 'past'}
+      deps={deps}
+    />
   );
   const lines = useMemo(() => scheduleLines(events ?? [], now), [events, now]);
   const allDay = useMemo(() => allDayEvents(events ?? []), [events]);
@@ -162,7 +175,7 @@ export function TodaySchedule({
             className="group/line relative min-h-7 py-1 pr-8 text-[13px] text-[var(--color-text-muted)] pointer-coarse:min-h-11 pointer-coarse:pr-12"
           >
             {event.title}
-            {actions(event, false)}
+            {actions(event, 'later')}
           </div>
         ))}
         {events && !lines.length && !allDay.length ? (
@@ -205,14 +218,9 @@ export function TodaySchedule({
                   )}
                 >
                   {clock(line.event.startAt, timezone)}
-                  {line.state === 'now' || line.state === 'next' ? (
-                    <span
-                      className={cn(
-                        'block text-[12px] font-medium leading-[18px]',
-                        line.state === 'now' ? 'text-[var(--color-accent)]' : 'text-[var(--color-text)]',
-                      )}
-                    >
-                      {line.state === 'now' ? 'Now' : 'Next'}
+                  {line.state === 'now' ? (
+                    <span className="block text-[12px] font-medium leading-[18px] text-[var(--color-accent)]">
+                      Now
                     </span>
                   ) : null}
                 </span>
@@ -227,7 +235,7 @@ export function TodaySchedule({
                         : `Ends ${clock(line.event.endAt, timezone)}`}
                     </span>
                   ) : null}
-                  {actions(line.event, line.state === 'now' || line.state === 'next')}
+                  {actions(line.event, line.state)}
                 </span>
               </li>
             ),

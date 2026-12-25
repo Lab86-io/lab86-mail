@@ -61,9 +61,9 @@ enum NeedsYouPresentation {
         }
     }
 
-    /// "Mail · Northwind Legal", "Slack · #release", "GitHub".
+    /// "Mail, Northwind Legal", "Slack, #release", "GitHub".
     static func sourceLine(_ obligation: ObligationView) -> String {
-        [obligation.source.label, obligation.sourceLabel].compactMap { $0?.nilIfBlank }.joined(separator: " · ")
+        [obligation.source.label, obligation.sourceLabel].compactMap { $0?.nilIfBlank }.joined(separator: ", ")
     }
 
     /// The small line under the title: when, the kind word, "Draft ready".
@@ -80,7 +80,7 @@ enum NeedsYouPresentation {
         } else if obligation.draftReady, !obligation.isClosed {
             parts.append("Draft ready")
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     /// The source line of the detail: source, place, asker, kind, due.
@@ -93,7 +93,7 @@ enum NeedsYouPresentation {
             NeedsYouLabels.dueSentence(obligation, now: now, timezone: timezone).nilIfBlank,
         ]
         .compactMap { $0?.nilIfBlank }
-        .joined(separator: " · ")
+        .joined(separator: ", ")
     }
 
     /// A mail reply is the only reply the app sends, with a prepared draft
@@ -148,17 +148,17 @@ enum NeedsYouPresentation {
         obligation.source == .mail ? "From the mail" : "From \(obligation.source.label)"
     }
 
-    /// The head of the draft card: "Draft reply · To Dana Whitfield".
+    /// The head of the draft card: "Draft reply to Dana Whitfield".
     static func draftHeading(_ draft: ObligationDraft?, obligation: ObligationView, edited: Bool) -> String {
         let recipient = draft?.to.first?.nilIfBlank ?? obligation.asker
-        return edited ? "Edited · To \(recipient)" : "Draft reply · To \(recipient)"
+        return edited ? "Edited reply to \(recipient)" : "Draft reply to \(recipient)"
     }
 
-    /// The closed line of a detail: "Replied · Yesterday 4:48 PM".
+    /// The closed line of a detail: "Replied, Yesterday 4:48 PM".
     static func closedLine(_ obligation: ObligationView, now: ObligationMillis, timezone: String?) -> String {
         let reason = NeedsYouLabels.closeReasonLabel(obligation.closeReason)
         guard let closedAt = obligation.closedAt else { return reason }
-        return "\(reason) · \(NeedsYouLabels.whenLabel(closedAt, now: now, timezone: timezone))"
+        return "\(reason), \(NeedsYouLabels.whenLabel(closedAt, now: now, timezone: timezone))"
     }
 
     /// The Albatross questions and approvals the page lists beside the
@@ -198,7 +198,7 @@ enum NeedsYouPresentation {
         if obligation.kind == .code, let code = obligation.code {
             parts.append("Sign-in code \(NeedsYouLabels.spacedCode(code.value))")
         } else {
-            parts.append(obligation.title)
+            parts.append(TodayPage.rowLine(obligation.title))
         }
         let due = NeedsYouLabels.dueLabel(obligation, now: now, timezone: timezone)
         if !due.text.isEmpty { parts.append([due.text, due.sub].compactMap { $0 }.joined(separator: " ")) }

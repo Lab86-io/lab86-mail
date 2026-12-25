@@ -174,6 +174,35 @@ describe('the result', () => {
     expect(status(renderer)).toEqual([]);
   });
 
+  test('an early Undo shows Done one time, and the next change waits for that Undo', async () => {
+    const answer = Promise.withResolvers<{ operationId: string }>();
+    const undone = Promise.withResolvers<object>();
+    const told: string[] = [];
+    const { calls, deps } = server();
+    const renderer = await mount(SAMPLE_ITEMS.mail_row, {
+      onDone: (action) => told.push(action.id),
+      deps: {
+        ...deps,
+        tool: async (name, args) => {
+          calls.push([name, args]);
+          return name === 'archive_thread' ? answer.promise : undone.promise;
+        },
+      },
+    });
+    await choose(renderer, 'archive');
+    await press(renderer, 'Undo');
+    await act(async () => answer.resolve({ operationId: 'op_7' }));
+    // The archive landed and its Undo is on the way: the row stays open and the surface hears nothing.
+    expect(status(renderer)).toEqual([]);
+    expect(told).toEqual([]);
+    await choose(renderer, 'archive');
+    expect(calls.map(([name]) => name)).toEqual(['archive_thread', 'undo_operation']);
+    await act(async () => undone.resolve({}));
+    await choose(renderer, 'archive');
+    expect(calls).toHaveLength(3);
+    expect(status(renderer)).toEqual(['Archived']);
+  });
+
   test('a failure brings the item back and says why', async () => {
     const { deps } = server({
       tool: async () => {
@@ -237,6 +266,26 @@ describe('the dialogs', () => {
     expect(status(renderer)).toEqual(['Accepted']);
     // Nothing takes an answer back.
     expect(buttons(renderer)).toEqual([]);
+  });
+
+  test('a press during another change says so, and the dialog does not close as if it went out', async () => {
+    const answer = Promise.withResolvers<{ operationId: string }>();
+    const { calls, deps } = server();
+    const renderer = await mount(SAMPLE_ITEMS.mail_row, {
+      deps: { ...deps, tool: async () => answer.promise },
+    });
+    await choose(renderer, 'ask');
+    const { onRun, actions } = { ...renderer.root.findByType(ItemActionBar).props } as {
+      onRun: (action: unknown) => void;
+      actions: { id: string }[];
+    };
+    await act(async () => onRun(actions.find((entry) => entry.id === 'archive')));
+    await act(async () => renderer.root.findByType(DelegateDialog).props.onStart('Read it.'));
+    expect(calls).toEqual([]);
+    expect(renderer.root.findByType(DelegateDialog).props.error).toBe(
+      'The last change is not saved yet. Try again.',
+    );
+    await act(async () => answer.resolve({ operationId: 'op_1' }));
   });
 
   test('Cancel sends nothing', async () => {

@@ -55,7 +55,7 @@ import { TodayWorthKnowing, WorthKnowing } from './WorthKnowing';
 /** A row that the user closed stays this long without an Undo window (an answer to an invitation). */
 const LEAVE_WITHOUT_UNDO_MS = 1_200;
 const PUT_OFF = ITEM_ACTIONS.remind.done;
-const STARTS: ReadonlySet<ItemAction['id']> = new Set(['prepare', 'check_impact', 'ask']);
+const STARTS: ReadonlySet<ItemAction['id']> = new Set(['prepare', 'check_impact']);
 
 interface DraftState {
   status: 'loading' | 'ready' | 'error';
@@ -452,12 +452,6 @@ export function TodayNeedsYou({
           Needs you
         </h2>
         <span className="flex items-baseline gap-3 text-[13px] tabular-nums text-[var(--color-text-muted)]">
-          {openCount > 0 ? (
-            <span>
-              {openCount}
-              {moreDecisions ? '+' : ''} open
-            </span>
-          ) : null}
           {openCount > TODAY_NEEDS_YOU_CAP ? (
             <button
               type="button"
@@ -477,7 +471,7 @@ export function TodayNeedsYou({
             if (!('entry' in row))
               return (
                 <motion.li key={row.id} layout={!reduceMotion} initial={false}>
-                  <HomeActionRow action={row} />
+                  <HomeActionRow action={row} now={now} />
                 </motion.li>
               );
             const { entry, others } = row;
@@ -522,6 +516,7 @@ export function TodayNeedsYou({
                     home
                     bundled={others.length}
                     lead={rowIndex === 0}
+                    undivided={Boolean(errorFor(row))}
                     quiet={rowIndex > 0 && !row.urgent}
                     copied={copiedId === entry.id}
                     busy={
@@ -545,7 +540,10 @@ export function TodayNeedsYou({
                   />
                 </ul>
                 {errorFor(row) ? (
-                  <p role="alert" className="px-0 pb-2 text-[12px] text-[var(--color-danger)]">
+                  <p
+                    role="alert"
+                    className="border-b border-[var(--color-list-divider,var(--color-border))] pb-2.5 pl-[44px] text-[13px] text-[var(--color-danger)]"
+                  >
                     {errorFor(row)}
                   </p>
                 ) : null}
@@ -686,9 +684,7 @@ function ReplyInPlace({
           <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
-          <span className="ml-auto text-[11.5px] text-[var(--color-text-faint)]">
-            Sends in the thread. Undo for 10 seconds.
-          </span>
+          <span className="ml-auto text-[11.5px] text-[var(--color-text-faint)]">Sends in the thread.</span>
         </div>
       </div>
     </div>

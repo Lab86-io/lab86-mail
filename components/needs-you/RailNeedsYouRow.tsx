@@ -50,7 +50,7 @@ function Row({ active, onSelect }: RowProps) {
     <SidebarMenuItem>
       <SidebarMenuButton
         isActive={active}
-        tooltip={badge ? `Needs you · ${badge.text}` : 'Needs you'}
+        tooltip={badge ? `Needs you, ${badge.text}` : 'Needs you'}
         data-rail-target="needs-you"
         onClick={onSelect}
         className="rail-selection"

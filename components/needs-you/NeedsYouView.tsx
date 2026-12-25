@@ -124,6 +124,15 @@ function restoreSelected(storageKey: string | undefined): string | null {
  * Undo, and the keys. Pure in the sense of the Notifications view: every
  * side effect is a prop, so the preview and the tests drive it.
  */
+/** The counts after "3 now". A zero says nothing, so it is left out. */
+export function summaryRest({ now, open, closedToday }: { now: number; open: number; closedToday: number }) {
+  const parts = [
+    open > now ? `${open} open` : '',
+    closedToday > 0 ? `${closedToday} closed today` : '',
+  ].filter(Boolean);
+  return `${now > 0 && parts.length > 0 ? ', ' : ''}${parts.join(', ')}`;
+}
+
 export function NeedsYouView({
   items,
   extras,
@@ -620,8 +629,10 @@ export function NeedsYouView({
             'Finding what needs you'
           ) : (
             <>
-              <b className="font-medium text-[var(--color-text)]">{summary.now} now</b>, {summary.open} open,{' '}
-              {summary.closedToday} closed today
+              {summary.now > 0 ? (
+                <b className="font-medium text-[var(--color-text)]">{summary.now} now</b>
+              ) : null}
+              {summaryRest(summary)}
             </>
           )}
         </p>

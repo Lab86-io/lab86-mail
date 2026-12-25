@@ -35,7 +35,7 @@ export function WorthKnowing({
   return (
     <details data-today-worth-knowing aria-label="Worth knowing" className="min-w-0">
       <summary className="cursor-pointer border-b border-[var(--color-border)] py-2 text-[13px] font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-        Worth knowing <span className="font-normal tabular-nums">{shown.length}</span>
+        Worth knowing
       </summary>
       <ul>
         {shown.map((item) => (

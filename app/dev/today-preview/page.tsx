@@ -1,7 +1,7 @@
 'use client';
 
 import { notFound, useSearchParams } from 'next/navigation';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { TodayLive } from '@/components/needs-you/TodayNeedsYou';
 import { TodayWorthKnowing } from '@/components/needs-you/WorthKnowing';
 import type { NotificationItem } from '@/components/notifications/model';
@@ -9,6 +9,7 @@ import { BriefCanvas } from '@/components/report/brief-canvas/BriefCanvas';
 import { BriefLiveLayer } from '@/components/report/live-layer';
 import { QueryProvider } from '@/components/shell/QueryProvider';
 import { useApplyThemeExtras } from '@/components/shell/ThemePanel';
+import { type ObligationView, UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { NEEDS_YOU_FIXTURE_NOW, NEEDS_YOU_FIXTURE_TIMEZONE } from '@/lib/obligations/fixtures';
 import {
   TODAY_PREVIEW_EVENTS,
@@ -22,6 +23,8 @@ import { letterBriefDocumentFixture } from '@/lib/shared/brief-document-fixtures
  *   ?at=16        the hour of the clock (the default is 11:05 AM)
  *   ?state=clear  nothing needs the user
  *   ?state=quiet  an empty calendar
+ *   ?state=fails  every action fails
+ * An action changes the page only until the next load.
  * Not linked from anywhere; 404s outside development. */
 export default function TodayPreviewPage() {
   if (process.env.NODE_ENV === 'production') notFound();
@@ -41,7 +44,11 @@ function Inner() {
     Number.isFinite(hour) && hour > 0
       ? NEEDS_YOU_FIXTURE_NOW + (hour - 11) * 3_600_000
       : NEEDS_YOU_FIXTURE_NOW;
-  const items = state === 'clear' ? [] : TODAY_PREVIEW_ITEMS;
+  const [changed, setChanged] = useState<Record<string, ObligationView>>({});
+  const items = useMemo(
+    () => (state === 'clear' ? [] : TODAY_PREVIEW_ITEMS.map((item) => changed[item.id] ?? item)),
+    [changed, state],
+  );
   const events = state === 'quiet' ? [] : TODAY_PREVIEW_EVENTS;
   const live = useMemo(
     () => ({
@@ -78,8 +85,24 @@ function Inner() {
           timezone={NEEDS_YOU_FIXTURE_TIMEZONE}
           now={now}
           events={events}
-          post={async () => {
-            throw new Error('The preview does not save.');
+          post={async (obligation, action) => {
+            if (state === 'fails') throw new Error('The preview does not save.');
+            const original = TODAY_PREVIEW_ITEMS.find((item) => item.id === obligation.id) ?? obligation;
+            const updatedAt = now + 1;
+            const next: ObligationView =
+              action.action === 'undo'
+                ? { ...original, updatedAt }
+                : action.action === 'later'
+                  ? { ...obligation, state: 'snoozed', snoozedUntil: action.until, updatedAt }
+                  : {
+                      ...obligation,
+                      state: 'done',
+                      closeReason: action.action === 'not_mine' ? 'not_mine' : 'user_done',
+                      closedAt: now,
+                      updatedAt,
+                    };
+            setChanged((current) => ({ ...current, [obligation.id]: next }));
+            return { obligation: next, undoUntil: now + UNDO_WINDOW_MS };
           }}
           onOpenCalendar={() => undefined}
           loadDraft={async () => {

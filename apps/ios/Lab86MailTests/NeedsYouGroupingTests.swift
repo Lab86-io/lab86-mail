@@ -163,9 +163,11 @@ struct NeedsYouGroupingTests {
         )
         let summary = NeedsYouGrouping.summary(of: groups)
         #expect(summary == NeedsYouSummary(now: 3, open: 6, closedToday: 1))
-        #expect(summary.line == "3 now · 6 open · 1 closed today")
+        #expect(summary.line == "3 now, 6 open, 1 closed today")
         #expect(NeedsYouGrouping.summary(of: []) == NeedsYouSummary(now: 0, open: 0, closedToday: 0))
-        #expect(NeedsYouSummary(now: 0, open: 0, closedToday: 0).line == "0 open")
+        #expect(NeedsYouSummary(now: 0, open: 0, closedToday: 0).line.isEmpty)
+        #expect(NeedsYouSummary(now: 0, open: 7, closedToday: 0).line == "7 open")
+        #expect(NeedsYouSummary(now: 2, open: 2, closedToday: 0).line == "2 now")
     }
 
     @Test func theLaterMenuInTheMorning() {
