@@ -122,8 +122,13 @@ struct InboxWidgetTests {
             thread("b", "same", 2), thread("a", "a&b /?", 1), thread("a", "read", 0, unread: false),
             thread("disconnected", "new", 0)
         ], accounts: ["a", "b"], fetchedAt: now)
-        #expect(snapshot.rows.map(\.accountID) == ["a", "b", "a"])
-        #expect(snapshot.rows.map(\.threadID) == ["a&b /?", "same", "same"])
+        #expect(snapshot.rows.map(\.accountID) == ["a", "b", "a", "a"])
+        #expect(snapshot.rows.map(\.threadID) == ["a&b /?", "same", "same", "old"])
+        // The large widget has room for eight rows. The newest ones stay.
+        let many = InboxWidgetSnapshot.make(
+            threads: (0..<12).map { thread("a", "t\($0)", Double($0)) }, accounts: ["a"], fetchedAt: now
+        )
+        #expect(many.rows.map(\.threadID) == ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"])
         let navigation = NavigationModel()
         navigation.open(try #require(snapshot.rows.first?.link))
         #expect(navigation.threadRoute == ThreadRoute(accountID: "a", threadID: "a&b /?"))
