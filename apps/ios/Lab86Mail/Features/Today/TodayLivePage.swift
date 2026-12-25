@@ -636,7 +636,7 @@ private struct TodayRowQuestions: ViewModifier {
                 Text(answer.message(timezone: timezone))
             }
             .alert(
-                handingOff?.entry.obligation?.title ?? "",
+                ItemWords.handOffQuestion,
                 isPresented: Binding(get: { handingOff != nil }, set: { if !$0 { handingOff = nil } }),
                 presenting: handingOff
             ) { row in
@@ -645,16 +645,16 @@ private struct TodayRowQuestions: ViewModifier {
                     Button(ItemWords.askInChat) { onAsk(row) }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text(ItemWords.promise)
+            } message: { row in
+                Text("\(row.entry.obligation?.title ?? "")\n\n\(ItemWords.promise)")
             }
     }
 }
 
 /// One row. The text opens the item. A wide list has the actions at the
 /// trailing edge, in one column. A narrow list has them under the text as
-/// words, so Done and Later are one tap and no row is a stack of boxes. Only
-/// the first row's first action is solid.
+/// words, so Done is one tap and no row is a stack of boxes. Only the first
+/// row's first action is solid.
 private struct TodayNeedsYouRow: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -744,13 +744,15 @@ private struct TodayNeedsYouRow: View {
         .accessibilityLabel(TodayPage.accessibilityLabel(words) + (reason.map { ". " + $0 } ?? ""))
         .accessibilityHint("Opens the item")
         .accessibilityAddTraits(.isButton)
-        .contextMenu { menu }
+        .contextMenu { menu(hidesWords: false) }
     }
 
-    @ViewBuilder private var menu: some View {
+    /// The rest of the actions, in one order. The menu beside the words of a
+    /// narrow row leaves out what already shows there.
+    @ViewBuilder private func menu(hidesWords: Bool) -> some View {
         if let obligation = row.entry.obligation, !obligation.isClosed, leavingWord == nil {
             ForEach(buttons) { button in
-                if !button.isPrimary || showReview {
+                if button.isPrimary ? showReview : !hidesWords {
                     Button(button.title) { onAction(button.action) }
                 }
             }
@@ -974,7 +976,7 @@ private struct TodayNeedsYouRow: View {
     @ViewBuilder private var moreMenu: some View {
         if buttons.count > 1 || TodayPage.showsLater(row.entry) {
             Menu {
-                menu
+                menu(hidesWords: !beside)
             } label: {
                 Image(systemName: "ellipsis")
                     .foregroundStyle(beside ? Color.primary : Color.secondary)

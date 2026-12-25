@@ -14,6 +14,7 @@ enum ItemWords {
     static let join = "Join"
     static let openEvent = "Open in calendar"
     static let handOff = "Ask Albatross to handle it"
+    static let handOffQuestion = "Ask Albatross to handle this?"
     static let startWork = "Start work"
     static let askInChat = "Ask in chat"
     static let promise = "Nothing is sent, booked, or paid until you approve it."
