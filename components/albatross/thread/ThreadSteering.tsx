@@ -80,9 +80,8 @@ export function ThreadRouteLine({
     'text-[12px] text-[var(--color-text-muted)] underline-offset-2 hover:text-[var(--color-text)] hover:underline';
   if (mode === 'redirect') {
     return (
-      <div data-thread-route="redirect" className="flex items-center gap-2 px-1 pb-2 pt-1 text-[12px]">
+      <div data-thread-route="redirect" className="flex items-center gap-2 py-1.5 pr-2 pl-[17px] text-[12px]">
         <span className="font-medium text-[var(--color-accent-2)]">{THREAD_ROUTE_COPY.stopAndRedirect}</span>
-        <span className="text-[var(--color-text-faint)]">·</span>
         <span className="min-w-0 truncate text-[var(--color-text-muted)]">
           {THREAD_ROUTE_COPY.redirectArmed}
         </span>
@@ -95,9 +94,8 @@ export function ThreadRouteLine({
   if (!run) return null;
   if (mode === 'ask') {
     return (
-      <div data-thread-route="ask" className="flex items-center gap-2 px-1 pb-2 pt-1 text-[12px]">
+      <div data-thread-route="ask" className="flex items-center gap-2 py-1.5 pr-2 pl-[17px] text-[12px]">
         <span className="font-medium text-[var(--color-text-muted)]">{THREAD_ROUTE_COPY.toAlbatross}</span>
-        <span className="text-[var(--color-text-faint)]">·</span>
         <span className="min-w-0 truncate text-[var(--color-text-muted)]">
           {THREAD_ROUTE_COPY.runKeepsGoing}
         </span>
@@ -105,13 +103,10 @@ export function ThreadRouteLine({
     );
   }
   return (
-    <div data-thread-route="run" className="flex items-center gap-2 px-1 pb-2 pt-1 text-[12px]">
+    <div data-thread-route="run" className="flex items-center gap-2 py-1.5 pr-2 pl-[17px] text-[12px]">
       <span className="font-medium text-[var(--color-accent-2)]">{THREAD_ROUTE_COPY.toRun}</span>
       {steerRunLabel(run) ? (
-        <>
-          <span className="text-[var(--color-text-faint)]">·</span>
-          <span className="min-w-0 truncate text-[var(--color-text-muted)]">{steerRunLabel(run)}</span>
-        </>
+        <span className="min-w-0 truncate text-[var(--color-text-muted)]">{steerRunLabel(run)}</span>
       ) : null}
       <button
         type="button"
@@ -144,7 +139,7 @@ export function NoteReceiptLine({
   return (
     <p
       data-note-receipt={receipt.kind}
-      className={cn('-mt-2 flex justify-end gap-2 pr-1 text-[11.5px]', tone)}
+      className={cn('mt-1.5 flex justify-end gap-2 pr-1 text-[11.5px]', tone)}
     >
       <span>{receipt.line}</span>
       {receipt.sendAgain && onSendAgain ? (

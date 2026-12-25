@@ -1,0 +1,71 @@
+/* The first screen has the shape of the chat: the companion floats on the
+   field where the user writes the first thing. */
+
+.first-burden {
+  width: 100%;
+  max-width: 600px;
+}
+
+.first-burden__line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: 14px;
+  padding-inline: 17px;
+}
+
+.first-burden__bird {
+  margin-bottom: -9px;
+}
+
+.first-burden__title {
+  margin: 0;
+  padding-bottom: 15px;
+  font-family: var(--font-display);
+  font-size: clamp(23px, 5vw, 30px);
+  font-weight: 400;
+  line-height: 1.16;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.first-burden__card {
+  position: relative;
+  z-index: 1;
+  padding: 16px 17px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-field);
+  corner-shape: var(--corner-shape-ui);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-soft);
+}
+
+.first-burden__field {
+  padding: 14px 9px 9px;
+  transition:
+    border-color var(--duration-fast),
+    box-shadow var(--duration-fast);
+}
+
+.first-burden__field > textarea {
+  padding-inline: 8px;
+}
+
+.first-burden__field:focus-within {
+  border-color: var(--color-accent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--color-accent) 14%, transparent),
+    var(--shadow-soft);
+}
+
+.first-burden__below {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 8px;
+  padding-inline: 5px 17px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}

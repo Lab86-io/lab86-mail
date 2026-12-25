@@ -34,7 +34,7 @@ export function ShapeShell({
     <div
       data-slot="shape-card"
       className={cn(
-        'surface-card surface-accent-2 rounded-card corner-smooth w-full min-w-0 overflow-hidden text-[var(--color-text)]',
+        'surface-card rounded-card corner-smooth w-full min-w-0 overflow-hidden text-[var(--color-text)]',
         className,
       )}
     >
@@ -51,7 +51,7 @@ export function ShapeShell({
   );
 }
 
-/** Small facts joined with a middle dot: "Inbox · Due today · high". */
+/** Small facts in one line: "Inbox, due today, high". */
 export function Facts({
   items,
   className,
@@ -63,7 +63,7 @@ export function Facts({
   if (!clean.length) return null;
   return (
     <span className={cn('truncate text-[11.5px] text-[var(--color-text-muted)]', className)}>
-      {clean.join(' · ')}
+      {clean.join(', ')}
     </span>
   );
 }

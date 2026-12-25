@@ -21,15 +21,18 @@ export function AssistantTail({
   error,
   onContinue,
   action,
+  runWorks = false,
 }: {
   status: AssistantStatus;
   error?: Error | null;
   onContinue: () => void;
   /** What you can do with the last reply. It shows when the reply is complete. */
   action?: ReactNode;
+  /** A run works in this thread. Its own card says on what. */
+  runWorks?: boolean;
 }) {
   const working = assistantWorks(status);
-  const pose = useCompanionPose({ working, listening: status.phase === 'asking' });
+  const pose = useCompanionPose({ working: working || runWorks, listening: status.phase === 'asking' });
   return (
     <div className="assistant-tail" data-phase={status.phase}>
       <Companion pose={pose} size={30} className="assistant-tail__bird" />

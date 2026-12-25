@@ -132,7 +132,8 @@ export function Rail({
   const setAccount = useClientStore((s) => s.setAccount);
   const chatOpen = useClientStore((s) => s.aiBarOpen);
   const presentation = useClientStore((s) => s.assistantPresentation);
-  const chatActive = chatOpen && presentation !== 'corner';
+  // Beside the chat the page keeps its place in the rail. Only the full chat is a place itself.
+  const chatActive = chatOpen && presentation === 'full';
   const setPrimaryAccount = useClientStore((s) => s.setPrimaryAccount);
   const primaryView = useClientStore((s) => s.primaryView);
   const setPrimaryView = useClientStore((s) => s.setPrimaryView);

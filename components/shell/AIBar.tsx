@@ -1335,6 +1335,7 @@ export function AssistantChat({
         <AssistantTail
           status={activity}
           error={error}
+          runWorks={Boolean(steerRun)}
           // Long conversations can hit a limit mid-turn; let the user pick up
           // where it stopped (the server windows the transcript, so the retry fits).
           onContinue={() => sendMessage(undefined, { body: { continuation: true } })}
@@ -1726,7 +1727,7 @@ export function AssistantChat({
           disabled={busy}
           onStart={(suggestion) => {
             if (suggestion.prompt) void send(suggestion.prompt);
-            else if (suggestion.href) window.location.assign(suggestion.href);
+            else if (suggestion.href) openPlace(suggestion.href);
           }}
         />
       )}
@@ -1745,6 +1746,17 @@ export function AssistantChat({
       />
     </section>
   );
+}
+
+/** Opens a place in the app. Inside the shell, the page does not load again. */
+function openPlace(href: string) {
+  if (window.location.pathname !== '/' || !href.startsWith('/?')) {
+    window.location.assign(href);
+    return;
+  }
+  showPageBesideChat();
+  window.history.pushState(window.history.state, '', href);
+  window.dispatchEvent(new CustomEvent('lab86-mail:files-navigate'));
 }
 
 function HeaderAction({

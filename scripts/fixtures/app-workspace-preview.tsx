@@ -1,6 +1,9 @@
 /** Actual AppShell + AIBar; all transport is deterministic and synthetic. */
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
+import ThreadsPreview from '../../app/dev/threads-preview/page';
+import WelcomePage from '../../app/welcome/page';
 import { CalendarProvider } from '../../components/calendar/engine/calendar-context';
 import { CalendarHeader } from '../../components/calendar/engine/calendar-header';
 import { NativeFilesWorkspace } from '../../components/files/NativeFilesWorkspace';
@@ -40,9 +43,12 @@ const account = {
 const items = Array.from({ length: 40 }, (_, index) => ({
   _id: `thread-${index}`,
   account: 'fixture',
-  from: index % 2 ? 'Alex Morgan' : 'Studio North',
-  subject: index % 2 ? 'Coffee tomorrow?' : 'A clearer place to work',
-  snippet: 'Notes, decisions, and the next useful step.',
+  from: index === 1 ? 'Maya Chen' : index % 2 ? 'Alex Morgan' : 'Studio North',
+  subject: index === 1 ? 'Photography dates' : index % 2 ? 'Coffee tomorrow?' : 'A clearer place to work',
+  snippet:
+    index === 1
+      ? 'Could you look at the photography dates before our planning conversation?'
+      : 'Notes, decisions, and the next useful step.',
   unread: index < 4,
   date: Date.now() - index * 3_600_000,
   messageCount: 1,
@@ -133,8 +139,8 @@ globalThis.fetch = (async (input, init) => {
         messages: [
           {
             id: 'message-1',
-            from: [{ name: row.from, email: 'maya@example.test' }],
-            to: [{ email: account.email }],
+            from: `${row.from} <maya@example.test>`,
+            to: account.email,
             subject: row.subject,
             body: '<p>Hi Alex,</p><p>The revised studio schedule is ready. Could you look at the photography dates before our planning conversation?</p><p>Thanks,<br>Maya</p><p><small>Fictional message for local review.</small></p>',
             date: row.date,
@@ -280,6 +286,10 @@ previewRoot.render(
         <AlbatrossStylesPreview />
       ) : new URLSearchParams(location.search).get('review') === 'companion' ? (
         <CompanionPreview />
+      ) : new URLSearchParams(location.search).get('review') === 'welcome' ? (
+        <WelcomePage />
+      ) : new URLSearchParams(location.search).get('review') === 'thread' ? (
+        <ThreadsPreview />
       ) : new URLSearchParams(location.search).get('review') === 'frames' ? (
         <FrameGallery />
       ) : new URLSearchParams(location.search).get('review') === 'controls' ? (

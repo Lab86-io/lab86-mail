@@ -339,14 +339,14 @@ describe('steering pieces', () => {
       );
     const runLine = line('run');
     expect(runLine.querySelector('[data-thread-route="run"]')?.textContent).toContain(
-      'To the run·Step 2, Renew online',
+      'To the runStep 2, Renew online',
     );
     expect([...runLine.querySelectorAll('button')].map((node) => node.textContent)).toEqual([
       'Stop and redirect',
     ]);
     const askLine = line('ask');
     expect(askLine.querySelector('[data-thread-route="ask"]')?.textContent).toContain(
-      'To Albatross·The run keeps going',
+      'To AlbatrossThe run keeps going',
     );
     expect(askLine.querySelector('button')).toBeNull();
     const redirectLine = line('redirect', null);

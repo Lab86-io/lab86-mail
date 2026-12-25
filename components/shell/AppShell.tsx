@@ -265,6 +265,10 @@ export function AppShell({
   // so opening a source does not reflow the document being read.
   const readerSplit = !isMobile && readerVisible && visiblePrimaryView === 'mail';
   const readerSheet = !isMobile && readerVisible && !readerSplit;
+  // Beside the chat the page half is too narrow for a list and a mail. The
+  // open mail takes all of it, and the list returns when the mail closes.
+  const chatBeside = useClientStore((s) => s.aiBarOpen && s.assistantPresentation === 'split');
+  const readerSolo = readerSplit && chatBeside;
   // The assistant has its own stable frame around these page/reader panes.
   const permutation = `i${readerSplit ? 't' : ''}`;
   const panelIds = ['inbox', ...(readerSplit ? ['reader'] : [])];
@@ -357,6 +361,7 @@ export function AppShell({
                   defaultLayout={defaultLayout}
                   onLayoutChanged={onLayoutChanged}
                   data-panel-resizing={panelResizing || undefined}
+                  data-reader-solo={readerSolo || undefined}
                   className="min-h-0 w-full flex-1"
                 >
                   <Panel
@@ -372,8 +377,8 @@ export function AppShell({
                         }}
                         transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
                         className="h-full w-full"
-                        aria-hidden={(isMobile && readerVisible) || undefined}
-                        inert={isMobile && readerVisible}
+                        aria-hidden={((isMobile || readerSolo) && readerVisible) || undefined}
+                        inert={(isMobile || readerSolo) && readerVisible}
                       >
                         <PrimarySurface view={visiblePrimaryView} selectedWorkId={selectedWorkId} />
                       </motion.div>

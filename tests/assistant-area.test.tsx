@@ -118,6 +118,15 @@ describe('the end of the conversation', () => {
     expect(html).not.toContain('Hold this');
   });
 
+  test('the companion glides while a run works in the thread', () => {
+    const at = (runWorks: boolean) =>
+      renderToStaticMarkup(
+        <AssistantTail status={{ phase: 'idle', text: '' }} runWorks={runWorks} onContinue={() => {}} />,
+      );
+    expect(at(true)).toContain('data-pose="think"');
+    expect(at(false)).toContain('data-pose="rest"');
+  });
+
   test('a question from Albatross hides the action of the reply', () => {
     const html = tail({ phase: 'asking', text: '' }, { action: <i>Hold this</i> });
     expect(html).toContain('data-pose="listen"');

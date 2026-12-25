@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Companion } from '@/components/companion/Companion';
 import { AssistantGreeting } from '@/components/shell/AssistantGreeting';
 import type { AssistantSuggestion } from '@/components/shell/use-assistant-suggestions';
@@ -44,12 +45,15 @@ export function AssistantEmptyBelow({
   suggestions,
   disabled = false,
   onStart,
+  more,
 }: {
   /** False after the first message: the space closes and the composer glides down. */
   show: boolean;
   suggestions: readonly AssistantSuggestion[];
   disabled?: boolean;
   onStart: (suggestion: AssistantSuggestion) => void;
+  /** The way to the full list. It is the last row. */
+  more?: ReactNode;
 }) {
   return (
     <div className="assistant-below" data-show={show ? 'true' : 'false'}>
@@ -68,6 +72,7 @@ export function AssistantEmptyBelow({
               </button>
             </li>
           ))}
+          {more ? <li className="assistant-starts__more">{more}</li> : null}
         </ul>
       ) : null}
     </div>

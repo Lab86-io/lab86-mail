@@ -283,7 +283,7 @@ export function ToolUiDisplayPart({
           useClientStore.getState().setPrimaryView('files');
           window.dispatchEvent(new Event('lab86-mail:files-navigate'));
         }}
-        className="surface-card surface-accent-2 rounded-card block w-full min-w-0 text-left text-[var(--color-text)] transition hover:border-[var(--color-accent-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
+        className="surface-card rounded-card block w-full min-w-0 text-left text-[var(--color-text)] transition hover:border-[var(--color-border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
       >
         <FileResult
           title={title}
