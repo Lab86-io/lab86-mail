@@ -228,10 +228,10 @@ struct ChatDesk: Equatable, Sendable {
         return Array(offers.prefix(offerLimit))
     }
 
-    /// A tap sends the words of an offer. A sign-in code or a password never
-    /// goes into one, also when the mail is in the wrong category.
+    /// A tap sends the words of an offer. A sign-in code never goes into one,
+    /// also when the mail is in the wrong category. "Invoice 2211" is no code.
     static func mayOffer(_ texts: String...) -> Bool {
-        !texts.contains { NeedsYouCache.mayHoldSecret($0) }
+        !texts.contains { OneTimeCodeText.hasCode($0) }
     }
 
     /// Mail that waits for a reply, oldest first. Then the rest, newest first.

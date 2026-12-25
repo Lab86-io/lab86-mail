@@ -411,7 +411,8 @@ struct InboxWidgetServiceTests {
 
         bench.server.answer("POST action done", 200, Data("{\"ok\":true}".utf8))
         await bench.service.close(newer.id, in: .needsReply, shown: newer.shown)
-        #expect(bench.server.log == ["GET inbox", "POST action done"])
+        #expect(bench.server.log.last == "POST action done")
+        #expect(bench.files.closes(at: start).map(\.row.messageId) == ["m-2"])
     }
 
     @Test

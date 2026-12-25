@@ -242,10 +242,10 @@ final class NeedsYouStore {
     ) async -> Bool {
         let session = ownerRevision
         let startedAt = Date.now
-        var action = action
-        // An answer is for the event as the list shows it now.
-        if case .rsvp(let response, nil) = action { action = .rsvp(response, version: item(id: id)?.updatedAt) }
         let shown = seen.first { $0.id == id } ?? item(id: id)
+        var action = action
+        // An answer is for the event as the person saw it.
+        if case .rsvp(let response, nil) = action { action = .rsvp(response, version: shown?.updatedAt) }
         guard let result = await post(id: id, body: action.body(seen: shown), transport: transport),
               let outcome = ObligationActionResult(json: result) else { return false }
         let followers = await postToOthers(others, action: action, seen: seen, transport: transport)

@@ -474,7 +474,10 @@ struct NeedsYouStoreTests {
         #expect(store.undo == nil)
 
         #expect(await store.act(.rsvp(.yes), on: "ob_2", transport: server.backend, now: at))
-        #expect(server.recorded.last?.body == .object(["action": .string("rsvp"), "response": .string("yes")]))
+        // The answer names the event as the person saw it.
+        #expect(server.recorded.last?.body == .object([
+            "action": .string("rsvp"), "response": .string("yes"), "version": .number(Self.now - 3_600_000),
+        ]))
         // The row closes, and no Undo is offered for an answer that already went out.
         #expect(store.item(id: "ob_2")?.state == .done)
         #expect(store.item(id: "ob_2")?.closeReason == .eventPassed)
