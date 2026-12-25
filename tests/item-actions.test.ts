@@ -127,7 +127,7 @@ describe('the action table', () => {
   });
 
   test('a failed forward of a sign-in code does not become a task', () => {
-    const send = { subject: 'Fwd: Your verification code is 482913' };
+    const send = { subject: 'Fwd: Your verification code' };
     expect(ids({ ...sample('failed_send'), title: send.subject })).not.toContain('make_task');
     expect(ids(sample('failed_send'))).toContain('make_task');
   });
