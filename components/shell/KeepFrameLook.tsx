@@ -7,14 +7,14 @@ import { frameLook, saveFrameLook } from '@/lib/shell/frame-look';
 /** Palette changes come many times a second while the user turns the wheel. */
 const SAVE_DELAY_MS = 400;
 
-/** Keeps the look of the frame for the next page load. It draws nothing. */
+/** Keeps the palette of the frame for the next page load. It draws nothing. */
 export function KeepFrameLook() {
   useEffect(() => {
     let timer = 0;
     const save = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(
-        () => saveFrameLook(frameLook(useClientStore.getState(), document.documentElement.style)),
+        () => saveFrameLook(frameLook(document.documentElement.style)),
         SAVE_DELAY_MS,
       );
     };

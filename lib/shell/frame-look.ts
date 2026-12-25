@@ -1,11 +1,12 @@
-// The look of the app frame, kept for the next page load. The server draws the
-// frame into the page (components/loading-ui/shell-frame.tsx), and a small
-// script gives it the user's own palette, rail width, and view before the first
-// paint. Without it the first paint has the default green, and the user's
-// colors arrive with the shell.
+// The look of the app frame before its code arrives. The server draws the frame
+// into the page (components/loading-ui/shell-frame.tsx), and a small script
+// gives it the user's own palette, rail width, and view before the first paint.
+// Without it the first paint has the default green, and the user's colors
+// arrive with the shell. The rail and the view come from the saved app state.
+// The palette is calculated by the app, so its result is kept here.
 
-import type { ClientState } from '@/lib/client-state';
-
+/** The key of lib/client-state.ts, which is a client module that the server page cannot read. */
+export const APP_STATE_KEY = 'lab86-mail-ui';
 /** `lab86-` makes sign-out remove it (lib/auth/sign-out-storage.ts). */
 export const FRAME_LOOK_KEY = 'lab86-frame-v1';
 
@@ -26,23 +27,15 @@ export const LOOK_VARIABLES = [
   '--font-display-choice',
 ] as const;
 
-interface FrameLook {
-  vars: Record<string, string>;
-  /** The width of the rail in pixels, or 0 when only its icons show. */
-  rail: number;
-  /** The view that the next load opens. */
-  view: string;
-}
+type FrameLook = Record<string, string>;
 
-type LookState = Pick<ClientState, 'railOpen' | 'railWidth' | 'primaryView'>;
-
-export function frameLook(state: LookState, style: Pick<CSSStyleDeclaration, 'getPropertyValue'>): FrameLook {
-  const vars: Record<string, string> = {};
+export function frameLook(style: Pick<CSSStyleDeclaration, 'getPropertyValue'>): FrameLook {
+  const look: FrameLook = {};
   for (const name of LOOK_VARIABLES) {
     const value = style.getPropertyValue(name).trim();
-    if (value) vars[name] = value;
+    if (value) look[name] = value;
   }
-  return { vars, rail: state.railOpen ? Math.round(state.railWidth) : 0, view: state.primaryView };
+  return look;
 }
 
 export function saveFrameLook(look: FrameLook, storage: Pick<Storage, 'setItem'> = window.localStorage) {
@@ -58,6 +51,8 @@ export function saveFrameLook(look: FrameLook, storage: Pick<Storage, 'setItem'>
  * because the build changes the text of a function. A link that names a view
  * wins over the saved view, so the frame then shows no shape of a surface.
  */
-export const FRAME_LOOK_SCRIPT = `(function(){try{var l=JSON.parse(localStorage.getItem(${JSON.stringify(
+export const FRAME_LOOK_SCRIPT = `(function(){try{var r=document.documentElement,d=r.dataset,g=function(k){return JSON.parse(localStorage.getItem(k))||{}},s=g(${JSON.stringify(
+  APP_STATE_KEY,
+)}).state||{},v=s.primaryView||"today";d.frameView=location.search?"":v==="chat"?"today":v;if(s.railOpen===false)d.frameRail="icons";else if(s.railWidth>0)r.style.setProperty("--frame-rail",Math.round(s.railWidth)+"px");var l=g(${JSON.stringify(
   FRAME_LOOK_KEY,
-)})),r=document.documentElement;r.dataset.frameView=location.search?"":l?l.view:"today";if(!l)return;for(var n in l.vars)if(/^--[a-z0-9-]+$/.test(n))r.style.setProperty(n,l.vars[n]);if(l.rail)r.style.setProperty("--frame-rail",l.rail+"px");else r.dataset.frameRail="icons"}catch(e){}})()`;
+)});for(var n in l)if(/^--[a-z0-9-]+$/.test(n))r.style.setProperty(n,l[n])}catch(e){}})()`;

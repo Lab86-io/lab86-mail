@@ -5,7 +5,9 @@ import { ShellFrame } from '@/components/loading-ui/shell-frame';
 import { visibleWait, Waiting } from '@/components/loading-ui/waiting';
 import { BriefSkeleton } from '@/components/report/BriefSkeleton';
 import { isAppStorageKey } from '@/lib/auth/sign-out-storage';
+import { persistedClientState, useClientStore } from '@/lib/client-state';
 import {
+  APP_STATE_KEY,
   FRAME_LOOK_KEY,
   FRAME_LOOK_SCRIPT,
   frameLook,
@@ -14,7 +16,7 @@ import {
 } from '@/lib/shell/frame-look';
 
 /** Runs the page script against an invented page. */
-function runScript(saved: unknown, search = '') {
+function runScript(saved: Record<string, unknown> | 'blocked', search = '') {
   const style = new Map<string, string>();
   const dataset: Record<string, string> = {};
   const run = new Function('localStorage', 'document', 'location', FRAME_LOOK_SCRIPT);
@@ -22,8 +24,8 @@ function runScript(saved: unknown, search = '') {
     {
       getItem: (key: string) => {
         if (saved === 'blocked') throw new Error('blocked');
-        if (key !== FRAME_LOOK_KEY || saved === undefined) return null;
-        return typeof saved === 'string' ? saved : JSON.stringify(saved);
+        const value = saved[key];
+        return value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value);
       },
     },
     { documentElement: { dataset, style: { setProperty: (n: string, v: string) => style.set(n, v) } } },
@@ -31,17 +33,14 @@ function runScript(saved: unknown, search = '') {
   );
   return { style, dataset };
 }
+const appState = (state: Record<string, unknown>) => ({ [APP_STATE_KEY]: { state, version: 5 } });
 
 const styleOf = (vars: Record<string, string>) => ({ getPropertyValue: (name: string) => vars[name] ?? '' });
 
 describe('the frame of the app before its code', () => {
   test('keeps only the look, and sign-out removes it', () => {
-    const look = frameLook(
-      { railOpen: true, railWidth: 263.6, primaryView: 'mail' },
-      styleOf({ '--accent-hue': ' 262 ', '--other': 'x' }),
-    );
-    expect(look).toEqual({ vars: { '--accent-hue': '262' }, rail: 264, view: 'mail' });
-    expect(frameLook({ railOpen: false, railWidth: 300, primaryView: 'today' }, styleOf({})).rail).toBe(0);
+    const look = frameLook(styleOf({ '--accent-hue': ' 262 ', '--other': 'x' }));
+    expect(look).toEqual({ '--accent-hue': '262' });
     expect(isAppStorageKey(FRAME_LOOK_KEY)).toBe(true);
 
     const written: string[] = [];
@@ -64,22 +63,33 @@ describe('the frame of the app before its code', () => {
   });
 
   test('the script gives the page its look before the first paint', () => {
-    const { style, dataset } = runScript({ vars: { '--accent-hue': '262' }, rail: 264, view: 'mail' });
+    const { style, dataset } = runScript({
+      [FRAME_LOOK_KEY]: { '--accent-hue': '262' },
+      ...appState({ railOpen: true, railWidth: 263.6, primaryView: 'mail' }),
+    });
     expect(style.get('--accent-hue')).toBe('262');
     expect(style.get('--frame-rail')).toBe('264px');
-    expect(dataset.frameView).toBe('mail');
-    expect(dataset.frameRail).toBeUndefined();
-    expect(runScript({ vars: {}, rail: 0, view: 'today' }).dataset.frameRail).toBe('icons');
+    expect(dataset).toEqual({ frameView: 'mail' });
+    expect(runScript(appState({ railOpen: false, railWidth: 300 })).dataset.frameRail).toBe('icons');
+    // Ask opens beside Home.
+    expect(runScript(appState({ primaryView: 'chat' })).dataset.frameView).toBe('today');
+    expect(runScript({}).dataset).toEqual({ frameView: 'today' });
+  });
+
+  test('the script reads the state that the app saves', () => {
+    expect(readFileSync('lib/client-state.ts', 'utf8')).toContain(`PERSIST_KEY = '${APP_STATE_KEY}'`);
+    const saved = persistedClientState(useClientStore.getState());
+    for (const name of ['primaryView', 'railOpen', 'railWidth']) expect(saved).toHaveProperty(name);
   });
 
   test('the script takes no other property, and no storage can break the page', () => {
-    const { style } = runScript({ vars: { 'background-image': 'url(x)', '--ok': '1' }, rail: 0, view: '' });
+    const { style } = runScript({ [FRAME_LOOK_KEY]: { 'background-image': 'url(x)', '--ok': '1' } });
     expect([...style.keys()]).toEqual(['--ok']);
-    expect(runScript('not json').style.size).toBe(0);
+    expect(runScript({ [FRAME_LOOK_KEY]: 'not json' }).dataset.frameView).toBe('today');
+    expect(runScript({ [APP_STATE_KEY]: 'not json' }).style.size).toBe(0);
     expect(runScript('blocked').style.size).toBe(0);
-    expect(runScript(undefined).dataset.frameView).toBe('today');
     // A link that names a view: the frame does not guess the shape.
-    expect(runScript({ vars: {}, rail: 240, view: 'mail' }, '?view=calendar').dataset.frameView).toBe('');
+    expect(runScript(appState({ primaryView: 'mail' }), '?view=calendar').dataset.frameView).toBe('');
   });
 
   test('is a picture with one line for a screen reader', () => {
