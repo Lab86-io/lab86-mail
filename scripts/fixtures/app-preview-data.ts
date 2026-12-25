@@ -216,10 +216,10 @@ export function previewCapabilities() {
     ],
     events: [
       {
-        id: 'planning',
-        title: 'North House planning',
-        startAt: previewNow + 2 * 3_600_000,
-        endAt: previewNow + 3 * 3_600_000,
+        id: 'review',
+        title: 'Studio design review',
+        startAt: todayAt(14),
+        endAt: todayAt(15),
       },
     ],
   });

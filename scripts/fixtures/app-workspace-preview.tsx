@@ -25,8 +25,10 @@ import {
 import { chatStyleDocuments, chatStyleMessages } from './chat-style-data';
 import { CompanionPreview } from './companion-preview';
 import { previewBriefResponseEvents } from './preview-brief-response';
+import { actOnPreviewItem, previewDraft, previewLive } from './preview-live';
 
 (globalThis as any).__appPreviewQueryResults = previewQueryResults;
+(globalThis as any).__appPreviewLive = previewLive;
 
 const calls: string[] = (window as any).workspacePreview?.calls ?? [];
 const requests: Array<{ path: string; body: unknown }> = (window as any).workspacePreview?.requests ?? [];
@@ -162,8 +164,17 @@ globalThis.fetch = (async (input, init) => {
     return Response.json({ ok: true, result: { items } });
   if (url.pathname === '/api/tools/list_smart_labels')
     return Response.json({ ok: true, result: { custom: [] } });
+  if (url.pathname === '/api/content') return Response.json({ ok: true, preparations: [], items: [] });
   if (url.pathname === '/api/capabilities')
     return Response.json({ ok: true, capabilities: previewCapabilities() });
+  const itemPath = url.pathname.match(/^\/api\/obligations\/([^/]+)(\/\w+)?$/);
+  if (itemPath) {
+    if (itemPath[2] === '/draft') return Response.json(previewDraft);
+    const result = itemPath[2]
+      ? undefined
+      : actOnPreviewItem(decodeURIComponent(itemPath[1]), JSON.parse(String(init?.body || '{}')));
+    if (result) return Response.json(result);
+  }
   if (url.pathname === '/api/nylas/status') return Response.json({ accounts: [account] });
   if (url.pathname === '/api/chats') {
     if (url.searchParams.get('id') === 'style-chat')

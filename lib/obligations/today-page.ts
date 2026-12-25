@@ -73,7 +73,6 @@ export function todayRows<T extends NeedsYouExtraLike>(
       rows: picked.rows.slice(0, cap),
       more: Math.max(0, picked.rows.length - cap) + picked.rest,
       open: picked.rows.length + picked.rest,
-      dueToday: picked.rows.filter((row) => row.urgent).length,
     };
   const active = groups.filter((group) => group.id !== 'closed_today' && group.id !== 'waiting');
   const urgent = active.filter((group) => group.id === 'now' || group.id === 'today');

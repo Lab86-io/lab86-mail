@@ -91,7 +91,12 @@ export function useOpenMailSubject(threadId: string | null): string | null {
     return null;
   };
   return useSyncExternalStore(
-    (notify) => cache.subscribe(notify),
+    // Only a new answer can change the subject. The cache also reports a read that
+    // starts while the reader draws, and a store must not change during a draw.
+    (notify) =>
+      cache.subscribe((event) => {
+        if (event.type === 'updated' && event.query.queryKey[0] === 'thread') notify();
+      }),
     read,
     () => null,
   );
