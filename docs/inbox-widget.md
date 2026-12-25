@@ -56,7 +56,7 @@ The other two ways were not good enough alone:
 - The token ends after 30 days. The app renews it after 3 days of use. A phone has one token.
 - When the server refuses a token, the widget removes only that token, and the rows on the phone. A token that the app renewed during the read stays.
 - Sign-out removes the token and each file with mail, and ends the token on the server. This is also true when the session ends outside Settings, and when the sign-in service refuses the session. A phone with no network keeps its widget. A different person on the same phone starts with an empty widget, and a late read for the first person does not change it.
-- A one-time code never shows. The server leaves out code mail, and then each row whose sender, title, or detail looks like a code: digits, digits after "#", letter codes such as "G7K2Q9", and a word in capitals after "code is". The phone has the same guard for old files. The guard is wide on purpose, so it can hide an ordinary row.
+- The widget hides one-time codes. The server leaves out code mail, and then each row whose sender, title, or detail looks like a code: digits, digits after "#", letter codes such as "G7K2Q9", and a word in capitals after "code is". The phone has the same guard for old files. The guard is wide on purpose, so it can hide an ordinary row. It can miss a code in an unusual sentence, such as "Is this you? 482910", when the server did not mark the mail as a code.
 - When iOS hides widget content on the Lock Screen, each size says "Unlock to see what needs you." and the Lock Screen line shows no count.
 - Rows on the phone are encrypted until the first unlock after a restart.
 
