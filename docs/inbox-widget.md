@@ -17,15 +17,20 @@ The order comes from the server: replies with a due date first, then the newest 
 New mail is never noise and never older than two days.
 When a person has two or more accounts, each conversation shows its account.
 
+"Due today" is true only on the day when the server decided it, in the time zone of the phone. At midnight, the words go away.
+
 The person chooses the content in Edit Widget: Needs reply (the default), Main, one account, or one Area.
 
 ## Actions
 
 - **Done** closes a reply item in Needs you. **Archive** archives a conversation that has no such item.
 - The row changes at once. Undo stays for 10 seconds. Then the next conversation takes the place.
-- With no connection, the change waits on the phone. The next read sends it. After 24 hours without a connection, the change is dropped and the row comes back.
+- The button waits two seconds at most for the server. A late answer draws the widget again.
+- When the Undo ends and the server did not answer, the row comes back with "Not sent yet". The next read sends the change again. After 24 hours without a connection, the change is dropped.
+- Each press has its own id, and the server keeps it with the archive. When the answer is lost, Undo can still find the change.
+- Undo reverses a Done and nothing else. When the person chose Later, Not mine, or a reply in the app, the widget cannot change that.
 - When the server refuses the change, the row comes back with "Not closed" or "Not archived".
-- **Reply** opens the app with the reply over the conversation. The widget cannot send mail.
+- **Reply** opens the conversation in the app, and then the reply to the message that the widget shows. The widget cannot send mail.
 - **Ask Albatross** opens Ask. There is no link that starts a voice conversation yet.
 
 ## How it stays fresh
@@ -33,9 +38,10 @@ The person chooses the content in Edit Widget: Needs reply (the default), Main, 
 The widget extension reads the server itself, so the app can stay closed.
 
 1. The timeline reads `GET /api/mobile/widget/inbox` each 25 minutes, and each 75 minutes between midnight and 06:00. This is about 45 reads each day. iOS allows about 40 to 70.
-2. A mail push that wakes the app also asks for a new timeline, at most once in 4 minutes.
+2. A mail push that wakes the app also asks for a new timeline, at most once in 4 minutes. A push for a sign-in code or for the calendar does not.
 3. One timeline has an entry for each time that the words change: the end of an Undo, a due time, and midnight.
-4. After a failed read, the last rows stay and the next try is in 12 minutes. Rows older than two hours say "as of" and the time.
+4. After a failed read, the last rows stay and the next try is in 12 minutes. When the last good read is more than an hour old, the next try is in 40 minutes, so a long fault does not use the reloads of the day.
+5. Rows older than two hours say "as of" and the time or the day. The Lock Screen circle then shows the bird and no number. After three days, the widget says "No connection" and shows no rows.
 
 The other two ways were not good enough alone:
 
@@ -48,8 +54,9 @@ The other two ways were not good enough alone:
 - The token can do four things: read the rows, close one reply item, archive one conversation, and undo one of the two. It cannot read a message body, send, or delete.
 - The token is in the shared Keychain (`AfterFirstUnlockThisDeviceOnly`). It is never in the App Group files, a URL, or a log. The Keychain group is the App Group, so no new entitlement is necessary.
 - The token ends after 30 days. The app renews it after 3 days of use. A phone has one token.
-- Sign-out removes the token and each file with mail, and ends the token on the server. A different person on the same phone starts with an empty widget.
-- A one-time code never shows. The server leaves out code mail, and the phone has a second guard for old files.
+- When the server refuses a token, the widget removes only that token, and the rows on the phone. A token that the app renewed during the read stays.
+- Sign-out removes the token and each file with mail, and ends the token on the server. This is also true when the session ends outside Settings, and when the sign-in service refuses the session. A phone with no network keeps its widget. A different person on the same phone starts with an empty widget, and a late read for the first person does not change it.
+- A one-time code never shows. The server leaves out code mail, and then each row whose sender, title, or detail looks like a code: digits, digits after "#", letter codes such as "G7K2Q9", and a word in capitals after "code is". The phone has the same guard for old files. The guard is wide on purpose, so it can hide an ordinary row.
 - When iOS hides widget content on the Lock Screen, each size says "Unlock to see what needs you." and the Lock Screen line shows no count.
 - Rows on the phone are encrypted until the first unlock after a restart.
 
@@ -67,7 +74,7 @@ The first widget (pull request 359) reached TestFlight. These facts in the code 
 ## Files
 
 - `apps/ios/Lab86Mail/Core/Widget/Inbox/`: the model, the files, the Keychain item, the network client, the timeline rules, the service, and the view. The app and the extension both compile these files, so they use system frameworks only.
-- `apps/ios/Lab86Mail/Core/Widget/`: the app side. `WidgetSignIn` gets the token, `InboxWidgetBridge` writes the first rows and the palette, and `AddInboxWidgetView` shows how to add the widget.
+- `apps/ios/Lab86Mail/Core/Widget/`: the app side. `WidgetSignIn` gets the token, `InboxWidgetBridge` writes the first rows and the palette, and `AddInboxWidgetView` shows how to add the widget. The same steps are in Settings, below Mail.
 - `apps/ios/Lab86MailWidget/AlbatrossInboxWidget.swift`: the WidgetKit configuration.
 - `lib/mobile/widget/`, `app/api/mobile/widget/`, `convex/widgetSessions.ts`: the server.
 

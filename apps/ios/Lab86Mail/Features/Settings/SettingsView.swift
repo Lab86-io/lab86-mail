@@ -49,6 +49,9 @@ struct SettingsView: View {
                     NavigationLink("Signatures") { SignaturesSettingsView() }
                     NavigationLink("Saved replies") { SavedRepliesSettingsView() }
                     NavigationLink("How you write") { VoiceProfileSettingsView() }
+                    #if os(iOS)
+                    AddInboxWidgetRow(theme: environment.theme)
+                    #endif
                 }
 
                 Section {

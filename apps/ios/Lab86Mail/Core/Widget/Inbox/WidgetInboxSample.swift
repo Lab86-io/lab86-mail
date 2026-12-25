@@ -31,7 +31,8 @@ extension WidgetInboxBoard {
         ]
         return WidgetInboxBoard(
             date: now, scope: .needsReply, title: "Needs reply", status: .items,
-            items: rows.map { Item(row: $0) }, count: 3, readAt: now, palette: palette ?? WidgetInboxFiles.shared.palette
+            items: rows.map { Item(row: $0) }, count: 3,
+            accountNames: ["work": "Studio", "home": "Personal"], readAt: now, palette: palette ?? WidgetInboxFiles.shared.palette
         )
     }
 }

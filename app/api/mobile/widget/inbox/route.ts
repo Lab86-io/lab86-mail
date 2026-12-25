@@ -41,6 +41,8 @@ export function createWidgetInboxDelete(end: (request: Request) => Promise<void>
   return async function widgetInboxDelete(request: Request) {
     const requestID = mobileRequestID(request);
     try {
+      // A caller without a real token has no user id, so one limit covers all of them.
+      enforceLocalRateLimit({ userId: 'anyone', key: 'widget-end', limit: 300, windowMs: 5 * 60_000 });
       await end(request);
       return mobileJSON({ ok: true }, undefined, requestID);
     } catch (error) {

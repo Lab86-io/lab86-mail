@@ -34,6 +34,8 @@ struct RootView: View {
         #if os(iOS)
         .onChange(of: environment.sessionStore.state, initial: true) { _, state in
             environment.homeDecisions.sessionChanged(state, clearWidget: WorkWidgetBridge.clear)
+            // A session can also end outside Settings.
+            if InboxWidgetBridge.ends(state) { InboxWidgetBridge.signedOut() }
         }
         #endif
         .task(id: environment.sessionStore.ownerID) {

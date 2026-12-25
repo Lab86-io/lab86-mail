@@ -38,6 +38,8 @@ export interface WidgetInboxRow {
   date: number;
   unread: boolean;
   due?: 'today' | 'soon' | 'later';
+  /** When `due` was decided. "Today" is the day of this time, in the time zone of the phone. */
+  dueSetAt?: number;
   dueAt?: number;
   /** What the button does: close the open item, or archive the conversation. */
   action: 'done' | 'archive';
@@ -95,11 +97,26 @@ interface ThreadRow {
   unread: boolean;
   labels: string[];
   needsReply: boolean;
+  due?: 'today' | 'soon';
+  dueSetAt?: number;
   categories: string[];
 }
 
-function threadRow(item: any): ThreadRow {
+/**
+ * The due answer of the mail reader, while it can still be true. "Today" is a
+ * fact about the day of the answer, and "soon" is the three days after it. The
+ * server does not know the time zone, so the phone checks the day (`dueSetAt`).
+ */
+function currentDue(jev: any, at: number): ThreadRow['due'] {
+  const age = at - (Number(jev?.evaluatedAt) || 0);
+  if (jev?.due === 'today' && age < 18 * HOUR) return 'today';
+  if ((jev?.due === 'soon' || jev?.due === 'today') && age < 72 * HOUR) return 'soon';
+  return undefined;
+}
+
+function threadRow(item: any, at: number): ThreadRow {
   const smart = item?.smartCategory;
+  const due = currentDue(item?.jev, at);
   return {
     accountId: String(item?.account ?? item?.accountId ?? ''),
     threadId: String(item?._id ?? item?.providerThreadId ?? ''),
@@ -113,6 +130,7 @@ function threadRow(item: any): ThreadRow {
       item?.needsReply === true ||
       (Array.isArray(item?.jev?.obligations) &&
         item.jev.obligations.some((entry: any) => entry?.kind === 'reply')),
+    ...(due ? { due, dueSetAt: Number(item.jev.evaluatedAt) } : {}),
     categories: [smart?.primary, ...(Array.isArray(smart?.secondary) ? smart.secondary : [])].filter(
       (entry): entry is string => typeof entry === 'string',
     ),
@@ -120,17 +138,56 @@ function threadRow(item: any): ThreadRow {
 }
 
 const CODE_WORDS =
-  /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b/i;
-const CODE_SHAPE = /(?<![\d$€£.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)/;
+  /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor|otp|pass\s?code|pin)\b/gi;
+const CODE_NOUN = /\bcodes?\b/gi;
+const DIGITS = /(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3}|\d(?:[-\s]\d){3,7})(?![\d/]|[.,]\d)/;
+// "#4821" is most times an order or a ticket, so it needs the words of a code:
+// "verification code", "your code", or "code: #482913".
+const HASH_DIGITS = /#\s?(?:\d{4,8}|\d{3}[-\s]\d{3})\b/;
+const CODE_PHRASE =
+  /\b(?:(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor)\s+codes?|your\s+(?:\w+\s+)?codes?(?!\s+(?:review|change))|otp|pass\s?codes?|one[-\s]?time\s+(?:pin|password))\b/gi;
+const CODE_IS_HASH = /\bcodes?\s*(?:is|are|:|-|–)?\s*#\s?\d{3,8}|#\s?\d{4,8}\s+is\s+your\b/i;
+// "Enter 482910 to confirm your identity" has no word for a code.
+const CODE_ASK =
+  /\b(?:confirm|verify|validate)\s+(?:that\s+)?(?:your\s+(?:identity|account|e-?mail|address|device|phone|number)|you\b|it['’]?s\s+you|this\s+is\s+you)/gi;
+const TYPED_CODE = /\b(?:enter|type|use)\s+(?:\d{4,8}|\d{3}[-\s]\d{3})\b/i;
+const ONLY_DIGITS = /^\W*(?:\d{4,8}|\d{3}[-\s]\d{3})\W*$/m;
+// "G7K2Q9", "KTX-RWM", or "G-482913". Capitals only, so ordinary words do not match.
+const LETTER_CODE =
+  /\b(?:[A-Z]{1,3}-\d{4,8}|(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b/;
+
+// "Your code is KXRTWM", "KXRTWM is your code", and "your code: a7k2q9". A word
+// in capitals is a code only in these places, so "Dress code: FORMAL" also hides.
+const CODE_IS_WORD =
+  /\b(?:[Cc]odes?|CODES?|OTP|PIN|[Pp]ass\s?code)\s*(?:is|are|:|-|–)?\s*["“]?(?:[A-Z]{5,8}|(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{4,10})\b|\b[A-Z]{5,8}\s+is\s+your\b/;
+const TYPED_WORD = /\b(?:[Ee]nter|[Tt]ype|[Uu]se)\s+["“]?[A-Z]{5,8}\b/;
+
+// "Booking confirmation for 14 March 2026" has a year, and not a code.
+const YEAR =
+  /\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?|(?:in|for|since|of|by|the)\s+)(?:19|20)\d{2}\b/gi;
+
+/** True when `shape` is within some words of a match of `words`. */
+function isNear(text: string, words: RegExp, shape: RegExp): boolean {
+  return [...text.matchAll(words)].some((word) =>
+    shape.test(text.slice(Math.max(0, word.index - 40), word.index + word[0].length + 40)),
+  );
+}
 
 /**
  * True when the visible text of a mail can hold a one-time code. It is wider
  * than the AutoFill rule on purpose: a wrong yes hides one row, and a wrong no
- * puts a sign-in code on a Home Screen.
+ * puts a sign-in code on a Home Screen. The widget has the same rule for its
+ * saved rows (OneTimeCodeText in WidgetInboxModel.swift).
  */
 export function mayShowOneTimeCode(text: { title: string; detail?: string; from?: string }): boolean {
-  const visible = `${text.title}\n${text.detail || ''}`;
-  if (CODE_WORDS.test(visible) && CODE_SHAPE.test(visible)) return true;
+  const visible = `${text.from || ''}\n${text.title}\n${text.detail || ''}`.replace(YEAR, ' ');
+  if (DIGITS.test(visible) && (visible.match(CODE_WORDS) || visible.match(CODE_PHRASE))) return true;
+  if (TYPED_CODE.test(visible) || ONLY_DIGITS.test(visible)) return true;
+  if (CODE_IS_HASH.test(visible) || CODE_IS_WORD.test(visible)) return true;
+  if (isNear(visible, CODE_PHRASE, HASH_DIGITS)) return true;
+  if (isNear(visible, CODE_WORDS, TYPED_WORD) || isNear(visible, CODE_ASK, TYPED_WORD)) return true;
+  if (isNear(visible, CODE_NOUN, DIGITS) || isNear(visible, CODE_ASK, DIGITS)) return true;
+  if (isNear(visible, CODE_NOUN, LETTER_CODE) || isNear(visible, CODE_WORDS, LETTER_CODE)) return true;
   return Boolean(
     extractOneTimeCode({
       subject: text.title,
@@ -168,6 +225,7 @@ function rowFromThread(row: ThreadRow, group: 'reply' | 'new'): WidgetInboxRow {
     ...(detail ? { detail } : {}),
     date: row.date,
     unread: row.unread,
+    ...(group === 'reply' && row.due ? { due: row.due, dueSetAt: row.dueSetAt } : {}),
     action: 'archive',
   };
 }
@@ -185,7 +243,8 @@ function rowFromObligation(item: ObligationView, thread?: ThreadRow): WidgetInbo
     ...(detail ? { detail } : {}),
     date: thread?.date || item.createdAt,
     unread: thread?.unread ?? false,
-    ...(item.due !== 'none' ? { due: item.due } : {}),
+    // The item is read again when a new message comes, and not each day.
+    ...(item.due !== 'none' ? { due: item.due, dueSetAt: Math.max(item.createdAt, thread?.date ?? 0) } : {}),
     ...(item.dueAt ? { dueAt: item.dueAt } : {}),
     action: 'done',
     obligationId: item.id,
@@ -265,11 +324,12 @@ async function scopedThreads(
   scope: WidgetScope,
   userId: string,
   ledger: boolean,
+  at: number,
   deps: WidgetInboxDependencies,
 ): Promise<{ replies: ThreadRow[]; mail: ThreadRow[]; more: boolean }> {
   const limit = READ_LIMIT;
   if (scope.kind === 'area') {
-    const rows = (await deps.area({ userId, areaId: scope.id, limit })).map(threadRow);
+    const rows = (await deps.area({ userId, areaId: scope.id, limit })).map((row) => threadRow(row, at));
     return { replies: rows.filter((row) => row.needsReply), mail: rows, more: false };
   }
   const accountId = scope.kind === 'account' ? scope.id : undefined;
@@ -285,8 +345,8 @@ async function scopedThreads(
   ]);
   const page = scope.kind === 'main' ? mail : replies;
   return {
-    replies: replies.items.map(threadRow),
-    mail: mail.items.map(threadRow),
+    replies: replies.items.map((row) => threadRow(row, at)),
+    mail: mail.items.map((row) => threadRow(row, at)),
     more: Boolean(page.nextCursor || page.nextBefore),
   };
 }
@@ -316,7 +376,7 @@ export async function loadWidgetInbox(
 
   const snapshot = deps.flag(userId) ? await deps.needsYou(userId) : null;
   const ledger = snapshot?.enabled === true;
-  const read = await scopedThreads(scope, userId, ledger, deps);
+  const read = await scopedThreads(scope, userId, ledger, at, deps);
   const visible = (row: ThreadRow) =>
     Boolean(row.accountId && row.threadId) &&
     inInbox(row) &&
@@ -325,8 +385,22 @@ export async function loadWidgetInbox(
   const mail = read.mail.filter(visible);
   const byKey = new Map(mail.map((row) => [mailSourceKey(row.accountId, row.threadId), row]));
 
+  // A sign-in mail can also become an item in Needs you.
+  const codes = new Set(
+    read.mail
+      .filter((row) => row.categories.includes('codes'))
+      .map((row) => mailSourceKey(row.accountId, row.threadId)),
+  );
+
+  // An item can stay for a moment after its account was disconnected.
+  const connected = new Set(context.accounts.map((account) => account.id));
   const ledgerItems = (snapshot?.items ?? []).filter(
-    (item) => item.source === 'mail' && item.kind === 'reply' && item.accountId && item.threadId,
+    (item) =>
+      item.source === 'mail' &&
+      item.kind === 'reply' &&
+      connected.has(item.accountId || '') &&
+      Boolean(item.threadId) &&
+      !codes.has(mailSourceKey(item.accountId as string, item.threadId as string)),
   );
   const inScope = (item: ObligationView) =>
     scope.kind === 'account'
@@ -346,7 +420,7 @@ export async function loadWidgetInbox(
                 byKey.get(mailSourceKey(item.accountId as string, item.threadId as string)),
               ),
             )
-            .filter((row) => !mayShowOneTimeCode(row))
+            .filter((row) => !mayShowOneTimeCode({ ...row, from: row.sender }))
         : (await deps.senderNames(userId, read.replies.filter(visible))).map((row) =>
             rowFromThread(row, 'reply'),
           );

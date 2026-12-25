@@ -267,20 +267,95 @@ describe('what the widget shows', () => {
   });
 });
 
+describe('replies without the Needs you ledger', () => {
+  test('a reply that is due today comes before a newer one, while that is still true', async () => {
+    const reply = (id: string, due: string, evaluatedHoursAgo: number, sentHoursAgo: number) =>
+      thread(id, {
+        lastDate: NOW - sentHoursAgo * HOUR,
+        jev: { due, evaluatedAt: NOW - evaluatedHoursAgo * HOUR, obligations: [{ kind: 'reply' }] },
+      });
+    const deps = inboxDeps({
+      category: byCategory(
+        [reply('newest', 'none', 1, 1), reply('old', 'today', 100, 100), reply('due', 'today', 5, 5)],
+        [],
+      ),
+    });
+    const inbox = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
+    expect(inbox.rows.map((row) => [row.threadId, row.due])).toEqual([
+      ['due', 'today'],
+      ['newest', undefined],
+      ['old', undefined],
+    ]);
+    // The phone knows its time zone, so it needs the time of the answer.
+    expect(inbox.rows[0].dueSetAt).toBe(NOW - 5 * HOUR);
+    expect(inbox.rows[1]).not.toHaveProperty('dueSetAt');
+  });
+
+  test('an item of a disconnected account does not show', async () => {
+    const deps = inboxDeps({
+      flag: () => true,
+      needsYou: mock(async () => ({
+        enabled: true,
+        timezone: 'UTC',
+        items: [item('gone', { accountId: 'acct-old' }), item('kept')],
+      })),
+    });
+    const inbox = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
+    expect(inbox.rows.map((row) => row.threadId)).toEqual(['kept']);
+  });
+});
+
 describe('one-time codes never show', () => {
   test('finds a code in the visible text', () => {
     for (const title of [
       'Your verification code is 482913',
       '482 913 is your sign-in code',
       'Security alert: use PIN 4471',
+      'Your code is 482913',
+      '4821 is your Northwind code',
+      'Enter this login code: G7K2Q9',
+      'Here is your code KTX-RWM',
+      'Enter 482910 to confirm your identity',
+      'G-482913 is your verification code',
+      'MFA 482913',
+      '482 910 to verify it’s you',
+      '482910',
+      'Your verification code is #482913',
+      'Your code is #482913',
+      'Northwind sign-in code: # 482 913',
+      '#482913 is your code',
+      'Your code: 4 8 2 9 1 3',
+      'Your code is KXRTWM',
+      'KXRTWM is your Northwind code',
+      'Enter KXRTWM to confirm your identity',
+      'Your code is a7k2q9',
+      'Your Northwind code. Thank you for the visit today, and here is the number that you asked for: 482913',
     ])
       expect(mayShowOneTimeCode({ title }), title).toBe(true);
     for (const title of [
       'Order 48291 has shipped',
+      'Confirm order 48213 for Friday',
+      'Use the 2026 plan',
+      'Booking confirmation for 14 March 2026',
+      'Access to the garden in 2027',
       'Can you confirm the 2026 plan?',
       'Security review notes',
+      'Code review for the garden plan (#4821)',
+      'Order confirmation #48213',
+      'Ticket #4821: the sign-in page is slow',
+      'The code is ready for the garden page',
+      'The code is LIVE now, order #48213',
+      'PLEASE confirm your address for the tiles',
+      'Our dress code for the party, the venue, and the parking for 2400 guests',
     ])
       expect(mayShowOneTimeCode({ title }), title).toBe(false);
+  });
+
+  test('the name of the sender counts, because the widget shows it', () => {
+    expect(mayShowOneTimeCode({ title: 'Hello', from: 'Login code 482913' })).toBe(true);
+    expect(mayShowOneTimeCode({ title: '482913', from: 'Northwind sign-in <no-reply@northwind.test>' })).toBe(
+      true,
+    );
   });
 
   test('drops code mail from both groups, by category and by text', async () => {
@@ -293,6 +368,8 @@ describe('one-time codes never show', () => {
         items: [
           item('typed', { kind: 'code', code: { value: '482913' } }),
           item('asked', { title: 'Send the login code 482913' }),
+          // The words say nothing, but the mail itself is a sign-in mail.
+          item('quiet', { threadId: 'filed', title: 'Finish the step from this morning' }),
         ],
       })),
       category: byCategory(
@@ -306,6 +383,9 @@ describe('one-time codes never show', () => {
   });
 });
 
+const PRESS = '3F2504E0-4F89-41D3-9A0C-0305E82C3301';
+const BATCH = 'inbox-widget:3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+
 function actionDeps(extra: Partial<WidgetActionDependencies> = {}, record: any = {}) {
   return {
     obligations: {
@@ -316,7 +396,7 @@ function actionDeps(extra: Partial<WidgetActionDependencies> = {}, record: any =
       cancelSend: mock(async () => true),
     } as any,
     invoke: mock(async () => ({ ok: true, operationId: 'op-1' })),
-    operationTool: mock(async () => 'archive_thread'),
+    operations: mock(async () => [{ _id: 'op-1', tool: 'archive_thread' }]),
     ...extra,
   };
 }
@@ -348,38 +428,76 @@ describe('widget actions', () => {
 
   test('Archive moves one conversation of a connected account', async () => {
     const deps = actionDeps();
-    const result = await runWidgetAction(
-      CONTEXT,
-      { action: 'archive', accountId: 'acct-a', threadId: 't-1' },
-      deps,
-    );
-    expect(result).toEqual({ ok: true, undo: { operationId: 'op-1' }, undoForMs: 10_000 });
+    const archive = { action: 'archive', accountId: 'acct-a', threadId: 't-1', pressId: PRESS };
+    expect(await runWidgetAction(CONTEXT, archive, deps)).toEqual({
+      ok: true,
+      undo: { pressId: PRESS },
+      undoForMs: 10_000,
+    });
     expect(deps.invoke).toHaveBeenCalledWith(
       'archive_thread',
       { account: 'acct-a', threadId: 't-1' },
       'user-1',
+      BATCH,
     );
-    await expect(
-      runWidgetAction(CONTEXT, { action: 'archive', accountId: 'acct-z', threadId: 't-1' }, deps),
-    ).rejects.toThrow('not connected');
+    const before = actionDeps({ invoke: mock(async () => ({ ok: true })) });
+    expect(await runWidgetAction(CONTEXT, archive, before)).toEqual({ ok: true });
+    await expect(runWidgetAction(CONTEXT, { ...archive, accountId: 'acct-z' }, deps)).rejects.toThrow(
+      'not connected',
+    );
+    await expect(runWidgetAction(CONTEXT, { ...archive, pressId: 'turn-1' }, deps)).rejects.toThrow();
   });
 
-  test('Undo reverses only what the widget can do', async () => {
+  test('Undo finds an archive by its press, also when the answer was lost', async () => {
     const deps = actionDeps();
-    await runWidgetAction(CONTEXT, { action: 'undo', operationId: 'op-1' }, deps);
+    await runWidgetAction(CONTEXT, { action: 'undo', pressId: PRESS }, deps);
+    expect(deps.operations).toHaveBeenCalledWith('user-1', BATCH);
     expect(deps.invoke).toHaveBeenCalledWith('undo_operation', { operationId: 'op-1' }, 'user-1');
+
+    // Nothing arrived, or the batch has another kind of change.
+    for (const operations of [[], [{ _id: 'op-2', tool: 'create_event' }]]) {
+      const other = actionDeps({ operations: mock(async () => operations) });
+      await expect(runWidgetAction(CONTEXT, { action: 'undo', pressId: PRESS }, other)).rejects.toThrow(
+        'did not make this change',
+      );
+      expect(other.invoke).not.toHaveBeenCalled();
+    }
+    // The id of an operation alone is not enough: the app makes operations too.
+    await expect(runWidgetAction(CONTEXT, { action: 'undo', operationId: 'op-1' }, deps)).rejects.toThrow();
+  });
+
+  test('Undo reverses a Done, and not a choice that the person made in the app', async () => {
+    const deps = actionDeps({}, { obligation: item('ob-1', { state: 'done' }) });
     await runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, deps);
     expect(deps.obligations.act).toHaveBeenCalledWith({ userId: 'user-1', id: 'ob-1', action: 'undo' });
+    for (const state of ['snoozed', 'dismissed', 'resolved', 'open'] as const) {
+      const other = actionDeps({}, { obligation: item('ob-1', { state }) });
+      await expect(runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, other)).rejects.toThrow(
+        'Open Albatross',
+      );
+      expect(other.obligations.act).not.toHaveBeenCalled();
+    }
+  });
 
-    const other = actionDeps({ operationTool: mock(async () => 'create_event') });
-    await expect(runWidgetAction(CONTEXT, { action: 'undo', operationId: 'op-2' }, other)).rejects.toThrow(
-      'did not make this change',
+  test('a reply that the app sends during the Undo stays in the outbox', async () => {
+    const deps = actionDeps();
+    let reads = 0;
+    deps.obligations.get = mock(async () => ({
+      obligation: item('ob-1', { state: 'done' }),
+      undo: reads++ ? { until: NOW, pendingId: 'mail-1' } : null,
+    })) as any;
+    await expect(runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, deps)).rejects.toThrow(
+      'Open Albatross',
     );
-    expect(other.invoke).not.toHaveBeenCalled();
+    expect(deps.obligations.cancelSend).not.toHaveBeenCalled();
+    expect(deps.obligations.act).not.toHaveBeenCalled();
   });
 
   test('it cannot recall a sent reply, close other work, or do an unknown action', async () => {
-    const sent = actionDeps({}, { undo: { until: NOW, pendingId: 'mail-1' } });
+    const sent = actionDeps(
+      {},
+      { obligation: item('ob-1', { state: 'done' }), undo: { until: NOW, pendingId: 'mail-1' } },
+    );
     await expect(runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, sent)).rejects.toThrow(
       'Open Albatross',
     );
@@ -493,7 +611,7 @@ describe('widget routes', () => {
     const signedOut = createWidgetSessionHandlers({
       ...deps,
       requireCurrentUser: async () => {
-        throw new AuthRequiredError();
+        throw new AuthRequiredError('Sign in first.');
       },
     } as any);
     expect((await signedOut.POST(request('POST', { deviceID: 'device-01' }))).status).toBe(401);

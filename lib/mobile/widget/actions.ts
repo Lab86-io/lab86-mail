@@ -17,17 +17,22 @@ import type { WidgetContext } from './session';
 // of the two. It cannot send, delete, or undo a different kind of change.
 
 const id = z.string().trim().min(1).max(500);
+/**
+ * The widget names each archive before it sends it. When the answer does not
+ * arrive, Undo can still find the change.
+ */
+const pressId = z.uuid();
 export const widgetActionSchema = z.union([
   z.object({ action: z.literal('done'), obligationId: id }),
-  z.object({ action: z.literal('archive'), accountId: id, threadId: id }),
+  z.object({ action: z.literal('archive'), accountId: id, threadId: id, pressId }),
   z.object({ action: z.literal('undo'), obligationId: id }),
-  z.object({ action: z.literal('undo'), operationId: id }),
+  z.object({ action: z.literal('undo'), pressId }),
 ]);
 
 export interface WidgetActionResult {
   ok: true;
   /** What to send with `undo`, while there is something to undo. */
-  undo?: { obligationId: string } | { operationId: string };
+  undo?: { obligationId: string } | { pressId: string };
   /** How long Undo works, from now. */
   undoForMs?: number;
 }
@@ -38,26 +43,34 @@ export interface WidgetActionDependencies {
     name: 'archive_thread' | 'undo_operation',
     args: Record<string, unknown>,
     userId: string,
+    batchId?: string,
   ): Promise<any>;
-  operationTool(userId: string, operationId: string): Promise<string | null>;
+  /** The changes of one press, by its batch id. */
+  operations(userId: string, batchId: string): Promise<Array<{ _id: string; tool?: string }>>;
 }
+
+/** Only the widget uses this batch id, so Undo cannot reach a change of the app. */
+const batchOf = (press: string) => `inbox-widget:${press.toLowerCase()}`;
 
 export const widgetActionDefaults: WidgetActionDependencies = {
   obligations: obligationActionDefaults,
-  async invoke(name, args, userId) {
+  async invoke(name, args, userId, batchId) {
     const tool = getTool(name);
     if (!tool) throw new Error(`The widget needs the ${name} tool.`);
     return invokeTool(tool, args, {
       agent: 'user',
       account: typeof args.account === 'string' ? args.account : undefined,
       userId,
+      ...(batchId ? { operationBatchId: batchId } : {}),
     });
   },
-  async operationTool(userId, operationId) {
-    const row = await convexQuery<{ tool?: string } | null>(api.operations.get, { userId, operationId });
-    return row?.tool ?? null;
-  },
+  operations: (userId, batchId) => convexQuery(api.operations.listRecent, { userId, batchId, limit: 5 }),
 };
+
+/** The widget cannot touch a reply that waits in the outbox, also when it was sent a moment ago. */
+async function keepTheReply(): Promise<never> {
+  throw new ObligationApiError('Open Albatross to undo the reply.', 409);
+}
 
 async function closeItem(
   context: WidgetContext,
@@ -69,12 +82,18 @@ async function closeItem(
   const record = await deps.obligations.get(userId, obligationId);
   if (!record || record.obligation.source !== 'mail' || record.obligation.kind !== 'reply')
     throw new MobileNotFoundError('This item is not in the Inbox widget.');
-  // An item that closed with a sent reply has an Undo that recalls the reply.
-  // That decision belongs in the app.
-  if (action === 'undo' && record.undo?.pendingId)
-    throw new MobileConflictError('Open Albatross to undo the reply.');
+  // Undo here reverses a Done and nothing else. Later and Not mine come from
+  // the app, and an item that closed with a sent reply has an Undo that recalls
+  // the reply. Those decisions belong in the app.
+  if (action === 'undo' && (record.obligation.state !== 'done' || record.undo?.pendingId))
+    throw new MobileConflictError('Open Albatross to undo this.');
   try {
-    const result = await runObligationAction({ userId }, obligationId, { action }, deps.obligations);
+    const result = await runObligationAction(
+      { userId },
+      obligationId,
+      { action },
+      { ...deps.obligations, cancelSend: keepTheReply },
+    );
     return action === 'done' && result.undoUntil
       ? { ok: true, undo: { obligationId }, undoForMs: UNDO_WINDOW_MS }
       : { ok: true };
@@ -102,13 +121,19 @@ export async function runWidgetAction(
       'archive_thread',
       { account: input.accountId, threadId: input.threadId },
       context.userId,
+      batchOf(input.pressId),
     );
-    const operationId = typeof result?.operationId === 'string' ? result.operationId : '';
-    return operationId ? { ok: true, undo: { operationId }, undoForMs: UNDO_WINDOW_MS } : { ok: true };
+    // Mail that was archived before gives no operation, so there is nothing to undo.
+    return result?.operationId
+      ? { ok: true, undo: { pressId: input.pressId }, undoForMs: UNDO_WINDOW_MS }
+      : { ok: true };
   }
   if ('obligationId' in input) return closeItem(context, input.obligationId, 'undo', deps);
-  if ((await deps.operationTool(context.userId, input.operationId)) !== 'archive_thread')
-    throw new MobileNotFoundError('The widget did not make this change.');
-  await deps.invoke('undo_operation', { operationId: input.operationId }, context.userId);
+  const made = (await deps.operations(context.userId, batchOf(input.pressId))).filter(
+    (operation) => operation.tool === 'archive_thread',
+  );
+  if (!made.length) throw new MobileNotFoundError('The widget did not make this change.');
+  for (const operation of made)
+    await deps.invoke('undo_operation', { operationId: operation._id }, context.userId);
   return { ok: true };
 }

@@ -119,6 +119,7 @@ struct ThreadView: View {
             #endif
         }
         .task(id: route) { await load() }
+        .opensWidgetReply(for: route, in: detail)
         .task(id: "live:\(route.accountID):\(route.threadID)") { await followLiveThread() }
         .onChange(of: environment.navigation.pendingReplyThreadID) { _, _ in openPendingReply() }
         .sheet(item: $watchTarget) { target in ReplyWatchSheet(target: target) }

@@ -13,8 +13,8 @@ struct WidgetInboxClient: Sendable {
     }
 
     struct Closed: Equatable, Sendable {
-        var operationID: String?
-        /// Nil when the server has nothing to undo.
+        /// False for mail that was archived before.
+        var canUndo = false
         var undoFor: TimeInterval?
     }
 
@@ -36,24 +36,24 @@ struct WidgetInboxClient: Sendable {
         return page
     }
 
-    func close(_ row: WidgetInboxRow) async throws(Failure) -> Closed {
+    func close(_ press: WidgetInboxClose) async throws(Failure) -> Closed {
+        let row = press.row
         let body: [String: String]
         if row.action == .done, let obligationId = row.obligationId {
             body = ["action": "done", "obligationId": obligationId]
         } else {
-            body = ["action": "archive", "accountId": row.accountId, "threadId": row.threadId]
+            body = ["action": "archive", "accountId": row.accountId, "threadId": row.threadId, "pressId": press.id.uuidString]
         }
-        let answer = try? JSONDecoder().decode(Answer.self, from: await act(body))
-        return Closed(operationID: answer?.undo?.operationId, undoFor: answer?.undoForMs.map { $0 / 1000 })
+        let data = try await act(body)
+        let answer = try? JSONDecoder().decode(Answer.self, from: data)
+        return Closed(canUndo: answer?.undo != nil, undoFor: answer?.undoForMs.map { $0 / 1000 })
     }
 
-    func undo(_ close: WidgetInboxClose) async throws(Failure) {
-        if close.row.action == .done, let obligationId = close.row.obligationId {
+    func undo(_ press: WidgetInboxClose) async throws(Failure) {
+        if press.row.action == .done, let obligationId = press.row.obligationId {
             _ = try await act(["action": "undo", "obligationId": obligationId])
-        } else if let operationID = close.undoOperationID {
-            _ = try await act(["action": "undo", "operationId": operationID])
         } else {
-            throw .refused
+            _ = try await act(["action": "undo", "pressId": press.id.uuidString])
         }
     }
 
@@ -63,7 +63,7 @@ struct WidgetInboxClient: Sendable {
     }
 
     private struct Answer: Decodable {
-        struct Undo: Decodable { let operationId: String? }
+        struct Undo: Decodable {}
         let undo: Undo?
         let undoForMs: Double?
     }

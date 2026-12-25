@@ -12,6 +12,8 @@ final class WidgetSignIn {
     private let client: @Sendable (WidgetCredential) -> WidgetInboxClient
     private var asking: Task<Void, Never>?
     private var owner: String?
+    /// A sign-out starts a new turn, so an answer from the last turn is not kept.
+    private var turn = 0
     private var nextTry = Date.distantPast
 
     init(
@@ -42,22 +44,23 @@ final class WidgetSignIn {
     ) -> Task<Void, Never>? {
         guard let baseURL else { return nil }
         let current = credentials.read()
-        if let current, current.ownerID != owner { clear() }
+        if let known = self.owner ?? current?.ownerID, known != owner { clear() }
         self.owner = owner
         if let current, current.isFresh(for: owner, baseURL: baseURL, at: now) { return nil }
         guard asking == nil, now >= nextTry else { return asking }
         nextTry = now.addingTimeInterval(10 * 60)
+        let turn = turn
         let task = Task { [weak self] in
             let answer = try? await post("/api/mobile/widget/session", .object(["deviceID": .string(deviceID)]))
             guard let self else { return }
-            asking = nil
+            if self.turn == turn { asking = nil }
             guard let token = answer?["token"]?.stringValue, let end = answer?["expiresAt"]?.doubleValue else { return }
             let credential = WidgetCredential(
                 token: token, expiresAt: Date(timeIntervalSince1970: end / 1000), issuedAt: now,
                 baseURL: baseURL, ownerID: owner
             )
             // The person signed out while the server answered, so this token ends now.
-            guard self.owner == owner, !Task.isCancelled else {
+            guard self.turn == turn, !Task.isCancelled else {
                 try? await client(credential).end()
                 return
             }
@@ -69,12 +72,16 @@ final class WidgetSignIn {
 
     @discardableResult
     func clear() -> Task<Void, Never>? {
+        // A request that is still out ends its own token. The next person can ask at once.
+        turn += 1
+        asking = nil
         owner = nil
         nextTry = .distantPast
         let old = credentials.read()
         credentials.remove()
         files.removeMail()
         guard let old else { return nil }
+        InboxWidgetBridge.reload()
         let client = client(old)
         return Task { try? await client.end() }
     }

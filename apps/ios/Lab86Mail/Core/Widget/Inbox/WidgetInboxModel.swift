@@ -66,6 +66,8 @@ struct WidgetInboxRow: Codable, Equatable, Identifiable, Sendable {
     let date: Double
     var unread: Bool = false
     var due: Due?
+    /// When the server decided `due`. "Today" is the day of this time.
+    var dueSetAt: Double?
     var dueAt: Double?
     /// Nil when the row came from the app and not from the server: it has no button.
     var action: Action?
@@ -117,15 +119,57 @@ struct WidgetInboxPage: Codable, Equatable, Sendable {
 /// writes by itself pass only through this one. It is wide on purpose: a wrong
 /// yes hides one row, and a wrong no shows a code.
 enum OneTimeCodeText {
-    static func mayShow(_ parts: String?...) -> Bool {
+    static func hasCode(_ parts: String?...) -> Bool {
         let text = parts.compactMap(\.self).joined(separator: "\n")
-        return text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil
-            && text.range(of: shape, options: .regularExpression) != nil
+            .replacingOccurrences(of: year, with: " ", options: [.regularExpression, .caseInsensitive])
+        let hasWords = text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil
+        let hasPhrase = text.range(of: phrase, options: [.regularExpression, .caseInsensitive]) != nil
+        if hasWords || hasPhrase, text.range(of: digits, options: .regularExpression) != nil { return true }
+        if text.range(of: typed, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        if text.range(of: isHash, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        if text.range(of: isWord, options: .regularExpression) != nil { return true }
+        if isNear(text, phrase, hashDigits) || isNear(text, words, typedWord) || isNear(text, ask, typedWord) { return true }
+        if parts.contains(where: { $0?.range(of: onlyDigits, options: .regularExpression) != nil }) { return true }
+        return isNear(text, noun, digits) || isNear(text, ask, digits) || isNear(text, noun, letters) || isNear(text, words, letters)
+    }
+
+    /// True when `shape` is within some words of a match of `word`.
+    private static func isNear(_ text: String, _ word: String, _ shape: String) -> Bool {
+        var rest = text.startIndex..<text.endIndex
+        while let match = text.range(of: word, options: [.regularExpression, .caseInsensitive], range: rest) {
+            let from = text.index(match.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
+            let to = text.index(match.upperBound, offsetBy: 40, limitedBy: text.endIndex) ?? text.endIndex
+            if String(text[from..<to]).range(of: shape, options: .regularExpression) != nil { return true }
+            rest = match.upperBound..<text.endIndex
+        }
+        return false
     }
 
     private static let words =
-        #"\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b"#
-    private static let shape = #"(?<![\d$€£.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)"#
+        #"\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor|otp|pass\s?code|pin)\b"#
+    private static let noun = #"\bcodes?\b"#
+    private static let digits = #"(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3}|\d(?:[-\s]\d){3,7})(?![\d/]|[.,]\d)"#
+    /// "#4821" is most times an order or a ticket, so it needs the words of a
+    /// code: "verification code", "your code", or "code: #482913".
+    private static let hashDigits = ##"#\s?(?:\d{4,8}|\d{3}[-\s]\d{3})\b"##
+    private static let phrase =
+        #"\b(?:(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor)\s+codes?|your\s+(?:\w+\s+)?codes?(?!\s+(?:review|change))|otp|pass\s?codes?|one[-\s]?time\s+(?:pin|password))\b"#
+    private static let isHash = ##"\bcodes?\s*(?:is|are|:|-|–)?\s*#\s?\d{3,8}|#\s?\d{4,8}\s+is\s+your\b"##
+    /// "Your code is KXRTWM", "KXRTWM is your code", and "your code: a7k2q9".
+    private static let isWord =
+        #"\b(?:[Cc]odes?|CODES?|OTP|PIN|[Pp]ass\s?code)\s*(?:is|are|:|-|–)?\s*["“]?(?:[A-Z]{5,8}|(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{4,10})\b|\b[A-Z]{5,8}\s+is\s+your\b"#
+    private static let typedWord = #"\b(?:[Ee]nter|[Tt]ype|[Uu]se)\s+["“]?[A-Z]{5,8}\b"#
+    /// "Enter 482910 to confirm your identity" has no word for a code.
+    private static let ask =
+        #"\b(?:confirm|verify|validate)\s+(?:that\s+)?(?:your\s+(?:identity|account|e-?mail|address|device|phone|number)|you\b|it['’]?s\s+you|this\s+is\s+you)"#
+    private static let typed = #"\b(?:enter|type|use)\s+(?:\d{4,8}|\d{3}[-\s]\d{3})\b"#
+    private static let onlyDigits = #"^\W*(?:\d{4,8}|\d{3}[-\s]\d{3})\W*$"#
+    /// "Booking confirmation for 14 March 2026" has a year, and not a code.
+    private static let year =
+        #"\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?|(?:in|for|since|of|by|the)\s+)(?:19|20)\d{2}\b"#
+    /// "G7K2Q9", "KTX-RWM", or "G-482913". Capitals only, so ordinary words do not match.
+    private static let letters =
+        #"\b(?:[A-Z]{1,3}-\d{4,8}|(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b"#
 }
 
 /// A button press on the widget. The row leaves at once; this keeps what to
@@ -145,21 +189,32 @@ struct WidgetInboxClose: Codable, Equatable, Sendable {
     /// A change that never reached the server is dropped after this, and the row comes back.
     static let retryTime: TimeInterval = 24 * 60 * 60
 
+    /// The server keeps it with the change, so Undo works also when the answer was lost.
+    let id: UUID
     let row: WidgetInboxRow
     let startedAt: Date
+    /// The widget that has the button. Only a widget with this content shows the Undo.
+    let scope: String
     var state: State = .sending
+    /// A request went out, so the server can have the change without an answer here.
+    var wasTried = false
     var undoUntil: Date
-    var undoOperationID: String?
+    /// When the server answered. A press can wait hours for a connection.
+    var answeredAt: Date?
     var wantsUndo = false
 
-    init(row: WidgetInboxRow, startedAt: Date) {
+    init(row: WidgetInboxRow, scope: WidgetInboxScope, startedAt: Date, id: UUID = UUID()) {
+        self.id = id
         self.row = row
+        self.scope = scope.key
         self.startedAt = startedAt
         undoUntil = startedAt.addingTimeInterval(Self.undoWindow)
     }
 
     func isLive(at now: Date) -> Bool {
-        now.timeIntervalSince(startedAt) < (state == .sending ? Self.retryTime : Self.settleTime)
+        state == .sending
+            ? now.timeIntervalSince(startedAt) < Self.retryTime
+            : now.timeIntervalSince(answeredAt ?? startedAt) < Self.settleTime
     }
 
     /// A new message in the same conversation is a new reason to show it.

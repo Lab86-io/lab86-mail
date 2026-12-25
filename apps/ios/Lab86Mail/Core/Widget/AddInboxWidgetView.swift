@@ -7,20 +7,23 @@ import WidgetKit
 /// three things to do. It shows nothing after a widget is on the phone, or
 /// after the person closes it.
 ///
-/// Mount: `AddInboxWidgetView()` in a list or a stack. It needs `ThemeStore` in
-/// the environment, as each other screen.
+/// Mount: `AddInboxWidgetView(theme: environment.theme)` in a list or a stack.
 struct AddInboxWidgetView: View {
-    @Environment(ThemeStore.self) private var theme
+    let theme: ThemeStore
+    @Environment(\.scenePhase) private var phase
     @AppStorage("inboxWidgetStepClosed") private var isClosed = false
     @State private var isAdded: Bool?
     @State private var showsSteps = false
 
     var body: some View {
-        Group {
+        // SwiftUI runs no task on a view with no content, so one empty line stays.
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 0)
             if isAdded == false, !isClosed { invitation }
         }
-        .task { isAdded = await Self.widgetIsAdded() }
-        .sheet(isPresented: $showsSteps) { AddInboxWidgetSteps().environment(theme) }
+        // The person adds the widget outside the app and then comes back.
+        .task(id: phase) { isAdded = await Self.widgetIsAdded() }
+        .sheet(isPresented: $showsSteps) { AddInboxWidgetSteps(theme: theme) }
     }
 
     private var invitation: some View {
@@ -33,7 +36,7 @@ struct AddInboxWidgetView: View {
             HStack(spacing: 10) {
                 Button("Add the Inbox widget") { showsSteps = true }
                     .buttonStyle(.borderedProminent)
-                Button("Not now") { isClosed = true }
+                Button("Hide this") { isClosed = true }
                     .buttonStyle(.borderless)
             }
             .controlSize(.regular)
@@ -47,6 +50,18 @@ struct AddInboxWidgetView: View {
     nonisolated static func widgetIsAdded() async -> Bool {
         let added = try? await WidgetCenter.shared.currentConfigurations()
         return added?.contains { $0.kind == InboxWidgetSnapshot.kind } ?? false
+    }
+}
+
+/// The row in Settings. It stays there, also after "Hide this" and after the
+/// widget is on the phone, because a person can want it on another page too.
+struct AddInboxWidgetRow: View {
+    let theme: ThemeStore
+    @State private var showsSteps = false
+
+    var body: some View {
+        Button("Add the Inbox widget") { showsSteps = true }
+            .sheet(isPresented: $showsSteps) { AddInboxWidgetSteps(theme: theme) }
     }
 }
 
@@ -73,11 +88,14 @@ struct AddInboxWidgetSteps: View {
         }
     }
 
-    @Environment(ThemeStore.self) private var theme
+    let theme: ThemeStore
     @Environment(\.dismiss) private var dismiss
     @State private var place: Place
 
-    init(place: Place = .home) { _place = State(initialValue: place) }
+    init(theme: ThemeStore, place: Place = .home) {
+        self.theme = theme
+        _place = State(initialValue: place)
+    }
 
     var body: some View {
         NavigationStack {
@@ -128,7 +146,8 @@ struct InboxWidgetPreview: View {
             case .home:
                 InboxWidgetView(board: board, family: .systemMedium)
                     .padding(16)
-                    .frame(width: 338, height: 158)
+                    .frame(maxWidth: 338)
+                    .frame(height: 158)
                     .background(WidgetInk(palette, dark: scheme == .dark).paper, in: .rect(cornerRadius: 24, style: .continuous))
                     .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
             case .lock:

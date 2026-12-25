@@ -47,7 +47,7 @@ extension InboxWidgetSnapshot {
                   !thread.id.isEmpty, !thread.accountID.isEmpty,
                   !["noise", "codes"].contains(thread.category ?? ""),
                   thread.secondaryCategories?.contains("codes") != true,
-                  !OneTimeCodeText.mayShow(thread.subject, thread.snippet) else { continue }
+                  !OneTimeCodeText.hasCode(thread.senderDisplayName, thread.subject, thread.snippet) else { continue }
             let row = Row(
                 accountID: thread.accountID, threadID: thread.id,
                 sender: String(thread.senderDisplayName.prefix(80)),
@@ -88,11 +88,30 @@ enum InboxWidgetBridge {
         reload()
     }
 
+    /// The app shows no mail after a sign-out, and also after the sign-in
+    /// service refuses the session. The widget follows it in both cases. A
+    /// phone with no network keeps its session, and so its widget.
+    static func ends(_ state: SessionStore.State) -> Bool {
+        switch state {
+        case .signedOut, .failed: true
+        case .loading, .activating, .validating, .ready: false
+        }
+    }
+
+    /// Each way that a session ends: no row, no token, and no name stays.
+    static func signedOut() {
+        update(nil)
+        WidgetSignIn.shared.clear()
+    }
+
     /// A push woke the app, also when no screen is open. The widget reads the
-    /// server itself, so it needs only the signal. True when it was sent.
+    /// server itself, so it needs only the signal. True when it was sent. A
+    /// push for a sign-in code or for another part of the app does not count.
     @discardableResult
-    static func mailArrived(at now: Date = .now) -> Bool {
-        guard now.timeIntervalSince(lastPushReload) >= pushInterval else { return false }
+    static func woke(by payload: RemoteWakePayload, at now: Date = .now) -> Bool {
+        let plan = RemoteRefreshPlan.make(payload)
+        guard !payload.codeAvailable, plan.isUnspecific || plan.domains.contains(.mail),
+              now.timeIntervalSince(lastPushReload) >= pushInterval else { return false }
         lastPushReload = now
         reload()
         return true

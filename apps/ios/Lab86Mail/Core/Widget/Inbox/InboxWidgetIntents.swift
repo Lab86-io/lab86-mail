@@ -49,7 +49,7 @@ struct InboxWidgetChoiceQuery: EntityQuery {
     }
 
     func suggestedEntities() async throws -> ItemCollection<InboxWidgetChoice> {
-        let choices = WidgetInboxFiles.shared.choices
+        let choices = await WidgetInboxService.shared.choices()
         let accounts = InboxWidgetChoice.accounts(choices)
         let areas = InboxWidgetChoice.areas(choices)
         return ItemCollection(sections: [
@@ -105,7 +105,9 @@ struct UndoInboxRowIntent: AppIntent {
     init(rowID: String) { self.rowID = rowID }
 
     func perform() async throws -> some IntentResult {
-        await WidgetInboxService.shared.undo(rowID)
+        await WidgetInboxService.shared.undo(rowID) {
+            WidgetCenter.shared.reloadTimelines(ofKind: InboxWidgetSnapshot.kind)
+        }
         return .result()
     }
 }
