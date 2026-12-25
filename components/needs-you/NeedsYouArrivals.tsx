@@ -7,9 +7,9 @@ import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { useClientStore } from '@/lib/client-state';
 import type { ObligationView } from '@/lib/obligations/contract';
-import { laterOptions } from '@/lib/obligations/groups';
 import { dueSentence, sourceWord, spacedCode } from '@/lib/obligations/labels';
 import { postObligationAction, requestNeedsYouItem, useNeedsYouIsLive, useNeedsYouSnapshot } from './data';
+import { laterFor } from './entryActions';
 import { NeedsYouGate } from './NeedsYouGate';
 import { sonnerNeedsYouNotifier } from './NeedsYouView';
 import { useNeedsYou } from './useNeedsYou';
@@ -83,9 +83,11 @@ export function NeedsYouToast({ obligation, now, timezone, onOpen, onLater, onCo
             <Button variant="outline" size="sm" onClick={onOpen}>
               Open
             </Button>
-            <Button variant="ghost" size="sm" onClick={onLater}>
-              Later
-            </Button>
+            {laterFor(obligation, { now, timezone }).length ? (
+              <Button variant="ghost" size="sm" onClick={onLater}>
+                Later
+              </Button>
+            ) : null}
           </>
         )}
       </span>
@@ -160,7 +162,8 @@ function ArrivalsInner() {
           setPrimaryView('notifications');
         },
         onLater: () => {
-          const option = laterOptions(Date.now(), timezone)[0];
+          const option = laterFor(item, { now: Date.now(), timezone })[0];
+          if (!option) return;
           void postObligationAction(item.id, { action: 'later', until: option.until }).then(
             (response) => {
               if (response.undoUntil) {

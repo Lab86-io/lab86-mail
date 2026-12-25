@@ -7,6 +7,7 @@
 import {
   type ReactElement,
   type ReactNode,
+  type SyntheticEvent,
   useCallback,
   useEffect,
   useId,
@@ -29,7 +30,7 @@ import { ItemActionBar, ItemMenuEntries, menuGroups } from './ItemActionBar';
 import { ItemDialogHost } from './ItemDialogs';
 import { type ItemActionHandlers, useItemActions } from './useItemActions';
 
-type Notify = Pick<typeof toast, 'success' | 'error' | 'loading'>;
+export type Notify = Pick<typeof toast, 'success' | 'error' | 'loading'>;
 
 export interface ItemMenuOptions {
   item: ItemSubject;
@@ -45,6 +46,41 @@ export interface ItemMenuOptions {
   /** After a change: the reader closes the mail that left the inbox. */
   onDone?: (action: ItemAction) => void;
   notify?: Notify;
+}
+
+const HOVER_BUTTONS: readonly ItemActionId[] = ['archive', 'trash'];
+const NO_BUTTONS: readonly ItemActionId[] = [];
+
+/**
+ * The actions that a mail row has as its own buttons. They show when a pointer
+ * is over the row. A finger has no such state, so there the menu has them too.
+ */
+export function mailRowButtons(): readonly ItemActionId[] {
+  const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+  return touch ? NO_BUTTONS : HOVER_BUTTONS;
+}
+
+/** The word of a change in a toast, with its Undo or the work that it started. */
+export function tellOutcome(notify: Notify, id: string, outcome: ItemOutcome, onChanged?: () => void) {
+  const { undo, workId } = outcome;
+  const takeBack = async () => {
+    try {
+      await undo?.();
+      notify.success('Undone', { id: `${id}:undo` });
+      onChanged?.();
+    } catch (error) {
+      notify.error(error instanceof Error ? error.message : 'Couldn’t undo it. Try again in Activity.');
+    }
+  };
+  notify.success(outcome.word, {
+    id,
+    duration: UNDO_WINDOW_MS,
+    action: undo
+      ? { label: 'Undo', onClick: () => void takeBack() }
+      : workId
+        ? { label: 'Open work', onClick: () => openWork(workId) }
+        : undefined,
+  });
 }
 
 function openWork(workId: string) {
@@ -74,29 +110,7 @@ export function useToldItemActions({
   const tell = useCallback(
     (action: ItemAction, outcome: ItemOutcome) => {
       settled.current = true;
-      const { undo, workId } = outcome;
-      notify.success(outcome.word, {
-        id,
-        duration: UNDO_WINDOW_MS,
-        action: undo
-          ? {
-              label: 'Undo',
-              onClick: () =>
-                void undo().then(
-                  () => {
-                    notify.success('Undone', { id: `${id}:undo` });
-                    onChanged?.();
-                  },
-                  (error: unknown) =>
-                    notify.error(
-                      error instanceof Error ? error.message : 'Couldn’t undo it. Try again in Activity.',
-                    ),
-                ),
-            }
-          : workId
-            ? { label: 'Open work', onClick: () => openWork(workId) }
-            : undefined,
-      });
+      tellOutcome(notify, id, outcome, onChanged);
       onChanged?.();
       onDone?.(action);
     },
@@ -135,15 +149,31 @@ function Host({
   state: ReturnType<typeof useToldItemActions>;
   options: ItemMenuOptions;
 }) {
+  if (!state.asking) return null;
+  // The dialog is on top of the page, but in React it is a child of the row. A
+  // click in the dialog must not open the row, and a key must not move the list.
   return (
-    <ItemDialogHost
-      request={state.asking ? { item: options.item, action: state.asking } : null}
-      timezone={options.timezone}
-      onConfirm={(request, instruction) => state.confirm(request.action, instruction)}
-      onClose={state.closeDialog}
-    />
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the events of the dialog
+    <div
+      className="contents"
+      onClick={keep}
+      onDoubleClick={keep}
+      onKeyDown={keep}
+      onPointerDown={keep}
+      onPointerUp={keep}
+      onFocus={keep}
+    >
+      <ItemDialogHost
+        request={{ item: options.item, action: state.asking }}
+        timezone={options.timezone}
+        onConfirm={(request, instruction) => state.confirm(request.action, instruction)}
+        onClose={state.closeDialog}
+      />
+    </div>
   );
 }
+
+const keep = (event: SyntheticEvent) => event.stopPropagation();
 
 function LoadedMenu({
   align,

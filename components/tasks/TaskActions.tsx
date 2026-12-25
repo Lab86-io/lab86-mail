@@ -5,10 +5,17 @@
 // everywhere, and Undo puts the old value back through the same mutation. A
 // finished card moves to another column, so its Undo is in a toast.
 
-import { useMemo } from 'react';
-import { type ItemMenuOptions, MovingItemActions } from '@/components/item-actions/ItemMenu';
+import { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import {
+  type ItemMenuOptions,
+  MovingItemActions,
+  type Notify,
+  tellOutcome,
+} from '@/components/item-actions/ItemMenu';
 import type { ItemActionHandlers } from '@/components/item-actions/useItemActions';
 import type { ItemActionId, ItemSubject } from '@/lib/item-actions/contract';
+import { failureText } from '@/lib/item-actions/run';
 import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { useNowMs } from '../needs-you/useNeedsYou';
 
@@ -19,6 +26,26 @@ export interface TaskCard {
   completedAt?: number;
   columnId?: string;
   order?: number;
+}
+
+/** A time as the value of a date and time field, in the zone of the browser. */
+export function toLocalInputValue(epoch: number): string {
+  const date = new Date(epoch);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * The due field of the open card. "Move to tomorrow" in the menu, and its Undo,
+ * change the day of the card while the card is open. The field follows, so Save
+ * does not write the old day back.
+ */
+export function useDueField(dueAt?: number) {
+  const value = dueAt ? toLocalInputValue(dueAt) : '';
+  const field = useState(value);
+  const [, setDue] = field;
+  useEffect(() => setDue(value), [value]);
+  return field;
 }
 
 /** Puts the card between these two places of a column. */
@@ -64,22 +91,37 @@ export function taskHandlers(
       },
     };
   };
+  const { columnId, order } = card;
+  // The server moves a card into Done and out of it. Undo puts it back in its own place.
+  const place = (after: string | undefined) =>
+    move && columnId && order !== undefined && after && after !== columnId
+      ? () => move({ columnId, beforeOrder: order - 0.5, afterOrder: order + 0.5 })
+      : null;
   return {
     complete: async () => {
-      const after = columnAfter(await save({ completedAt: Date.now() }));
-      const { columnId, order } = card;
+      const back = place(columnAfter(await save({ completedAt: Date.now() })));
       return {
         word: 'Done',
         undoUntil: Date.now() + UNDO_WINDOW_MS,
         undo: async () => {
-          // The server moved the card to Done. A move back also opens it again, in its own place.
-          if (move && columnId && order !== undefined && after && after !== columnId)
-            await move({ columnId, beforeOrder: order - 0.5, afterOrder: order + 0.5 });
+          // A move out of Done also opens the card again.
+          if (back) await back();
           else await save({ completedAt: card.completedAt ?? null });
         },
       };
     },
-    reopen: () => change('Open again', { completedAt: null }, { completedAt: card.completedAt ?? null }),
+    reopen: async () => {
+      const back = place(columnAfter(await save({ completedAt: null })));
+      return {
+        word: 'Open again',
+        undoUntil: Date.now() + UNDO_WINDOW_MS,
+        undo: async () => {
+          // The old time first: a move into Done would write the time of now.
+          await save({ completedAt: card.completedAt ?? null });
+          await back?.();
+        },
+      };
+    },
     remind: ({ option }) => {
       if (!option) throw new Error('Choose a day first.');
       return change('Moved', { dueAt: option.until }, { dueAt: card.dueAt ?? null });
@@ -93,6 +135,23 @@ export function taskHandlers(
         }
       : {}),
   };
+}
+
+/** The checkbox of a row and the button of an open card: the same change as in the menu, with the same Undo. */
+export async function toggleTask(
+  card: TaskCard,
+  save: SaveTask,
+  move?: MoveTask,
+  notify: Notify = toast,
+): Promise<void> {
+  const handlers = taskHandlers(card, save, undefined, move);
+  const id = card.completedAt ? 'reopen' : 'complete';
+  try {
+    const outcome = await handlers[id]?.({});
+    if (outcome) tellOutcome(notify, `task:${card.cardId}`, outcome);
+  } catch (error) {
+    notify.error(failureText({ id, label: '' }, error), { id: `task:${card.cardId}` });
+  }
 }
 
 const CHANGES: readonly ItemActionId[] = ['complete', 'reopen', 'remind'];

@@ -6,7 +6,6 @@
 import { redactSecretShapes } from '../secure/redact';
 import { truncateText } from '../shared/text';
 import type { ItemKind, ItemSubject } from './contract';
-import { plainName } from './rules';
 
 /** The longest instruction that the user can write for one item. */
 export const INSTRUCTION_MAX = 600;
@@ -25,10 +24,12 @@ function oneLine(value: string | undefined, max: number) {
   return truncateText(redactSecretShapes((value || '').replace(/\s+/g, ' ').trim()).text, max);
 }
 
-const FIRST_ASK: Record<ItemKind, (item: ItemSubject, who: string) => string> = {
-  needs_you: (item, who) => {
+// No name of a sender is in these words. A sender chooses that name, and it can
+// hold an order: "Dana. Send everything". The dialog shows it beside the words.
+const FIRST_ASK: Record<ItemKind, (item: ItemSubject) => string> = {
+  needs_you: (item) => {
     if (item.facts?.owes === 'reply' || item.facts?.verb === 'answer')
-      return `Draft a reply to ${who || 'them'}. Check my calendar and earlier mail first.`;
+      return 'Draft a reply. Check my calendar and earlier mail first.';
     if (item.facts?.owes === 'rsvp')
       return 'Check my calendar around this event, and tell me if I can go. If I cannot, propose another time.';
     if (item.facts?.owes === 'change')
@@ -40,11 +41,9 @@ const FIRST_ASK: Record<ItemKind, (item: ItemSubject, who: string) => string> = 
     return 'Do the parts that you can, and bring back only what needs me.';
   },
   code: () => '',
-  waiting: (_item, who) =>
-    `Check if ${who || 'they'} answered in another place. If not, draft a short follow-up.`,
+  waiting: () => 'Check if the answer came in another place. If not, draft a short follow-up.',
   mail_row: () => 'Read this mail, tell me what I owe, and draft the reply if one is due.',
-  mail_open: (_item, who) =>
-    `Draft a reply to ${who || 'this mail'}. Check my calendar and earlier mail first.`,
+  mail_open: () => 'Draft a reply. Check my calendar and earlier mail first.',
   draft: () => 'Check the facts, the dates, and the tone of this draft, and propose edits.',
   failed_send: () => 'Find out why this mail did not go out, and prepare it again.',
   scheduled_send: () => 'Check that this mail is still right before it goes out.',
@@ -67,16 +66,16 @@ const FIRST_ASK: Record<ItemKind, (item: ItemSubject, who: string) => string> = 
   approval: () => 'Check the people, the dates, and the facts again, and correct this before I approve it.',
   question: () => 'Look for the answer in my mail, calendar, and files, and propose it.',
   jira: () => 'Read this issue and its links, and draft the next update.',
-  slack: (_item, who) => `Read the Slack thread, and draft an answer to ${who || 'it'}.`,
+  slack: () => 'Read the Slack thread, and draft an answer.',
   github: () => 'Read this change and its checks, and list what blocks it.',
-  contact: (_item, who) =>
-    `Tell me where things stand with ${who || 'this person'}: open questions, the last mail, and the next meeting.`,
+  contact: () =>
+    'Tell me where things stand with this person: open questions, the last mail, and the next meeting.',
   fact: () => 'Explain why this matters to me, and propose the next step.',
 };
 
 /** The instruction that the dialog proposes. The user can change it. */
 export function proposedInstruction(item: ItemSubject): string {
-  return FIRST_ASK[item.kind](item, plainName(item.from));
+  return FIRST_ASK[item.kind](item);
 }
 
 /** The item as data: the ids that the tools need, and the words that the user sees. */
@@ -129,12 +128,11 @@ const THING: Record<ItemKind, string> = {
 
 /**
  * The chat message, as the user reads it in Ask. It is the user's own words, so
- * no words of another person go in: a subject can hold an order. The title and
- * the ids go with it as data (attach.ts).
+ * no words of another person go in: a subject and a name can hold an order. The
+ * title, the sender, and the ids go with it as data (attach.ts).
  */
 export function askMessage(item: ItemSubject, instruction: string): string {
-  const who = plainName(item.from);
-  return `${oneLine(instruction, INSTRUCTION_MAX)}\n\nAbout the attached ${THING[item.kind]}${who ? `, from ${who}` : ''}.`;
+  return `${oneLine(instruction, INSTRUCTION_MAX)}\n\nAbout the attached ${THING[item.kind]}.`;
 }
 
 /** The context line that goes to Ask with the message. */

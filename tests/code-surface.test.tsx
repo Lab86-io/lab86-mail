@@ -101,7 +101,9 @@ describe('a surface with its own code', () => {
       );
     });
     console.error = report;
-    expect(textOf(tree)).toContain('The connection stopped.');
+    // The page says what to do. The text of the error is for the console only.
+    expect(textOf(tree)).toContain('did not load.');
+    expect(textOf(tree)).not.toContain('The connection stopped.');
     await act(async () => tree.root.findByType('button').props.onClick());
     expect(textOf(tree)).toContain('words of ');
     expect(tries).toBe(2);

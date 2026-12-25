@@ -245,13 +245,13 @@ describe('the result', () => {
       facts: { phase: 'later' },
     };
     const handlers = {
-      prepare: async () => ({ word: 'Started', workId: 'work_9', undoUntil: Date.now() + 20 }),
+      prepare: async () => ({ word: 'Started', workId: 'work_9', undoUntil: Date.now() + 400 }),
     };
     const { deps } = server();
     const renderer = await mount(item, { deps, handlers, now: now - 60 * 60_000 });
     await choose(renderer, 'prepare');
     expect(buttons(renderer)).toEqual(['Open work']);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 500)));
     const shown = () => renderer.root.findByType(ItemActionBar).props.actions.map((a: ItemAction) => a.id);
     expect(shown()[0]).toBe('open_work');
     expect(shown()).not.toContain('prepare');

@@ -6,14 +6,27 @@ import { PendingSendToast } from '../components/compose/PendingSendToast';
 import { appItemActionDeps } from '../components/item-actions/deps';
 import { ItemActionBar } from '../components/item-actions/ItemActionBar';
 import { ItemDialogHost } from '../components/item-actions/ItemDialogs';
-import { ItemActionList, ItemMenu, type ItemMenuOptions } from '../components/item-actions/ItemMenu';
+import {
+  ItemActionList,
+  ItemMenu,
+  type ItemMenuOptions,
+  mailRowButtons,
+} from '../components/item-actions/ItemMenu';
 import { eventSubject } from '../components/needs-you/CalendarNeedsYou';
+import { postSeenObligationAlbatross } from '../components/needs-you/data';
 import { homeActionSubject } from '../components/needs-you/HomeActions';
 import { ledgerHandlers } from '../components/needs-you/ObligationActions';
 import { scheduleSubject, TodaySchedule } from '../components/needs-you/TodaySchedule';
 import { factSubject, WorthKnowing } from '../components/needs-you/WorthKnowing';
-import { TaskActions, taskHandlers, taskSubject } from '../components/tasks/TaskActions';
-import { DropdownMenu } from '../components/ui/dropdown-menu';
+import {
+  TaskActions,
+  taskHandlers,
+  taskSubject,
+  toggleTask,
+  toLocalInputValue,
+  useDueField,
+} from '../components/tasks/TaskActions';
+import { DropdownMenu, DropdownMenuContent } from '../components/ui/dropdown-menu';
 import { useClientStore } from '../lib/client-state';
 import { itemActions } from '../lib/item-actions/rules';
 import type { ItemActionDeps } from '../lib/item-actions/run';
@@ -192,12 +205,41 @@ describe('the actions in a menu or a card that a surface already has', () => {
         <span>Own choice</span>
       </ItemMenu>,
     );
-    expect(renderer.root.findAllByType(ItemDialogHost)).toHaveLength(0);
+    const content = () => renderer.root.findAllByType(DropdownMenuContent);
+    expect(content()).toHaveLength(0);
     await act(async () => renderer.root.findByType(DropdownMenu).props.onOpenChange(true));
-    expect(renderer.root.findAllByType(ItemDialogHost)).toHaveLength(1);
-    // The dialog of a choice lives longer than the menu.
+    expect(content()).toHaveLength(1);
+    // The actions, and with them the dialog of a choice, live longer than the menu.
     await act(async () => renderer.root.findByType(DropdownMenu).props.onOpenChange(false));
-    expect(renderer.root.findAllByType(ItemDialogHost)).toHaveLength(1);
+    expect(content()).toHaveLength(1);
+  });
+
+  test('Ask from a row carries the version that the user saw; a press on started work carries none', async () => {
+    const sent: unknown[] = [];
+    const fetcher = (async (_url: string, init?: RequestInit) => {
+      sent.push(init?.body ? JSON.parse(String(init.body)) : null);
+      return new Response(JSON.stringify({ workId: 'work_9', created: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const row = { id: 'ob_1', updatedAt: 41 };
+    await postSeenObligationAlbatross(row, 'Read it and give a draft.', fetcher);
+    await postSeenObligationAlbatross({ ...row, workId: 'work_9' }, 'Add the last line.', fetcher);
+    await postSeenObligationAlbatross({ ...row, workId: 'work_9' }, undefined, fetcher);
+    expect(sent).toEqual([
+      { homeVersion: 41, instruction: 'Read it and give a draft.' },
+      { homeVersion: 41, instruction: 'Add the last line.' },
+      {},
+    ]);
+  });
+
+  test('Archive and Trash are in the menu of a mail row on a touch screen only', () => {
+    const saved = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('coarse'),
+    })) as typeof window.matchMedia;
+    expect(mailRowButtons()).toEqual([]);
+    window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    expect(mailRowButtons()).toEqual(['archive', 'trash']);
+    window.matchMedia = saved;
   });
 });
 
@@ -274,6 +316,24 @@ describe('what each surface gives', () => {
 describe('a task', () => {
   const card = { cardId: 'card_1', title: 'Send the August numbers', dueAt: SAMPLE_NOW };
 
+  test('the due field of the open card follows a move from the menu, and keeps what the user types', async () => {
+    function Field({ dueAt }: { dueAt?: number }) {
+      const [due, setDue] = useDueField(dueAt);
+      return <input value={due} onChange={(event) => setDue(event.target.value)} />;
+    }
+    const renderer = await render(<Field dueAt={SAMPLE_NOW} />);
+    const field = () => renderer.root.findByType('input').props;
+    expect(field().value).toBe(toLocalInputValue(SAMPLE_NOW));
+    await act(async () => field().onChange({ target: { value: '2026-11-02T09:00' } }));
+    await act(async () => renderer.update(<Field dueAt={SAMPLE_NOW} />));
+    expect(field().value).toBe('2026-11-02T09:00');
+    const tomorrow = SAMPLE_NOW + 24 * 60 * 60_000;
+    await act(async () => renderer.update(<Field dueAt={tomorrow} />));
+    expect(field().value).toBe(toLocalInputValue(tomorrow));
+    await act(async () => renderer.update(<Field />));
+    expect(field().value).toBe('');
+  });
+
   test('done, not done, and a new day keep the old value for Undo', async () => {
     const saves: unknown[] = [];
     const handlers = taskHandlers(card, async (patch) => saves.push(patch));
@@ -293,8 +353,42 @@ describe('a task', () => {
     ).reopen?.({});
     await reopened?.undo?.();
     expect(saves.at(-1)).toEqual({ completedAt: 7 });
+
+    // Reopen takes the card out of Done. Undo gives it the old time, and then its old place there.
+    const order: unknown[] = [];
+    const back = await taskHandlers(
+      { ...card, completedAt: 7, columnId: 'done', order: 512 },
+      async (patch) => {
+        order.push(patch);
+        return { card: { columnId: 'todo' } };
+      },
+      undefined,
+      async (to) => order.push(to),
+    ).reopen?.({});
+    await back?.undo?.();
+    expect(order).toEqual([
+      { completedAt: null },
+      { completedAt: 7 },
+      { columnId: 'done', beforeOrder: 511.5, afterOrder: 512.5 },
+    ]);
     expect(() => handlers.remind?.({})).toThrow('Choose a day first.');
     expect(taskSubject({ ...card, completedAt: 7 }).facts?.completed).toBe(true);
+  });
+
+  test('the checkbox of a row has the same Undo, and says why it failed', async () => {
+    const { told, notify } = notifier();
+    const saves: unknown[] = [];
+    await toggleTask(card, async (patch) => saves.push(patch), undefined, notify);
+    expect(told.at(-1)).toMatchObject({ text: 'Done', action: { label: 'Undo' } });
+    await act(async () => told.at(-1)?.action?.onClick());
+    expect(saves.at(-1)).toEqual({ completedAt: null });
+    await toggleTask({ ...card, completedAt: 7 }, async (patch) => saves.push(patch), undefined, notify);
+    expect(told.at(-1)).toMatchObject({ text: 'Open again', action: { label: 'Undo' } });
+    const offline = async () => {
+      throw new Error('You are offline.');
+    };
+    await toggleTask(card, offline, undefined, notify);
+    expect(told.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t mark it done. You are offline.' });
   });
 
   test('a finished card moves to Done and takes its buttons away; Undo is in the toast and puts it back', async () => {
@@ -453,8 +547,10 @@ describe('a message that waits to go out', () => {
     const menu = shown.root.findByType(ItemMenu).props;
     expect(menu.item.facts.outcome).toBe('uncertain');
     expect(menu.exclude).toContain('send_again');
+    // The list shows another account than the one that sent it.
+    useClientStore.getState().setAccountFilter(['acct_other']);
     await press(shown, 'Check Sent');
-    expect(useClientStore.getState()).toMatchObject({ primaryView: 'mail' });
+    expect(useClientStore.getState()).toMatchObject({ primaryView: 'mail', accountFilter: [] });
     expect(useClientStore.getState().query).toStartWith('in:sent');
   });
 

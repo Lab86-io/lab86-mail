@@ -3,9 +3,11 @@
 
 import { ITEM_ACTIONS } from '@/lib/item-actions/catalog';
 import type { ItemAction, ItemActionId, ItemSubject } from '@/lib/item-actions/contract';
-import { type ItemClock, itemActions, obligationSubject } from '@/lib/item-actions/rules';
+import { type ItemClock, itemActions, obligationSubject, remindDeadline } from '@/lib/item-actions/rules';
 import { canRunItemAction } from '@/lib/item-actions/run';
-import { isClosedObligation } from '@/lib/obligations/groups';
+import type { ObligationView } from '@/lib/obligations/contract';
+import { isClosedObligation, type LaterOption, laterOptions } from '@/lib/obligations/groups';
+import { safeTimeZone } from '@/lib/obligations/labels';
 import type { NeedsYouListEntry } from './NeedsYouRow';
 
 /** The item behind a row, or null for the daily check-in: it is the user's own page, not an item. */
@@ -49,4 +51,14 @@ export function entryActions(entry: NeedsYouListEntry, clock: ItemClock): ItemAc
   return entry.type === 'albatross' && entry.item.approval
     ? list.filter((action) => action.id !== 'approve' && action.id !== 'refuse')
     : list;
+}
+
+/** The times of "Remind me" in the detail, with the same limit as in the row. */
+export function laterFor(
+  obligation: Pick<ObligationView, 'kind' | 'eventStart'>,
+  { now, timezone }: ItemClock,
+): LaterOption[] {
+  const deadline = remindDeadline(obligation.kind, obligation.eventStart, now);
+  const options = laterOptions(now, safeTimeZone(timezone) ?? 'UTC');
+  return deadline === undefined ? options : options.filter((option) => option.until < deadline);
 }

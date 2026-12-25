@@ -1025,6 +1025,29 @@ describe('rsvpCalendarEvent', () => {
     });
   });
 
+  test('an answer for the old time of an event that moved never goes out', async () => {
+    await withHarness(async (h) => {
+      setupBase(h);
+      h.onConvex('calendarData:getEventByProviderId', () => ({ title: 'Team offsite', startAt: START_AT }));
+      const answer = (expectedStartAt: number) =>
+        rsvpCalendarEvent({
+          userId: 'user_1',
+          accountId: 'acct_1',
+          calendarId: 'cal_primary',
+          eventId: 'evt_1',
+          status: 'yes',
+          expectedStartAt,
+        });
+      await expect(answer(START_AT - 60_000)).rejects.toThrow('The event changed.');
+      expect(h.nylasCalls).toHaveLength(0);
+      h.onNylas('POST', /\/v3\/grants\/grant_1\/events\/evt_1\/send-rsvp$/, () => ({
+        json: { request_id: 'req_r', data: {} },
+      }));
+      h.onNylas('GET', /\/v3\/grants\/grant_1\/events\/evt_1$/, () => ({ json: eventResponse('evt_1') }));
+      expect(await answer(START_AT)).toMatchObject({ ok: true });
+    });
+  });
+
   test('wraps RSVP failures without recording an operation', async () => {
     await withHarness(async (h) => {
       setupBase(h);

@@ -110,11 +110,28 @@ describe('each action uses the route that already does it', () => {
       [
         'tool',
         'calendar_rsvp_event',
-        { account: 'acct_alex', calendarId: 'alex@example.com', eventId: 'event_1', status: 'no' },
+        {
+          account: 'acct_alex',
+          calendarId: 'alex@example.com',
+          eventId: 'event_1',
+          status: 'no',
+          // The time that the user read: the calendar refuses the answer when the event moved.
+          expectedStartAt: SAMPLE_ITEMS.event.startAt,
+        },
       ],
     ]);
     // It reached the organizer: no Undo.
     expect(outcome).toEqual({ word: 'Declined' });
+  });
+
+  test('work on a closed item starts from the item, because the ledger starts none', async () => {
+    const closed = { ...SAMPLE_ITEMS.needs_you, facts: { ...SAMPLE_ITEMS.needs_you.facts, closed: true } };
+    const { calls, outcome } = await run(closed, 'ask', {
+      instruction: 'Draft a thank you.',
+      confirmed: true,
+    });
+    expect(calls[0][0]).toBe('startWork');
+    expect(outcome.workId).toBe('work_9');
   });
 
   test('mail and tasks go through the tools that Activity can take back', async () => {

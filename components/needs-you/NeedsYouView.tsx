@@ -23,14 +23,13 @@ import {
   groupNeedsYou,
   isClosedObligation,
   type LaterOption,
-  laterOptions,
   type NeedsYouGroup,
   needsYouSummary,
   withObligationOverrides,
 } from '@/lib/obligations/groups';
 import { actionToastTitle, canSendReply } from '@/lib/obligations/labels';
 import { cn } from '@/lib/utils';
-import { entryActions, entrySubject } from './entryActions';
+import { entryActions, entrySubject, laterFor } from './entryActions';
 import { AlbatrossDetail, type DraftState, EmptyDetail, ObligationDetail } from './NeedsYouDetail';
 import { ClosedGroupHead, GroupHead, type NeedsYouListEntry, NeedsYouRow } from './NeedsYouRow';
 import { predictedObligation } from './useObligationActions';
@@ -209,7 +208,6 @@ export function NeedsYouView({
     () => needsYouSummary(groupNeedsYou(merged, extras, now, timezone)),
     [merged, extras, now, timezone],
   );
-  const later = useMemo(() => laterOptions(now, timezone), [now, timezone]);
   const listGroups: ListGroup[] = useMemo(
     () =>
       groups.map((group) => ({
@@ -226,6 +224,11 @@ export function NeedsYouView({
   const flat = useMemo(() => listGroups.flatMap((group) => group.shown), [listGroups]);
   const allEntries = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
   const selected = allEntries.find((entry) => entry.id === selectedId) ?? null;
+  // The same times as in the row: none after an invitation or a meeting starts.
+  const later = useMemo(
+    () => (selected?.type === 'obligation' ? laterFor(selected.obligation, { now, timezone }) : []),
+    [selected, now, timezone],
+  );
   // The row that has the focus is the one in the tab order, so Tab goes from it to its own actions.
   const focusable =
     [focusedId, selectedId].find((id) => id && flat.some((entry) => entry.id === id)) ?? flat[0]?.id ?? null;

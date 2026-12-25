@@ -35,9 +35,9 @@ import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
 import { homeQueue, type TodayRow, todayRowLine, todayRows } from '@/lib/obligations/today-page';
 import type { FrameRow } from '@/lib/shell/frame-rows';
 import {
-  postObligationAlbatross,
   postObligationDraft,
   postObligationReply,
+  postSeenObligationAlbatross,
   requestNeedsYouItem,
   useNeedsYouIsLive,
   useNeedsYouSnapshot,
@@ -742,15 +742,7 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
             onOpenCalendar={onOpenCalendar}
             loadDraft={(obligation) => postObligationDraft(obligation.id)}
             sendReply={(obligation, body) => postObligationReply(obligation.id, body)}
-            startAlbatross={(obligation, instruction) =>
-              // Only new work is bound to the version that the row showed.
-              postObligationAlbatross(
-                obligation.id,
-                fetch,
-                obligation.workId ? undefined : obligation.updatedAt,
-                instruction,
-              )
-            }
+            startAlbatross={(obligation, instruction) => postSeenObligationAlbatross(obligation, instruction)}
             onOpenItem={onOpenItem}
             onOpenMail={openHomeThread}
             onOpenWork={onOpenWork}

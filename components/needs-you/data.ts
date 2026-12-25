@@ -123,6 +123,20 @@ export function postObligationAlbatross(
   );
 }
 
+/**
+ * The same, for an item on the screen. An instruction is for the version that
+ * the user read. Without one, a press on an item that has work already goes to
+ * that work, so it has no version to compare.
+ */
+export function postSeenObligationAlbatross(
+  obligation: Pick<ObligationView, 'id' | 'updatedAt' | 'workId'>,
+  instruction?: string,
+  fetcher: Fetch = fetch,
+): Promise<ObligationAlbatrossResponse> {
+  const version = instruction || !obligation.workId ? obligation.updatedAt : undefined;
+  return postObligationAlbatross(obligation.id, fetcher, version, instruction);
+}
+
 /* A one-shot request to open one item on the page. The arrival toast sets
  * it; the page consumes it once. Transient, never persisted. */
 interface NeedsYouOpenState {

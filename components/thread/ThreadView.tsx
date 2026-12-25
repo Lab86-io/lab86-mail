@@ -564,7 +564,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
         // GitHub-projects-style side panel: full height, flush to the right
         // edge (squared), rounded on the left, sliding in from the right.
         threadFullscreen &&
-          'fixed inset-y-0 right-0 z-[80] h-auto w-[calc(100vw-24px)] overflow-hidden rounded-l-ui border-l border-[var(--color-border)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]',
+          'fixed inset-y-0 right-0 z-50 h-auto w-[calc(100vw-24px)] overflow-hidden rounded-l-ui border-l border-[var(--color-border)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]',
       )}
     >
       <div className={cn('@container relative', shellInner)}>
@@ -822,7 +822,8 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={() => setThreadFullscreen(false)}
-          className="fixed inset-0 z-[70] cursor-default bg-black/50 backdrop-blur-[2px]"
+          // The layer of the menus and the dialogs: they come later in the page, so they are on top.
+          className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px]"
         />
         {reader}
       </>,

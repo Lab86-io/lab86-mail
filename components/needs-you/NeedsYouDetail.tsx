@@ -336,7 +336,7 @@ export function ObligationDetail({
   const workCard = obligation.workId ? (
     <WorkCard obligation={obligation} onOpenWork={() => onOpenWork(obligation.workId as string)} />
   ) : null;
-  const later = (
+  const later = laterOptions.length ? (
     <DropdownMenu open={laterOpen} onOpenChange={onLaterOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="h-11" disabled={busy}>
@@ -351,7 +351,7 @@ export function ObligationDetail({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
+  ) : null;
   const notMine = (
     <Button variant="ghost" className="h-11" disabled={busy} onClick={onNotMine}>
       Not mine

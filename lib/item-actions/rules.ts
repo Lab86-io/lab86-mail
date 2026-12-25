@@ -3,6 +3,7 @@
 // is the button, and the rest are the menu in this order.
 
 import { horizonClock } from '../albatross/horizon';
+import { extractOneTimeCode } from '../mail/otp-detect';
 import type { ObligationKind, ObligationView } from '../obligations/contract';
 import { laterOptions } from '../obligations/groups';
 import { safeSourceUrl, safeTimeZone } from '../obligations/labels';
@@ -43,16 +44,6 @@ export function shortName(from: string | undefined): string {
   return words.length === 2 && words.every((word) => /^\p{Lu}[\p{Ll}'’-]+$/u.test(word)) ? words[0] : name;
 }
 
-/**
- * The name for an instruction. A sender chooses the display name, so only a
- * short, plain name goes in. Anything else could be read as an order.
- */
-export function plainName(from: string | undefined): string {
-  const name = shortName(from);
-  const plain = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’.&-]*(?: [\p{L}\p{M}\p{N}'’.&-]+){0,2}$/u;
-  return name.length <= 32 && plain.test(name) ? name : '';
-}
-
 const CODE_NOUN = String.raw`(?:(?:one[-\s]?time|verification|security|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor)\s+(?:code|passcode|password|pin)|passcode|otp)`;
 // Four to eight letters and digits with a digit in it, and not a year.
 const CODE_VALUE = String.raw`(?!(?:19|20)\d\d\b)(?=[a-z]*\d)[a-z0-9]{4,8}`;
@@ -73,6 +64,10 @@ const SHOWS_CODE = [
  */
 export function holdsSignInCode(subject: string | undefined, text?: string): boolean {
   if (subject && NAMES_CODE.test(subject)) return true;
+  // The detector that fills codes in on the phone: what it finds is a code here
+  // too. It gives no code without a sender, and who sent it does not matter here.
+  const mail = { subject: subject || '', textBody: text || '', from: 'code@sender.example', receivedAt: 0 };
+  if (extractOneTimeCode(mail)) return true;
   const words = `${subject || ''}\n${text || ''}`.replace(/\b(\d{3})[ -](\d{3})\b/g, '$1$2');
   return SHOWS_CODE.some((pattern) => pattern.test(words));
 }
@@ -81,11 +76,9 @@ const MAIL_KINDS: ReadonlySet<ItemKind> = new Set(['mail_row', 'mail_open', 'sno
 
 /** A sign-in code, or the mail that holds one, in any place that shows it. */
 export function isSecretItem(item: ItemSubject): boolean {
-  return (
-    item.kind === 'code' ||
-    Boolean(item.facts?.signInCode) ||
-    (MAIL_KINDS.has(item.kind) && holdsSignInCode(item.title))
-  );
+  if (item.kind === 'code' || item.facts?.signInCode) return true;
+  // Only a mail counts as secret when it names a code: "Review the security code policy" is a task.
+  return MAIL_KINDS.has(item.kind) ? holdsSignInCode(item.title) : holdsSignInCode('', item.title);
 }
 
 /** What gives an item to Albatross or copies its words into a task. A secret item has none of these. */
@@ -208,10 +201,11 @@ function weekday(ms: number, timezone: string | undefined) {
 /**
  * The times that "Remind me" offers. Each one is a whole label, so the menu
  * needs no second level: "Remind me later today", "Remind me tomorrow",
- * "Remind me Friday", "Remind me next week". A time after the due time is left
- * out, because it would be too late. So an event that starts soon has none.
+ * "Remind me Friday", "Remind me next week". A time after the deadline is left
+ * out, because it would be too late. So an event that starts soon has none, and
+ * an event that started has none.
  */
-export function remindOptions(clock: ItemClock, dueAt?: number, verb = 'Remind me'): RemindOption[] {
+export function remindOptions(clock: ItemClock, deadline?: number, verb = 'Remind me'): RemindOption[] {
   const zone = safeTimeZone(clock.timezone) ?? 'UTC';
   const later = laterOptions(clock.now, zone);
   const options: RemindOption[] = [];
@@ -229,14 +223,27 @@ export function remindOptions(clock: ItemClock, dueAt?: number, verb = 'Remind m
     options.push({ id: 'friday', label: `${verb} ${weekday(friday, zone)}`, until: friday });
   }
   if (next) options.push({ id: next.id, label: `${verb} next week`, until: next.until });
-  return dueAt && dueAt > clock.now ? options.filter((option) => option.until < dueAt) : options;
+  return deadline === undefined ? options : options.filter((option) => option.until < deadline);
+}
+
+/**
+ * The last moment that a reminder helps. An invitation and a preparation end
+ * when the event starts. Other work can come after its event: "Send the notes".
+ */
+export function remindDeadline(
+  owes: ObligationKind | undefined,
+  startAt: number | undefined,
+  now: number,
+): number | undefined {
+  if (!startAt) return undefined;
+  return owes === 'rsvp' || owes === 'prepare' || startAt > now ? startAt : undefined;
 }
 
 /** The menu shows three times at most: a fourth makes the menu longer than its use. */
 const REMIND_MAX = 3;
 
-function remind(clock: ItemClock, dueAt?: number): ItemAction | null {
-  const options = remindOptions(clock, dueAt).slice(0, REMIND_MAX);
+function remind(clock: ItemClock, deadline?: number): ItemAction | null {
+  const options = remindOptions(clock, deadline).slice(0, REMIND_MAX);
   return options.length ? action('remind', { options }) : null;
 }
 
@@ -331,7 +338,7 @@ function ledgerActions(item: ItemSubject, clock: ItemClock): Array<ItemAction | 
     best,
     ...rsvp,
     owes === 'rsvp' ? null : action('done'),
-    remind(clock, item.startAt),
+    remind(clock, remindDeadline(owes, item.startAt, clock.now)),
     openPlace(item),
     item.facts?.inAlbatross ? action('open_work') : null,
     action('ask'),
@@ -483,7 +490,10 @@ const LAST: ReadonlySet<ItemActionId> = new Set(['not_mine', 'dismiss', 'trash',
 export function itemActions(item: ItemSubject, clock: ItemClock): ItemAction[] {
   const seen = new Set<ItemActionId>();
   const secret = isSecretItem(item);
-  const list = RULES[item.kind](item, clock).filter((entry): entry is ItemAction => {
+  const own = RULES[item.kind](item, clock);
+  // Work that started on an item stays one step away, on every kind of item.
+  const work = item.workId && !own.some((entry) => entry?.id === 'open_work') ? [action('open_work')] : [];
+  const list = [...own, ...work].filter((entry): entry is ItemAction => {
     if (!entry || seen.has(entry.id) || (secret && SHARES_ITEM.has(entry.id))) return false;
     seen.add(entry.id);
     return true;

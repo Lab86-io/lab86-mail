@@ -38,7 +38,7 @@ import {
 } from '@/components/ai-elements/confirmation';
 import { MailNav } from '@/components/inbox/MailNav';
 import { toastWithUndo, undoMailOperation } from '@/components/inbox/mail-undo-toast';
-import { ItemMenu } from '@/components/item-actions/ItemMenu';
+import { ItemMenu, mailRowButtons } from '@/components/item-actions/ItemMenu';
 import { OrbitRing } from '@/components/loading-ui/orbit-ring';
 import { Ring } from '@/components/loading-ui/ring';
 import { threadHeadKey } from '@/components/loading-ui/thread-opening';
@@ -1543,6 +1543,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
           <div
             className={cn(
               'pointer-events-none absolute inset-y-0 right-0 z-10 flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-75 ease-out group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100',
+              // A finger has no hover: only the menu shows then, beside the date, and it has every action.
+              'pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:order-last pointer-coarse:opacity-100 pointer-coarse:before:hidden pointer-coarse:after:hidden',
               "before:absolute before:-inset-x-1 before:-inset-y-0.5 before:-z-10 before:rounded-md before:bg-[var(--color-bg-elevated)] before:content-['']",
               "after:absolute after:-inset-x-1 after:-inset-y-0.5 after:-z-10 after:rounded-md after:content-['']",
               selected || active
@@ -1561,6 +1563,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
               aria-pressed={selected}
               className={cn(
                 'grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-accent)]',
+                selected ? '' : 'pointer-coarse:hidden',
                 selected && 'border-[var(--color-accent)] text-[var(--color-accent)]',
               )}
             >
@@ -1575,7 +1578,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
                 onArchive(rowId);
               }}
               title="Archive"
-              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-accent)] disabled:cursor-wait disabled:opacity-45"
+              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-accent)] disabled:cursor-wait disabled:opacity-45 pointer-coarse:hidden"
             >
               <Archive className="size-3.5" />
               <span className="sr-only">Archive</span>
@@ -1588,7 +1591,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
                 onTrash(rowId);
               }}
               title="Delete"
-              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-danger)] disabled:cursor-wait disabled:opacity-45"
+              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-danger)] disabled:cursor-wait disabled:opacity-45 pointer-coarse:hidden"
             >
               <Trash2 className="size-3.5" />
               <span className="sr-only">Delete</span>
@@ -1619,9 +1622,6 @@ export const InboxThreadRow = memo(function InboxThreadRow({
     </div>
   );
 });
-
-/** The row has its own buttons for these. */
-const ROW_BUTTONS = ['archive', 'trash'] as const;
 
 function QuickFixMenu({
   item,
@@ -1654,13 +1654,13 @@ function QuickFixMenu({
         preview: item.snippet,
         category: item.smartCategory?.primary,
       })}
-      exclude={ROW_BUTTONS}
+      exclude={mailRowButtons()}
       onChanged={() => void queryClient.invalidateQueries({ queryKey: ['search'] })}
       trigger={
         <button
           type="button"
           onClick={(event) => event.stopPropagation()}
-          className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)]"
+          className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:bg-transparent pointer-coarse:shadow-none"
           title="More actions"
         >
           <MoreHorizontal className="size-3.5" />

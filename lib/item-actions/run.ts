@@ -193,12 +193,14 @@ async function start(
   instruction: string | undefined,
 ): Promise<ItemOutcome> {
   const words = instruction?.trim();
-  const { workId } = item.obligationId
-    ? await deps.startObligation(item.obligationId, {
-        version: item.version,
-        ...(words ? { instruction: words } : {}),
-      })
-    : await deps.startWork(workText(item, words || proposedInstruction(item)));
+  // The ledger starts no work on a closed item, so that work starts from the item alone.
+  const { workId } =
+    item.obligationId && !item.facts?.closed
+      ? await deps.startObligation(item.obligationId, {
+          version: item.version,
+          ...(words ? { instruction: words } : {}),
+        })
+      : await deps.startWork(workText(item, words || proposedInstruction(item)));
   return { word: action.done, ...(workId ? { workId } : {}) };
 }
 
@@ -242,6 +244,8 @@ export async function runItemAction(
         calendarId: item.calendarId,
         eventId: item.eventId,
         status: response,
+        // The time that the user read. The answer stops when the event moved since.
+        ...(item.startAt === undefined ? {} : { expectedStartAt: item.startAt }),
       });
       return { word: action.done };
     }

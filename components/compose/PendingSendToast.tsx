@@ -13,6 +13,8 @@ const TOAST_BUTTONS = ['send_again', 'discard', 'open_mail'] as const;
 /** The only place that says if the message went out. */
 function openSent() {
   const store = useClientStore.getState();
+  // The list can show other accounts than the one that sent this message.
+  store.setAccountFilter([]);
   store.setQuery(QUICK_SEARCH_QUERIES.sent);
   store.setSelectedThread(null);
   store.setPrimaryView('mail');
