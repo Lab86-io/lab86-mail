@@ -3,6 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
+import { ShellFrame } from '@/components/loading-ui/shell-frame';
 import { startFirstSurface } from '@/components/shell/surface-loaders';
 import { restoreLastVisit } from '@/lib/shell/last-visit';
 
@@ -17,7 +18,7 @@ if (typeof window !== 'undefined') {
 
 const AppShell = dynamic(() => loadShell().then((mod) => mod.AppShell), {
   ssr: false,
-  loading: () => <main className="app-paper h-dvh bg-[var(--color-bg)]" />,
+  loading: () => <ShellFrame />,
 });
 
 /** `userId` is the user that the server verified for this page load. */

@@ -17,6 +17,13 @@
 .waiting__shape {
   animation: waiting-breathe 1.5s ease-in-out 520ms infinite alternate;
 }
+/* This wait follows one that the reader sees already: no gap, the same breath. */
+.waiting[data-waiting="continued"] {
+  animation: none;
+}
+.waiting[data-waiting="continued"] > .waiting__shape {
+  animation-delay: calc(520ms + var(--waiting-from, 0ms));
+}
 .waiting__bar {
   background: var(--color-bg-muted);
 }

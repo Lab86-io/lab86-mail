@@ -1,0 +1,59 @@
+/* The frame of the app before its code is here. The measures are the measures
+   of the real shell: components/shell/Rail.tsx, MobileNavigation.tsx, and
+   .workspace-panel. */
+.shell-frame {
+  position: relative;
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  user-select: none;
+}
+.shell-frame__rail {
+  display: none;
+  flex: none;
+  flex-direction: column;
+  width: var(--frame-rail, 240px);
+}
+.shell-frame__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px;
+  border-radius: var(--radius-control);
+  corner-shape: var(--corner-shape-ui);
+  font-size: 15px;
+  line-height: 20px;
+}
+.shell-frame__view {
+  display: none;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+[data-frame-view="today"] .shell-frame__view--today,
+[data-frame-view="mail"] .shell-frame__view--mail {
+  display: block;
+}
+/* The selected row, before the shell knows it. */
+[data-frame-view="today"] .shell-frame__row--today,
+[data-frame-view="mail"] .shell-frame__row--mail,
+[data-frame-view="calendar"] .shell-frame__row--calendar {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 500;
+}
+@media (min-width: 768px) {
+  .shell-frame__rail {
+    display: flex;
+  }
+  .shell-frame__bar {
+    display: none;
+  }
+  [data-frame-rail="icons"] .shell-frame__rail {
+    width: 3rem;
+  }
+  [data-frame-rail="icons"] .shell-frame__rail > * {
+    visibility: hidden;
+  }
+}

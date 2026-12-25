@@ -1,6 +1,23 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { type CSSProperties, type ReactNode, useState } from 'react';
 import { cn } from '@/lib/utils';
 import './waiting.css';
+
+/**
+ * How far a wait that is on the screen now has gone, in milliseconds, or null.
+ * One wait often follows another: the frame of the app, then the shell, then
+ * the surface. The next one continues, so the reader sees one wait and not a
+ * placeholder that comes and goes.
+ */
+export function visibleWait(root: ParentNode | undefined = globalThis.document): number | null {
+  for (const wait of root?.querySelectorAll?.('[data-waiting]') ?? []) {
+    if (!wait.checkVisibility?.() || Number(getComputedStyle(wait).opacity) === 0) continue;
+    const breath = wait.firstElementChild?.getAnimations?.()[0]?.currentTime;
+    return typeof breath === 'number' ? breath : 0;
+  }
+  return null;
+}
 
 /**
  * The shape of content that loads. It appears after 300 ms, so a fast answer
@@ -15,8 +32,19 @@ export function Waiting({
   className?: string;
   children: ReactNode;
 }) {
+  const [before] = useState(visibleWait);
   return (
-    <div role="status" aria-label={label} data-waiting className={cn('waiting', className)}>
+    <div
+      role="status"
+      aria-label={label}
+      data-waiting={before === null ? '' : 'continued'}
+      // The server draws the first wait of a page, and it cannot know this.
+      suppressHydrationWarning
+      style={
+        before === null ? undefined : ({ '--waiting-from': `${-Math.round(before)}ms` } as CSSProperties)
+      }
+      className={cn('waiting', className)}
+    >
       <div aria-hidden className="waiting__shape h-full">
         {children}
       </div>
@@ -40,7 +68,16 @@ const rowsOf = (count: number) =>
 /** The Home list and the schedule beside it, in the measures of the real rows. */
 export function HomeListWaiting() {
   return (
-    <Waiting label="Loading what needs you" className="@container/today">
+    <Waiting label="Loading what needs you">
+      <HomeListShape />
+    </Waiting>
+  );
+}
+
+/** The shape alone, for a page that already waits as one. */
+export function HomeListShape() {
+  return (
+    <div className="@container/today">
       <div className="grid gap-x-12 gap-y-8 @[860px]/today:grid-cols-[minmax(0,1fr)_288px]">
         <div className="@container min-w-0">
           <div className="flex h-[34px] items-start border-b border-[var(--color-border)] pt-1.5">
@@ -69,7 +106,7 @@ export function HomeListWaiting() {
           </div>
         </div>
       </div>
-    </Waiting>
+    </div>
   );
 }
 

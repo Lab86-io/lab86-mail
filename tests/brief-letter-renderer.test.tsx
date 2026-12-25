@@ -239,12 +239,12 @@ describe('BriefSkeleton', () => {
     const html = renderToStaticMarkup(<BriefSkeleton rows={3} />);
     expect(html).toContain('data-brief-skeleton');
     expect(html).toContain('max-width:620px');
-    expect(count(html, 'rounded-full shimmer')).toBe(3);
+    expect(count(html, 'size-7 shrink-0')).toBe(3);
     // Standalone, the skeleton has the geometry of the canvas, so nothing moves when the letter lands.
     const page = renderToStaticMarkup(<BriefSkeleton masthead />);
     expect(page).toContain('brief-canvas');
     expect(page).toContain('brief-masthead--canvas');
-    expect(page).toContain('@[680px]:h-[300px]');
+    expect(page).toContain('@[680px]:h-[284px]');
     expect(page).toContain('daily-brief-layout');
     expect(page).not.toContain('max-width:620px');
   });

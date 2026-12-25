@@ -56,7 +56,8 @@ let firstSurfaceCode: Promise<unknown> = Promise.resolve();
 /** Starts the code of the surface that this page load opens. The page calls it before the shell runs. */
 export function startFirstSurface() {
   const { view, workOpen } = firstSurface(window.location.search, useClientStore.getState());
-  const load = workOpen ? loadWorkThread : loaders[view];
+  // The list alone: the reader is half of the code of Mail, and no message is open yet.
+  const load = workOpen ? loadWorkThread : view === 'mail' ? loadInbox : loaders[view];
   if (load) firstSurfaceCode = load().catch(() => undefined);
 }
 
@@ -77,6 +78,7 @@ export function loadAssistantAfterSurface() {
 /** After the current surface paints, loads the surfaces that come next most often. */
 export function preloadNextSurfacesWhenIdle(view: PrimaryView) {
   return whenBrowserIdle(() => {
+    if (view === 'mail') void loadThreadView().catch(() => undefined);
     for (const next of nextSurfaces(view)) preloadSurface(next);
   });
 }
