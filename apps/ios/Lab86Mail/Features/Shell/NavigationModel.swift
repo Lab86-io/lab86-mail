@@ -622,6 +622,8 @@ final class NavigationModel {
         } else if let account = query["account"] ?? query["accountId"],
                   let thread = query["thread"] ?? query["threadId"] ?? routedID("thread") {
             openThread(accountID: account, threadID: thread, messageID: query["message"] ?? query["messageId"])
+            // "Reply" on the Inbox widget opens the reply over its conversation.
+            if query["reply"] == "1" { openReply(accountID: account, threadID: thread, messageID: query["message"]) }
         } else if let account = query["account"] ?? query["accountId"],
                   let event = query["event"] ?? query["eventId"] ?? routedID("event") {
             openEvent(

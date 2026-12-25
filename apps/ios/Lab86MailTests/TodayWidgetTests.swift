@@ -134,11 +134,12 @@ struct InboxWidgetTests {
         #expect(navigation.selectedTab == .chat)
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { InboxWidgetSnapshot.remove(at: url) }
-        InboxWidgetBridge.update(snapshot, at: url)
+        let files = WidgetInboxFiles(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        InboxWidgetBridge.update(snapshot, at: url, files: files)
         #expect(InboxWidgetSnapshot.read(from: url, at: now) == snapshot)
         #expect(try !String(contentsOf: url, encoding: .utf8).contains("Private body"))
         #expect(InboxWidgetSnapshot.read(from: url, at: snapshot.expiresAt) == nil)
-        InboxWidgetBridge.update(nil, at: url)
+        InboxWidgetBridge.update(nil, at: url, files: files)
         #expect(InboxWidgetSnapshot.read(from: url, at: now) == nil)
     }
 

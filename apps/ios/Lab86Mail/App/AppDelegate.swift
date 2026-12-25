@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         if userInfo["codeAvailable"] as? Bool == true {
             NotificationCenter.default.post(name: .lab86OneTimeCodeAvailable, object: nil)
         }
+        InboxWidgetBridge.mailArrived()
         // Read once here: the payload names the domain the wake refreshes (K2).
         let payload = RemoteWakePayload(userInfo: userInfo)
         Task { @MainActor in

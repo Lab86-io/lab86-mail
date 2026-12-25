@@ -1,7 +1,8 @@
 import Foundation
 
 /// A small, expiring projection of the signed-in app's unified inbox. The
-/// extension has no mail credentials and never receives message bodies.
+/// widget reads its rows from the server (Inbox/WidgetInboxService.swift) and
+/// uses these when it has no token yet. They never have a message body.
 struct InboxWidgetSnapshot: Codable, Equatable, Sendable {
     struct Row: Codable, Equatable, Sendable {
         let accountID: String
@@ -27,6 +28,9 @@ struct InboxWidgetSnapshot: Codable, Equatable, Sendable {
     static let askLink = URL(string: "lab86://ask")
     let rows: [Row]
     let fetchedAt: Date
+    /// Conversations that the app archived or deleted a moment ago
+    /// (`<account>:<thread>`). The server can still list them.
+    var hidden: [String]?
     var expiresAt: Date { fetchedAt.addingTimeInterval(24 * 60 * 60) }
 
     static func containerURL() -> URL? {

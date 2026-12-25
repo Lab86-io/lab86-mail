@@ -3983,7 +3983,7 @@ final class ProductStore {
         if let publishInbox, let fetchedAt = domainRefreshedAt[.mail] {
             let connected = Set(accounts.map(\.id))
             publishInbox(cacheOwner, connected.isEmpty ? nil : .make(
-                threads: threads, accounts: connected, fetchedAt: fetchedAt
+                threads: threads, accounts: connected, fetchedAt: fetchedAt, hidden: suppressedMailThreads
             ))
         }
         let spotlight = self.spotlight
