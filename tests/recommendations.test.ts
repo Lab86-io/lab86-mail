@@ -279,14 +279,62 @@ describe('the words of a source', () => {
     ]);
   });
   test('only the mail of a calendar service is a calendar notice', () => {
-    expect(isCalendarNotice('Cancelled event: Standup', '', 'x@y.test')).toBe(true);
+    expect(isCalendarNotice('Canceled event: Standup @ Tue Nov 10, 2026 9am', '', 'x@y.test')).toBe(true);
     expect(isCalendarNotice('Our call', '', 'calendar-notification@google.test')).toBe(true);
     expect(isCalendarNotice('Our call', 'I must cancel, sorry.', 'ada@example.test')).toBe(false);
     expect(isCalendarNotice('Updated: Standup @ Tue Nov 10, 2026 9am', 'See you.', 'x@y.test')).toBe(true);
-    expect(isCalendarNotice('Canceled: Standup', 'No standup this week.', 'x@y.test')).toBe(true);
+    // The calendar of a colleague sends this one.
+    const notice = (from: string, self: string) =>
+      isCalendarNotice('Canceled: Standup', 'No standup this week.', from, [self]);
+    expect(notice('Leo <leo@fernhill.test>', 'sam@fernhill.test')).toBe(true);
+    expect(notice('leo@gmail.com', 'sam@gmail.com')).toBe(false);
+    expect(isCalendarNotice('Canceled: Standup', 'Microsoft Teams meeting\nMeeting ID: 1', 'x@y.test')).toBe(
+      true,
+    );
     // A person writes these subjects too.
     expect(isCalendarNotice('Updated: Q4 budget', 'The new sheet is in the folder.', 'x@y.test')).toBe(false);
     expect(isCalendarNotice('Accepted: offer letter', 'Please sign it by Friday.', 'x@y.test')).toBe(false);
+  });
+  test('a cancelled flight or concert is no calendar notice', () => {
+    for (const [subject, body] of [
+      [
+        'Cancelled: flight FR 88 to Oslo',
+        'Your flight on November 12 does not depart. A refund is on its way.',
+      ],
+      ['Event cancelled: Harbour Jazz Night', 'This event has been cancelled. You get your money back.'],
+      ['Event cancelled: Harbour Jazz Night', 'The organiser has cancelled this event.'],
+      ['Declined: card payment at Cloudbarn', 'The payment of $40 did not go through.'],
+      ['Cancelled: your booking', 'Add the new date to your calendar.'],
+    ])
+      expect([subject, isCalendarNotice(subject, body, 'info@skylark.test', ['sam@fernhill.test'])]).toEqual([
+        subject,
+        false,
+      ]);
+  });
+  test('the clock of the limit wins over another time in the sentence', () => {
+    expect(due('We meet at 3 PM, so please send it by noon today.')).toMatchObject({
+      at: at('2026-11-10T12:00'),
+      wholeDay: false,
+    });
+    expect(due('We meet at 3 PM, so please send it by noon.')).toMatchObject({ at: at('2026-11-10T12:00') });
+    // The time of the meeting is not the time of the request.
+    expect(due('We meet at 3 PM, so please send it by Friday.')).toMatchObject({
+      wholeDay: true,
+      text: 'by Friday',
+    });
+    const asked = (text: string) => dueFromSentences([text], text, TZ, NOW);
+    expect(asked('We meet at 3 PM, so please send it today.')).toMatchObject({ wholeDay: true });
+    for (const text of [
+      'Could you join the call on Friday at 3 PM until 4 PM?',
+      'Please send it at 3 PM on Friday.',
+      'Please send it on Friday, November 13, at 3 PM.',
+    ])
+      expect([text, asked(text)?.at]).toEqual([text, at('2026-11-13T15:00')]);
+  });
+  test('"00:30" is a time after midnight', () => {
+    expect(due('Please send it by 00:30 tomorrow.')).toMatchObject({ at: at('2026-11-11T00:30') });
+    // The half hour after midnight of today is past, so it is the next one.
+    expect(due('Please send it by 00:30 today.')).toMatchObject({ at: at('2026-11-11T00:30') });
   });
   test('a flat pull request body gets its lines back', () => {
     expect(
@@ -529,6 +577,17 @@ describe('the item that a source opens', () => {
     });
     expect([...pick.values()][0].due?.fact).toMatchObject({ messageId: 'm2', at: NOW - DAY });
     expect(thread(['Can you sign the contract by Friday?']).evidence).not.toHaveProperty('dueMessageId');
+    // The limit keeps the time of its own message, also when a later one gives the reason.
+    const limit = thread([
+      'Can you sign the contract before our call?',
+      'We cannot order until you sign it.',
+    ]).evidence;
+    expect(limit).toMatchObject({ eventLimit: 'before our call', reasonMessageId: 'm2' });
+    expect(limit).not.toHaveProperty('eventLimitAt');
+    expect(thread(['Can you sign the contract?', 'I need it before our call.']).evidence).toMatchObject({
+      eventLimit: 'before our call',
+      eventLimitAt: NOW - DAY,
+    });
   });
 
   test('a document comment that asks the user by name opens an item with its author', () => {
@@ -597,6 +656,23 @@ describe('one recommendation', () => {
     expect(pick.why).toBe('Before “Lease review”, on Thursday at 2 PM.');
     // Without the meeting the words are no time.
     expect(run([source]).get(source.view.id)!.due).toBeUndefined();
+  });
+
+  test('the event of a limit is the one after the message that names the limit', () => {
+    const calls = [
+      event({ id: 'first', startAt: at('2026-11-10T15:00') }),
+      event({ id: 'far', startAt: at('2026-11-19T15:00') }),
+    ];
+    const limit = (evidence: RowEvidence) =>
+      run(
+        [item({ askerAddress: calls[0].people[0] }, { eventLimit: 'before our call', ...evidence })],
+        [calls[1]],
+      )
+        .values()
+        .next().value?.due;
+    // The words are of today, and the reason came later: the call of next week is too far.
+    expect(limit({ reason: 'We cannot order.', reasonAt: at('2026-11-12T09:00') })).toBeUndefined();
+    expect(limit({ eventLimitAt: at('2026-11-12T09:00') })).toMatchObject({ at: calls[1].startAt });
   });
 
   test('the name of an event is a whole word, and the due date field of a tracker wins', () => {
@@ -803,6 +879,27 @@ describe('the picks', () => {
       item({ id, kind: 'action', askerAddress: `a@${domain}` }, { refs: ['invoice:1042'] });
     expect(run([bill('b1', 'one.test'), bill('b2', 'two.test')]).get('b1')?.related).toEqual([]);
     expect(run([bill('b1', 'one.test'), bill('b2', 'one.test')]).get('b1')?.related).toEqual(['b2']);
+  });
+
+  test('a request that names an invoice and an order joins neither of them', () => {
+    const mail = (id: string, refs: string[]) =>
+      item({ id, kind: 'action', askerAddress: 'a@one.test' }, { refs });
+    const both = ['invoice:1042', 'order:77'];
+    const picks = run([mail('both', both), mail('bill', ['invoice:1042']), mail('order', ['order:77'])]);
+    for (const id of ['both', 'bill', 'order']) expect(picks.get(id)?.related).toEqual([]);
+    // A second message with the same two names is about the same work.
+    expect(run([mail('both', both), mail('again', both)]).get('again')?.related).toEqual(['both']);
+    // An issue and an invoice are two pieces of work, also when only the issue is open.
+    const jira = item({
+      id: 'jira',
+      kind: 'action',
+      source: 'atlassian',
+      sourceLabel: 'OPS-101 Fix the lift',
+    });
+    const joins = (refs: string[]) => run([jira, mail('mail', refs)]).get('jira')?.related ?? [];
+    expect(joins(['key:OPS-101', 'invoice:1042'])).toEqual([]);
+    // "Ticket OPS-101" is one name.
+    expect(joins(['key:OPS-101', 'ticket:OPS-101'])).toEqual(['mail']);
   });
 
   test('a message about a mail or a document of the same person is one matter with it', () => {

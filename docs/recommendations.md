@@ -39,7 +39,7 @@ A bad item got in here:
 
 | Where | Why |
 |---|---|
-| Mail of a calendar service | "Canceled event" mail opened urgent rows. The calendar has that change already, so this mail opens nothing. |
+| Mail of a calendar service | "Canceled event" mail opened urgent rows. The calendar has that change already, so this mail opens nothing. A cancelled flight or concert still opens a row, because its mail has no sign of a calendar. |
 | Notices of one vendor | Each notice was a row. One matter is now one row. |
 | Own pull requests | They opened with a general reason and a raw Markdown title. A pull request now needs a requested review, a mention, or a failed check. |
 | Senders that the user does not want | A closed item or a Not mine changed nothing for the next item of the same sender. |

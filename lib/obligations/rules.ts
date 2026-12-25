@@ -88,6 +88,8 @@ export interface RowEvidence {
   dueMessageId?: string;
   /** The words that name an event as the limit: "before the board call". */
   eventLimit?: string;
+  /** The time of `eventLimit`, when a later message of the thread gives it. */
+  eventLimitAt?: number;
   /** The sentence that says what stops, ends, or costs. */
   reason?: string;
   /** The message or item time of `reason`, and its message. */
@@ -568,14 +570,15 @@ function mailEvidence(
   ].reverse();
   let due: DueReading | undefined;
   let dueSource: { at: number; id?: string } | undefined;
-  let eventLimit: string | undefined;
+  let eventLimit: { words: string; at: number; id?: string } | undefined;
   let reason: { text: string; at: number; id?: string } | undefined;
   for (const source of sources) {
     if (!due) {
       due = dueFromSentences(source.lines, source.ask, timezone, source.at);
       if (due) dueSource = source;
     }
-    eventLimit ??= kind === 'change' ? undefined : eventLimitWords(source.lines);
+    const limit = eventLimit || kind === 'change' ? undefined : eventLimitWords(source.lines);
+    if (limit) eventLimit = { words: limit, at: source.at, id: source.id };
     const line = reason ? undefined : consequenceLine(source.lines, ask?.sentence);
     if (line) reason = { text: line, at: source.at, ...(source.id ? { id: source.id } : {}) };
   }
@@ -600,7 +603,8 @@ function mailEvidence(
       ...(dueSource?.id && dueSource.id !== message?.id
         ? { dueSaidAt: dueSource.at, dueMessageId: dueSource.id }
         : {}),
-      ...(eventLimit ? { eventLimit } : {}),
+      ...(eventLimit ? { eventLimit: eventLimit.words } : {}),
+      ...(eventLimit && eventLimit.id !== message?.id ? { eventLimitAt: eventLimit.at } : {}),
       ...(reason
         ? { reason: reason.text, reasonAt: reason.at, ...(reason.id ? { reasonMessageId: reason.id } : {}) }
         : {}),
@@ -658,7 +662,7 @@ function likelyAsk(
   const message = facts.messages.at(-1);
   const from = emailFromHeader(message?.from);
   if (!message || !from || self.has(from)) return undefined;
-  if (isCalendarNotice(message.subject || facts.subject, message.body, message.from)) return undefined;
+  if (isCalendarNotice(message.subject || facts.subject, message.body, message.from, self)) return undefined;
   const lines = sentences(message.body);
   if (!lines.some((line) => REQUEST_CUE.test(line))) return undefined;
   const reading = dueFromSentences(lines, askOf(lines, kind)?.full, timezone, message.date);
@@ -733,7 +737,12 @@ export function mailObligations(
   // The calendar carries a change of its own events, so its mail is no item.
   const calendarNotice = (messageId: string) => {
     const message = messageOf(messageId);
-    return isCalendarNotice(message?.subject || facts.subject, message?.body ?? '', message?.from ?? '');
+    return isCalendarNotice(
+      message?.subject || facts.subject,
+      message?.body ?? '',
+      message?.from ?? '',
+      self,
+    );
   };
   for (const obligation of assessment.obligations) {
     // A bill that the owner must pay is work, also when it reads as a routine notice.

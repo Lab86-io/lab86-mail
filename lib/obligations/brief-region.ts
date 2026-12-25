@@ -110,12 +110,13 @@ export function buildBriefNeedsYouRegion(input: {
   const summary = needsYouSummary(groups);
   const entries = (id: string) => groups.find((group) => group.id === id)?.entries ?? [];
   const today = entries('today');
-  // The picks of Home, in their order. An item without a recommendation stays.
+  // The picks of Home, in their order. An item without a recommendation stays, after them.
+  const rankOf = (item: ObligationView) => item.recommendation?.rank ?? Number.MAX_SAFE_INTEGER;
   const picks = (id: string) =>
     entries(id)
       .flatMap((entry) => (entry.type === 'obligation' ? [entry.obligation] : []))
       .filter((item) => item.recommendation?.place !== 'list')
-      .sort((a, b) => (a.recommendation?.rank ?? 0) - (b.recommendation?.rank ?? 0));
+      .sort((a, b) => rankOf(a) - rankOf(b));
   const lane = [...picks('now'), ...picks('today')].slice(0, BRIEF_NEEDS_YOU_LIMIT);
   const region: BriefNeedsYouRegion = {
     id: NEEDS_YOU_LANE_ID,

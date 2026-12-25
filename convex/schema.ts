@@ -3449,6 +3449,7 @@ export default defineSchema({
         dueSaidAt: v.optional(v.number()),
         dueMessageId: v.optional(v.string()),
         eventLimit: v.optional(v.string()),
+        eventLimitAt: v.optional(v.number()),
         reason: v.optional(v.string()),
         reasonAt: v.optional(v.number()),
         reasonMessageId: v.optional(v.string()),
