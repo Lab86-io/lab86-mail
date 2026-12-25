@@ -808,12 +808,6 @@ export function savedLabelsFromAnswer(answer: string | null | undefined): string
 
 export const PERSONAL_DETAILS_COPY = {
   title: 'Personal details',
-  blurb:
-    'Albatross types these into forms for you. It never keeps passwords, card numbers, or ID numbers here.',
-  /** When Passwords and IDs is on for this user, the blurb points there instead. */
-  blurbWithSecure:
-    'Albatross types these into forms for you. Passwords, ID numbers, and keys go in Passwords and IDs.',
-  notSaved: 'Not saved',
   add: 'Add',
   change: 'Change',
   delete: 'Delete',
@@ -821,8 +815,10 @@ export const PERSONAL_DETAILS_COPY = {
   save: 'Save',
   saving: 'Saving…',
   addDetail: 'Add a detail',
-  addDetailHint: 'A plain fact a form asks for, such as an employer or a member number.',
-  note: 'A detail you give in a conversation or a form is saved with Undo. Delete one here at any time.',
+  note: 'Albatross types these into forms for you.',
+  /** When Passwords and IDs is on for this user, the note points there. */
+  noteWithSecure:
+    'Albatross types these into forms for you. Passwords, ID numbers, and keys go in Passwords and IDs.',
   deleted: (label: string) => `${label} deleted`,
   saved: (label: string) => `${label} saved`,
   loading: 'Loading your details…',
@@ -874,10 +870,4 @@ export function personalDetailRows(
   );
   for (const key of response.missing) rows.push({ key, label: labels[key] ?? key, detail: null });
   return rows;
-}
-
-/** "4 saved" for the heading aside. */
-export function savedCountLine(details: readonly Pick<PersonalDetailView, 'saved'>[]): string | null {
-  const saved = details.filter((detail) => detail.saved).length;
-  return saved ? `${saved} saved` : null;
 }

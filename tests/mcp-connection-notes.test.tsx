@@ -1,11 +1,28 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { McpReconnectNote, McpSyncProblemNote } from '../components/settings/McpConnectionNotes';
+import {
+  McpReconnectNote,
+  McpStaleNote,
+  McpSyncProblemNote,
+} from '../components/settings/McpConnectionNotes';
 
 // AI-7: Settings shows Reconnect only for a failed sign-in, and a sync
 // problem as a quiet note.
 
 describe('the connection notes in Settings', () => {
+  test('a connection that updates says nothing, and one that stopped for a day says so', () => {
+    const now = Date.UTC(2026, 11, 25, 12);
+    const hour = 3_600_000;
+    expect(renderToStaticMarkup(<McpStaleNote now={now} />)).toBe('');
+    expect(renderToStaticMarkup(<McpStaleNote now={now} lastSyncedAt={now - 23 * hour} />)).toBe('');
+    expect(renderToStaticMarkup(<McpStaleNote now={now} lastSyncedAt={now - 25 * hour} />)).toContain(
+      'Last updated a day ago',
+    );
+    expect(renderToStaticMarkup(<McpStaleNote now={now} lastSyncedAt={now - 75 * hour} />)).toContain(
+      'Last updated 3 days ago',
+    );
+  });
+
   test('Reconnect shows only for a connection whose sign-in failed', () => {
     const oauth = renderToStaticMarkup(
       <McpReconnectNote
@@ -45,7 +62,7 @@ describe('the connection notes in Settings', () => {
     );
     expect(partial).toContain('data-mcp-sync-problem="partial"');
     expect(partial).toContain(
-      'Part of the last sync had a problem: account check: rate limited. It will try',
+      'Part of the last update had a problem: account check: rate limited. It will try',
     );
     expect(partial).not.toContain('Reconnect');
     expect(partial).not.toContain('color-danger');
@@ -60,7 +77,7 @@ describe('the connection notes in Settings', () => {
         }}
       />,
     );
-    expect(failed).toContain('Last sync had a problem: socket hang up. It will try again.');
+    expect(failed).toContain('The last update had a problem: socket hang up. It will try again.');
 
     expect(
       renderToStaticMarkup(<McpSyncProblemNote connection={{ server: 'jira', status: 'connected' }} />),

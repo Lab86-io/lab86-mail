@@ -9,7 +9,7 @@
 import { UserButton, useClerk, useUser } from '@clerk/nextjs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useConvexAuth, useMutation as useConvexMutation, useQuery as useConvexQuery } from 'convex/react';
-import { Check, Loader2, MoreHorizontal, Pencil, Plus, Search, ShieldCheck } from 'lucide-react';
+import { Check, Loader2, MoreHorizontal, Pencil, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -26,8 +26,8 @@ import { toast } from 'sonner';
 import { useSecureDetails } from '@/components/ai-elements/use-secure-details';
 import { TeachAreas } from '@/components/albatross/TeachAreas';
 import { CapabilityList } from '@/components/capabilities/CapabilityList';
-import { CAPABILITIES_BLURB, CAPABILITIES_TITLE } from '@/components/capabilities/WhatAlbatrossCanDo';
-import { ConnectionLogo, ProviderLogo, providerDisplayName } from '@/components/icons/provider-logos';
+import { CAPABILITIES_TITLE } from '@/components/capabilities/WhatAlbatrossCanDo';
+import { ConnectionLogo, ProviderLogo } from '@/components/icons/provider-logos';
 import { NarrativeSettings } from '@/components/narrative/Narrative';
 import { NeedsYouAlertsSettings } from '@/components/needs-you/NeedsYouAlertsSettings';
 import { CommandPalette } from '@/components/palette/CommandPalette';
@@ -41,6 +41,7 @@ import {
   McpConnectionIdentity,
   McpConnectionTitle,
   McpReconnectNote,
+  McpStaleNote,
   McpSyncProblemNote,
 } from '@/components/settings/McpConnectionNotes';
 import { PersonalDetailsSection } from '@/components/settings/PersonalDetailsSection';
@@ -84,17 +85,11 @@ import { type SettingsTabId, settingsTabFromSearch } from '@/lib/albatross/teach
 import { signOutAndClearStorage } from '@/lib/auth/sign-out-storage';
 import { useClientStore } from '@/lib/client-state';
 import type { ContactAccountStatus } from '@/lib/contacts/lookup';
-import {
-  mcpConnectionDisplay,
-  mcpConnectionsCountLine,
-  mcpConnectRowCopy,
-  mcpConnectRows,
-} from '@/lib/mcp/connection-display';
+import { mcpConnectionDisplay, mcpConnectRowCopy, mcpConnectRows } from '@/lib/mcp/connection-display';
 import {
   initialNotificationForm,
   type NotificationPreferences,
   notificationPreferenceInput,
-  timeZoneLabel,
 } from '@/lib/notifications/preferences';
 import { abandonBrowserPush, enableBrowserPush } from '@/lib/notifications/web-push-client';
 import { DEFAULT_UNDO_SEND_SECONDS, UNDO_SEND_CHOICES } from '@/lib/shared/sending';
@@ -113,10 +108,7 @@ const TAB_SECTIONS: Record<SettingsTabId, () => ReactNode> = {
   jev: () => <JevSection />,
   appearance: () => (
     <section>
-      <SectionHeading
-        title="Appearance"
-        blurb="Make Albatross yours. Changes apply immediately; your existing palette and preferences stay intact."
-      />
+      <SectionHeading title="Appearance" />
       <ThemePanel inline />
     </section>
   ),
@@ -135,20 +127,11 @@ const TAB_SECTIONS: Record<SettingsTabId, () => ReactNode> = {
   notifications: () => <NotificationsSection />,
   orders: () => <StandingOrdersSection />,
   brief: () => <BriefSection />,
-  ai: () => (
-    <AiSection
-      heading={
-        <SectionHeading
-          title="Intelligence"
-          blurb="Summaries, triage, drafts, and the daily brief. Use the hosted models in Pro, or bring your own key."
-        />
-      }
-    />
-  ),
+  ai: () => <AiSection heading={<SectionHeading title="Intelligence" />} />,
   narrative: () => <NarrativeSettings />,
   abilities: () => (
     <section>
-      <SectionHeading title={CAPABILITIES_TITLE} blurb={CAPABILITIES_BLURB} />
+      <SectionHeading title={CAPABILITIES_TITLE} />
       <CapabilityList />
     </section>
   ),
@@ -173,19 +156,14 @@ function AdvancedSection() {
   const setBoardEnabled = useClientStore((s) => s.setBoardSurfaceEnabled);
   const filesEnabled = useFilesSurface();
   const setFiles = useSetFilesSurface();
-  const extras = [filesEnabled ? 'Files' : null, boardEnabled ? 'Board' : null].filter(Boolean);
   return (
     <section>
-      <SectionHeading
-        title="Advanced"
-        blurb="Optional surfaces. Albatross does not need any of these to work."
-        aside={extras.length ? `${extras.join(' and ')} on` : 'Nothing extra on'}
-      />
+      <SectionHeading title="Advanced" />
       <SettingsCard>
         <SettingsRow
           id="files-surface"
           label="Show Files"
-          description="Files and the document editors in the rail. Documents made for an Albatross stay on its Work page either way, and links to a document still open it."
+          description="Links to a document open it either way."
           control={
             <Switch
               id="files-surface"
@@ -198,11 +176,10 @@ function AdvancedSection() {
         <SettingsRow
           id="board-surface"
           label="Show the board"
-          description="A column board for the tasks behind your Albatrosses. Albatross keeps the plan either way; the board is a view, not a place you have to keep tidy."
+          description="Your tasks in columns."
           control={<Switch id="board-surface" checked={boardEnabled} onCheckedChange={setBoardEnabled} />}
         />
       </SettingsCard>
-      <SettingsNote>Turning a surface off hides it from the rail. Nothing is deleted.</SettingsNote>
     </section>
   );
 }
@@ -287,14 +264,10 @@ function SettingsPageBody() {
             Back to Albatross
           </Link>
           <h1 className="text-[26px] font-semibold tracking-tight">Settings</h1>
-          <p className="mt-1 text-[13.5px] text-[var(--color-text-muted)]">
-            Your mailboxes, your areas, and how Albatross behaves.
-          </p>
         </header>
         <div className="flex flex-col gap-6 md:grid md:grid-cols-[210px_minmax(0,1fr)] md:gap-10">
           {/* Mobile: a horizontal scroller above the pane; md+: a sticky left
-              rail in three groups, each tab with its one-line purpose. Text
-              only, per the Albatross rail contract. */}
+              rail in three groups. Text only, per the Albatross rail contract. */}
           <nav
             ref={navRef}
             aria-label="Settings sections"
@@ -315,21 +288,13 @@ function SettingsPageBody() {
                       onClick={() => selectTab(item.id)}
                       aria-current={active ? 'page' : undefined}
                       className={cn(
-                        'shrink-0 rounded-lg px-3 py-1.5 text-left text-[13px] transition-colors md:w-full md:py-2',
+                        'shrink-0 rounded-lg px-3 py-1.5 text-left text-[13px] leading-tight transition-colors md:w-full md:py-2',
                         active
                           ? 'bg-[var(--color-accent-soft)] font-medium text-[var(--color-accent)]'
                           : 'text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text)]',
                       )}
                     >
-                      <span className="block leading-tight">{item.label}</span>
-                      <span
-                        className={cn(
-                          'mt-0.5 hidden text-[11px] font-normal leading-snug md:block',
-                          active ? 'text-[var(--color-accent)]/75' : 'text-[var(--color-text-faint)]',
-                        )}
-                      >
-                        {item.description}
-                      </span>
+                      {item.label}
                     </button>
                   );
                 })}
@@ -347,30 +312,21 @@ function SettingsPageBody() {
 
 function SectionHeading({
   title,
-  blurb,
   badge,
   aside,
 }: {
   title: string;
-  blurb: string;
   badge?: ReactNode;
-  /** A short state read-out on the right: counts, saved, on or off. */
+  /** Only a state that changes what the user does next: a save in progress. */
   aside?: ReactNode;
 }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b border-[var(--color-border)] pb-4">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
-          {badge}
-        </div>
-        <p className="mt-0.5 max-w-xl text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">
-          {blurb}
-        </p>
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+      <div className="flex min-w-0 items-center gap-2">
+        <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
+        {badge}
       </div>
-      {aside ? (
-        <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--color-text-faint)]">{aside}</span>
-      ) : null}
+      {aside ? <span className="shrink-0 text-[11.5px] text-[var(--color-text-muted)]">{aside}</span> : null}
     </div>
   );
 }
@@ -440,18 +396,6 @@ function SettingsRow({
   );
 }
 
-function SettingsGroupTitle({ children }: { children: ReactNode }) {
-  return (
-    <h3 className="mb-2 mt-6 text-[12px] font-semibold text-[var(--color-text-muted)] first:mt-0">
-      {children}
-    </h3>
-  );
-}
-
-function SettingsNote({ children }: { children: ReactNode }) {
-  return <p className="mt-2.5 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">{children}</p>;
-}
-
 // A small "Beta" pill for features that ship but aren't proven against real
 // external services yet (the connectors haven't been verified end-to-end).
 function BetaBadge() {
@@ -480,11 +424,7 @@ function ShortcutsSection() {
     : SHORTCUTS;
   return (
     <section>
-      <SectionHeading
-        title="Keyboard shortcuts"
-        blurb="Everything is reachable without the mouse. Press ? anywhere to see this list."
-        aside={`${SHORTCUTS.length} shortcuts`}
-      />
+      <SectionHeading title="Keyboard shortcuts" />
       <div className="relative mb-3 max-w-xs">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-text-faint)]" />
         <Input
@@ -545,24 +485,13 @@ function SendingSection() {
     onError: (err: any) => toast.error(err?.message || 'Could not save'),
   });
 
-  const choice = UNDO_SEND_CHOICES.find((option) => option.value === undoSendSeconds);
-
   return (
     <section>
-      <SectionHeading
-        title="Sending"
-        blurb="How long a sent email is held so you can change your mind."
-        aside={save.isPending ? 'Saving…' : choice ? `Undo for ${choice.label.toLowerCase()}` : undefined}
-      />
+      <SectionHeading title="Sending" aside={save.isPending ? 'Saving…' : undefined} />
       <SettingsCard>
         <SettingsRow
           label="Undo send window"
-          description="Albatross holds each send on the server for this long. An Undo toast stays on screen until the window closes."
-          hint={
-            undoSendSeconds
-              ? `A message leaves ${choice ? choice.label.toLowerCase() : `${undoSendSeconds} seconds`} after you press Send.`
-              : 'Messages leave the moment you press Send.'
-          }
+          description="Scheduled sends do not use it."
           control={
             <Select value={String(undoSendSeconds)} onValueChange={(value) => save.mutate(Number(value))}>
               <SelectTrigger size="sm" className="w-36" aria-label="Undo send window">
@@ -579,19 +508,7 @@ function SendingSection() {
           }
         />
       </SettingsCard>
-      <SettingsNote>
-        The window applies to every mailbox and to replies from the brief. Scheduled sends do not use it;
-        cancel them from Mail, More, Scheduled.
-      </SettingsNote>
     </section>
-  );
-}
-
-function clockLabel(value: string) {
-  const [hours, minutes] = value.split(':').map(Number);
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return value;
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(
-    new Date(2000, 0, 1, hours, minutes),
   );
 }
 
@@ -618,8 +535,7 @@ function NotificationsSection() {
   }, []);
 
   // With nothing saved yet, the device zone is saved at once. The check-in,
-  // the brief, and quiet hours then read one saved zone, and "Everything here
-  // is saved" stays true.
+  // the brief, and quiet hours then read one saved zone.
   const seeding = useRef(false);
   useEffect(() => {
     if (!remote || prefs) return;
@@ -686,9 +602,9 @@ function NotificationsSection() {
         if (created) await abandonBrowserPush();
         throw error;
       }
-      setPushMessage('Web Push is enabled on this browser.');
+      setPushMessage('This browser now shows alerts.');
     } catch (error) {
-      setPushMessage(error instanceof Error ? error.message : 'Could not enable Web Push.');
+      setPushMessage(error instanceof Error ? error.message : 'Could not enable alerts in this browser.');
     } finally {
       setPushBusy(false);
     }
@@ -700,17 +616,12 @@ function NotificationsSection() {
 
   return (
     <section>
-      <SectionHeading
-        title="Notifications"
-        blurb="Albatross asks instead of silently deciding what you finished. It reaches you in the app first, and by email only when a check-in goes unanswered."
-        aside={dirty ? 'Unsaved changes' : 'Saved'}
-      />
-      <SettingsGroupTitle>Evening check-in</SettingsGroupTitle>
+      <SectionHeading title="Notifications" />
       <SettingsCard>
         <SettingsRow
           id="checkin-enabled"
           label="Evening check-in"
-          description="Ask what actually moved today. Your answers shape tomorrow’s brief."
+          description="Asks what you finished today."
           control={
             <Switch
               id="checkin-enabled"
@@ -722,7 +633,6 @@ function NotificationsSection() {
         <SettingsRow
           id="checkin-time"
           label="Check-in time"
-          description={`Arrives at ${clockLabel(prefs.eveningCheckinLocalTime)} in ${timeZoneLabel(prefs.timezone)}.`}
           disabled={!prefs.eveningCheckinEnabled}
           control={
             <Input
@@ -737,11 +647,9 @@ function NotificationsSection() {
         <SettingsRow
           id="checkin-timezone"
           label="Timezone"
-          description="The check-in and the morning brief follow this zone."
+          description="The check-in, the brief, and quiet hours use it."
           hint={
-            prefs.timezone === deviceTimezone ? (
-              'Matches this device.'
-            ) : (
+            prefs.timezone === deviceTimezone ? null : (
               <button
                 type="button"
                 className="underline underline-offset-2 hover:text-[var(--color-text)]"
@@ -777,12 +685,10 @@ function NotificationsSection() {
         />
       </SettingsCard>
 
-      <SettingsGroupTitle>Where you hear about it</SettingsGroupTitle>
-      <SettingsCard>
+      <SettingsCard className="mt-4">
         <SettingsRow
           id="inapp-enabled"
-          label="In-app notification center"
-          description="Questions, check-ins, approvals, and updates together, behind the bell."
+          label="Notifications in the app"
           control={
             <Switch
               id="inapp-enabled"
@@ -792,9 +698,8 @@ function NotificationsSection() {
           }
         />
         <SettingsRow
-          label="Web Push"
-          description="Permission is requested only when you enable it here. Each browser is enabled on its own."
-          hint={pushMessage ?? (prefs.webPushEnabled ? 'Enabled on at least one browser.' : null)}
+          label="Alerts in this browser"
+          hint={pushMessage}
           control={
             <Button
               type="button"
@@ -803,14 +708,13 @@ function NotificationsSection() {
               disabled={pushBusy}
               onClick={() => void enablePush()}
             >
-              {pushBusy ? 'Enabling…' : prefs.webPushEnabled ? 'Enable on this browser' : 'Enable'}
+              {pushBusy ? 'Enabling…' : 'Enable'}
             </Button>
           }
         />
         <SettingsRow
           id="fallback-enabled"
-          label="Fallback email"
-          description="Email only when the check-in is still unanswered."
+          label="Email me if I do not answer the check-in"
           control={
             <Switch
               id="fallback-enabled"
@@ -821,8 +725,7 @@ function NotificationsSection() {
         />
         <SettingsRow
           id="fallback-delay"
-          label="Fallback delay"
-          description="How long Albatross waits after the check-in before the email goes out."
+          label="Wait before the email"
           disabled={!prefs.emailFallbackEnabled}
           control={
             <>
@@ -852,9 +755,6 @@ function NotificationsSection() {
             Discard
           </Button>
         ) : null}
-        <span className="text-[11.5px] text-[var(--color-text-faint)]">
-          {dirty ? 'Changes apply after you save.' : 'Everything here is saved.'}
-        </span>
       </div>
       <NeedsYouAlertsSettings
         timezone={baseline?.timezone ?? prefs.timezone}
@@ -873,7 +773,6 @@ interface SyncState {
   accountId: string;
   status: string;
   corpusReady: boolean;
-  messagesSynced?: number;
   error?: string;
 }
 
@@ -915,23 +814,23 @@ function MailboxesSection() {
   const resyncMail = useMutation({
     mutationFn: async (accountId: string) => postJson('/api/mail/resync', { accountId }),
     onSuccess: () => {
-      toast.success('Re-indexing started — the mailbox stays usable while it rebuilds');
+      toast.success('Download started. You can keep using this mailbox.');
       qc.invalidateQueries({ queryKey: ['nylas-status'] });
     },
-    onError: (err: any) => toast.error(err?.message || 'Could not start resync'),
+    onError: (err: any) => toast.error(err?.message || 'Could not start the download'),
   });
   const resyncCalendar = useMutation({
     mutationFn: async (accountId: string) => postJson('/api/calendar/resync', { accountId }),
-    onSuccess: () => toast.success('Calendar resync started'),
-    onError: (err: any) => toast.error(err?.message || 'Could not start calendar resync'),
+    onSuccess: () => toast.success('Calendar refresh started'),
+    onError: (err: any) => toast.error(err?.message || 'Could not refresh the calendar'),
   });
   const resyncContacts = useMutation({
     mutationFn: async (accountId: string) => postJson('/api/contacts/resync', { accountId }),
     onSuccess: () => {
-      toast.success('Contact sync started');
+      toast.success('Contacts refresh started');
       qc.invalidateQueries({ queryKey: ['nylas-status'] });
     },
-    onError: (err: any) => toast.error(err?.message || 'Could not start contact sync'),
+    onError: (err: any) => toast.error(err?.message || 'Could not refresh the contacts'),
   });
 
   const accounts: any[] = nylas?.accounts || [];
@@ -946,17 +845,7 @@ function MailboxesSection() {
 
   return (
     <section>
-      <SectionHeading
-        title="Mailboxes"
-        blurb="Every connected account is downloaded into your private search index. That is what makes search instant."
-        aside={
-          accounts.length
-            ? `${accounts.length} ${accounts.length === 1 ? 'mailbox' : 'mailboxes'} · ${
-                accounts.filter((account) => syncByAccount.get(account.accountId)?.corpusReady).length
-              } indexed`
-            : 'No mailboxes yet'
-        }
-      />
+      <SectionHeading title="Mailboxes" />
       <div className="space-y-2.5">
         {accounts.map((account) => (
           <MailboxCard
@@ -969,11 +858,7 @@ function MailboxesSection() {
             onResyncCalendar={() => resyncCalendar.mutate(account.accountId)}
             onResyncContacts={() => resyncContacts.mutate(account.accountId)}
             onDisconnect={() => {
-              if (
-                window.confirm(
-                  `Disconnect ${account.email}? Its indexed mail is removed from Lab86 as part of disconnect.`,
-                )
-              ) {
+              if (window.confirm(`Disconnect ${account.email}? Its mail is removed from Albatross.`)) {
                 disconnect.mutate(account.accountId);
               }
             }}
@@ -982,7 +867,7 @@ function MailboxesSection() {
         ))}
         {!accounts.length ? (
           <div className="rounded-xl border border-dashed border-[var(--color-border)] px-4 py-6 text-center text-[13px] text-[var(--color-text-muted)]">
-            No mailboxes yet — connect one below and watch the index fill up.
+            No mailboxes yet. Connect one below.
           </div>
         ) : null}
       </div>
@@ -998,10 +883,7 @@ function MailboxesSection() {
             className="gap-2"
           >
             {capability.connectable ? (
-              <a href={`/api/nylas/connect?provider=${capability.provider}`}>
-                Connect {capability.label}
-                <Plus className="size-3 text-[var(--color-text-faint)]" />
-              </a>
+              <a href={`/api/nylas/connect?provider=${capability.provider}`}>Connect {capability.label}</a>
             ) : (
               <span>{capability.label}</span>
             )}
@@ -1088,9 +970,9 @@ function MailboxCard({
             </button>
           </div>
         )}
-        <div className="truncate text-[11.5px] text-[var(--color-text-muted)]">
-          {account.email} · {providerDisplayName(account.provider)}
-        </div>
+        {account.displayName && account.displayName !== account.email ? (
+          <div className="truncate text-[11.5px] text-[var(--color-text-muted)]">{account.email}</div>
+        ) : null}
         <SyncStatusLine
           sync={sync}
           connected={connected}
@@ -1113,18 +995,18 @@ function MailboxCard({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
           <DropdownMenuItem onSelect={() => onResyncMail()} className="text-[12.5px]">
-            Re-index mail
+            Download mail again
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => onResyncCalendar()} className="text-[12.5px]">
-            Resync calendar
+            Refresh calendar
           </DropdownMenuItem>
           {connected ? (
             <DropdownMenuItem onSelect={() => onResyncContacts()} className="text-[12.5px]">
-              Sync contacts
+              Refresh contacts
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuItem asChild className="text-[12.5px]">
-            <a href={reconnectHref}>Reconnect / update permissions</a>
+            <a href={reconnectHref}>Reconnect</a>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
@@ -1151,7 +1033,7 @@ function SyncStatusLine({
   if (reconnectHref) {
     return (
       <div className="mt-1 text-[11px] font-medium text-[var(--color-danger)]">
-        Reconnect needed. Sync is paused until you sign in again.{' '}
+        New mail has stopped. Sign in again to continue.{' '}
         <a href={reconnectHref} className="underline">
           Reconnect
         </a>
@@ -1162,28 +1044,22 @@ function SyncStatusLine({
     return <div className="mt-1 text-[11px] font-medium text-[var(--color-danger)]">Disconnected</div>;
   }
   if (!sync || sync.status === 'idle') {
-    return <div className="mt-1 text-[11px] text-[var(--color-text-faint)]">Waiting for first sync</div>;
+    return <div className="mt-1 text-[11px] text-[var(--color-text-faint)]">Waiting for the first mail</div>;
   }
   if (sync.status === 'error') {
     return (
       <div className="mt-1 text-[11px] font-medium text-[var(--color-danger)]">
-        Sync error — {sync.error || 'will retry automatically'}
+        Mail did not update. {sync.error || 'Albatross tries again by itself.'}
       </div>
     );
   }
-  const indexed = sync.messagesSynced ? `${sync.messagesSynced.toLocaleString()} messages` : null;
-  if (sync.corpusReady) {
-    return (
-      <div className="mt-1 flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
-        <ShieldCheck className="size-3" />
-        Indexed{indexed ? ` · ${indexed}` : ''} — instant search ready
-      </div>
-    );
-  }
+  // A mailbox that works says nothing. Only a mailbox that needs time or a
+  // sign-in has a line here.
+  if (sync.corpusReady) return null;
   return (
     <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--color-accent)]">
       <Loader2 className="size-3 animate-spin" />
-      Downloading &amp; indexing{indexed ? ` · ${indexed} so far` : '…'}
+      Getting your mail. Search is not complete yet.
     </div>
   );
 }
@@ -1211,7 +1087,6 @@ interface McpConnectionRow {
   lastSyncErrorAt?: number;
   lastSyncOkAt?: number;
   syncStatus?: 'idle' | 'syncing' | 'ready' | 'error';
-  itemCount?: number;
   accountEmail?: string;
   workspaceName?: string;
   syncError?: string;
@@ -1225,17 +1100,6 @@ interface McpServerInfo {
   connectMode: 'token' | 'oauth';
   /** True when the user can connect several accounts (one Slack connection per workspace). */
   multipleAccounts?: boolean;
-}
-
-function relativeTime(ms: number) {
-  const diff = Date.now() - ms;
-  if (diff < 60_000) return 'just now';
-  const minutes = Math.round(diff / 60_000);
-  if (minutes < 60) return `${minutes} min${minutes === 1 ? '' : 's'} ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
 function ConnectionsSection() {
@@ -1275,13 +1139,13 @@ function ConnectionsSection() {
     mutationFn: async (connectionId: string) => postJson('/api/mcp/resync', { connectionId }),
     onSuccess: (result) => {
       if (result?.result?.ok === false) {
-        toast.error(result.result.error || 'Resync failed');
+        toast.error(result.result.error || 'Refresh failed');
       } else {
-        toast.success('Resynced');
+        toast.success('Refreshed');
       }
       qc.invalidateQueries({ queryKey: ['mcp-status'] });
     },
-    onError: (err: any) => toast.error(err?.message || 'Could not start resync'),
+    onError: (err: any) => toast.error(err?.message || 'Could not start the refresh'),
   });
 
   const disconnect = useMutation({
@@ -1308,12 +1172,7 @@ function ConnectionsSection() {
 
   return (
     <section>
-      <SectionHeading
-        title="Connections"
-        badge={<BetaBadge />}
-        blurb="Bring GitHub, Granola, Bitbucket, Jira and Confluence, and Slack into your brief, Areas, and search."
-        aside={mcpConnectionsCountLine(connections.length, connectRows)}
-      />
+      <SectionHeading title="Connections" badge={<BetaBadge />} />
       <div className="space-y-2.5">
         {connections.map((connection) => {
           const display = mcpConnectionDisplay(connection, servers);
@@ -1332,14 +1191,7 @@ function ConnectionsSection() {
                     <McpReconnectNote connection={connection} />
                   ) : connection.status === 'connected' ? (
                     <>
-                      <div className="mt-1 flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
-                        <ShieldCheck className="size-3" />
-                        Connected
-                        {connection.lastSyncedAt ? ` · synced ${relativeTime(connection.lastSyncedAt)}` : ''}
-                        {connection.itemCount !== undefined
-                          ? ` · ${connection.itemCount.toLocaleString()} item${connection.itemCount === 1 ? '' : 's'}`
-                          : ''}
-                      </div>
+                      <McpStaleNote lastSyncedAt={connection.lastSyncedAt} />
                       <McpSyncProblemNote connection={connection} />
                     </>
                   ) : (
@@ -1358,7 +1210,7 @@ function ConnectionsSection() {
                     disabled={resync.isPending}
                     className="text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                   >
-                    Resync
+                    Refresh
                   </Button>
                   <Button
                     type="button"
@@ -1430,10 +1282,7 @@ function ConnectionsSection() {
                       <ConnectionLogo server={server.id} className="size-4.5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13.5px] font-medium">{copy.title}</span>
-                        <BetaBadge />
-                      </div>
+                      <span className="text-[13.5px] font-medium">{copy.title}</span>
                       <p className="mt-0.5 text-[11px] leading-snug text-[var(--color-text-muted)]">
                         {copy.help}
                       </p>
@@ -1464,7 +1313,6 @@ function ConnectionsSection() {
                     <ConnectionLogo server={server.id} className="size-3.5" />
                   </div>
                   <span className="text-[13.5px] font-medium">{server.label}</span>
-                  <BetaBadge />
                 </div>
                 <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
                   <div className="space-y-1">
@@ -1543,23 +1391,15 @@ function AccountSection() {
   if (!clerkEnabled) return null;
   const email = user?.primaryEmailAddress?.emailAddress ?? null;
   const name = user?.fullName || user?.firstName || null;
-  const since = user?.createdAt
-    ? new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(user.createdAt)
-    : null;
   const confirmed = confirmText.trim().toLowerCase() === 'delete';
 
   return (
     <section>
-      <SectionHeading
-        title="Account"
-        blurb="Who is signed in, where the session lives, and the one action that cannot be undone."
-        aside={since ? `Member since ${since}` : undefined}
-      />
-      <SettingsGroupTitle>Signed in</SettingsGroupTitle>
+      <SectionHeading title="Account" />
       <SettingsCard>
         <SettingsRow
           label={name || email || 'Your account'}
-          description={name && email ? email : 'Signed in with Clerk.'}
+          description={name && email ? email : undefined}
           control={<UserButton appearance={{ elements: { avatarBox: 'size-8' } }} />}
         />
         <AccountPlanRow
@@ -1570,7 +1410,7 @@ function AccountSection() {
         />
         <SettingsRow
           label="Profile and security"
-          description="Name, email addresses, passkeys, and the devices signed in right now."
+          description="Name, email addresses, passkeys, and signed-in devices."
           control={
             <Button type="button" size="sm" variant="outline" onClick={() => clerk.openUserProfile()}>
               Open profile
@@ -1579,7 +1419,7 @@ function AccountSection() {
         />
         <SettingsRow
           label="Sign out"
-          description="Ends the session on this browser only. Your data stays where it is."
+          description="This browser only."
           control={
             <Button
               type="button"
@@ -1593,16 +1433,14 @@ function AccountSection() {
         />
       </SettingsCard>
 
-      <SettingsGroupTitle>Your data</SettingsGroupTitle>
-      <SettingsCard>
+      <SettingsCard className="mt-4">
         <SettingsRow label="Export my data" description={EXPORT_DESCRIPTION} control={<ExportDataButton />} />
       </SettingsCard>
 
-      <SettingsGroupTitle>Delete</SettingsGroupTitle>
-      <SettingsCard tone="danger">
+      <SettingsCard tone="danger" className="mt-4">
         <SettingsRow
           label="Delete everything"
-          description="Mail grants, the search index, model settings, usage records, and your Albatross account. Gone for good. Export your data first if you want a copy."
+          description="Removes your mail, your settings, and your account from Albatross. This cannot be undone."
           control={
             <AlertDialog
               onOpenChange={(open) => {
@@ -1624,8 +1462,8 @@ function AccountSection() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Delete your Albatross account?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This removes every mailbox grant, the search index, your settings, and usage records from
-                    Albatross. It cannot be undone.
+                    This removes your mail, your settings, and your account from Albatross. It cannot be
+                    undone.
                     {secure.data?.enabled ? ` ${SECURE_COPY.deleteAccountLine}` : ''} Type{' '}
                     <span className="font-mono font-medium text-[var(--color-text)]">delete</span> to confirm.
                   </AlertDialogDescription>

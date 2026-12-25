@@ -48,7 +48,7 @@ describe('the Account row', () => {
     const view = billingPlanView({ plan: 'pro', trialEndsAt: Date.now() + 14 * DAY_MS - 60_000 }, Date.now());
     const doc = new JSDOM(renderRow({ ok: true, ...view })).window.document;
     expect(doc.body.textContent).toContain('Plan');
-    expect(doc.body.textContent).toContain('Pro trial, 14 days left. Billing is in Intelligence.');
+    expect(doc.body.textContent).toContain('Pro trial, 14 days left.');
     const link = doc.querySelector('a[data-account-plan-billing]');
     expect(link?.getAttribute('href')).toBe(BILLING_SETTINGS_HREF);
     expect(BILLING_SETTINGS_HREF).toBe('/settings?tab=ai');

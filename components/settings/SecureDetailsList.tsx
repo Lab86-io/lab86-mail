@@ -29,7 +29,6 @@ import { Input } from '@/components/ui/input';
 import {
   deleteDialogCopy,
   SECURE_COPY,
-  secureCountLine,
   secureFieldRows,
   secureGroups,
   secureItemHint,
@@ -115,11 +114,7 @@ export function SecureDetailsList(props: SecureDetailsListProps) {
   const hasDateOfBirth = items.some((item) => item.kind === 'date_of_birth');
   return (
     <section data-slot="secure-details">
-      <SectionHeading
-        title={SECURE_COPY.title}
-        blurb={SECURE_COPY.blurb}
-        aside={loading ? undefined : secureCountLine(items)}
-      />
+      <SectionHeading title={SECURE_COPY.title} />
       {loading ? (
         <p className="px-4 py-3 text-[12.5px] text-[var(--color-text-muted)]">{SECURE_COPY.loading}</p>
       ) : loadError ? (
@@ -155,7 +150,6 @@ export function SecureDetailsList(props: SecureDetailsListProps) {
               ) : (
                 <SettingsRow
                   label={SECURE_COPY.dateOfBirth}
-                  description={<span className="text-[var(--color-text-faint)]">{SECURE_COPY.notSaved}</span>}
                   control={
                     <Button type="button" size="xs" variant="outline" onClick={() => onAdd('date_of_birth')}>
                       {SECURE_COPY.add}
@@ -184,7 +178,6 @@ export function SecureDetailsList(props: SecureDetailsListProps) {
               ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <span className="text-[12px] text-[var(--color-text-muted)]">{SECURE_COPY.addHint}</span>
       </div>
       <SettingsNote>{SECURE_COPY.note}</SettingsNote>
       {browser}

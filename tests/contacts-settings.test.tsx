@@ -19,33 +19,16 @@ const status = (overrides: Partial<ContactAccountStatus> = {}): ContactAccountSt
 });
 
 describe('Settings contact line', () => {
-  test('plain copy for each state', () => {
-    expect(contactStatusText(status(), NOW)).toBe('1,204 contacts · synced 3 hours ago');
-    expect(contactStatusText(status({ contactCount: 1, lastSyncedAt: NOW - 30_000 }), NOW)).toBe(
-      '1 contact · synced just now',
+  test('a mailbox with contacts says nothing; the other states say what to do or to wait for', () => {
+    expect(contactStatusText(status())).toBeNull();
+    expect(contactStatusText(status({ state: 'unsupported' }))).toBeNull();
+    expect(contactStatusText(status({ state: 'needsReconnect' }))).toBe('Contacts need permission.');
+    expect(contactStatusText(status({ state: 'syncing' }))).toBe('Getting your contacts.');
+    expect(contactStatusText(status({ state: 'pending' }))).toBe('Getting your contacts.');
+    expect(contactStatusText(status({ state: 'error' }))).toBe(
+      'Contacts did not update. Albatross tries again by itself.',
     );
-    expect(contactStatusText(status({ contactCount: 0, lastSyncedAt: NOW - 5 * 60_000 }), NOW)).toBe(
-      'No contacts · synced 5 mins ago',
-    );
-    expect(contactStatusText(status({ lastSyncedAt: NOW - 60_000 }), NOW)).toBe(
-      '1,204 contacts · synced 1 min ago',
-    );
-    expect(contactStatusText(status({ lastSyncedAt: NOW - 50 * 3_600_000 }), NOW)).toBe(
-      '1,204 contacts · synced 2 days ago',
-    );
-    expect(contactStatusText(status({ lastSyncedAt: undefined }), NOW)).toBe('1,204 contacts');
-    expect(contactStatusText(status({ state: 'needsReconnect' }), NOW)).toBe('Contacts need permission.');
-    expect(contactStatusText(status({ state: 'syncing' }), NOW)).toBe('Contacts are syncing.');
-    expect(contactStatusText(status({ state: 'pending' }), NOW)).toBe(
-      'The first contact sync has not finished.',
-    );
-    expect(contactStatusText(status({ state: 'unsupported' }), NOW)).toBe(
-      'This mailbox has no contacts to sync.',
-    );
-    expect(contactStatusText(status({ state: 'error' }), NOW)).toBe(
-      'Contact sync failed. It will try again.',
-    );
-    expect(contactStatusText(status({ state: 'paused' }), NOW)).toBeNull();
+    expect(contactStatusText(status({ state: 'paused' }))).toBeNull();
   });
 
   test('the reconnect link shows only when a contact scope is missing', () => {
@@ -54,18 +37,13 @@ describe('Settings contact line', () => {
       <ContactsStatusLine
         status={status({ state: 'needsReconnect', needsReconnect: true })}
         reconnectHref={href}
-        now={NOW}
       />,
     );
     expect(needs).toContain('Contacts need permission.');
     expect(needs).toContain('Reconnect to add contacts');
     expect(needs).toContain('href="/api/nylas/connect?provider=google&amp;redirectTo=/settings"');
     expect(needs).not.toMatch(/\bAI\b/);
-    const ready = renderToStaticMarkup(
-      <ContactsStatusLine status={status()} reconnectHref={href} now={NOW} />,
-    );
-    expect(ready).toContain('1,204 contacts');
-    expect(ready).not.toContain('Reconnect');
+    expect(renderToStaticMarkup(<ContactsStatusLine status={status()} reconnectHref={href} />)).toBe('');
     expect(renderToStaticMarkup(<ContactsStatusLine reconnectHref={href} />)).toBe('');
     expect(
       renderToStaticMarkup(<ContactsStatusLine status={status({ state: 'paused' })} reconnectHref={href} />),

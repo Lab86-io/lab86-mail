@@ -245,15 +245,15 @@ describe('the backlog list', () => {
       createElement(BriefMailBacklog, { items: [row], total: 240, onOpen: () => undefined }),
     );
     expect(html).toContain('240 more conversations');
-    expect(html).toContain('This list shows the first 1.');
+    expect(html).toContain('The first 1 are here. The others are in your inbox.');
   });
 
   test('a short list reads as before', () => {
     const html = renderToStaticMarkup(
       createElement(BriefMailBacklog, { items: [row], onOpen: () => undefined }),
     );
-    expect(html).toContain('1 more conversation worth');
-    expect(html).not.toContain('This list shows');
+    expect(html).toContain('1 more conversation<');
+    expect(html).not.toContain('are in your inbox');
     expect(
       renderToStaticMarkup(createElement(BriefMailBacklog, { items: [], onOpen: () => undefined })),
     ).toBe('');

@@ -74,23 +74,13 @@ export function PreparedWorkCard({
   };
   return (
     <article className="border-t border-[var(--color-border)] py-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-[15px] font-medium">{draft?.title || 'Researching a useful next step…'}</h3>
-        {draft ? (
-          <span className="text-[11px] capitalize text-[var(--color-text-muted)]">
-            {item.workId ? 'For existing work' : draft.shape}
-          </span>
-        ) : null}
-      </div>
+      <h3 className="text-[15px] font-medium">{draft?.title || 'Preparing a draft…'}</h3>
       {draft ? <p className="mt-2 text-[13px] leading-relaxed">{draft.situation}</p> : null}
-      <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">
-        {item.needsRefresh
-          ? 'Sources changed · refresh before adopting'
-          : item.preparedAt
-            ? `Prepared ${new Date(item.preparedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-            : 'Preparing in the background'}
-        {item.userFiles ? ' · Your file edits are saved' : ''}
-      </p>
+      {item.needsRefresh ? (
+        <p className="mt-2 text-[12px] text-[var(--color-warning)]">
+          The sources changed after this draft. Refresh it first.
+        </p>
+      ) : null}
       {item.error ? (
         <p role="status" className="mt-2 text-xs text-[var(--color-text-muted)]">
           {item.error}
@@ -111,14 +101,14 @@ export function PreparedWorkCard({
           disabled={busy || !draft || item.needsRefresh || dirty}
           onClick={() => action('adopt')}
         >
-          {item.workId ? 'Add to work' : 'Adopt'}
+          {item.workId ? 'Add to work' : 'Save to Work'}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => action('dismiss')}>
           Dismiss
         </Button>
         {item.needsRefresh || item.error ? (
           <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => action('refresh')}>
-            Refresh preparation
+            Refresh
           </Button>
         ) : null}
       </div>
@@ -126,9 +116,9 @@ export function PreparedWorkCard({
         <div className="mt-4 space-y-4 text-[13px] leading-relaxed">
           {(
             [
-              ['Relevant trail', draft.background],
-              ['My read', draft.assessment],
-              ['Your move', draft.recommendation],
+              ['Background', draft.background],
+              ['What it means', draft.assessment],
+              ['Next step', draft.recommendation],
             ] as const
           ).map(([label, text]) => (
             <div key={label}>
@@ -193,7 +183,7 @@ export function PreparedWorkCard({
           </Button>
           {dirty ? (
             <p role="status" className="text-xs text-[var(--color-text-muted)]">
-              Save your edits before adopting or refreshing.
+              Save your edits first.
             </p>
           ) : null}
           <div>
@@ -211,7 +201,7 @@ export function PreparedWorkCard({
                       ) : (
                         source?.title || 'Source'
                       )}
-                      {source?.partial ? ' · partial content' : ''}
+                      {source?.partial ? ' (read in part)' : ''}
                     </span>
                     <blockquote className="mt-1 border-l-2 border-[var(--color-border)] pl-3 text-xs text-[var(--color-text-muted)]">
                       {e.quote}
@@ -265,7 +255,7 @@ export function PreparedWork({ compact = false }: { compact?: boolean } = {}) {
               className="underline"
               href={`/?view=albatrosses&work=${encodeURIComponent(change.data.result.workId)}`}
             >
-              Saved to your work. Open Albatross.
+              Saved. Open it in Work.
             </a>
           ) : (
             'Saved.'
@@ -291,12 +281,9 @@ export function PreparedWork({ compact = false }: { compact?: boolean } = {}) {
   }
   return (
     <section aria-labelledby="prepared-work-heading" className="mx-auto mt-8 w-full max-w-[620px] px-1">
-      <h2 id="prepared-work-heading" className="text-[17px] font-semibold">
+      <h2 id="prepared-work-heading" className="mb-3 text-[17px] font-semibold">
         Prepared for you
       </h2>
-      <p className="mb-3 mt-1 text-xs text-[var(--color-text-muted)]">
-        Research and draft files, updated as sources change. These stay in your Brief until you adopt them.
-      </p>
       {content}
     </section>
   );

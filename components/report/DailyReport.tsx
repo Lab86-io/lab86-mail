@@ -1,12 +1,11 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CheckCircle2, Inbox, Newspaper, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentReviewLink } from '@/components/agents/AgentReviewLink';
 import { ContextVortex, type VortexSource } from '@/components/albatross/ContextVortex';
-import { ConnectionLogo, GmailLogo, ProviderLogo } from '@/components/icons/provider-logos';
 import { Ring } from '@/components/loading-ui/ring';
 import { requestNeedsYouItem } from '@/components/needs-you/data';
 import { TodayWorthKnowing } from '@/components/needs-you/WorthKnowing';
@@ -20,13 +19,13 @@ import { useBriefLiveLayer } from '@/components/report/live-layer';
 import { PreparedWork } from '@/components/report/PreparedWork';
 import { ReadyForYou } from '@/components/report/ReadyForYou';
 import { Button } from '@/components/ui/button';
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBriefFrameCspOptions, useFrameNonce } from '@/hooks/use-frame-nonce';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { injectBriefArtifactReadyRuntime, isBriefArtifactReadyMessage } from '@/lib/albatross/artifact-ready';
 import type { AlbatrossDailyReportContext } from '@/lib/albatross/daily-report';
-import { briefFreshness, briefIsStale, briefStaleNote } from '@/lib/albatross/today';
+import { briefStaleNote } from '@/lib/albatross/today';
 import { callTool } from '@/lib/api-client';
 import { hasLiveBriefSection } from '@/lib/brief/editorial';
 import {
@@ -37,25 +36,18 @@ import {
 import { BRIEF_LETTER_FAILED_COPY, briefLetterFromReport } from '@/lib/brief/letter';
 import {
   BRIEF_LIVE_REFRESH_MS,
-  type BriefPendingEdition,
   type BriefViewResponse,
   type BriefWebEdition,
   briefHeadPollInterval,
 } from '@/lib/brief/web-view';
 import { fetchBriefHead, fetchBriefView } from '@/lib/brief/web-view-client';
 import { useClientStore } from '@/lib/client-state';
-import {
-  artifactFrameHeight,
-  confirmDailyReportAction,
-  DEFAULT_ARTIFACT_FRAME_HEIGHT,
-} from '@/lib/daily-report-action-review';
+import { confirmDailyReportAction } from '@/lib/daily-report-action-review';
 import { handleDailyReportNavigationAction, openBriefMailThread } from '@/lib/daily-report-navigation';
 import { pushDocumentDeepLink } from '@/lib/documents/deep-link';
-import { type BriefService, briefServicesFromIds } from '@/lib/mail/brief-services';
 import { injectReportAreaBrief } from '@/lib/mail/report-area-brief';
 import { type BriefFrameCspOptions, withBriefFrameCsp } from '@/lib/security/brief-frame-csp';
 import { withFrameNonce } from '@/lib/security/frame-nonce';
-import { stripEmoji } from '@/lib/shared/format';
 import { postBriefTheme } from '@/lib/theme/brief-theme';
 import { cn } from '@/lib/utils';
 
@@ -79,25 +71,8 @@ interface DailyReportThreadDismissalRecord {
   threadKey?: string;
 }
 
-const EDITION: Record<DailyReportPayload['kind'], string> = {
-  morning: 'Morning Edition',
-  evening: 'Evening Edition',
-  manual: 'Latest Edition',
-  weekly: 'Weekly Review',
-};
-
-// "Tuesday, May 26 · Morning Edition" — the broadsheet dateline.
-function formatDateline(report: DailyReportPayload): string {
-  const date = new Date(report.generatedAt);
-  const day = new Intl.DateTimeFormat(undefined, {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  }).format(date);
-  return `${day} · ${EDITION[report.kind]}`;
-}
-
-// Compact label for the history dropdown: "May 26, 7:02 AM · Morning Edition".
+// The label of a past edition is its date and time. Only the weekly review is
+// a different kind of page, so only it has a name.
 function editionLabel(item: ReportSummary): string {
   const when = new Intl.DateTimeFormat(undefined, {
     month: 'short',
@@ -105,7 +80,7 @@ function editionLabel(item: ReportSummary): string {
     hour: 'numeric',
     minute: '2-digit',
   }).format(new Date(item.generatedAt));
-  return `${when} · ${EDITION[item.kind]}`;
+  return item.kind === 'weekly' ? `Weekly review, ${when}` : when;
 }
 
 // The Albatross section is an object, not the array/string the other sections
@@ -117,68 +92,6 @@ function asAlbatrossContext(value: unknown): AlbatrossDailyReportContext | null 
 
 function dailyReportThreadKey(account: string, threadId: string): string {
   return JSON.stringify([account, threadId]);
-}
-
-// The server merges the source ids of the edition into `services`.
-function servicesForReport(report: DailyReportPayload): BriefService[] {
-  return briefServicesFromIds(report.services?.length ? report.services : ['mail']);
-}
-
-function BriefFooter({ report }: { report: DailyReportPayload }) {
-  const services = servicesForReport(report);
-  return (
-    <footer className="relative mt-14 overflow-hidden py-10 text-center text-[var(--color-text-muted)] before:absolute before:left-1/2 before:top-0 before:h-px before:w-full before:max-w-3xl before:-translate-x-1/2 before:bg-gradient-to-r before:from-transparent before:via-[var(--color-border)] before:to-transparent after:absolute after:inset-x-0 after:bottom-0 after:h-1/2 after:bg-[radial-gradient(var(--color-border)_0.65px,transparent_0.65px)] after:bg-[length:10px_10px] after:opacity-35 after:[mask-image:linear-gradient(to_bottom,transparent,black)]">
-      <div className="relative z-10 mx-auto max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-3 font-display text-[clamp(0.72rem,1.18vw,1rem)] font-semibold leading-[1.25]">
-        <span>Made for you by</span> <span className="whitespace-nowrap text-[var(--color-text)]">Lab86</span>{' '}
-        <span>using your</span> <ServiceList services={services} />
-        <span>.</span>
-      </div>
-    </footer>
-  );
-}
-
-function ServiceList({ services }: { services: BriefService[] }) {
-  return (
-    <>
-      {services.map((service, index) => (
-        <span key={service.id}>
-          <span className="text-[var(--color-text-muted)]">
-            {index === 0
-              ? ''
-              : services.length === 2
-                ? ' and '
-                : index === services.length - 1
-                  ? ', and '
-                  : ', '}
-          </span>
-          <span className="inline-flex items-center gap-x-[0.14em] whitespace-nowrap text-[var(--color-text)]">
-            <ServiceLogo service={service} />
-            <span>{service.label}</span>
-          </span>
-        </span>
-      ))}
-    </>
-  );
-}
-
-function ServiceLogo({ service }: { service: BriefService }) {
-  const className = 'inline-block size-[0.88em] shrink-0 translate-y-[-0.04em]';
-  if (service.id === 'gmail') return <GmailLogo className={className} />;
-  if (service.id === 'outlook') return <ProviderLogo provider="microsoft" className={className} />;
-  if (service.id === 'icloud') return <ProviderLogo provider="icloud" className={className} />;
-  if (
-    service.id === 'github' ||
-    service.id === 'bitbucket' ||
-    service.id === 'jira' ||
-    service.id === 'confluence' ||
-    service.id === 'slack' ||
-    service.id === 'granola'
-  ) {
-    return <ConnectionLogo server={service.id} className={className} />;
-  }
-  if (service.id === 'calendar') return <CalendarDays className={className} />;
-  if (service.id === 'tasks') return <CheckCircle2 className={className} />;
-  return <Inbox className={className} />;
 }
 
 // Renders the agent-authored HTML artifact in a sandboxed iframe and bridges
@@ -258,16 +171,6 @@ if(d&&d.source==='lab86-host'&&d.type==='dismissed_tasks')hideDismissedTasks(d.c
 	try{payload=JSON.parse(el.getAttribute('data-payload')||'{}')||{};}catch(_){payload={};}
 	window.parent.postMessage({source:'lab86-daily-report',action:action,payload:payload},'*');
 	});
-	/* Height bridge. Embedded in Today the artifact flows in the page scroll, so
-	   the host has to be told how tall the document actually is. */
-	function reportHeight(){
-	var h=Math.max(document.documentElement.scrollHeight||0,document.body?document.body.scrollHeight:0);
-	if(h>0)window.parent.postMessage({source:'lab86-daily-report',action:'__height',payload:{height:h}},'*');
-	}
-	window.addEventListener('load',reportHeight);
-	window.addEventListener('resize',reportHeight);
-	if(window.ResizeObserver&&document.body)new ResizeObserver(reportHeight).observe(document.body);
-	setTimeout(reportHeight,300);
 	})();
 	</script>`;
 
@@ -302,34 +205,29 @@ function ReportArtifact({
   dismissedTaskIds,
   dismissedThreadRecords,
   onChanged,
-  autoHeight = false,
 }: {
   html: string;
   albatrossContext?: AlbatrossDailyReportContext | null;
   dismissedTaskIds: string[];
   dismissedThreadRecords: DailyReportThreadDismissalRecord[];
   onChanged?: () => void;
-  /** Grow to the artifact's own height instead of filling a fixed frame. */
-  autoHeight?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   // The srcdoc frame inherits the page CSP; its scripts need the page nonce.
   const frameNonce = useFrameNonce();
   const { appOrigin, storageUrl } = useBriefFrameCspOptions();
-  // The frame re-renders on each height message; the document passes stay done.
   const srcDoc = useMemo(
     () =>
       withFrameNonce(
         withReportArtifactRuntime(html, albatrossContext, {
-          launcherClearance: !autoHeight,
+          launcherClearance: true,
           frameCsp: { appOrigin, storageUrl },
         }),
         frameNonce,
       ),
-    [html, albatrossContext, autoHeight, frameNonce, appOrigin, storageUrl],
+    [html, albatrossContext, frameNonce, appOrigin, storageUrl],
   );
   const [artifactReady, setArtifactReady] = useState(false);
-  const [artifactHeight, setArtifactHeight] = useState<number | null>(null);
   const setSelectedThread = useClientStore((s) => s.setSelectedThread);
   const setThreadAccount = useClientStore((s) => s.setThreadAccount);
   const setPrimaryView = useClientStore((s) => s.setPrimaryView);
@@ -409,12 +307,6 @@ function ReportArtifact({
       if (!data || data.source !== 'lab86-daily-report') return;
       // Only trust messages from our own iframe document.
       if (frameRef.current && event.source !== frameRef.current.contentWindow) return;
-      // The height bridge changes nothing but this frame's own size, so it does
-      // not pass through the confirm gate below.
-      if (data.action === '__height') {
-        setArtifactHeight(artifactFrameHeight(data.payload?.height));
-        return;
-      }
       const payload = data.payload || {};
       const ack = (ok: boolean, error?: string) =>
         frameRef.current?.contentWindow?.postMessage(
@@ -648,8 +540,6 @@ function ReportArtifact({
     <iframe
       ref={frameRef}
       title="The Daily Brief"
-      // A frame that grows to its own height scrolls with the page, and the
-      // page leaves the room; a frame that fills the pane leaves it inside.
       srcDoc={srcDoc}
       aria-busy={!artifactReady}
       onLoad={() => {
@@ -661,11 +551,8 @@ function ReportArtifact({
       // artifact sandboxed from the app origin; allow-popups lets external
       // links open in a new tab.
       sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-      scrolling={autoHeight ? 'no' : undefined}
-      style={autoHeight ? { height: artifactHeight ?? DEFAULT_ARTIFACT_FRAME_HEIGHT } : undefined}
       className={cn(
-        'w-full border-0 bg-[var(--color-content)] transition-opacity duration-300',
-        autoHeight ? 'block overflow-hidden' : 'h-full',
+        'h-full w-full border-0 bg-[var(--color-content)] transition-opacity duration-300',
         artifactReady ? 'opacity-100' : 'opacity-0',
       )}
     />
@@ -683,18 +570,14 @@ const BRIEF_VORTEX_SOURCES: VortexSource[] = [
 
 // The "we're working on it" state: the shared context-vortex treatment —
 // context cards fly into a growing singularity until the brief springs out.
-function ReportGenerating({ pending }: { pending: BriefPendingEdition | null }) {
-  const stage = pending?.phase === 'composing' ? 'Designing the layout' : pending?.progress?.stage || null;
-  const progressCount = pending?.progress?.total
-    ? ` — ${Math.min(pending.progress.done, pending.progress.total)} of ${pending.progress.total}`
-    : '';
-  const subtitle = stage
-    ? `${stripEmoji(stage)}${progressCount}…`
-    : 'Reading the week’s mail, calendar, and tasks…';
-
+function ReportGenerating() {
   return (
     <div className="relative h-full min-h-[420px]">
-      <ContextVortex title="Composing your brief" subtitle={subtitle} sources={BRIEF_VORTEX_SOURCES} />
+      <ContextVortex
+        title="Composing your brief"
+        subtitle="This can take a few minutes. You can leave this page."
+        sources={BRIEF_VORTEX_SOURCES}
+      />
     </div>
   );
 }
@@ -778,15 +661,8 @@ function EditionPicker({
   );
 }
 
-export function DailyReport({
-  embedded = false,
-  onOpenLegacy,
-}: {
-  embedded?: boolean;
-  onOpenLegacy?: () => void;
-} = {}) {
+export function DailyReport() {
   const queryClient = useQueryClient();
-  const setPrimaryView = useClientStore((s) => s.setPrimaryView);
 
   // Browse history; the freshest edition shows by default (selectedId = null).
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -867,13 +743,8 @@ export function DailyReport({
 
   const artifactSource = report?.artifactSource ?? (report?.html ? 'ai' : null);
   const displayDocument = Boolean(report?.document && report.artifactSource === 'document-v2');
-  // Every edition says so when it describes an older day. Embedded in Today,
-  // the stamp in the section rule carries it; on its own page the note sits
-  // with the source line, in every format.
-  const now = Date.now();
-  const embeddedFreshness = briefFreshness(report?.generatedAt ?? null, now);
-  const stale = briefIsStale(report?.generatedAt ?? null, now);
-  const staleNote = embedded ? null : briefStaleNote(report?.generatedAt ?? null, now);
+  // An edition that describes an older day says so, in every format.
+  const staleNote = briefStaleNote(report?.generatedAt ?? null, Date.now());
   // The plain letter is the interim save while the full edition composes. If it
   // is still the final artifact, the full edition did not write.
   const composingLetter = artifactSource === 'deterministic' && pending?.reportId === report?._id;
@@ -984,55 +855,16 @@ export function DailyReport({
   }, [editionKey]);
 
   return (
-    <section className={cn('report-paper relative', embedded ? 'block' : 'flex h-full flex-col')}>
-      {/* Embedded, the brief is a layer of Today rather than a page. Today has
-          already said what day it is, so the brief states only who wrote it and
-          when, and offers to write a new one in place. */}
-      {embedded ? (
-        <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span aria-hidden className="h-px w-5 shrink-0 bg-[var(--color-border-strong)]" />
-          <h2 className="font-serif text-[15px] font-semibold">The brief</h2>
-          {/* The stamp is not decoration. This layer is generated, and the live
-              layer above it is not, so the page has to say which is which. */}
-          <p
-            className={cn(
-              'text-[12px]',
-              stale ? 'text-[var(--color-warning)]' : 'text-[var(--color-text-faint)]',
-            )}
-          >
-            {!report
-              ? 'Not written yet today.'
-              : stale
-                ? briefStaleNote(report.generatedAt ?? null, now)
-                : `${embeddedFreshness}, from your mail and calendar.`}
-          </p>
-          <span aria-hidden className="h-px flex-1 bg-[var(--color-border)]" />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => generate.mutate()}
-            className="shrink-0 text-[12px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-60"
-          >
-            {busy ? 'Writing…' : report ? 'Write it again' : "Write today's brief"}
-          </button>
-        </div>
-      ) : null}
-
-      {!embedded && !selectedId && liveLayer && (displayArtifact || showVortex) && <AgentReviewLink />}
+    <section className="report-paper relative flex h-full flex-col">
+      {!selectedId && liveLayer && (displayArtifact || showVortex) && <AgentReviewLink />}
       {retrying && !busy ? (
-        <p
-          role="status"
-          className={cn('text-[12px] text-[var(--color-text-muted)]', !embedded && 'px-5 pt-3')}
-        >
+        <p role="status" className="px-5 pt-3 text-[12px] text-[var(--color-text-muted)]">
           {BRIEF_RETRY_NOTE}
         </p>
       ) : null}
 
       {reportQuery.data?.failedNewer && !retrying && !busy && !selectedId ? (
-        <p
-          role="status"
-          className={cn('text-[12px] text-[var(--color-text-muted)]', !embedded && 'px-5 pt-3')}
-        >
+        <p role="status" className="px-5 pt-3 text-[12px] text-[var(--color-text-muted)]">
           {BRIEF_LAST_EDITION_FAILED_NOTE}
         </p>
       ) : null}
@@ -1042,87 +874,22 @@ export function DailyReport({
           toolbar. */}
       {/* While the first read loads, the skeleton holds the shape of the letter,
           which has no app header. */}
-      {!embedded && !displayArtifact && !showsLetter && !(reportQuery.isLoading && !report) ? (
+      {!displayArtifact && !showsLetter && !(reportQuery.isLoading && !report) ? (
         <header className="@container border-b border-[var(--color-border)] px-5 py-4">
-          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-            <div className="min-w-0">
-              <h1 className="font-serif text-[clamp(22px,6cqi,30px)] font-semibold italic leading-none tracking-tight text-[var(--color-text)]">
-                The Daily Brief
-              </h1>
-              <p className="mt-2 font-serif text-[11px] text-[var(--color-text-muted)]">
-                {report ? formatDateline(report) : 'From your mail and calendar'}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {showPicker ? (
-                <EditionPicker
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                  report={report}
-                  pendingReportId={pending?.reportId ?? null}
-                  latestLabel="Latest edition"
-                  triggerClassName="max-w-[180px] rounded-md border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                />
-              ) : null}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setPrimaryView('mail')}
-                aria-label="Open inbox"
-                title="Inbox"
-                className="text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-              >
-                {/* Icon when narrow, the word when wide: never an icon before text. */}
-                <Inbox className="size-3.5 @[360px]:hidden" />
-                <span className="hidden @[360px]:inline">Inbox</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy}
-                onClick={() => generate.mutate()}
-                aria-label="Write a new brief"
-                title="Write"
-              >
-                {busy ? (
-                  <Ring className="size-3 @[360px]:hidden" />
-                ) : (
-                  <RefreshCw className="size-3 @[360px]:hidden" />
-                )}
-                <span className="hidden @[360px]:inline">{busy ? 'Writing…' : 'Write'}</span>
-              </Button>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h1 className="font-serif text-[clamp(22px,6cqi,30px)] font-semibold italic leading-none tracking-tight text-[var(--color-text)]">
+              The Daily Brief
+            </h1>
+            <Button type="button" size="sm" disabled={busy} onClick={() => generate.mutate()}>
+              {busy ? 'Writing…' : 'Write a brief'}
+            </Button>
           </div>
-          {busy ? (
-            <div className="mt-3 space-y-2">
-              <p className="text-[12px] text-[var(--color-accent)]">
-                {pending?.phase === 'composing'
-                  ? 'Writing your brief…'
-                  : pending?.progress
-                    ? `${pending.progress.stage}${pending.progress.total ? ` — ${Math.min(pending.progress.done, pending.progress.total)} of ${pending.progress.total}` : ''}…`
-                    : 'Reading your mail, tasks, and calendar to write today’s brief…'}
-              </p>
-              <div className="h-1.5 overflow-hidden rounded-full bg-[var(--color-bg-muted)]">
-                <div
-                  className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
-                  style={{
-                    width: `${
-                      pending?.progress?.total
-                        ? Math.max(6, Math.min(100, (pending.progress.done / pending.progress.total) * 100))
-                        : 12
-                    }%`,
-                  }}
-                />
-              </div>
-            </div>
-          ) : null}
         </header>
       ) : null}
 
-      {/* Floating toolbar for the letter and the artifact view — fades until
-          hovered. Embedded, the same controls read as the section rule above. */}
-      {!embedded && (displayArtifact || showsLetter) ? (
+      {/* Floating toolbar for the letter and the artifact view: it fades until
+          the pointer or the keyboard is on it. */}
+      {displayArtifact || showsLetter ? (
         <div className="group absolute right-4 top-4 z-20 flex items-center gap-1 rounded-ui border border-[var(--color-border)] bg-[var(--color-bg)]/70 px-1.5 py-1 opacity-40 shadow-[var(--shadow-soft)] backdrop-blur transition-opacity hover:opacity-100 focus-within:opacity-100">
           {showPicker ? (
             <EditionPicker
@@ -1134,15 +901,6 @@ export function DailyReport({
               triggerClassName="h-7 max-w-[150px] rounded-ui border-0 bg-transparent text-[11px] text-[var(--color-text-muted)] shadow-none hover:text-[var(--color-text)]"
             />
           ) : null}
-          <button
-            type="button"
-            onClick={() => setPrimaryView('mail')}
-            aria-label="Open inbox"
-            title="Inbox"
-            className="grid size-7 place-items-center rounded-ui text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-          >
-            <Inbox className="size-3.5" />
-          </button>
           <button
             type="button"
             disabled={busy}
@@ -1158,12 +916,10 @@ export function DailyReport({
 
       <div
         className={cn(
-          embedded ? 'block' : 'min-h-0 flex-1',
+          'min-h-0 flex-1',
           displayArtifact || showsLetter || showVortex || (reportQuery.isLoading && !report)
-            ? embedded
-              ? ''
-              : 'overflow-hidden'
-            : cn('@container', embedded ? 'py-1' : 'scrollable assistant-launcher-clearance px-5 pt-5'),
+            ? 'overflow-hidden'
+            : '@container scrollable assistant-launcher-clearance px-5 pt-5',
         )}
       >
         {!selectedId &&
@@ -1188,7 +944,7 @@ export function DailyReport({
             </Button>
           </div>
         ) : reportQuery.isLoading && !report ? (
-          <BriefSkeleton masthead={!embedded} />
+          <BriefSkeleton masthead />
         ) : showVortex || showsLetter || (displayArtifact && report?.html) ? (
           // The vortex shows only with nothing to read; when the first brief
           // lands, the vortex collapses and the letter springs out of it.
@@ -1196,11 +952,11 @@ export function DailyReport({
             {showVortex ? (
               <motion.div
                 key="vortex"
-                className={embedded ? undefined : 'h-full'}
+                className="h-full"
                 exit={{ opacity: 0, scale: 1.05 }}
                 transition={{ duration: 0.25, ease: 'easeIn' }}
               >
-                <ReportGenerating pending={pending} />
+                <ReportGenerating />
               </motion.div>
             ) : report && (displayDocument || fallbackLetter) ? (
               // One canvas across a swap: the plain letter, the full edition, and
@@ -1209,7 +965,7 @@ export function DailyReport({
               <motion.div
                 key="letter"
                 ref={letterRef}
-                className={embedded ? undefined : 'h-full'}
+                className="h-full"
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.28, ease: 'easeOut' }}
@@ -1223,10 +979,7 @@ export function DailyReport({
                     liveSections={!selectedId}
                     composing={displayDocument && report.artifactStatus === 'composing'}
                     onChanged={invalidate}
-                    // Today already carries the dateline masthead. A second one
-                    // on the same scroll would say the date twice.
-                    masthead={!embedded}
-                    embedded={embedded}
+                    masthead
                     noiseCount={noiseCount}
                     belowMasthead={
                       selectedId || livePage ? null : (
@@ -1268,7 +1021,7 @@ export function DailyReport({
                           ) : null}
                           {!displayDocument && report.errors?.length ? (
                             <p className="mx-auto mt-3 max-w-[620px] text-[11px] text-[var(--color-danger)]">
-                              Some sources failed: {report.errors.join('; ')}
+                              Some of your mail or tools could not be read for this brief.
                             </p>
                           ) : null}
                           {!selectedId &&
@@ -1284,32 +1037,16 @@ export function DailyReport({
                             total={report.stats?.overflow}
                             onOpen={openBacklogThread}
                           />
-                          {embedded ? null : <BriefFooter report={report} />}
                         </>
                       )
                     }
                   />
                 </TodayWorthKnowing.Provider>
               </motion.div>
-            ) : embedded && report?.html ? (
-              // An edition from before the current format carries its own
-              // full-bleed cover inside its HTML. Inlined under Today's plate
-              // that is two mastheads and two dates on one page, so an old
-              // edition is offered rather than unrolled.
-              <motion.div key="artifact-legacy" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-4 py-3">
-                  <p className="text-[12.5px] text-[var(--color-text-muted)]">
-                    This edition was written in the older format, with a cover of its own.
-                  </p>
-                  <Button type="button" size="sm" variant="outline" onClick={onOpenLegacy}>
-                    Open it
-                  </Button>
-                </div>
-              </motion.div>
             ) : report?.html ? (
               <motion.div
                 key="artifact"
-                className={embedded ? undefined : 'flex h-full flex-col'}
+                className="flex h-full flex-col"
                 initial={{ opacity: 0, scale: 0.92 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ type: 'spring', stiffness: 190, damping: 22, mass: 0.9 }}
@@ -1327,37 +1064,24 @@ export function DailyReport({
                     className="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-content)] px-5 pb-2.5 pt-[3.75rem] sm:pr-64 sm:pt-2.5"
                   />
                 )}
-                <div className={embedded ? undefined : 'min-h-0 flex-1'}>
+                <div className="min-h-0 flex-1">
                   <ReportArtifact
                     html={report.html}
                     albatrossContext={asAlbatrossContext(report.sections.albatross)}
                     dismissedTaskIds={dismissedTaskIds}
                     dismissedThreadRecords={dismissedThreadRecords}
                     onChanged={invalidate}
-                    autoHeight={embedded}
                   />
                 </div>
               </motion.div>
             ) : (
-              <ReportGenerating pending={pending} />
+              <ReportGenerating />
             )}
           </AnimatePresence>
-        ) : embedded ? (
-          // Embedded, a missing brief thins the page. It never replaces the
-          // live day above it with a full-height empty state.
-          <p className="text-[12.5px] text-[var(--color-text-muted)]">
-            Albatross writes this each morning from your mail and calendar. There is no edition for today yet.
-          </p>
         ) : (
           <Empty className="grid h-full place-items-center px-6 py-12 text-center">
             <EmptyHeader>
-              <EmptyMedia>
-                <Newspaper className="h-4 w-4 text-[var(--color-text-faint)]" />
-              </EmptyMedia>
-              <EmptyTitle className="font-serif text-[18px] italic">No edition yet</EmptyTitle>
-              <EmptyDescription>
-                Press Write to get today&apos;s brief. The morning run files here each day.
-              </EmptyDescription>
+              <EmptyTitle className="font-serif text-[18px] italic">No brief yet</EmptyTitle>
             </EmptyHeader>
             {/* With no edition, the source line still says when a source is broken. */}
             <BriefSourceLine className="mt-3 max-w-md" />

@@ -67,13 +67,7 @@ export function TeachAreas() {
   return (
     <div className="space-y-8">
       <section>
-        <div className="mb-4">
-          <h2 className="text-[16px] font-semibold tracking-tight">Areas</h2>
-          <p className="mt-0.5 text-[12.5px] text-[var(--color-text-muted)]">
-            The parts of your life Albatross keeps coherent. This is the same Albatross conversation, scoped
-            to shaping your Areas and grounded in your actual mail.
-          </p>
-        </div>
+        <h2 className="mb-5 text-[17px] font-semibold tracking-tight">Areas</h2>
         <TeachChat />
       </section>
       <AreaManagementList />

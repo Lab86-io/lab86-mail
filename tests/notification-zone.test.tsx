@@ -72,7 +72,7 @@ describe('mail alerts', () => {
   afterEach(() => fetchSpy.mockReset());
   afterAll(() => fetchSpy.mockRestore());
 
-  test('quiet hours are labeled with the notification zone, not the default', () => {
+  test('the page never shows the default zone: the time zone row above has the only one', () => {
     const query = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     query.setQueryData(MAIL_PUSH_QUERY_KEY, settings);
     const html = renderToStaticMarkup(
@@ -80,8 +80,8 @@ describe('mail alerts', () => {
         <MailAlertsSettings timezone="America/New_York" />
       </QueryClientProvider>,
     );
-    expect(html).toContain('Hours use your notification time zone (America/New York).');
-    expect(html).not.toContain('(UTC)');
+    expect(html).toContain('Quiet hours');
+    expect(html).not.toContain('UTC');
   });
 
   test('a save sends the notification zone', async () => {

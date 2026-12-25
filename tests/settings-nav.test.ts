@@ -1,24 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import {
   SETTINGS_GROUPS,
-  SETTINGS_TAB_META,
+  SETTINGS_TAB_GROUP,
   settingsNavGroups,
   settingsTabScrollLeft,
 } from '../lib/albatross/settings-nav';
 import { SETTINGS_TABS } from '../lib/albatross/teach-ui';
 
 describe('settings navigation groups', () => {
-  test('every tab sits in exactly one group with a short description', () => {
+  test('every tab sits in exactly one group, and its label is the only text', () => {
     const groups = settingsNavGroups();
     const placed = groups.flatMap((group) => group.items.map((item) => item.id));
     expect(placed.sort()).toEqual(SETTINGS_TABS.map((tab) => tab.id).sort());
     expect(new Set(placed).size).toBe(placed.length);
     for (const tab of SETTINGS_TABS) {
-      const meta = SETTINGS_TAB_META[tab.id];
-      expect(SETTINGS_GROUPS.some((group) => group.id === meta.group)).toBe(true);
-      expect(meta.description.length).toBeGreaterThan(8);
-      expect(meta.description.length).toBeLessThan(60);
-      expect(meta.description.endsWith('.')).toBe(true);
+      expect(SETTINGS_GROUPS.some((group) => group.id === SETTINGS_TAB_GROUP[tab.id])).toBe(true);
+    }
+    for (const item of groups.flatMap((group) => group.items)) {
+      expect(Object.keys(item)).toEqual(['id', 'label']);
     }
   });
 

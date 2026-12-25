@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog';
 
 export const CAPABILITIES_TITLE = 'What Albatross can do';
-export const CAPABILITIES_BLURB = 'Choose one to start it. Albatross asks you before it sends anything.';
+const CAPABILITIES_BLURB = 'Choose one to start it. Albatross asks you before it sends anything.';
 
 /** One line to mount: a text button that opens the list. */
 export function WhatAlbatrossCanDo({ className }: { className?: string }) {

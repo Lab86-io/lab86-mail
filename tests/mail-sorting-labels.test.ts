@@ -14,8 +14,8 @@ test('the reader names the purpose in plain words, not internal values', () => {
   expect(mailSortingLine({ purpose: 'something-new' })).toBe('Classification · Unclear · Classified');
 });
 
-test('the settings tab uses the Classification name and the reader shows no raw purpose', () => {
-  expect(SETTINGS_TABS.find((tab) => tab.id === 'jev')?.label).toBe('Classification');
+test('the settings tab says what it does and the reader shows no raw purpose', () => {
+  expect(SETTINGS_TABS.find((tab) => tab.id === 'jev')?.label).toBe('Mail sorting');
   const reader = readFileSync(path.join(process.cwd(), 'components/thread/JevMailDetails.tsx'), 'utf8');
   expect(reader).toContain('mailSortingLine(');
   expect(reader).not.toMatch(/\{assessment\.purpose\}/);
