@@ -69,6 +69,7 @@ describe('drafts and scroll per thread', () => {
     const original = globalThis.localStorage;
     Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,
+      writable: true,
       value: { setItem: (key: string) => writes.push(key), getItem: () => null, removeItem: () => undefined },
     });
     try {
@@ -76,7 +77,12 @@ describe('drafts and scroll per thread', () => {
       setThreadDraft('w2', 'Use the Monday class');
       setThreadDraft('w2', '');
     } finally {
-      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: original });
+      // Writable, so that a later test file can put its own page in place.
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        writable: true,
+        value: original,
+      });
     }
     expect(writes).toEqual([]);
     expect([...threadDraftWorkIds()]).toEqual(['w1']);

@@ -278,4 +278,14 @@ describe('the empty Ask screen', () => {
     expect(rows).toHaveLength(4);
     expect(suggestCapabilities(rows, 0)).toEqual([]);
   });
+
+  test('fills up to the limit when the rows have fewer kinds than the limit', () => {
+    const ready = rankCapabilities(signals({ connected: ['mailbox'] })).filter((row) => row.state === 'ready');
+    const [lead] = ready;
+    const same = ready.filter((row) => row.group === lead.group);
+    const other = ready.find((row) => row.group !== lead.group);
+    expect(same.length).toBeGreaterThan(1);
+    const rows = other ? [...same, other] : same;
+    expect(suggestCapabilities(rows, 3)).toHaveLength(Math.min(3, rows.length));
+  });
 });

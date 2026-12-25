@@ -92,7 +92,8 @@ export function suggestCapabilities(ranked: readonly RankedCapability[], limit =
     groups.add(row.group);
     return true;
   });
-  const chosen = new Set([...first, ...ready].slice(0, Math.max(0, limit)));
+  // The set drops the second copy of a row before the cut, so the limit fills up.
+  const chosen = new Set([...new Set([...first, ...ready])].slice(0, Math.max(0, limit)));
   // Rows about the user's own items stay in front of general ones.
   return ready.filter((row) => chosen.has(row));
 }
