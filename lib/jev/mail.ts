@@ -307,7 +307,10 @@ export function assessmentFromResponse(
     const index = /^m(\d+)$/.exec(choice)?.[1];
     const message = index === undefined ? undefined : input.messages[Number(index)];
     if (!message) return undefined;
-    return { messageId: message.id, text: truncateText(message.body || message.subject, 2400) };
+    return {
+      evidence: { messageId: message.id, text: truncateText(message.body || message.subject, 2400) },
+      weak: answer.choice === 'none' || answer.confidence < limits.evidenceConfidence,
+    };
   };
   const obligations: JevAssessment['obligations'] = [];
   let changeEvidence: JevAssessment['changeEvidence'];
@@ -315,15 +318,23 @@ export function assessmentFromResponse(
     const answer = response.answers[key];
     if (answer?.type !== 'noul') throw new Error('Missing probability answer.');
     probabilities[key] = answer.noul;
-    const evidence = evidenceFor(key);
+    const found = evidenceFor(key);
+    const evidence = found?.evidence;
     if (
       (answer.noul > limits.noulLow && answer.noul < limits.noulHigh) ||
       (answer.noul >= limits.noulHigh && !evidence)
     )
       uncertain = true;
     if (answer.noul < limits.noulHigh || !evidence) continue;
-    if (key === 'change') changeEvidence = evidence;
-    else obligations.push({ kind: key, evidence, probability: answer.noul });
+    if (key !== 'change')
+      obligations.push({
+        kind: key,
+        evidence,
+        probability: answer.noul,
+        ...(found.weak ? { weakEvidence: true } : {}),
+      });
+    // A change can push at the highest level, so it keeps the bar.
+    else if (!found.weak) changeEvidence = evidence;
   }
   // `routine_notice` is optional: a response without it stores no value.
   const routine = response.answers[ROUTINE_NOTICE_QUESTION];

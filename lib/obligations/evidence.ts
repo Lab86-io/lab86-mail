@@ -31,7 +31,7 @@ const LIMIT =
   '(?:by|before|until|till|due(?: on| by)?|no later than|not later than|deadline(?: is| of)?:?|(?:closes?|ends?|expires?)(?: on)?)';
 /** A clock between the limit and the day: "before 11:00 today", "by 3 PM on Friday". */
 const CLOCK =
-  '(?:noon|midday|\\d{1,2}(?::\\d{2})?\\s*(?:[ap]\\.?m\\.?)?)(?:\\s*\\(?(?:(?:[pmce][sd]?|ces?|gm|bs|is|js|aes)t|utc|(?:pacific|mountain|central|eastern|[a-z]+) time)\\)?)?';
+  '(?:noon|midday|\\d{1,2}(?::\\d{2})?\\s*(?:[ap]\\.?m\\.?)?)(?:\\s*\\(?(?:(?:[pmce][sd]?|ces?|gm|bs|is|js|aes)t|(?:utc|gmt)(?:\\s?[+-]\\d{1,2}(?::?\\d{2})?)?|(?:pacific|mountain|central|eastern|[a-z]+) time)\\)?)?';
 /** ", 2027" after a day. */
 const YEAR = '(?:,?\\s+(20\\d{2})\\b)?';
 const LIMIT_AT = `${LIMIT}(?:\\s+${CLOCK},?(?:\\s+on)?)?`;
@@ -290,6 +290,8 @@ const NAMED_ZONES: Array<[RegExp, string]> = [
   [/^BST$/i, 'Europe/London'],
   [/^(?:CET|CEST)$/i, 'Europe/Paris'],
 ];
+/** "UTC+2", "GMT -5:30". */
+const OFFSET_AFTER = /^\s*\(?(?:UTC|GMT)\s?([+-])(\d{1,2})(?::?([0-5]\d))?(?!\d)\)?/;
 /** "PT", "Pacific time", "(CET)", "London time", "our time". "Your time" is the time of the reader. */
 const ZONE_AFTER =
   /^\s*\(?(?:((?:[A-Z]{1,4}T|UTC)(?![\p{L}])|(?:[Pp]acific|[Mm]ountain|[Cc]entral|[Ee]astern)(?=\s+(?:standard |daylight )?time\b|\s*(?:[.,;!?)]|$)))(?:\s+(?:standard |daylight )?time\b)?|((?:\p{Lu}[\p{L}]+\s){1,2}|(?:our|my|their|local)\s)time\b)/u;
@@ -301,6 +303,8 @@ interface Clock {
   unclear?: boolean;
   /** The zone that the words name, or null for a zone that this file does not know. */
   zone?: string | null;
+  /** "+02:00", from "5 PM UTC+2". */
+  offset?: string;
 }
 
 /**
@@ -315,10 +319,16 @@ function clockIn(words: string): Clock | undefined {
       sentence,
     );
   if (!match) return undefined;
-  const after = ZONE_AFTER.exec(sentence.slice(match.index + match[0].length));
-  const place = after
-    ? { zone: NAMED_ZONES.find(([name]) => name.test(after[1] ?? ''))?.[1] ?? null }
-    : undefined;
+  const rest = sentence.slice(match.index + match[0].length);
+  const shift = OFFSET_AFTER.exec(rest);
+  const after = shift ?? ZONE_AFTER.exec(rest);
+  const place = shift
+    ? Number(shift[2]) <= 14
+      ? { offset: `${shift[1]}${shift[2].padStart(2, '0')}:${shift[3] ?? '00'}` }
+      : { zone: null }
+    : after
+      ? { zone: NAMED_ZONES.find(([name]) => name.test(after[1] ?? ''))?.[1] ?? null }
+      : undefined;
   const text = match[0] + (after?.[0] ?? '');
   if (match[1]) return { time: '12:00', text, ...place };
   const hour = Number(match[2]);
@@ -344,7 +354,7 @@ function clockIn(words: string): Clock | undefined {
  */
 function momentOf(day: string, clock: Clock, zone: string, now: number) {
   if (clock.zone === null) return undefined;
-  const at = parseIsoInTimezone(`${day}T${clock.time}:00`, clock.zone ?? zone, 'due');
+  const at = parseIsoInTimezone(`${day}T${clock.time}:00${clock.offset ?? ''}`, clock.zone ?? zone, 'due');
   if (!clock.unclear) return at;
   return day === localDay(now, zone) && at <= now ? at + 12 * 3_600_000 : undefined;
 }
@@ -406,6 +416,9 @@ export function dueFromSentences(
 ): DueReading | undefined {
   const zone = usableZone(timezone);
   const reference = localDate(now, zone);
+  // "I'll send it by Friday" is the plan of the writer. In "reply by Friday and I'll send it", the limit stands first.
+  const forReader = ({ sentence, text }: { sentence: string; text: string }) =>
+    !WRITER_DOES.test(sentence.slice(0, Math.max(0, sentence.indexOf(text))));
   const only = (list: Array<Found & { sentence: string }>) => {
     const days = new Set(list.map((entry) => entry.day));
     const best = list.find((entry) => entry.at !== undefined) ?? list[0];
@@ -418,12 +431,10 @@ export function dueFromSentences(
     const today = days.length ? undefined : sameDay(sentence, zone, now);
     return [...days, ...(today ? [today] : [])].map((entry) => ({ ...entry, sentence }));
   };
-  const asked = ask ? read(ask) : [];
+  // The ask can be a promise ("I'll send it by Friday"). With a question in the same sentence, the plan is not the ask.
+  const asked = (ask ? read(ask) : []).filter((entry) => !ask?.includes('?') || forReader(entry));
   const askedLimit = asked.filter((entry) => entry.limit || NEAR_DAY.test(entry.text));
   if (askedLimit.length) return only(askedLimit);
-  // "I'll send it by Friday" is the plan of the writer. In "reply by Friday and I'll send it", the limit stands first.
-  const forReader = ({ sentence, text }: { sentence: string; text: string }) =>
-    !WRITER_DOES.test(sentence.slice(0, Math.max(0, sentence.indexOf(text))));
   const limits = sentences.flatMap(read).filter((entry) => entry.limit && forReader(entry));
   return only(limits.length ? limits : asked);
 }

@@ -136,8 +136,10 @@ export function countSignal(
   now: number,
 ): Readonly<Record<string, SenderSignals>> {
   const row = signals[key] ?? { at: now };
-  // One tap on a row of five notices closes five items. That is one answer about the sender.
-  if (by === 1 && (row[kind] ?? 0) > 0 && now - row.at < SAME_TAP_MS) return signals;
+  // One Not mine on a row of five notices closes five items, and that is one
+  // answer about the sender. Two quick answers can count as one: the rules then
+  // wait for one more before they hide a sender. For Done only "any" counts.
+  if (by === 1 && kind !== 'handled' && (row[kind] ?? 0) > 0 && now - row.at < SAME_TAP_MS) return signals;
   const next = { ...signals, [key]: { ...row, [kind]: Math.max(0, (row[kind] ?? 0) + by), at: now } };
   return Object.fromEntries(
     Object.entries(next)
@@ -271,8 +273,9 @@ export function eventForLimit(
     .find((event) => {
       if (event.startAt <= now || event.startAt > item.at + 8 * DAY_MS) return false;
       if (day && ymd(localDate(event.startAt, zone)) !== day) return false;
-      const title = event.title.toLowerCase();
-      if (named.length) return named.every((word) => title.includes(word));
+      // Whole words: "the board call" is not the "Onboarding" call.
+      const title = new Set(event.title.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+      if (named.length) return named.every((word) => title.has(word) || title.has(`${word}s`));
       return Boolean(item.askerAddress && event.people.includes(item.askerAddress.toLowerCase()));
     });
 }
@@ -374,13 +377,14 @@ function judge(
         now,
         input.timezone,
       );
-    if (limitEvent) due = { at: limitEvent.startAt, wholeDay: false, fact: eventFact(view, limitEvent) };
-    else if (view.dueAt !== undefined && evidence.dueField)
+    // The due date field of a tracker is a fact, so the words of the issue do not change it.
+    if (view.dueAt !== undefined && evidence.dueField)
       due = {
         at: view.dueAt,
         wholeDay: true,
         fact: stateFact(view, `Due date in ${OBLIGATION_SOURCE_LABELS[view.source]}`, view.dueAt),
       };
+    else if (limitEvent) due = { at: limitEvent.startAt, wholeDay: false, fact: eventFact(view, limitEvent) };
     else if (view.dueAt !== undefined && evidence.dueText)
       due = {
         at: view.dueAt,
@@ -412,7 +416,8 @@ function judge(
       : undefined;
 
   const key = senderSignalKey(view);
-  const signal = key ? input.signals[key] : undefined;
+  const saved = key ? input.signals[key] : undefined;
+  const signal = saved && now - saved.at < SIGNAL_MAX_AGE_MS ? saved : undefined;
   const handled = signal?.handled ?? 0;
   const passedOver =
     handled === 0 &&
@@ -488,12 +493,12 @@ function pressureOf(judged: Judged, days: Days): number {
     else if (distance === 0) {
       const timed = Boolean(judged.due && !judged.due.wholeDay);
       const hours = timed ? (dueAt - now) / HOUR_MS : 10;
-      // On one day the clock decides, and the weight only splits a tie.
-      pressure = 0.15 + hours / 48 + weight * (timed ? 0.1 : 0.3) + answer;
+      // On one day the clock decides, and the weight only splits a tie: it is less than one minute.
+      pressure = 0.15 + hours / 48 + weight * (timed ? 0.001 : 0.3) + answer;
     } else {
       // On a later day the clock decides too. A limit without a time is the end of the work day.
       const hour = judged.due && !judged.due.wholeDay ? hourOf(dueAt, days.zone) : 17;
-      pressure = distance + hour / 48 + weight * 0.1;
+      pressure = distance + hour / 48 + weight * 0.001;
     }
   } else if (view.kind === 'change') {
     pressure = !evidence.problem && view.pushLevel === 'none' ? 8 : evidence.problem === 'booking' ? 2 : 0.9;
@@ -506,7 +511,8 @@ function pressureOf(judged: Judged, days: Days): number {
     if (view.due === 'today') pressure = Math.min(pressure, age < 1 ? 0.5 : 2.5);
     else if (view.due === 'soon') pressure = Math.min(pressure, Math.max(1, 2.5 - age));
   }
-  if (judged.meeting && view.kind === 'reply') pressure = Math.min(pressure, 0.6);
+  // The user can answer in the meeting. What has a near date still leads.
+  if (judged.meeting && view.kind === 'reply') pressure = Math.min(pressure, 3.5);
   return pressure;
 }
 
@@ -534,8 +540,13 @@ function shared(a: Set<string>, b: Set<string>) {
   return [...a].filter((word) => b.has(word)).length;
 }
 
+/** A link to one issue or one pull request. */
+const WORK_URL = /^url:.*\/(?:pull|pull-requests|merge_requests|issues|browse)\/[\w-]+/;
+
 /** What an item is, and what its text names. */
 interface MatterNames {
+  /** The piece of work that this item is, by its kind. A row holds at most one of each. */
+  task?: { kind: 'issue' | 'pull' | 'event'; id: string };
   /** Two items with one of these are the same item, or notices of one sender. */
   own: string[];
   /** The names that other items can point to. */
@@ -550,6 +561,14 @@ function matterNames(
   ownUrls: ReadonlySet<string>,
 ): MatterNames {
   if (view.kind === 'code') return { own: [], known: [], named: [] };
+  const task: MatterNames['task'] =
+    view.source === 'atlassian'
+      ? { kind: 'issue', id: view.sourceKey }
+      : view.source === 'github' || view.source === 'bitbucket'
+        ? { kind: 'pull', id: view.sourceKey }
+        : view.source === 'calendar'
+          ? { kind: 'event', id: view.url ?? view.sourceKey }
+          : undefined;
   const own = view.source === 'calendar' ? [] : [`source:${view.sourceKey}`];
   const known: string[] = [];
   const domain = view.askerAddress?.split('@')[1]?.toLowerCase() ?? '';
@@ -565,9 +584,15 @@ function matterNames(
   if (pull && pulls.get(pull) === 1) own.push(`pr:${pull}`);
   // Two events can have one title, so a title is a name to point to and no identity.
   if (view.kind === 'rsvp' && view.sourceLabel) known.push(`event:${view.sourceLabel.toLowerCase()}`);
-  const named = (evidence.refs ?? []).flatMap((ref) => {
+  const refs = (evidence.refs ?? []).filter((ref) => !NOT_A_KEY.test(ref));
+  // A message about two issues is about neither of them alone, also when only one is open.
+  const several = ['key:', 'pr:', 'event:'].some(
+    (kind) => refs.filter((ref) => ref.startsWith(kind)).length > 1,
+  );
+  const works = refs.filter((ref) => WORK_URL.test(ref)).length;
+  const named = (!task && (several || works > 1) ? [] : refs).flatMap((ref) => {
     // An issue that names another issue is still its own work, and so is a pull request.
-    if (ref.startsWith('key:')) return issue || NOT_A_KEY.test(ref) ? [] : [ref];
+    if (ref.startsWith('key:')) return issue ? [] : [ref];
     if (ref.startsWith('pr:')) return pull || pulls.get(ref.slice(3)) !== 1 ? [] : [ref];
     // A link joins only to the item that it opens, never to another mention.
     if (ref.startsWith('url:')) return ownUrls.has(ref.slice(4)) ? [ref] : [];
@@ -575,7 +600,12 @@ function matterNames(
     // An invoice or order number means something only at its own company.
     return domain ? [`${ref}@${domain}`] : [];
   });
-  return { own, known: [...own, ...known], named: named.filter((ref) => !own.includes(ref)) };
+  return {
+    ...(task ? { task } : {}),
+    own,
+    known: [...own, ...known],
+    named: named.filter((ref) => !own.includes(ref)),
+  };
 }
 
 /** Words that each message can hold, so two messages that share them are not about one thing. */
@@ -593,6 +623,17 @@ function namingWords(text: string): Set<string> {
 const POINTS_TO_MAIL =
   /\b(?:e-?mailed you|(?:sent|send|dropped) you (?:an?|the) (?:e-?mail|mail|note)|(?:my|the|an?) (?:e-?mail|mail) (?:about|on|re)\b|in your inbox)/i;
 const POINTER_WINDOW_MS = 2 * DAY_MS;
+
+/** True when two texts name different issues, pull requests, or numbers of one kind. */
+function otherMatter(a: readonly string[] = [], b: readonly string[] = []) {
+  const kindOf = (ref: string) => ref.slice(0, ref.indexOf(':'));
+  const named = (refs: readonly string[]) =>
+    refs.filter((ref) => kindOf(ref) !== 'url' && !NOT_A_KEY.test(ref));
+  return named(a).some((ref) => {
+    const same = named(b).filter((entry) => kindOf(entry) === kindOf(ref));
+    return same.length > 0 && !same.includes(ref);
+  });
+}
 
 /** The item that a chat message is about, or -1. The person must be the same, and the words must agree. */
 function pointsTo(judged: Judged, all: readonly Judged[]): number {
@@ -638,9 +679,6 @@ function groupMatters(all: Judged[]): Judged[][] {
     while (parent[at] !== at) at = parent[at] = parent[parent[at]];
     return at;
   };
-  const join = (index: number, other: number) => {
-    parent[find(index)] = find(other);
-  };
   const pulls = new Map<string, number>();
   for (const { view } of all) {
     const number = pullNumber(view);
@@ -648,6 +686,17 @@ function groupMatters(all: Judged[]): Judged[][] {
   }
   const ownUrls = new Set(all.flatMap(({ view }) => (view.url ? [view.url] : [])));
   const names = all.map((judged) => matterNames(judged, pulls, ownUrls));
+  // Done closes the whole row, so no chain of names puts two issues, two pull
+  // requests, or two events in one row.
+  const tasks = new Map(names.map(({ task }, index) => [index, task ? { [task.kind]: task.id } : {}]));
+  const join = (index: number, other: number) => {
+    const [from, to] = [find(index), find(other)];
+    if (from === to) return;
+    const [a, b] = [tasks.get(from) as Record<string, string>, tasks.get(to) as Record<string, string>];
+    if (Object.keys(a).some((kind) => b[kind] !== undefined && b[kind] !== a[kind])) return;
+    parent[from] = to;
+    tasks.set(to, { ...a, ...b });
+  };
   const byOwn = new Map<string, number>();
   const known = new Map<string, number[]>();
   names.forEach((entry, index) => {
@@ -716,7 +765,7 @@ function groupMatters(all: Judged[]): Judged[][] {
   // A chat message about a mail or a document of the same person is one matter with it.
   all.forEach((judged, index) => {
     const target = pointsTo(judged, all);
-    if (target < 0) return;
+    if (target < 0 || otherMatter(judged.evidence.refs, all[target].evidence.refs)) return;
     // The mail leads the message about it. The person who asks leads the document.
     (all[target].view.source === 'mail' ? judged : all[target]).pointer = true;
     join(index, target);
@@ -823,6 +872,9 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   if (lead.meeting)
     add(`You meet ${view.asker} ${moment(lead.meeting.startAt, days)}.`, eventFact(view, lead.meeting));
   if (reasons.length) return reasons;
+  // "Please reply YES to hold the slot" does not say which slot. The subject of the mail does.
+  const line = namingWords(view.title);
+  const topic = [...namingWords(evidence.topic ?? '')].some((word) => !line.has(word)) && evidence.topic;
   if (evidence.promise)
     add(`You wrote this ${ago(sourceAt, days)}.`, stateFact(view, 'You wrote this', sourceAt));
   else if (evidence.state === 'checks_failed')
@@ -841,6 +893,7 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
     );
   else if (view.kind === 'change')
     add(`${view.asker} sent this ${ago(sourceAt, days)}.`, stateFact(view, 'Sent', sourceAt));
+  else if (topic) add(`About “${clip(topic, 90)}”, asked ${ago(sourceAt, days)}.`, quoteFact(lead, topic));
   else add(`${view.asker} asked ${ago(sourceAt, days)}.`, stateFact(view, 'Asked', sourceAt));
   return reasons;
 }

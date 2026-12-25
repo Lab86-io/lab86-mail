@@ -105,6 +105,8 @@ export interface RowEvidence {
   state?: 'review_requested' | 'checks_failed';
   /** The names of the matter: issue keys, invoice numbers, links. */
   refs?: string[];
+  /** The subject of the mail. It names the matter when the line of the row does not. */
+  topic?: string;
 }
 
 /** The start of the line of a promise that the user made. */
@@ -304,7 +306,16 @@ export function sentences(text: string): string[] {
     .filter((line) => !MARKDOWN_HEADING.test(line))
     .flatMap((line) => plainLine(line).split(SENTENCE_END))
     .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length >= 8 && /[a-z]/i.test(sentence));
+    .filter((sentence) => sentence.length >= 8 && /[a-z]/i.test(sentence) && !talksToProgram(sentence));
+}
+
+/** The text without the sentences that talk to a program: a name in one of them joins nothing. */
+function aboutTheWork(text: string): string {
+  return text
+    .split(/\n+/)
+    .flatMap((line) => line.split(SENTENCE_END))
+    .filter((sentence) => !talksToProgram(sentence))
+    .join('\n');
 }
 
 /** Section names of a pull request body. They say nothing about the work. */
@@ -398,8 +409,7 @@ function promiseClause(sentence: string): string | undefined {
 
 /** The sentence of the evidence that says what is owed, or undefined. */
 function askOf(all: readonly string[], kind: ObligationKind): Ask | undefined {
-  const find = (test: (sentence: string) => boolean) =>
-    all.findIndex((sentence) => !talksToProgram(sentence) && test(sentence));
+  const find = (test: (sentence: string) => boolean) => all.findIndex(test);
   const first = (...tests: Array<(sentence: string) => boolean>) => {
     for (const test of tests) {
       const index = find(test);
@@ -579,7 +589,7 @@ function mailEvidence(
             sentences(entry.body).some((line) => line.endsWith('?') || NUDGE_CUE.test(line)),
         ).length
       : 1;
-  const refs = matterRefs(`${facts.subject}\n${ownText(text)}`);
+  const refs = matterRefs(`${facts.subject}\n${aboutTheWork(ownText(text))}`);
   // The mail of an invitation joins the calendar item of the same event.
   const invitation = /^\s*(?:updated )?invitation(?: with note)?:\s*(.+?)\s+@\s/i.exec(facts.subject)?.[1];
   if (invitation) refs.unshift(`event:${invitation.toLowerCase()}`);
@@ -597,6 +607,9 @@ function mailEvidence(
       ...(asks > 1 ? { asks } : {}),
       ...(own && kind === 'action' ? { promise: true } : {}),
       ...(refs.length ? { refs } : {}),
+      ...((kind === 'reply' || kind === 'action') && facts.subject.trim()
+        ? { topic: subjectOf(facts.subject) }
+        : {}),
     },
   };
 }
@@ -731,7 +744,12 @@ export function mailObligations(
     const evidence =
       obligation.kind === 'waiting' ? promiseEvidence(obligation.evidence, facts, self) : obligation.evidence;
     const item = build(obligation.kind, evidence, obligation.probability);
-    if (obligation.kind !== 'waiting' && person && obligation.probability >= bar) {
+    if (
+      obligation.kind !== 'waiting' &&
+      person &&
+      !obligation.weakEvidence &&
+      obligation.probability >= bar
+    ) {
       const dueSoon = pushesByDue(due, item.dueAt, now);
       const vip = isVipSender(item.askerAddress, settings.vipSenders);
       if (dueSoon || vip || workRecent) item.pushLevel = 'normal';
@@ -1039,6 +1057,8 @@ export function contentObligation(
     item.body ??
     (item.title && item.text.startsWith(item.title) ? item.text.slice(item.title.length) : item.text);
   const lines = sentences(unflattened(body));
+  // Words to a program and nothing else ask nothing of the user.
+  if (!lines.length && body.trim() && !aboutTheWork(unflattened(body)).trim()) return null;
   const named = namedAsk(item, source, lines, settings.ownerNames ?? []);
   const probability = labels.actionableProbability ?? (labels.actionable ? PUSH_PROBABILITY : 0);
   // The source names the user: a smaller probability is enough.
@@ -1077,7 +1097,7 @@ export function contentObligation(
     consequenceLine(lines, typeof named === 'string' ? named : undefined) ??
     (lead ? askOf(lines, 'reply')?.sentence : undefined);
   const eventLimit = eventLimitWords(lines);
-  const refs = matterRefs(`${item.sourceLabel ?? ''}\n${item.title}\n${body}`);
+  const refs = matterRefs(aboutTheWork(`${item.sourceLabel ?? ''}\n${item.title}\n${body}`));
   const evidence: RowEvidence = {
     ...(dueReading ? { dueText: dueReading.text, dueWholeDay: dueReading.wholeDay } : {}),
     ...(item.dueDate ? { dueField: true } : {}),
