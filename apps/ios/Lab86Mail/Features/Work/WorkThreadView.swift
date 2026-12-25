@@ -194,9 +194,7 @@ struct WorkThreadView: View {
             .onChange(of: model.detail != nil, initial: true) { _, loaded in
                 if loaded { isLongThread = items.count > Self.longThread }
             }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
-            } action: { _, isAtBottom in
+            .onScrollGeometryChange(for: Bool.self) { $0.isAtEnd } action: { _, isAtBottom in
                 atBottom = isAtBottom
             }
             .onChange(of: items.count) { _, _ in
@@ -766,6 +764,15 @@ struct WorkThreadView: View {
 }
 
 // MARK: - The jump control and the load states
+
+extension ScrollGeometry {
+    /// The last 80 points are in view. The container size leaves out the
+    /// insets, so the height of the top bar is added. Without it a phone,
+    /// with a top bar of more than 80 points, was never at the end.
+    nonisolated var isAtEnd: Bool {
+        contentOffset.y + contentInsets.top + containerSize.height >= contentSize.height - 80
+    }
+}
 
 /// The jump control over the composer: a glass circle with a down arrow
 /// when the user is above the newest item, or the answer line while a

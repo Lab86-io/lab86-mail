@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Lab86Mail
 
@@ -216,6 +217,19 @@ struct RunBlockPresentationTests {
         #expect(ThreadJumpPill.text(atBottom: true, pendingFormOffscreen: false) == nil)
         #expect(ThreadJumpPill.text(atBottom: false, pendingFormOffscreen: false) == "Newest")
         #expect(ThreadJumpPill.text(atBottom: false, pendingFormOffscreen: true) == "Albatross needs an answer")
+        // A phone at the end of its page: 874 points high, a top bar of 116,
+        // and a composer of 100. The container size leaves both out.
+        func phone(offset: CGFloat) -> ScrollGeometry {
+            ScrollGeometry(
+                contentOffset: CGPoint(x: 0, y: offset),
+                contentSize: CGSize(width: 402, height: 2_000),
+                contentInsets: EdgeInsets(top: 116, leading: 0, bottom: 100, trailing: 0),
+                containerSize: CGSize(width: 402, height: 658)
+            )
+        }
+        #expect(phone(offset: 1_226).isAtEnd)
+        #expect(phone(offset: 1_160).isAtEnd)
+        #expect(!phone(offset: 1_100).isAtEnd)
     }
 
     @Test func theStepWordsSayWhoseTurnItIs() throws {

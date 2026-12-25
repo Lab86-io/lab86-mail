@@ -193,9 +193,11 @@ struct MacDocumentYourPartCard: View {
 
     private var buttons: some View {
         HStack(spacing: 10) {
-            Button(busy ? DocumentHandoffCopy.saving : DocumentHandoffCopy.done, action: onDone)
-                .buttonStyle(.borderedProminent)
-                .disabled(busy)
+            Button(action: onDone) {
+                Text(busy ? DocumentHandoffCopy.saving : DocumentHandoffCopy.done).onSolidAccent()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy)
             Button(DocumentHandoffCopy.backToThread, action: onBack)
                 .buttonStyle(.borderless)
                 .disabled(busy)

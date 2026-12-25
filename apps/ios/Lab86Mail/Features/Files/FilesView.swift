@@ -33,31 +33,11 @@ struct FilesView: View {
     private var store: DocumentStore { environment.documents }
 
     var body: some View {
-        Group {
-            if store.isLoading && store.documents.isEmpty && store.uploads.isEmpty {
-                ProgressView("Loading files…")
-            } else if isLoadingCloud && visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
-                // A drive that is still reading shows its spinner, not an
-                // empty state (F3).
-                ProgressView(locationID == "all" ? "Loading your drives…" : "Loading \(locationTitle)…")
-            } else if visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
-                ContentUnavailableView {
-                    Label(emptyTitle, systemImage: "folder")
-                } description: {
-                    Text(emptyDetail)
-                } actions: {
-                    Menu("New file", systemImage: "plus") {
-                        creationButtons
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button("Add a drive", systemImage: "externaldrive.badge.plus") {
-                        showsDriveMenu = true
-                    }
-                    .buttonStyle(.bordered)
-                }
-            } else {
-                fileList
-            }
+        VStack(spacing: 0) {
+            #if os(iOS)
+            locationPicker
+            #endif
+            page
         }
         .paperPage()
         .navigationTitle("Files")
@@ -89,9 +69,11 @@ struct FilesView: View {
                 }
             }
         }
+        #if os(macOS)
         .safeAreaInset(edge: .top, spacing: 0) {
             locationPicker
         }
+        #endif
         .task {
             await store.loadFiles()
         }
@@ -168,6 +150,36 @@ struct FilesView: View {
                 }
             }
         }
+    }
+
+    private var page: some View {
+        Group {
+            if store.isLoading && store.documents.isEmpty && store.uploads.isEmpty {
+                ProgressView("Loading files…")
+            } else if isLoadingCloud && visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
+                // A drive that is still reading shows its spinner, not an
+                // empty state (F3).
+                ProgressView(locationID == "all" ? "Loading your drives…" : "Loading \(locationTitle)…")
+            } else if visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
+                ContentUnavailableView {
+                    Label(emptyTitle, systemImage: "folder")
+                } description: {
+                    Text(emptyDetail)
+                } actions: {
+                    Menu("New file", systemImage: "plus") {
+                        creationButtons
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Add a drive", systemImage: "externaldrive.badge.plus") {
+                        showsDriveMenu = true
+                    }
+                    .buttonStyle(.bordered)
+                }
+            } else {
+                fileList
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var fileList: some View {
@@ -368,8 +380,12 @@ struct FilesView: View {
             .padding(.vertical, 8)
         }
         .scrollIndicators(.hidden)
+        // On the phone the row stands on the paper, as in Mail. A bar there
+        // was a second colour, and it covered its own words.
+        #if os(macOS)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+        #endif
     }
 
     @ViewBuilder private var creationButtons: some View {
@@ -656,6 +672,7 @@ private enum CloudBrowseOutcome: Sendable {
 }
 
 private struct LocationChip: View {
+    @Environment(AppEnvironment.self) private var environment
     let title: String
     let symbol: String
     let selected: Bool
@@ -664,18 +681,31 @@ private struct LocationChip: View {
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: warning ? "exclamationmark.triangle" : symbol)
+            name
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
-                .background(selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
+                .background(selected ? environment.theme.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
                 .foregroundStyle(
-                    warning ? Color.orange : selected ? Color.accentColor : Color.primary
+                    warning ? Color.orange : selected ? environment.theme.accentColor : Color.primary
                 )
                 .clipShape(.capsule)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Words only on the phone, as in Mail. The Mac also has a symbol.
+    @ViewBuilder private var name: some View {
+        #if os(macOS)
+        Label(title, systemImage: warning ? "exclamationmark.triangle" : symbol)
+        #else
+        if warning {
+            Label(title, systemImage: "exclamationmark.triangle")
+        } else {
+            Text(title)
+        }
+        #endif
     }
 }
 
