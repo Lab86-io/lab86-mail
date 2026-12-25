@@ -39,6 +39,10 @@ struct Lab86MailApp: App {
                 }
             }
         }
+        #if os(macOS)
+        // Room for the sidebar, a list, and the reader. Later opens keep the size that the person chose.
+        .defaultSize(width: 1280, height: 820)
+        #endif
         .commands {
             AlbatrossCommands(environment: environment)
             #if os(macOS)
