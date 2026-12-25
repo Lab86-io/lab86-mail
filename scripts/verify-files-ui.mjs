@@ -22,6 +22,12 @@ try {
       .waitFor();
     await page.evaluate(() => document.fonts.ready.then(() => true));
   };
+  const choose = async (trigger, name) => {
+    await trigger.click();
+    await page.getByRole('menuitemradio', { name }).first().click();
+    await page.getByRole('menu').waitFor({ state: 'detached' });
+  };
+  const chooseView = (name) => choose(page.locator('[data-files-view]'), name);
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await open();
@@ -30,10 +36,8 @@ try {
       .locator('[data-file-list]')
       .evaluate((element) => element.scrollWidth > element.clientWidth + 1);
     assert.equal(overflow, false, `File list overflow at ${width}`);
-    const actions = await page
-      .getByRole('button', { name: 'Actions for Reference image.png', exact: true })
-      .boundingBox();
-    assert(actions && actions.x >= 0 && actions.x + actions.width <= width);
+    const row = await page.locator('button[title="Reference image.png"]').boundingBox();
+    assert(row && row.x >= 0 && row.x + row.width <= width);
     await page.screenshot({ path: join(artifacts, `files-${width}-light.png`) });
     await page.evaluate(() => document.documentElement.classList.add('dark'));
     await page.waitForTimeout(400); // Let the app's finite theme-color transition settle.
@@ -44,7 +48,7 @@ try {
       assert(nav && title && nav.y + nav.height <= title.y);
       await page.getByRole('button', { name: 'Search Albatross', exact: true }).click();
       assert.equal(await page.evaluate(() => globalThis.__searchOpened), true);
-      await page.getByRole('combobox', { name: 'File location' }).selectOption('drive');
+      await choose(page.getByRole('button', { name: 'File location' }), /Drive/);
     }
     await page.getByRole('button', { name: 'Load more files', exact: true }).click();
     await page.locator('button[title="Second-page source.pdf"]').waitFor();
@@ -53,11 +57,9 @@ try {
     await page.locator('button[title="Inside the project.pdf"]').waitFor();
     await page.getByRole('button', { name: 'Back one folder' }).click();
     await page.locator('button[title="Project material"]').waitFor();
-    await page.locator('[data-files-view]').click();
-    await page.getByRole('menuitemradio', { name: 'Images' }).click();
+    await chooseView('Images');
     assert.equal(await page.locator('[data-file-list] > .group').count(), 1);
-    await page.locator('[data-files-view]').click();
-    await page.getByRole('menuitemradio', { name: 'All types' }).click();
+    await chooseView('All types');
     await page.getByRole('textbox', { name: 'Search files' }).filter({ visible: true }).fill('context');
     await page.locator('button[title="Matching research.pdf"]').waitFor();
     // A provider content match must survive even when its name does not match the query.
@@ -70,8 +72,7 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await open();
-  await page.locator('[data-files-view]').click();
-  await page.getByRole('menuitemradio', { name: 'Grid' }).click();
+  await chooseView('Grid');
   await page.locator('button[title="Reference image.png"] svg').first().waitFor();
   await page.waitForFunction(() => !document.querySelector('img[src="/missing.png"]'));
   await page.screenshot({ path: join(artifacts, 'files-grid-phone.png') });
