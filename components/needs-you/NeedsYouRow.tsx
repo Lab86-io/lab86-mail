@@ -40,8 +40,9 @@ import { cn } from '@/lib/utils';
 export type NeedsYouListEntry = NeedsYouEntry<NotificationItem>;
 
 const DUE_TONE: Record<DueTone, string> = {
-  plain: 'text-[var(--color-text-faint)]',
-  today: 'font-medium text-[var(--color-accent-3)]',
+  plain: 'text-[var(--color-text-muted)]',
+  // Time is short: the same colour on Home, on the page, and in the detail.
+  today: 'font-medium text-[var(--color-accent-2)]',
   hot: 'font-medium text-[var(--color-accent-2)]',
   done: 'font-medium text-[var(--color-success)]',
 };
@@ -162,7 +163,7 @@ export function rowWords(entry: NeedsYouListEntry, now: number, timezone: string
   return {
     name: obligation.asker,
     place: placeWord(obligation),
-    line: obligation.kind === 'code' && closed ? 'Verification code.' : obligation.title,
+    line: obligation.kind === 'code' && closed ? 'Verification code.' : todayRowLine(obligation.title),
     when:
       obligation.kind === 'code' && !closed
         ? agoLabel(obligation.createdAt, now)
@@ -279,17 +280,7 @@ export function NeedsYouRow({
   const dueLine = result ? null : dueWord ? (
     <span
       data-needs-you-due
-      className={cn(
-        'whitespace-nowrap',
-        // On the Home list a due word says one thing: time is short.
-        home && due.tone !== 'done' && (due.tone !== 'plain' || urgent)
-          ? 'font-medium text-[var(--color-accent-2)]'
-          : home && due.tone === 'plain'
-            ? 'text-[var(--color-text-muted)]'
-            : due.tone === 'plain'
-              ? 'text-[var(--color-text-muted)]'
-              : DUE_TONE[due.tone],
-      )}
+      className={cn('whitespace-nowrap', urgent && due.tone === 'plain' ? DUE_TONE.hot : DUE_TONE[due.tone])}
     >
       {dueWord}
       {due.sub && !home && obligation?.kind !== 'code' ? ` ${due.sub}` : ''}
@@ -388,7 +379,7 @@ export function NeedsYouRow({
                 closed ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]',
               )}
             >
-              {home ? todayRowLine(words.line) : words.line}
+              {words.line}
             </span>
           )}
           {reason && reason !== words.line && reason !== obligation?.title ? (

@@ -5,6 +5,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { DelegateDialog } from '../components/item-actions/ItemDialogs';
 import { entryActions } from '../components/needs-you/entryActions';
 import { arrivalSentence, NeedsYouToast, newArrivals } from '../components/needs-you/NeedsYouArrivals';
+import { ObligationDetail } from '../components/needs-you/NeedsYouDetail';
 import { dueSentenceWord, rowWords } from '../components/needs-you/NeedsYouRow';
 import { mailThreadOf } from '../components/needs-you/NeedsYouSurface';
 import {
@@ -12,6 +13,7 @@ import {
   type NeedsYouNotifier,
   NeedsYouView,
   type NeedsYouViewProps,
+  summaryRest,
 } from '../components/needs-you/NeedsYouView';
 import { needsYouExtras } from '../components/needs-you/useNeedsYou';
 import type { NotificationItem } from '../components/notifications/model';
@@ -221,6 +223,112 @@ const key = (value: string, extra: Partial<KeyEvent> = {}): KeyEvent => {
   };
   return event;
 };
+
+describe('Home and the page read as one list', () => {
+  const slack: ObligationView = {
+    ...byId('ob_sow'),
+    id: 'ob_slack',
+    sourceKey: 'slack:launch:1',
+    source: 'slack',
+    sourceLabel: '#launch',
+    threadId: undefined,
+    accountId: undefined,
+    draftReady: false,
+    excerpt: undefined,
+    url: 'https://northwind.slack.example.com/archives/1',
+    title: 'Which logo goes on the sign?',
+    dueAt: undefined,
+    due: 'today',
+    pushLevel: 'none',
+  };
+  const review: ObligationView = {
+    ...slack,
+    id: 'ob_review',
+    sourceKey: 'github:1',
+    source: 'github',
+    kind: 'action',
+    title: 'Review: Move the invoice export to the new queue.',
+    due: 'later',
+  };
+
+  test('a row has the short title of Home, and a due day of today has one colour', () => {
+    const page = doc(
+      renderToStaticMarkup(<NeedsYouView {...harness({ items: [slack, review], extras: [] }).props} />),
+    );
+    expect(page.body.textContent).toContain('Move the invoice export to the new queue');
+    expect(page.body.textContent).not.toContain('Review: Move');
+    const [today, later] = [...page.querySelectorAll('[data-needs-you-due]')];
+    expect(today.textContent).toBe('Due today');
+    expect(today.className).toContain('--color-accent-2');
+    expect(later.textContent).toBe('Due later');
+    expect(later.className).not.toContain('--color-accent');
+  });
+
+  test('the counts leave out a zero', () => {
+    expect(summaryRest({ now: 0, open: 7, closedToday: 0 })).toBe('7 open');
+    expect(summaryRest({ now: 3, open: 19, closedToday: 5 })).toBe(', 19 open, 5 closed today');
+    expect(summaryRest({ now: 2, open: 2, closedToday: 0 })).toBe('');
+    expect(summaryRest({ now: 0, open: 0, closedToday: 0 })).toBe('');
+  });
+
+  const detailOf = (item: ObligationView) => {
+    const noop = () => {};
+    return doc(
+      renderToStaticMarkup(
+        <ObligationDetail
+          obligation={item}
+          now={NOW}
+          timezone={TZ}
+          busy={false}
+          error={null}
+          copied={false}
+          laterOpen={false}
+          laterOptions={[]}
+          onLaterOpenChange={noop}
+          onDone={noop}
+          onLater={noop}
+          onNotMine={noop}
+          onSendReply={noop}
+          onDraftChange={noop}
+          onCopy={noop}
+          onOpenSource={noop}
+          onRsvp={noop}
+          actions={entryActions(
+            { type: 'obligation', id: item.id, obligation: item },
+            { now: NOW, timezone: TZ },
+          )}
+          onAction={noop}
+          onOpenWork={noop}
+        />,
+      ),
+    );
+  };
+
+  test('a Slack item without its words has no empty card, and one way to Slack', () => {
+    const page = detailOf(slack);
+    expect(page.body.textContent).not.toContain('The message is in Slack');
+    expect(page.body.textContent).not.toContain('From Slack');
+    expect(page.querySelectorAll('[data-needs-you-open-in]')).toHaveLength(0);
+    const buttons = [...page.querySelectorAll('button')].map((button) => button.textContent);
+    expect(buttons).toEqual([
+      'Reply in Slack',
+      'Done',
+      'Remind me',
+      'Not mine',
+      'Ask Albatross to handle it',
+    ]);
+    // When the first button does something else, the way to the source stays.
+    const mail = detailOf({ ...byId('ob_sow'), excerpt: undefined });
+    expect(mail.body.textContent).toContain('Open in Mail');
+    expect(mail.body.textContent).not.toContain('From the mail');
+  });
+
+  test('the detail has the short title too', () => {
+    expect(detailOf(review).querySelector('h2')?.textContent).toBe(
+      'Move the invoice export to the new queue',
+    );
+  });
+});
 
 describe('the due words of a row', () => {
   test('a row writes a due word in the same form as the page and the toast', () => {
@@ -531,7 +639,7 @@ describe('the detail', () => {
     ).toHaveLength(1);
   });
 
-  test('an item without an Albatross offers Ask Albatross as a quiet link, and a new one opens', async () => {
+  test('an item without an Albatross offers Ask Albatross in the button row, and a new one opens', async () => {
     const h = harness();
     const renderer = await mount(h.props);
     await act(async () => rowButton(renderer, 'ob_jira_lab212').props.onClick());
@@ -542,7 +650,7 @@ describe('the detail', () => {
     expect(html).toContain('Open in Jira');
     expect(html).not.toContain('Open thread');
     expect(html).toContain('Done closes this. Undo for 10 seconds.');
-    // The link asks first, with one proposed instruction. Nothing started yet.
+    // The button asks first, with one proposed instruction. Nothing started yet.
     await act(async () => buttonNamed(renderer, 'Ask Albatross to handle it').props.onClick());
     expect(h.started).toEqual([]);
     await act(async () => renderer.root.findByType(DelegateDialog).props.onStart('Fix the title.'));
