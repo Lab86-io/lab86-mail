@@ -60,7 +60,7 @@ describe('the frame of the app before its code', () => {
     const panel = readFileSync('components/shell/ThemePanel.tsx', 'utf8');
     const names = [...panel.matchAll(/setOrClear\(\s*'(--[a-z0-9-]+)'/g)].map((match) => match[1]);
     expect(names.length).toBeGreaterThan(10);
-    expect([...LOOK_VARIABLES].sort()).toEqual([...new Set(names)].sort());
+    expect<string[]>([...LOOK_VARIABLES].sort()).toEqual([...new Set(names)].sort());
   });
 
   test('the script gives the page its look before the first paint', () => {
