@@ -4,7 +4,6 @@
 // tests run the same code. Jev writes no text, so every line here comes from
 // the source: the subject, the evidence message, and fixed copy.
 
-import { addDays } from 'date-fns';
 import { assessmentDue, type JevAssessment, routineNoticeProbability } from '../jev/contract';
 import { isVipSender } from '../notifications/mail-push';
 import { emailFromHeader } from '../shared/format';
@@ -19,6 +18,18 @@ import {
   PUSH_PROBABILITY,
   type PushLevel,
 } from './contract';
+import {
+  consequenceLine,
+  type DueReading,
+  dueFromSentences,
+  eventLimitWords,
+  isCalendarNotice,
+  isOpenBill,
+  localDate,
+  matterRefs,
+  usableZone,
+  ymd,
+} from './evidence';
 
 /** One message of the thread, as Jev read it (oldest to newest). */
 export interface ObligationSourceMessage {
@@ -46,6 +57,8 @@ export interface MailObligationSettings {
   timezone: string;
   /** The Albatrosses that the user used in the last 7 days. */
   recentWorkIds?: string[];
+  /** The names of the user, for a task in notes or a document ("Nora will send ..."). */
+  ownerNames?: string[];
   /** A Jev correction (Not mine) excludes the thread or its sender. */
   excluded?: boolean;
   /** The probability that a push needs. The default is PUSH_PROBABILITY. */
@@ -57,8 +70,40 @@ export interface MailObligationSettings {
   fill?: boolean;
 }
 
+/**
+ * What the source says about time and consequence, kept on the row so that a
+ * recommendation can cite it (lib/obligations/recommend.ts). Each text is
+ * word for word.
+ */
+export interface RowEvidence {
+  /** The words that give the due time: "by Friday", "today at noon". */
+  dueText?: string;
+  /** False when the words also give a clock time. */
+  dueWholeDay?: boolean;
+  /** The words that name an event as the limit: "before the board call". */
+  eventLimit?: string;
+  /** The sentence that says what stops, ends, or costs. */
+  reason?: string;
+  /** The message or item time of `reason`, and its message. */
+  reasonAt?: number;
+  reasonMessageId?: string;
+  /** How many messages of the asker ask for it, when more than one does. */
+  asks?: number;
+  /** The user made this promise. */
+  promise?: boolean;
+  /** The source itself names the user as the one who must act. */
+  named?: boolean;
+  /** A change that reports a problem: the subject kind of it ("finance", "booking", "account"). */
+  problem?: string;
+  /** What the source system reports: a requested review, or failed checks. */
+  state?: 'review_requested' | 'checks_failed';
+  /** The names of the matter: issue keys, invoice numbers, links. */
+  refs?: string[];
+}
+
 /** One obligation that a thread wants, before it is stored. */
 export interface WantedObligation {
+  evidence?: RowEvidence;
   kind: ObligationKind;
   title: string;
   asker: string;
@@ -240,13 +285,35 @@ export function plainLine(line: string): string {
     .trim();
 }
 
-function sentences(text: string): string[] {
+/** The end of a sentence. The full stop of "Sept. 25" and "5 p.m. today" does not end one. */
+const SENTENCE_END =
+  /(?<=[.!?])(?<!\b(?:mr|mrs|ms|dr|st|no|vs|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|[ap]\.m|e\.g|i\.e)\.)\s+/i;
+
+export function sentences(text: string): string[] {
   return ownText(text)
     .split(/\n+/)
     .filter((line) => !MARKDOWN_HEADING.test(line))
-    .flatMap((line) => plainLine(line).split(/(?<=[.!?])\s+/))
+    .flatMap((line) => plainLine(line).split(SENTENCE_END))
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence.length >= 8 && /[a-z]/i.test(sentence));
+}
+
+/** Section names of a pull request body. They say nothing about the work. */
+const SECTION_NAMES =
+  'summary|description|overview|context|motivation|background|changes|what(?: changed)?|why|notes?|test(?:ing| plan)|how to test|checklist';
+
+/**
+ * A connector stores the body of an item on one line, so the Markdown marks
+ * stand in the middle of the text. This gives the lines back: at each mark,
+ * and where a sentence starts after a list item with no full stop.
+ */
+export function unflattened(text: string): string {
+  if (text.includes('\n') || !/(?:^|\s)(?:#{1,6}|[-*]) /.test(text)) return text;
+  return text
+    .replace(new RegExp(`(?:^|\\s)#{1,6} (?:(?:${SECTION_NAMES})\\b:?)?`, 'gi'), '\n')
+    .replace(/\s(?=[-*] (?:\[[ x]\] )?\S)/gi, '\n')
+    .replace(/(?<=[a-z0-9)`]) (?=(?:This|These|It|We|Please|Blocks|Closes|Fixes|Needs) )/g, '\n')
+    .trim();
 }
 
 const REQUEST_CUE =
@@ -261,19 +328,77 @@ const CHANGE_CUE =
  */
 const NEEDS_REFERENT = /^(this|that|these|those|it|they)\b/i;
 
+/** A question that points back at the sentence before it: "Does that work for you?" */
+const LEANS_BACK =
+  /^(?:(?:does|do|is|would|will|can|could) (?:that|this|it|these|those|either|any of)\b|ok\b|okay\b|sound|thoughts\b)/i;
+
+/** A request whose object is only a pronoun: "Please pay it by November 16." The sentence before names the thing. */
+const LEANING_OBJECT =
+  /^(?:please |kindly |can you |could you |would you )*(?:pay|sign|send|return|review|approve|confirm|complete|check|fix|update|read|forward|share) (?:it|this|that|them|these|those)(?=\s*(?:[.?!,]|$)|\s+(?:by|before|today|tomorrow|back|when|if|as|and|to|on|until)\b)/iu;
+
+/** The words that open a message to one person: "Hi Nora,", "Nora,", "@Nora Castell". They say nothing. */
+function withoutGreeting(sentence: string): string {
+  const cut = sentence
+    .replace(/^(?:comment from [^:]{2,60}:\s*)/i, '')
+    .replace(
+      /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))(?:\s+[\p{L}'.-]+){0,3}\s*[,!:-]\s*/iu,
+      '',
+    )
+    .replace(/^@[\p{L}\p{N}_.'-]+(?:\s+\p{Lu}[\p{L}'-]+)?[,:]?\s+/u, '')
+    .replace(
+      /^(?!(?:today|tomorrow|tonight|(?:sun|mon|tues|wednes|thurs|fri|satur)day),)\p{Lu}[\p{L}'-]+,\s+(?=(?:please|can|could|would|will|which|what|when|where|who|how|do|does|did|are|is|have|any)\b)/iu,
+      '',
+    )
+    .trim();
+  const kept = cut.length >= 8 ? cut : sentence;
+  return kept.charAt(0).toUpperCase() + kept.slice(1);
+}
+
+interface Ask {
+  /** The line for the row. */
+  line: string;
+  /** The sentence, and the one that it leans on, word for word. */
+  full: string;
+  /** The sentence that asks, word for word. */
+  sentence: string;
+}
+
 /** The sentence of the evidence that says what is owed, or undefined. */
-export function requestLine(text: string, kind: ObligationKind): string | undefined {
-  const all = sentences(text);
-  const find = (test: (sentence: string) => boolean) => all.find(test);
-  const pick =
+function askOf(all: readonly string[], kind: ObligationKind): Ask | undefined {
+  const find = (test: (sentence: string) => boolean) => all.findIndex(test);
+  const first = (...tests: Array<(sentence: string) => boolean>) => {
+    for (const test of tests) {
+      const index = find(test);
+      if (index >= 0) return index;
+    }
+    return -1;
+  };
+  const index =
     kind === 'waiting'
       ? find((sentence) => PROMISE_CUE.test(sentence) || sentence.endsWith('?'))
       : kind === 'reply'
-        ? (find((sentence) => sentence.endsWith('?')) ?? find((sentence) => REQUEST_CUE.test(sentence)))
+        ? first(
+            (sentence) => sentence.endsWith('?'),
+            (sentence) => REQUEST_CUE.test(sentence),
+          )
         : kind === 'change'
           ? find((sentence) => CHANGE_CUE.test(sentence) && !NEEDS_REFERENT.test(sentence))
           : find((sentence) => REQUEST_CUE.test(sentence) || PROMISE_CUE.test(sentence));
-  return pick ? clip(pick, TITLE_CHARS) : undefined;
+  if (index < 0) return undefined;
+  const sentence = all[index];
+  const leans = LEANS_BACK.test(sentence) || LEANING_OBJECT.test(sentence);
+  const before = index > 0 && leans ? all[index - 1] : undefined;
+  const joined = before ? `${withoutGreeting(before)} ${sentence}` : undefined;
+  return {
+    sentence,
+    full: before ? `${before} ${sentence}` : sentence,
+    line: joined && joined.length <= TITLE_CHARS ? joined : clip(withoutGreeting(sentence), TITLE_CHARS),
+  };
+}
+
+/** The line that says what is owed, from the evidence, or undefined. */
+export function requestLine(text: string, kind: ObligationKind): string | undefined {
+  return askOf(sentences(text), kind)?.line;
 }
 
 function subjectOf(subject: string) {
@@ -309,134 +434,20 @@ export function whyLine(kind: ObligationKind, asker: string, subjectKind?: strin
   return `${asker} sent a sign-in code. This closes when you use the code or when it expires.`;
 }
 
-const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-const MONTHS: Record<string, number> = {
-  january: 1,
-  jan: 1,
-  february: 2,
-  feb: 2,
-  march: 3,
-  mar: 3,
-  april: 4,
-  apr: 4,
-  may: 5,
-  june: 6,
-  jun: 6,
-  july: 7,
-  jul: 7,
-  august: 8,
-  aug: 8,
-  september: 9,
-  sept: 9,
-  sep: 9,
-  october: 10,
-  oct: 10,
-  november: 11,
-  nov: 11,
-  december: 12,
-  dec: 12,
-};
-const MONTH = Object.keys(MONTHS).join('|');
-const WEEKDAY = WEEKDAYS.join('|');
-const CUE = '(?:by|before|until|due|on|no later than|deadline(?: is)?)';
-
-function usableZone(timezone: string) {
-  if (!timezone) return 'UTC';
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(0);
-    return timezone;
-  } catch {
-    return 'UTC';
-  }
-}
-
-function localDate(epoch: number, timezone: string) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(epoch));
-  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
-  // Noon UTC of the local date: whole-day arithmetic never crosses a date line.
-  return new Date(Date.UTC(get('year'), get('month') - 1, get('day'), 12));
-}
-
-function ymd(date: Date) {
-  return date.toISOString().slice(0, 10);
-}
-
 /**
- * A concrete due time for plain phrases in the evidence: "today", "tomorrow",
- * a weekday ("by Friday"), "the end of the week", or a date ("by October
- * 31"). It is the end of that day in the user's zone. `now` is the reference
- * time: give the date of the evidence message, so "by Friday" means the Friday
- * after that message. It gives undefined when Jev says `none`, when no phrase
- * matches, when two phrases name different days, or when a phrase is unclear
- * ("next Friday").
+ * The due time that the words of a source give, or undefined: "by Friday",
+ * "today at noon", "until November 16". `now` is the time of the message, so
+ * "by Friday" means the Friday after it. An unclear day ("next Friday", two
+ * different days) gives none. The rules of the reading are in evidence.ts.
  */
-export function dueAtFromEvidence(
+export function dueFromText(
   text: string,
-  due: ObligationDue,
   timezone: string,
   now: number,
-): number | undefined {
-  if (due === 'none') return undefined;
-  const zone = usableZone(timezone);
-  const source = ownText(text).toLowerCase();
-  if (!source) return undefined;
-  const reference = localDate(now, zone);
-  const found = new Set<string>();
-  let unclear = false;
-  if (
-    /\b(today|tonight|this (?:morning|afternoon|evening)|end of (?:the )?day|eod|close of business|cob)\b/.test(
-      source,
-    )
-  )
-    found.add(ymd(reference));
-  if (/\btomorrow\b/.test(source)) found.add(ymd(addDays(reference, 1)));
-  if (new RegExp(`\\bnext (?:${WEEKDAY})\\b`).test(source)) unclear = true;
-  for (const match of source.matchAll(new RegExp(`\\b(?:${CUE}|this)\\s+(${WEEKDAY})\\b`, 'g'))) {
-    const offset = (WEEKDAYS.indexOf(match[1]) - reference.getUTCDay() + 7) % 7;
-    found.add(ymd(addDays(reference, offset)));
-  }
-  if (/\b(?:end of (?:the |this )?week|eow)\b/.test(source)) {
-    const offset = 5 - reference.getUTCDay();
-    if (offset >= 0) found.add(ymd(addDays(reference, offset)));
-    else unclear = true;
-  }
-  const dates = [
-    ...[
-      ...source.matchAll(
-        new RegExp(
-          `\\b${CUE}\\s+(?:(?:${WEEKDAY}),?\\s+)?(${MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`,
-          'g',
-        ),
-      ),
-    ].map((match) => [MONTHS[match[1]], Number(match[2])] as const),
-    ...[
-      ...source.matchAll(
-        new RegExp(`\\b${CUE}\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH})\\b`, 'g'),
-      ),
-    ].map((match) => [MONTHS[match[2]], Number(match[1])] as const),
-  ];
-  for (const [month, day] of dates) {
-    let year = reference.getUTCFullYear();
-    let date = new Date(Date.UTC(year, month - 1, day, 12));
-    if (date.getUTCMonth() !== month - 1) {
-      unclear = true;
-      continue;
-    }
-    // A date before the message is in the next year ("by January 5" in December).
-    if (date.getTime() < reference.getTime()) {
-      year += 1;
-      date = new Date(Date.UTC(year, month - 1, day, 12));
-    }
-    found.add(ymd(date));
-  }
-  if (unclear || found.size !== 1) return undefined;
-  const [day] = [...found];
-  return parseIsoInTimezone(`${day}T23:59:59`, zone, 'dueAt') + 999;
+  kind: ObligationKind = 'reply',
+): DueReading | undefined {
+  const all = sentences(text);
+  return dueFromSentences(all, kind === 'change' ? undefined : askOf(all, kind)?.full, timezone, now);
 }
 
 /** The start of the local day of `now` in the zone (UTC for an unknown zone). */
@@ -459,6 +470,92 @@ function askerOf(message: ObligationSourceMessage | undefined, self: Set<string>
   return { asker: headerName(header), askerAddress: emailFromHeader(header) || undefined };
 }
 
+/** A message that asks again: "any news?", "just following up". */
+const NUDGE_CUE =
+  /\b(any (?:news|update|thoughts|progress)|follow(?:ing)?[- ]?up|check(?:ing)? in|(?:gentle |quick )?reminder|still (?:need|wait)\w*|bump(?:ing)?|second (?:notice|request))\b/i;
+
+/** The promise of the other person, when it came after the owner's question. */
+function promiseEvidence(
+  evidence: { messageId: string; text: string },
+  facts: MailThreadFacts,
+  self: Set<string>,
+) {
+  const from = facts.messages.findIndex((message) => message.id === evidence.messageId);
+  const promise = facts.messages.slice(from + 1).findLast((message) => {
+    const sender = emailFromHeader(message.from);
+    return sender && !self.has(sender) && sentences(message.body).some((line) => PROMISE_CUE.test(line));
+  });
+  return promise ? { messageId: promise.id, text: promise.body } : evidence;
+}
+
+/**
+ * The due time and the cited words of one mail item. A later message of
+ * another person counts too ("We can hold your booth until Monday"), and the
+ * newest one wins.
+ */
+function mailEvidence(
+  kind: ObligationKind,
+  text: string,
+  message: ObligationSourceMessage | undefined,
+  facts: MailThreadFacts,
+  self: Set<string>,
+  timezone: string,
+  now: number,
+): { due?: DueReading; evidence: RowEvidence } {
+  const own = Boolean(message && self.has(emailFromHeader(message.from) || ''));
+  const index = message ? facts.messages.indexOf(message) : -1;
+  const later =
+    kind === 'change' || index < 0
+      ? []
+      : facts.messages.slice(index + 1).filter((entry) => !self.has(emailFromHeader(entry.from) || ''));
+  const ask = kind === 'change' ? undefined : askOf(sentences(text), kind);
+  const sources = [
+    { lines: sentences(text), at: message?.date ?? now, id: message?.id, ask: ask?.full },
+    ...later.map((entry) => ({
+      lines: sentences(entry.body),
+      at: entry.date,
+      id: entry.id,
+      ask: undefined as string | undefined,
+    })),
+  ].reverse();
+  let due: DueReading | undefined;
+  let eventLimit: string | undefined;
+  let reason: { text: string; at: number; id?: string } | undefined;
+  for (const source of sources) {
+    due ??= dueFromSentences(source.lines, source.ask, timezone, source.at);
+    eventLimit ??= kind === 'change' ? undefined : eventLimitWords(source.lines);
+    const line = reason ? undefined : consequenceLine(source.lines, ask?.sentence);
+    if (line) reason = { text: line, at: source.at, ...(source.id ? { id: source.id } : {}) };
+  }
+  const asker = emailFromHeader(message?.from);
+  const asks =
+    kind === 'reply' && !own
+      ? 1 +
+        later.filter(
+          (entry) =>
+            emailFromHeader(entry.from) === asker &&
+            sentences(entry.body).some((line) => line.endsWith('?') || NUDGE_CUE.test(line)),
+        ).length
+      : 1;
+  const refs = matterRefs(`${facts.subject}\n${ownText(text)}`);
+  // The mail of an invitation joins the calendar item of the same event.
+  const invitation = /^\s*(?:updated )?invitation(?: with note)?:\s*(.+?)\s+@\s/i.exec(facts.subject)?.[1];
+  if (invitation) refs.unshift(`event:${invitation.toLowerCase()}`);
+  return {
+    ...(due ? { due } : {}),
+    evidence: {
+      ...(due ? { dueText: due.text, dueWholeDay: due.wholeDay } : {}),
+      ...(eventLimit ? { eventLimit } : {}),
+      ...(reason
+        ? { reason: reason.text, reasonAt: reason.at, ...(reason.id ? { reasonMessageId: reason.id } : {}) }
+        : {}),
+      ...(asks > 1 ? { asks } : {}),
+      ...(own && kind === 'action' ? { promise: true } : {}),
+      ...(refs.length ? { refs } : {}),
+    },
+  };
+}
+
 /**
  * The obligations that one Jev assessment of one thread wants. It follows the
  * rule table in docs/needs-you.md:
@@ -477,6 +574,16 @@ function askerOf(message: ObligationSourceMessage | undefined, self: Set<string>
  *
  * Each push also needs the probability of the push bar (PUSH_PROBABILITY).
  */
+/**
+ * A date in the words orders the row, but it does not push alone: the
+ * classifier must also see a limit. A better reader must not mean more pushes.
+ */
+function pushesByDue(due: ObligationDue, dueAt: number | undefined, now: number) {
+  return (
+    due === 'today' || due === 'soon' || (due !== 'none' && dueAt !== undefined && dueAt <= now + SOON_MS)
+  );
+}
+
 export function mailObligations(
   assessment: JevAssessment,
   facts: MailThreadFacts,
@@ -500,7 +607,7 @@ export function mailObligations(
   ): WantedObligation => {
     const message = evidenceMessage(facts, evidence.messageId);
     const { asker, askerAddress } = askerOf(message, self);
-    const dueAt = dueAtFromEvidence(evidence.text, due, settings.timezone, message?.date ?? now);
+    const words = mailEvidence(kind, evidence.text, message, facts, self, settings.timezone, now);
     const excerpt = clip(ownText(evidence.text) || evidence.text, EXCERPT_CHARS);
     return {
       kind,
@@ -510,37 +617,55 @@ export function mailObligations(
       why: whyLine(kind, asker, assessment.subjectKind),
       ...(excerpt ? { excerpt } : {}),
       due,
-      ...(dueAt !== undefined ? { dueAt } : {}),
+      ...(words.due ? { dueAt: words.due.at } : {}),
       probability,
       pushLevel: 'none',
       messageId: message?.id ?? evidence.messageId,
       ...(facts.workId ? { workId: facts.workId } : {}),
       sourceAt: message?.date ?? now,
+      ...(Object.keys(words.evidence).length ? { evidence: words.evidence } : {}),
     };
   };
+  const messageOf = (messageId: string) => evidenceMessage(facts, messageId);
+  const isOwn = (message: ObligationSourceMessage | undefined) => {
+    const from = emailFromHeader(message?.from);
+    return Boolean(from && self.has(from));
+  };
+  // The calendar carries a change of its own events, so its mail is no item.
+  const calendarNotice = (messageId: string) => {
+    const message = messageOf(messageId);
+    return isCalendarNotice(message?.subject || facts.subject, message?.body ?? '', message?.from ?? '');
+  };
   for (const obligation of assessment.obligations) {
-    if (routine && obligation.kind === 'action') continue;
-    const item = build(obligation.kind, obligation.evidence, obligation.probability);
+    // A bill that the owner must pay is work, also when it reads as a routine notice.
+    if (routine && obligation.kind === 'action' && !isOpenBill(ownText(obligation.evidence.text))) continue;
+    if (calendarNotice(obligation.evidence.messageId)) continue;
+    // The owner's own question is not a question to answer.
+    if (obligation.kind === 'reply' && isOwn(messageOf(obligation.evidence.messageId))) continue;
+    const evidence =
+      obligation.kind === 'waiting' ? promiseEvidence(obligation.evidence, facts, self) : obligation.evidence;
+    const item = build(obligation.kind, evidence, obligation.probability);
     if (obligation.kind !== 'waiting' && person && obligation.probability >= bar) {
-      const dueSoon =
-        due === 'today' || due === 'soon' || (item.dueAt !== undefined && item.dueAt <= now + SOON_MS);
+      const dueSoon = pushesByDue(due, item.dueAt, now);
       const vip = isVipSender(item.askerAddress, settings.vipSenders);
       if (dueSoon || vip || workRecent) item.pushLevel = 'normal';
     }
     wanted.push(item);
   }
-  if (assessment.meaningfulChange && assessment.changeEvidence && !routine) {
+  if (
+    assessment.meaningfulChange &&
+    assessment.changeEvidence &&
+    !routine &&
+    !calendarNotice(assessment.changeEvidence.messageId)
+  ) {
     const probability = assessment.probabilities.change ?? 1;
     const item = build('change', assessment.changeEvidence, probability);
     const age = now - (item.sourceAt ?? now);
+    const problem = changeIsProblem(assessment.subjectKind, facts.subject, assessment.changeEvidence.text);
+    if (problem) item.evidence = { ...item.evidence, problem: assessment.subjectKind };
     // A change older than CHANGE_AUTO_CLOSE_MS has aged out: it does not open.
     if (age < CHANGE_AUTO_CLOSE_MS) {
-      if (
-        !settings.fill &&
-        age < CHANGE_NOW_WINDOW_MS &&
-        probability >= bar &&
-        changeIsProblem(assessment.subjectKind, facts.subject, assessment.changeEvidence.text)
-      )
+      if (!settings.fill && age < CHANGE_NOW_WINDOW_MS && probability >= bar && problem)
         item.pushLevel = 'time_sensitive';
       wanted.push(item);
     }
@@ -589,6 +714,12 @@ export function codeObligation(code: CodeFacts): WantedObligation {
 
 /** A content item older than this opens no obligation (the same window as the mail fill). */
 export const CONTENT_OBLIGATION_WINDOW_MS = 30 * 86_400_000;
+/**
+ * A probability at or above this opens a content item in which the source
+ * itself names the user: a direct message with a question, an assigned issue,
+ * a requested review. The bar without a name is `actionable` (0.85).
+ */
+export const NAMED_PROBABILITY = 0.55;
 /** A probability at or above this opens an item. The noulHigh of Jev 1.13. */
 export const OPEN_PROBABILITY = 0.75;
 
@@ -678,6 +809,10 @@ export interface ContentItemFacts {
   /** Where in the source: a channel, an issue key, a repository and number. */
   sourceLabel?: string;
   ownerFacts?: OwnerFact[];
+  /** The words of the item without its title and the search terms. */
+  body?: string;
+  /** The source names the user: a mention, a direct message, or an assignment. */
+  directed?: boolean;
 }
 
 /** The connector row of one content item (convex/schema.ts `mcpItems`), as the rules read it. */
@@ -686,6 +821,11 @@ export interface ConnectorRowFacts {
   kind?: string;
   author?: string;
   repository?: string;
+  /** The words of the item without the search terms: the Slack message, the pull request body. */
+  summary?: string;
+  /** What the source says about the user: "mentioned you", or the state of the item. */
+  state?: string;
+  assignedToUser?: boolean;
   raw?: any;
 }
 
@@ -718,6 +858,10 @@ export function contentItemFacts(
   const raw = row?.raw && typeof row.raw === 'object' ? row.raw : {};
   const facts = ownerFacts(raw.ownerFacts);
   const label = connectorSourceLabel(item.source, item.title, row);
+  const directed =
+    item.source === 'slack'
+      ? Boolean(raw.directMessage) || /^(?:mentioned you|direct message)$/i.test(row?.state ?? '')
+      : item.source === 'jira' && row?.assignedToUser === true && raw.statusCategory !== 'done';
   return {
     source: item.source,
     title: item.title,
@@ -728,7 +872,39 @@ export function contentItemFacts(
     ...(row?.author ? { author: row.author } : {}),
     ...(label ? { sourceLabel: label } : {}),
     ...(facts.length ? { ownerFacts: facts } : {}),
+    ...(row?.summary ? { body: row.summary } : {}),
+    ...(directed ? { directed } : {}),
   };
+}
+
+/** A message to a whole channel names no one. */
+const BROADCAST = /@(?:channel|here|everyone)\b/i;
+
+/**
+ * The sentence in which the source itself asks the user, or true for a fact of
+ * the source system (an assigned issue, a requested review, a failed check).
+ * Undefined when the source names no one: then only Jev's answer counts.
+ */
+function namedAsk(
+  item: ContentItemFacts,
+  source: ObligationSource,
+  lines: readonly string[],
+  names: readonly string[],
+) {
+  if (source === 'github' || source === 'bitbucket') return hasOwnerAsk(item.ownerFacts) || undefined;
+  if (source === 'atlassian') return item.directed || undefined;
+  if (source === 'slack') {
+    if (!item.directed || BROADCAST.test(lines.join(' '))) return undefined;
+    return askOf(lines, 'reply')?.sentence;
+  }
+  // Notes and documents: a sentence that gives the user a task by name.
+  const name = names.flatMap((full) => [full, full.split(/\s+/)[0]]).filter((part) => part.length >= 3);
+  if (!name.length) return undefined;
+  const who = name.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const task = new RegExp(
+    `(?:@(?:${who})\\b.*\\b(?:please|can you|could you|to)\\b|\\b(?:${who})\\s+(?:will|to|must|should|needs to|has to|agreed to)\\b)`,
+  );
+  return lines.find((line) => task.test(line));
 }
 
 function httpsUrl(value: string | undefined) {
@@ -759,29 +935,59 @@ export function contentObligation(
 ): WantedObligation | null {
   const source = contentObligationSource(item.source);
   if (!source || settings.excluded || item.deleted) return null;
-  if (!labels.actionable || labels.resolved || labels.kind === 'noise') return null;
+  if (labels.resolved || labels.kind === 'noise') return null;
   if (now - item.modifiedAt > CONTENT_OBLIGATION_WINDOW_MS) return null;
   // A code host names what it asks of the owner: a review, a mention, an
   // assignment, or a failed check. Without that fact the item is only the
   // owner's own open work. The Bitbucket loader lists the owner's own pull
   // requests, so the text of each one reads as a request to the owner.
   if ((source === 'github' || source === 'bitbucket') && !hasOwnerAsk(item.ownerFacts)) return null;
+  // The content text starts with the item title: the request is in the body.
+  const body =
+    item.body ??
+    (item.title && item.text.startsWith(item.title) ? item.text.slice(item.title.length) : item.text);
+  const lines = sentences(unflattened(body));
+  const named = namedAsk(item, source, lines, settings.ownerNames ?? []);
+  const probability = labels.actionableProbability ?? (labels.actionable ? PUSH_PROBABILITY : 0);
+  // The source names the user: a smaller probability is enough.
+  if (!labels.actionable && !(named && probability >= NAMED_PROBABILITY)) return null;
   const sourceName = OBLIGATION_SOURCE_LABELS[source];
-  const author = item.author?.trim();
+  const said = typeof named === 'string' ? /^comment from ([^:@]{2,60}):/i.exec(named)?.[1] : undefined;
+  const author = item.author?.trim() || said?.trim();
   const asker = clip(author || sourceName, 80);
   const askerAddress = emailFromHeader(author) || undefined;
   const due = labels.due ?? 'none';
-  const dueAt = dueAtFromEvidence(item.text, due, settings.timezone, item.modifiedAt);
-  const probability = labels.actionableProbability ?? PUSH_PROBABILITY;
+  const ask = typeof named === 'string' ? named : askOf(lines, 'action')?.full;
+  const dueReading = dueFromSentences(lines, ask, settings.timezone, item.modifiedAt);
+  const dueAt = dueReading?.at;
   const facts = item.ownerFacts ?? [];
   const lead = facts.map((fact) => OWNER_FACT_TITLES[fact]).find(Boolean);
-  const topic = clip(item.title || sourceName, 120);
-  // The content text starts with the item title: the request is in the body.
-  const body =
-    item.title && item.text.startsWith(item.title) ? item.text.slice(item.title.length) : item.text;
-  const title = lead ? `${lead}: ${topic}` : (requestLine(body, 'action') ?? `Action needed: ${topic}`);
+  const topic = clip(plainLine(item.title || sourceName), 120);
+  // A task of a tracker is its own title. The first sentence of its text is only a detail.
+  const line =
+    source === 'atlassian'
+      ? topic
+      : typeof named === 'string'
+        ? clip(withoutGreeting(named), TITLE_CHARS)
+        : requestLine(unflattened(body), 'action');
+  const title = lead ? `${lead}: ${topic}` : (line ?? `Action needed: ${topic}`);
   const workId = labels.workId && !labels.workId.startsWith('proposal:') ? labels.workId : undefined;
   const excerpt = clip(item.text, EXCERPT_CHARS);
+  const reason = consequenceLine(lines, typeof named === 'string' ? named : undefined);
+  const eventLimit = eventLimitWords(lines);
+  const refs = matterRefs(`${item.sourceLabel ?? ''}\n${item.title}\n${body}`);
+  const evidence: RowEvidence = {
+    ...(dueReading ? { dueText: dueReading.text, dueWholeDay: dueReading.wholeDay } : {}),
+    ...(eventLimit ? { eventLimit } : {}),
+    ...(reason ? { reason, reasonAt: item.modifiedAt } : {}),
+    ...(named ? { named: true } : {}),
+    ...(facts.includes('review_requested')
+      ? { state: 'review_requested' as const }
+      : facts.includes('checks_failed')
+        ? { state: 'checks_failed' as const }
+        : {}),
+    ...(refs.length ? { refs } : {}),
+  };
   const wanted: WantedObligation = {
     kind: 'action',
     title: clip(title, TITLE_CHARS),
@@ -797,12 +1003,13 @@ export function contentObligation(
     sourceAt: item.modifiedAt,
     ...(item.sourceLabel ? { sourceLabel: clip(item.sourceLabel, 120) } : {}),
     ...(httpsUrl(item.url) ? { url: httpsUrl(item.url) } : {}),
+    ...(Object.keys(evidence).length ? { evidence } : {}),
   };
   // Drive and Granola name no person who asked: their items are in-app only.
   const person = source !== 'drive' && source !== 'granola';
   const bar = settings.pushProbability ?? PUSH_PROBABILITY;
   if (!settings.fill && person && probability >= bar) {
-    const dueSoon = due === 'today' || due === 'soon' || (dueAt !== undefined && dueAt <= now + SOON_MS);
+    const dueSoon = pushesByDue(due, dueAt, now);
     const vip = isVipSender(askerAddress, settings.vipSenders);
     const workRecent = Boolean(workId && (settings.recentWorkIds || []).includes(workId));
     if (dueSoon || vip || workRecent) wanted.pushLevel = 'normal';
@@ -953,6 +1160,9 @@ export function prepareCandidate(
   return ownParticipant(event, selfAddresses)?.status !== 'no';
 }
 
+const PREPARE_CUE =
+  /\b(read|review|prepare|bring|fill in|look (?:at|over)|complete|send|have .{2,40} ready)\b/i;
+
 /**
  * The `prepare` item of one event after Jev's answer, or null below
  * OPEN_PROBABILITY. Other people attend, so it pushes at the push bar.
@@ -974,6 +1184,9 @@ export function prepareObligation(
   const title = clip(event.title || '(no title)', 120);
   const url = httpsUrl(event.htmlLink);
   const bar = settings.pushProbability ?? PUSH_PROBABILITY;
+  // The sentence of the description that says what must be ready.
+  const lines = sentences(event.description ?? '');
+  const prepareWords = lines.find((line) => PREPARE_CUE.test(line)) ?? askOf(lines, 'action')?.sentence;
   return {
     kind: 'prepare',
     title: `Prepare for ${title}`,
@@ -981,6 +1194,7 @@ export function prepareObligation(
     ...(personEmail(organizer) ? { askerAddress: personEmail(organizer) } : {}),
     why: 'Something must be ready before this event starts.',
     ...(event.description ? { excerpt: clip(event.description, EXCERPT_CHARS) } : {}),
+    ...(prepareWords ? { evidence: { reason: prepareWords, reasonAt: event.startAt } } : {}),
     due: 'today',
     dueAt: event.startAt,
     probability,

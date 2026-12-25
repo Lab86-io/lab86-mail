@@ -11,6 +11,7 @@ import {
   factsConfidence,
   factsInput,
   JEV_FACTS_CONFIDENCE,
+  JEV_FIRST_MESSAGES,
 } from '../lib/jev/mail';
 import { JEV_BODY_FEATURE, JEV_FACTS_FEATURE, runJevSweep } from '../lib/jev/service';
 import { mailInput, NOW, policy, responseFor } from './fixtures/jev';
@@ -275,18 +276,23 @@ describe('the claim and the store', () => {
   const threadRow = (t: TestConvex<typeof schema>) =>
     t.run((ctx) => ctx.db.query('mailCorpusThreads').first());
 
-  test('the claim gives both views from small documents, with the newest three bodies', async () => {
+  test('the claim gives both views from small documents, with the newest ten bodies of a new thread', async () => {
     const t = convexTest(schema, modules);
-    await seed(t, 5);
+    await seed(t, 12);
     const page = await t.mutation(api.jev.claimPending, { ...scope, limit: 12 });
     const item = page.items[0];
-    expect(item.messages.map((message: any) => message.id)).toEqual(['m2', 'm3', 'm4']);
-    expect(item.messages[2].body).toBe('Please read our weekly news. Part 4.');
-    expect(item.messages[2].headers).toEqual({ 'list-unsubscribe': '<mailto:stop@example.test>' });
+    expect(item.messages.map((message: any) => message.id)).toEqual(
+      Array.from({ length: JEV_FIRST_MESSAGES }, (_, index) => `m${index + 2}`),
+    );
+    expect(item.messages[9].body).toBe('Please read our weekly news. Part 11.');
+    expect(item.messages[9].headers).toEqual({ 'list-unsubscribe': '<mailto:stop@example.test>' });
     expect(item.contextComplete).toBe(false);
     expect(item.facts?.messages).toHaveLength(1);
-    expect(item.facts?.messages[0]).toMatchObject({ id: 'm4', body: 'Snippet 4' });
-    expect(item.facts?.threadFacts).toMatchObject({ messageCount: 5, labels: ['INBOX', 'CATEGORY_UPDATES'] });
+    expect(item.facts?.messages[0]).toMatchObject({ id: 'm11', body: 'Snippet 11' });
+    expect(item.facts?.threadFacts).toMatchObject({
+      messageCount: 12,
+      labels: ['INBOX', 'CATEGORY_UPDATES'],
+    });
     expect(item.facts?.contextComplete).toBe(false);
   });
 
@@ -399,7 +405,7 @@ describe('the claim and the store', () => {
 
   test('a new message on a judged thread keeps the whole open state in the window', async () => {
     const t = convexTest(schema, modules);
-    await seed(t, 5);
+    await seed(t, 12);
     const item = (await t.mutation(api.jev.claimPending, { ...scope, limit: 12 })).items[0];
     expect(item.contextComplete).toBe(false);
     const bulk = { purpose: 'newsletter', subject_kind: 'general', reply: 0.02, reply_evidence: 'none' };
@@ -416,7 +422,7 @@ describe('the claim and the store', () => {
         },
       ],
     });
-    expect((await threadRow(t))?.jevAssessedMessageId).toBe('m4');
+    expect((await threadRow(t))?.jevAssessedMessageId).toBe('m11');
     await t.mutation(api.mailCorpus.upsertCorpusBatch, {
       ...scope,
       accountId: 'a',
@@ -425,21 +431,23 @@ describe('the claim and the store', () => {
       threads: [],
       messages: [
         {
-          providerMessageId: 'm5',
+          providerMessageId: 'm12',
           providerThreadId: 't',
           subject: 'Weekly news',
           from: 'news@example.test',
           to: 'owner@example.test',
           receivedAt: NOW,
-          snippet: 'Snippet 5',
-          textBody: 'Part 5.',
+          snippet: 'Snippet 12',
+          textBody: 'Part 12.',
           searchText: 'weekly news',
           labels: ['INBOX'],
         },
       ],
     });
     const next = (await t.mutation(api.jev.claimPending, { ...scope, limit: 12 })).items[0];
-    expect(next.messageId).toBe('m5');
+    expect(next.messageId).toBe('m12');
+    // A later pass reads the newest three bodies again.
+    expect(next.messages.map((message: any) => message.id)).toEqual(['m10', 'm11', 'm12']);
     expect(next.contextComplete).toBe(true);
     // The window continues the verdict, so the snippet stage does not run.
     expect(next.facts).toBeUndefined();

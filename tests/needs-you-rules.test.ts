@@ -5,7 +5,7 @@ import { PUSH_PROBABILITY } from '../lib/obligations/contract';
 import {
   clip,
   codeObligation,
-  dueAtFromEvidence,
+  dueFromText,
   fallbackTitle,
   headerName,
   type MailThreadFacts,
@@ -114,60 +114,51 @@ describe('text helpers', () => {
   });
 });
 
-describe('due parsing (dueAtFromEvidence)', () => {
-  test('none, no phrase, and an empty text give no date', () => {
-    expect(dueAtFromEvidence('Please reply today.', 'none', NY, MONDAY)).toBeUndefined();
-    expect(dueAtFromEvidence('Please reply when you can.', 'soon', NY, MONDAY)).toBeUndefined();
-    expect(dueAtFromEvidence('', 'soon', NY, MONDAY)).toBeUndefined();
+describe('due parsing (dueFromText)', () => {
+  test('no phrase and an empty text give no date', () => {
+    expect(dueFromText('Please reply when you can.', NY, MONDAY)?.at).toBeUndefined();
+    expect(dueFromText('', NY, MONDAY)?.at).toBeUndefined();
   });
 
   test('today, tonight, end of day, and tomorrow', () => {
-    expect(dueAtFromEvidence('Can you send it today?', 'today', NY, MONDAY)).toBe(endOfDay('2026-09-21'));
-    expect(dueAtFromEvidence('Need this by EOD.', 'today', NY, MONDAY)).toBe(endOfDay('2026-09-21'));
-    expect(dueAtFromEvidence('Can you reply tomorrow?', 'soon', NY, MONDAY)).toBe(endOfDay('2026-09-22'));
+    expect(dueFromText('Can you send it today?', NY, MONDAY)?.at).toBe(endOfDay('2026-09-21'));
+    expect(dueFromText('Need this by EOD.', NY, MONDAY)?.at).toBe(endOfDay('2026-09-21'));
+    expect(dueFromText('Can you reply tomorrow?', NY, MONDAY)?.at).toBe(endOfDay('2026-09-22'));
   });
 
   test('a weekday after a cue is the next such day from the message date', () => {
-    expect(dueAtFromEvidence('Please confirm by Friday.', 'soon', NY, MONDAY)).toBe(endOfDay('2026-09-25'));
-    expect(dueAtFromEvidence('Please confirm by Monday.', 'today', NY, MONDAY)).toBe(endOfDay('2026-09-21'));
-    expect(dueAtFromEvidence('Send it this Wednesday.', 'soon', NY, MONDAY)).toBe(endOfDay('2026-09-23'));
+    expect(dueFromText('Please confirm by Friday.', NY, MONDAY)?.at).toBe(endOfDay('2026-09-25'));
+    expect(dueFromText('Please confirm by Monday.', NY, MONDAY)?.at).toBe(endOfDay('2026-09-21'));
+    expect(dueFromText('Send it this Wednesday.', NY, MONDAY)?.at).toBe(endOfDay('2026-09-23'));
     // "next Friday" can mean two days: not sure.
-    expect(dueAtFromEvidence('Please confirm by next Friday.', 'later', NY, MONDAY)).toBeUndefined();
+    expect(dueFromText('Please confirm by next Friday.', NY, MONDAY)?.at).toBeUndefined();
   });
 
   test('the end of the week is Friday; on a weekend it is unclear', () => {
-    expect(dueAtFromEvidence('Can you finish by end of week?', 'soon', NY, MONDAY)).toBe(
-      endOfDay('2026-09-25'),
-    );
+    expect(dueFromText('Can you finish by end of week?', NY, MONDAY)?.at).toBe(endOfDay('2026-09-25'));
     const saturday = Date.parse('2026-09-26T16:00:00Z');
-    expect(dueAtFromEvidence('Can you finish by end of week?', 'soon', NY, saturday)).toBeUndefined();
+    expect(dueFromText('Can you finish by end of week?', NY, saturday)?.at).toBeUndefined();
   });
 
   test('a named date, in both orders, rolls to the next year when it is before the message', () => {
-    expect(dueAtFromEvidence('Please sign by October 31.', 'later', NY, MONDAY)).toBe(endOfDay('2026-10-31'));
-    expect(dueAtFromEvidence('Due on the 2nd of Oct.', 'later', NY, MONDAY)).toBe(endOfDay('2026-10-02'));
-    expect(dueAtFromEvidence('Pay before Friday, Sept. 25th.', 'soon', NY, MONDAY)).toBe(
-      endOfDay('2026-09-25'),
-    );
+    expect(dueFromText('Please sign by October 31.', NY, MONDAY)?.at).toBe(endOfDay('2026-10-31'));
+    expect(dueFromText('Due on the 2nd of Oct.', NY, MONDAY)?.at).toBe(endOfDay('2026-10-02'));
+    expect(dueFromText('Pay before Friday, Sept. 25th.', NY, MONDAY)?.at).toBe(endOfDay('2026-09-25'));
     const december = Date.parse('2026-12-20T12:00:00Z');
-    expect(dueAtFromEvidence('Reply by January 5.', 'later', 'UTC', december)).toBe(
-      endOfDay('2027-01-05', 'UTC'),
-    );
-    expect(dueAtFromEvidence('Reply by February 31.', 'later', NY, MONDAY)).toBeUndefined();
+    expect(dueFromText('Reply by January 5.', 'UTC', december)?.at).toBe(endOfDay('2027-01-05', 'UTC'));
+    expect(dueFromText('Reply by February 31.', NY, MONDAY)?.at).toBeUndefined();
   });
 
   test('two different days, or a quoted phrase only, give no date', () => {
-    expect(dueAtFromEvidence('Reply today or by Friday.', 'soon', NY, MONDAY)).toBeUndefined();
-    expect(dueAtFromEvidence('Thanks.\n> Please reply by Friday.', 'soon', NY, MONDAY)).toBeUndefined();
+    expect(dueFromText('Reply today or by Friday.', NY, MONDAY)?.at).toBeUndefined();
+    expect(dueFromText('Thanks.\n> Please reply by Friday.', NY, MONDAY)?.at).toBeUndefined();
     // The same day twice is one day.
-    expect(dueAtFromEvidence('Today, please. By Monday.', 'today', NY, MONDAY)).toBe(endOfDay('2026-09-21'));
+    expect(dueFromText('Today, please. By Monday.', NY, MONDAY)?.at).toBe(endOfDay('2026-09-21'));
   });
 
   test('an unknown or empty zone falls back to UTC', () => {
-    expect(dueAtFromEvidence('Reply today.', 'today', 'Not/AZone', MONDAY)).toBe(
-      endOfDay('2026-09-21', 'UTC'),
-    );
-    expect(dueAtFromEvidence('Reply today.', 'today', '', MONDAY)).toBe(endOfDay('2026-09-21', 'UTC'));
+    expect(dueFromText('Reply today.', 'Not/AZone', MONDAY)?.at).toBe(endOfDay('2026-09-21', 'UTC'));
+    expect(dueFromText('Reply today.', '', MONDAY)?.at).toBe(endOfDay('2026-09-21', 'UTC'));
   });
 
   test('startOfLocalDay follows the zone', () => {

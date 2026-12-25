@@ -11,6 +11,7 @@ import {
 import {
   JEV_BODY_CHARS,
   JEV_BODY_MESSAGES,
+  JEV_FIRST_MESSAGES,
   type JevFactsView,
   type JevMailInput,
   type JevMailMessage,
@@ -187,6 +188,8 @@ interface JevThreadWindow {
  * messages, so the claim and the store compute the same value.
  */
 async function threadWindow(ctx: any, row: any, knownAccounts?: any[]): Promise<JevThreadWindow | null> {
+  // The claim and the store read the same row before the verdict is on it, so both use one size.
+  const size = row.jevAssessedMessageId ? JEV_BODY_MESSAGES : JEV_FIRST_MESSAGES;
   const [recent, accounts] = await Promise.all([
     ctx.db
       .query('mailCorpusMessages')
@@ -197,7 +200,7 @@ async function threadWindow(ctx: any, row: any, knownAccounts?: any[]): Promise<
           .eq('providerThreadId', row.providerThreadId),
       )
       .order('desc')
-      .take(JEV_BODY_MESSAGES + 1),
+      .take(size + 1),
     knownAccounts
       ? Promise.resolve(knownAccounts)
       : ctx.db
@@ -207,7 +210,7 @@ async function threadWindow(ctx: any, row: any, knownAccounts?: any[]): Promise<
   ]);
   if (!recent.length) return null;
   const byId = new Map<string, any>(
-    recent.slice(0, JEV_BODY_MESSAGES).map((message: any) => [message.providerMessageId, message]),
+    recent.slice(0, size).map((message: any) => [message.providerMessageId, message]),
   );
   // Retain evidence of older open obligations when the recent window moves.
   const evidenceIds = evidenceMessageIds(row);
@@ -234,9 +237,7 @@ async function threadWindow(ctx: any, row: any, knownAccounts?: any[]): Promise<
   // window then holds the open state of the thread.
   const continuesVerdict =
     Boolean(row.jevAssessedMessageId) &&
-    recent
-      .slice(0, JEV_BODY_MESSAGES)
-      .some((message: any) => message.providerMessageId === row.jevAssessedMessageId);
+    recent.slice(0, size).some((message: any) => message.providerMessageId === row.jevAssessedMessageId);
   const input: JevMailInput = {
     accountId: row.accountId,
     threadId: row.providerThreadId,
@@ -246,8 +247,7 @@ async function threadWindow(ctx: any, row: any, knownAccounts?: any[]): Promise<
     messages,
     // Context is complete when the message window holds the whole thread. A
     // long body is cut to 2400 characters, but that does not hide a message.
-    contextComplete:
-      (recent.length <= JEV_BODY_MESSAGES && messageCount <= messages.length) || continuesVerdict,
+    contextComplete: (recent.length <= size && messageCount <= messages.length) || continuesVerdict,
   };
   const newest = recent[0];
   // A thread with open obligations goes to the body stage at once: the

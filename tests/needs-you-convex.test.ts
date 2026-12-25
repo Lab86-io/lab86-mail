@@ -309,7 +309,7 @@ describe('syncThread lifecycle', () => {
     const [row] = await rows(t);
     expect(String(row._id)).toBe(id);
     expect(row).toMatchObject({
-      title: 'Also, can you add the travel line?',
+      title: 'Can you add the travel line?',
       messageId: 'm2',
       sourceMessageId: 'm2',
     });
