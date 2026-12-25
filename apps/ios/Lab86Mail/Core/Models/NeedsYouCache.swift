@@ -54,17 +54,24 @@ struct NeedsYouCache: Sendable {
 
     // MARK: - What the disk may hold
 
-    private static let secretWords = try? NSRegularExpression(
-        pattern: #"\b(codes?|otp|one[-\s]?time|passcodes?|passwords?|pass\s?phrase|pin|verif(?:y|ication)|2fa|mfa|two[-\s]?factor|magic link|sign[-\s]?in|log[-\s]?in|recovery|reset)\b"#,
-        options: [.caseInsensitive]
-    )
+    private static let secretPatterns: [(pattern: String, options: NSRegularExpression.Options)] = [
+        (#"\b(codes?|otp|one[-\s]?time|passcodes?|passwords?|pass\s?phrase|pin|verif(?:y|ication)|2fa|mfa|two[-\s]?factor|magic link|sign[-\s]?in|log[-\s]?in|recovery|reset)\b"#, .caseInsensitive),
+        // "Enter 482910 to confirm": four to eight digits, "482 910", or
+        // "G-482910", but no year, price, or issue number.
+        (#"(?<![\w.,#$€£/-])(?!(?:19|20)\d\d(?!\d))(?:\d{4,8}|\d{3}[ -]\d{3})(?![\w/-]|[.,]\d)|\b[A-Z]{1,2}-\d{4,8}\b"#, []),
+        // "X7K9QP": capitals and digits in one word.
+        (#"\b(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{4,12}\b"#, []),
+    ]
+    private static let secrets: [NSRegularExpression] = secretPatterns.compactMap {
+        try? NSRegularExpression(pattern: $0.pattern, options: $0.options)
+    }
 
     /// True when the text can carry a secret. It is wide on purpose: a false
     /// hit costs one late row.
     static func mayHoldSecret(_ texts: String?...) -> Bool {
-        guard let secretWords else { return true }
+        guard secrets.count == secretPatterns.count else { return true }
         return texts.compactMap { $0 }.contains { text in
-            secretWords.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+            secrets.contains { $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
         }
     }
 

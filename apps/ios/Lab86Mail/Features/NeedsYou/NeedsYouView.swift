@@ -93,6 +93,13 @@ struct NeedsYouView: View {
 
     private var list: some View {
         List {
+            // The rows can be from the last visit, so a failed read shows.
+            if let error = store.loadError {
+                TodayProblemLine(message: "Needs you did not refresh.", detail: error) {
+                    await store.load(environment.backend, force: true)
+                }
+                .listRowSeparator(.hidden)
+            }
             summaryRow
             if groups.allSatisfy({ $0.id == .closedToday }) {
                 emptyRow
