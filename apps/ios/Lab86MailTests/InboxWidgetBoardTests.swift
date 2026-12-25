@@ -555,7 +555,23 @@ struct InboxWidgetServiceTests {
         #expect(bench.server.log == ["GET inbox"])
     }
 
-    @Test
+    @Test(.timeLimit(.minutes(1)))
+    func aPhoneThatCannotWriteDoesNotSendWithoutEnd() async throws {
+        let bench = Bench()
+        try bench.serve([letter("a")])
+        _ = await bench.service.plan(for: .needsReply)
+        bench.files.save([pressed(letter("a"))])
+        // The folder can be read and not written, as on a phone with no space.
+        let folder = try #require(bench.files.folder).path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        bench.server.answer("POST action done", 200)
+        bench.clock.move(minute)
+        _ = await bench.service.plan(for: .needsReply)
+        #expect(bench.server.log.count { $0 == "POST action done" } == 4)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aSlowServerDoesNotHoldThePress() async throws {
         let bench = Bench(patience: .milliseconds(20))
         try bench.serve([letter("a")])

@@ -194,7 +194,10 @@ actor WidgetInboxService {
     private func settle(_ rowID: String, with credential: WidgetCredential) async {
         guard inFlight.insert(rowID).inserted else { return }
         defer { inFlight.remove(rowID) }
-        while let close = files.closes(at: now()).first(where: { $0.row.id == rowID }) {
+        // A change and its Undo are two steps. The limit is for a phone that
+        // cannot write the file: the state then stays, and the loop must end.
+        for _ in 0..<4 {
+            guard let close = files.closes(at: now()).first(where: { $0.row.id == rowID }) else { return }
             switch (close.state, close.wantsUndo) {
             case (.sending, true) where !close.wasTried:
                 // Undo before the first send: there is nothing to reverse.
