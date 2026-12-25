@@ -694,6 +694,29 @@ describe('the rows of Home', () => {
     expect(todayRows(groupNeedsYou(views, [question], NOW, TZ), 1)).toMatchObject({ more: 3 });
   });
 
+  test('an answer to an invitation takes only the invitation, not the preparation of the meeting', () => {
+    const start = at('2026-11-11T09:00');
+    const meeting = { source: 'calendar' as const, sourceLabel: 'Q1 planning', eventStart: start };
+    const views = withPicks([
+      item(
+        {
+          ...meeting,
+          id: 'invite',
+          kind: 'rsvp',
+          eventId: 'e9',
+          title: 'Answer the invitation: Q1 planning',
+        },
+        { refs: ['event:e9'] },
+      ),
+      item(
+        { ...meeting, id: 'prepare', kind: 'prepare', eventId: 'e9', title: 'Prepare for Q1 planning' },
+        { refs: ['event:e9'] },
+      ),
+    ]);
+    const { rows } = todayRows(groupNeedsYou(views, [], NOW, TZ));
+    expect(rows.map((row) => [row.entry.id, row.others.length])).toEqual([['invite', 0]]);
+  });
+
   test('a late answer of another person has a row; items of an older server keep the old order', () => {
     const late = withPicks([
       item({ id: 'late', kind: 'waiting', dueAt: NOW - 2 * DAY }, { dueText: 'by Friday' }, NOW - 5 * DAY),

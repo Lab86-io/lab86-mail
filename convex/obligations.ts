@@ -283,9 +283,9 @@ async function updateAgenda(
 }
 
 /**
- * The views with their recommendation. The reason of the recommendation is
- * also the "why" of the view, so a client that does not know the
- * recommendation shows the same reason.
+ * The views with their recommendation. Its reason and its due time are also the
+ * `why` and the `dueAt` of the view, so a client that does not know the
+ * recommendation shows the same facts.
  */
 function withRecommendations(
   entries: Array<{ view: ObligationView; row: Obligation }>,
@@ -304,7 +304,14 @@ function withRecommendations(
   return entries.map(({ view }) => {
     const recommendation = picks.get(view.id);
     if (!recommendation) return view;
-    return { ...view, ...(recommendation.why ? { why: recommendation.why } : {}), recommendation };
+    // A limit that the calendar gives ("before the board call") is the due time of the row too.
+    const dated = view.kind !== 'code' && view.kind !== 'rsvp' && view.kind !== 'prepare';
+    return {
+      ...view,
+      ...(recommendation.why ? { why: recommendation.why } : {}),
+      ...(dated && recommendation.due ? { dueAt: recommendation.due.at } : {}),
+      recommendation,
+    };
   });
 }
 

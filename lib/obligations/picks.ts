@@ -52,7 +52,10 @@ export function pickedRows<T extends NeedsYouExtraLike>(
     )
     .sort((a, b) => rankOf(a.obligation) - rankOf(b.obligation));
   const rows = picks.map((entry): PickedRow<T> => {
-    const others = (entry.obligation.recommendation?.related ?? []).flatMap((id) => byId.get(id) ?? []);
+    // An answer to an invitation does not prepare the meeting: that item gets its own row after the answer.
+    const others = (entry.obligation.recommendation?.related ?? [])
+      .flatMap((id) => byId.get(id) ?? [])
+      .filter((other) => entry.obligation.kind !== 'rsvp' || other.kind === 'rsvp');
     return {
       entry,
       others,

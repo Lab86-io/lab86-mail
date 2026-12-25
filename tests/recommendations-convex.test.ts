@@ -211,6 +211,7 @@ describe('the snapshot', () => {
       step: { kind: 'reply', accountId: 'acct', threadId: 'th-1' },
     });
     expect(item.why).toBe(item.recommendation!.why!);
+    expect(item.dueAt).toBe(NOW + 2 * DAY);
   });
 
   test('a closed item has none, and the server snapshot is the same as the live one', async () => {
