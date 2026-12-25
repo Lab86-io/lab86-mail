@@ -3445,6 +3445,7 @@ export default defineSchema({
       v.object({
         dueText: v.optional(v.string()),
         dueWholeDay: v.optional(v.boolean()),
+        dueField: v.optional(v.boolean()),
         eventLimit: v.optional(v.string()),
         reason: v.optional(v.string()),
         reasonAt: v.optional(v.number()),

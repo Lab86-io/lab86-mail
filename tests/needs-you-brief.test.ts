@@ -102,6 +102,28 @@ function region(patch: Partial<BriefNeedsYouRegion> = {}): BriefNeedsYouRegion {
 }
 
 describe('buildBriefNeedsYouRegion', () => {
+  test('the lane shows the picks of Home in their order, and it stores no recommendation', () => {
+    const pick = (rank: number, place: 'home' | 'list') => ({
+      what: 'Confirm the date',
+      confidence: 0.9,
+      place,
+      rank,
+      step: { kind: 'reply' as const, label: 'Reply', prepared: false },
+      related: [],
+    });
+    const second = view({ due: 'today', recommendation: pick(2, 'home') });
+    const first = view({ due: 'today', recommendation: pick(1, 'home'), createdAt: NOW - 5 * HOUR });
+    const quiet = view({ due: 'today', recommendation: pick(3, 'list') });
+    const built = buildBriefNeedsYouRegion({
+      items: [quiet, second, first],
+      closed: [],
+      now: NOW,
+      timezone: ZONE,
+    });
+    expect(built.items.map((item) => item.id)).toEqual([first.id, second.id]);
+    expect(built.items.some((item) => 'recommendation' in item)).toBe(false);
+  });
+
   test('the Now items, then the items due today; codes never; counts of every open group', () => {
     const urgent = view({ kind: 'change', pushLevel: 'time_sensitive', createdAt: NOW - 3 * HOUR });
     const overdue = view({ dueAt: NOW - HOUR, due: 'today' });

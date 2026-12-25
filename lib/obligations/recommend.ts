@@ -148,6 +148,8 @@ const FOLLOW_UP_MS = 4 * DAY_MS;
 const RSVP_HOME_MS = 3 * DAY_MS;
 /** Below this confidence an item stays on the full page. */
 export const HOME_CONFIDENCE = 0.6;
+/** A limit this far away can wait on the full page. */
+const FAR_DUE_MS = 7 * DAY_MS;
 /** A meeting with more people says nothing about one question. */
 const SMALL_MEETING = 6;
 
@@ -274,6 +276,8 @@ interface Judged {
   home: boolean;
   /** How soon it needs the user, in days. A smaller number comes first. */
   pressure: number;
+  /** A chat message that only points to another item: "I just sent you an email about it". */
+  pointer?: boolean;
 }
 
 function isService(view: ObligationView, evidence: RowEvidence) {
@@ -350,6 +354,12 @@ function judge(
         input.timezone,
       );
     if (limitEvent) due = { at: limitEvent.startAt, wholeDay: false, fact: eventFact(view, limitEvent) };
+    else if (view.dueAt !== undefined && evidence.dueField)
+      due = {
+        at: view.dueAt,
+        wholeDay: true,
+        fact: stateFact(view, `Due date in ${OBLIGATION_SOURCE_LABELS[view.source]}`, view.dueAt),
+      };
     else if (view.dueAt !== undefined && evidence.dueText)
       due = {
         at: view.dueAt,
@@ -415,6 +425,9 @@ function judge(
 
 /** Some kinds need more than a clear answer: they come to Home only when the time is right. */
 function belongsOnHome({ view, evidence, dueAt, sourceAt, overlap }: Judged, now: number): boolean {
+  // A limit in a week or more waits on the full page, unless something hangs on it.
+  if (dueAt !== undefined && dueAt - now >= FAR_DUE_MS && !evidence.reason && view.kind !== 'rsvp')
+    return false;
   switch (view.kind) {
     // Another person has it: only a late answer is work for the user.
     case 'waiting':
@@ -446,12 +459,16 @@ function pressureOf(judged: Judged, days: Days): number {
   if (view.kind === 'waiting') pressure = dueAt !== undefined && dueAt < now ? 3 : 5;
   else if (dueAt !== undefined) {
     const distance = days.distance(dueAt);
-    const weight = (consequence ? -0.1 : 0) + (view.kind === 'rsvp' ? 0.1 : 0) + (service ? 0.05 : 0);
+    const weight = (consequence ? -0.1 : 0) + (service ? 0.05 : 0);
+    // On one day, work that a person needs comes before an invitation to answer.
+    const answer = view.kind === 'rsvp' ? 0.1 : 0;
     // A limit that passed long ago did not hold the user: it does not lead for ever.
     if (dueAt < now) pressure = now - dueAt > 7 * DAY_MS ? 2 : 0.05;
     else if (distance === 0) {
-      const hours = judged.due && !judged.due.wholeDay ? (dueAt - now) / HOUR_MS : 10;
-      pressure = 0.15 + hours / 48 + weight;
+      const timed = Boolean(judged.due && !judged.due.wholeDay);
+      const hours = timed ? (dueAt - now) / HOUR_MS : 10;
+      // On one day the clock decides, and the weight only splits a tie.
+      pressure = 0.15 + hours / 48 + weight * (timed ? 0.1 : 0.3) + answer;
     } else pressure = distance + 0.3 + weight;
   } else if (view.kind === 'change') {
     pressure = !evidence.problem && view.pushLevel === 'none' ? 8 : evidence.problem === 'booking' ? 2 : 0.9;
@@ -493,7 +510,11 @@ function shared(a: Set<string>, b: Set<string>) {
 }
 
 /** The keys that tie an item to other items about the same matter. */
-function matterKeys(judged: Judged, ownUrls: ReadonlySet<string>): string[] {
+function matterKeys(
+  judged: Judged,
+  ownUrls: ReadonlySet<string>,
+  pulls: ReadonlyMap<string, number>,
+): string[] {
   const { view, evidence } = judged;
   if (view.kind === 'code') return [];
   const keys = view.source === 'calendar' ? [] : [`source:${view.sourceKey}`];
@@ -503,8 +524,13 @@ function matterKeys(judged: Judged, ownUrls: ReadonlySet<string>): string[] {
     keys.push(`sender:${view.accountId}:${view.asker.trim().toLowerCase()}:${domain}`);
   if (view.kind === 'rsvp' && view.sourceLabel) keys.push(`event:${view.sourceLabel.toLowerCase()}`);
   if (view.url && ownUrls.has(view.url)) keys.push(`url:${view.url}`);
+  // Two repositories can have the same number, and then "PR 412" is not clear.
+  const pull = pullNumber(view);
+  if (pull && pulls.get(pull) === 1) keys.push(`pr:${pull}`);
   for (const ref of evidence.refs ?? []) {
-    if (ref.startsWith('url:')) {
+    if (ref.startsWith('pr:')) {
+      if (!pull && pulls.get(ref.slice(3)) === 1) keys.push(ref);
+    } else if (ref.startsWith('url:')) {
       // A link joins only to the item that it opens, never to another mention.
       if (ownUrls.has(ref.slice(4))) keys.push(ref);
     } else if (ref.startsWith('key:')) {
@@ -516,6 +542,47 @@ function matterKeys(judged: Judged, ownUrls: ReadonlySet<string>): string[] {
   return keys;
 }
 
+const POINTS_TO_MAIL =
+  /\b(?:e-?mailed you|(?:sent|send|dropped) you (?:an?|the) (?:e-?mail|mail|note)|(?:my|the|an?) (?:e-?mail|mail) (?:about|on|re)\b|in your inbox)/i;
+const POINTER_WINDOW_MS = 2 * DAY_MS;
+
+/** The item that a chat message is about, or -1. The person must be the same, and the words must agree. */
+function pointsTo(judged: Judged, all: readonly Judged[]): number {
+  const { view, sourceAt } = judged;
+  if (view.source !== 'slack' || !view.asker.trim()) return -1;
+  const text = `${view.title} ${view.excerpt ?? ''}`;
+  const own = tokens(text);
+  const name = view.asker.trim().toLowerCase();
+  // "I just sent you an email" needs one shared word. Without it, the words must agree closely.
+  const needed = POINTS_TO_MAIL.test(text) ? 1 : 4;
+  let best = -1;
+  let most = needed - 1;
+  all.forEach((other, index) => {
+    if (other.view.kind === 'code') return;
+    const written = `${other.view.title} ${other.view.excerpt ?? ''}`;
+    // A document names the person in its text. A mail and a comment have an author.
+    const same =
+      other.view.asker.trim().toLowerCase() === name ||
+      (other.view.source === 'drive' && written.toLowerCase().includes(name));
+    if (!same || (other.view.source !== 'mail' && other.view.source !== 'drive')) return;
+    if (Math.abs(other.sourceAt - sourceAt) > POINTER_WINDOW_MS) return;
+    const people = tokens(`${name} ${view.asker}`);
+    const words = tokens(`${written} ${other.view.sourceLabel ?? ''}`);
+    const count = [...own].filter((word) => words.has(word) && !people.has(word)).length;
+    if (count > most) {
+      most = count;
+      best = index;
+    }
+  });
+  return best;
+}
+
+/** The number of a pull request in the label of its row, "northwind/web #482". */
+function pullNumber(view: ObligationView): string | undefined {
+  if (view.source !== 'github' && view.source !== 'bitbucket') return undefined;
+  return /#(\d+)$/.exec(view.sourceLabel ?? '')?.[1];
+}
+
 function groupMatters(all: Judged[]): Judged[][] {
   const parent = all.map((_, index) => index);
   const find = (index: number): number => {
@@ -524,9 +591,14 @@ function groupMatters(all: Judged[]): Judged[][] {
     return at;
   };
   const byKey = new Map<string, number>();
+  const pulls = new Map<string, number>();
+  for (const { view } of all) {
+    const number = pullNumber(view);
+    if (number) pulls.set(number, (pulls.get(number) ?? 0) + 1);
+  }
   const ownUrls = new Set(all.flatMap(({ view }) => (view.url ? [view.url] : [])));
   all.forEach((judged, index) => {
-    for (const key of matterKeys(judged, ownUrls)) {
+    for (const key of matterKeys(judged, ownUrls, pulls)) {
       const other = byKey.get(key);
       if (other === undefined) byKey.set(key, index);
       else parent[find(index)] = find(other);
@@ -547,6 +619,14 @@ function groupMatters(all: Judged[]): Judged[][] {
     if (shared(tokens(judged.view.title), tokens(`${other.title} ${other.excerpt ?? ''}`)) >= 2)
       parent[find(index)] = find(prepare);
   });
+  // A chat message about a mail or a document of the same person is one matter with it.
+  all.forEach((judged, index) => {
+    const target = pointsTo(judged, all);
+    if (target < 0) return;
+    // The mail leads the message about it. The person who asks leads the document.
+    (all[target].view.source === 'mail' ? judged : all[target]).pointer = true;
+    parent[find(index)] = find(target);
+  });
   const groups = new Map<number, Judged[]>();
   all.forEach((judged, index) => {
     const root = find(index);
@@ -558,6 +638,7 @@ function groupMatters(all: Judged[]): Judged[][] {
     group.sort(
       (a, b) =>
         Number(b.home) - Number(a.home) ||
+        Number(Boolean(a.pointer)) - Number(Boolean(b.pointer)) ||
         // What the user must do leads the notice about it.
         Number(a.view.kind === 'change') - Number(b.view.kind === 'change') ||
         Number(a.view.kind === 'prepare') - Number(b.view.kind === 'prepare') ||
@@ -571,10 +652,13 @@ function groupMatters(all: Judged[]): Judged[][] {
 // ---- The words -----------------------------------------------------------------
 
 function whatLine({ view, evidence }: Judged): string {
-  if (view.kind === 'waiting') return clip(`Follow up with ${view.asker}: "${view.title}"`, WHAT_CHARS);
-  if (evidence.promise) return clip(`Your promise to ${view.asker}: "${view.title}"`, WHAT_CHARS);
+  if (view.kind === 'waiting') return clip(`Follow up with ${view.asker}: “${view.title}”`, WHAT_CHARS);
+  if (evidence.promise) return clip(`Your promise to ${view.asker}: “${view.title}”`, WHAT_CHARS);
   return clip(view.title, WHAT_CHARS);
 }
+
+/** The mention that opens a chat message. The reader knows their own name. */
+const MENTION = /^@[\p{L}\p{N}_.'-]+(?:\s+\p{Lu}[\p{L}'-]+)?[,:]?\s+/u;
 
 interface Reason {
   text: string;
@@ -586,17 +670,19 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   const { view, evidence, sourceAt } = lead;
   const reasons: Reason[] = [];
   const add = (text: string, fact: RecommendationFact) => reasons.push({ text, fact });
-  const quoted = group.find((entry) => entry.evidence.reason && entry.evidence.reason !== view.title);
+  const quoted = group.find(
+    (entry) => !entry.pointer && entry.evidence.reason && entry.evidence.reason !== view.title,
+  );
   const quote = () => {
     if (!quoted) return;
-    const text = clip(quoted.evidence.reason!, QUOTE_CHARS);
-    add(`"${text}"`, quoteFact(quoted, text, quoted.evidence.reasonAt, quoted.evidence.reasonMessageId));
+    const text = clip((quoted.evidence.reason ?? '').replace(MENTION, ''), QUOTE_CHARS);
+    add(`“${text}”`, quoteFact(quoted, text, quoted.evidence.reasonAt, quoted.evidence.reasonMessageId));
   };
   if (view.kind === 'code') return reasons;
   if (lead.overlap) {
     const { overlap } = lead;
     add(
-      `Overlaps "${clip(overlap.title, 60)}" at ${clock(overlap.startAt, days.zone)}, which you accepted.`,
+      `Overlaps “${clip(overlap.title, 60)}” at ${clock(overlap.startAt, days.zone)}, which you accepted.`,
       eventFact(view, overlap),
     );
     return reasons;
@@ -633,7 +719,7 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   quote();
   if (lead.limitEvent)
     add(
-      `Before "${clip(lead.limitEvent.title, 60)}", ${moment(lead.limitEvent.startAt, days)}.`,
+      `Before “${clip(lead.limitEvent.title, 60)}”, ${moment(lead.limitEvent.startAt, days)}.`,
       eventFact(view, lead.limitEvent),
     );
   if ((evidence.asks ?? 1) > 1)
@@ -654,7 +740,7 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
     add('This issue is assigned to you.', stateFact(view, 'Assigned to you', sourceAt));
   else if (view.source === 'granola')
     add(
-      `From the notes of "${clip(view.sourceLabel || 'your meeting', 60)}", ${ago(sourceAt, days)}.`,
+      `From the notes of “${clip(view.sourceLabel || 'your meeting', 60)}”, ${ago(sourceAt, days)}.`,
       stateFact(view, 'Meeting notes', sourceAt),
     );
   else if (view.kind === 'change')
