@@ -26,6 +26,18 @@ describe('production-only release workflow', () => {
     }
   });
 
+  test('the build sets its own memory limit, because CI, the deploy, and Railway all run it', () => {
+    // Node takes a quarter of the memory of the machine: 2 GB on the CI machine. The type check of
+    // `next build` needs more than that.
+    const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
+    expect(scripts.build).toBe('NODE_OPTIONS=--max-old-space-size=4096 next build');
+    expect(JSON.parse(readFileSync('railway.json', 'utf8')).build.buildCommand).toBe('bun run build');
+    const deploy = config('.github/workflows/deploy-production.yml');
+    const steps = Object.values(deploy.jobs).flatMap((job: any) => job.steps ?? []);
+    expect(steps.map((step: any) => step.run)).toContain('bun run build');
+    expect(readFileSync('next.config.ts', 'utf8')).not.toContain('ignoreBuildErrors');
+  });
+
   test('only main deploys the hosted stack, with Convex before Railway', () => {
     const deploy = config('.github/workflows/deploy-production.yml');
     expect(deploy.on.push.branches).toEqual(['main']);
