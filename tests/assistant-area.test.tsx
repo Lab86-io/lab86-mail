@@ -4,8 +4,10 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { generalCapabilities } from '../components/capabilities/use-capabilities';
+import { hasVisibleContent, MessageView } from '../components/shell/AIBar';
 import { AssistantEmptyAbove, AssistantEmptyBelow } from '../components/shell/AssistantEmpty';
 import { AssistantTail, stoppedReason } from '../components/shell/AssistantTail';
+import { frameMoves } from '../components/shell/assistant-frame';
 import { ASSISTANT_SPLIT_MIN_WIDTH_PX } from '../components/shell/assistant-geometry';
 import {
   type AssistantStatus,
@@ -15,7 +17,13 @@ import {
   runningToolCallId,
   useAssistantActivity,
 } from '../components/shell/assistant-status';
-import { besideLayout, conversationSubject, showPageBesideChat } from '../components/shell/page-beside';
+import { HoldThisControl } from '../components/shell/HoldThisControl';
+import {
+  besideLayout,
+  conversationSubject,
+  showPageBesideChat,
+  showReaderBesideChat,
+} from '../components/shell/page-beside';
 import {
   contextSuggestions,
   SUGGESTION_LIMIT,
@@ -63,10 +71,22 @@ describe('what Albatross does now', () => {
     expect(runningToolCallId(undefined)).toBeNull();
   });
 
-  test('words that arrive need no line, and between two steps it thinks again', () => {
+  test('a call that can ask first does not claim its result while it takes shape', () => {
+    const at = (state: string) =>
+      assistantStatus({ messages: reply(tool('a', state, 'schedule_send')), streaming: true });
+    expect(at('input-streaming')).toEqual({
+      phase: 'thinking',
+      text: 'Preparing this for you to check…',
+    });
+    expect(at('input-available').phase).toBe('tool');
+  });
+
+  test('words that arrive or just ended need no line, and a new step thinks again', () => {
     const writing = reply({ type: 'step-start' }, { type: 'text', text: 'Maya needs', state: 'streaming' });
     expect(assistantStatus({ messages: writing, streaming: true })).toEqual({ phase: 'writing', text: '' });
-    const between = reply({ type: 'text', text: 'Maya needs two answers.', state: 'done' });
+    const words = { type: 'text', text: 'Maya needs two answers.', state: 'done' };
+    expect(assistantStatus({ messages: reply(words), streaming: true }).phase).toBe('writing');
+    const between = reply(words, { type: 'step-start' });
     expect(assistantStatus({ messages: between, streaming: true }).phase).toBe('thinking');
   });
 
@@ -106,6 +126,38 @@ describe('what Albatross does now', () => {
     publish(at('writing'), true);
     publish(at('idle'), true);
     expect(unread()).toBe(false);
+    // A conversation that leaves the page leaves no work behind on the launcher.
+    publish(at('writing'), false);
+    useAssistantActivity.getState().clear();
+    expect(launcherLine(useAssistantActivity.getState().status, unread())).toBe('');
+  });
+
+  test('the steps fold when the words after them start, and not at the end', () => {
+    const done = (id: string) =>
+      tool(id, 'output-available', 'search_threads', { output: { ok: true, items: [] } });
+    const steps = [done('a'), done('b'), done('c')];
+    const log = (...parts: unknown[]) =>
+      renderToStaticMarkup(<MessageView streaming message={{ id: 'r', role: 'assistant', parts }} />).match(
+        /data-work-state="(\w+)"/,
+      )?.[1];
+    const words = { type: 'text', text: 'Maya needs', state: 'streaming' };
+    expect(log(...steps)).toBe('done');
+    expect(log(...steps, words)).toBe('finished');
+    // A step that still runs keeps the log open, and it is not a failure.
+    expect(log(...steps, tool('d', 'input-available'), words)).toBe('working');
+  });
+
+  test('a reply that only thinks or runs one step has nothing to show yet', () => {
+    const only = (...parts: unknown[]) => ({ role: 'assistant', parts });
+    const running = tool('a', 'input-available', 'search_threads');
+    expect(hasVisibleContent(only(running), true)).toBe(false);
+    expect(hasVisibleContent(only(running))).toBe(true);
+    expect(hasVisibleContent(only({ type: 'reasoning', text: 'First', state: 'streaming' }), true)).toBe(
+      false,
+    );
+    expect(hasVisibleContent(only({ type: 'reasoning', text: 'First', state: 'done' }), true)).toBe(true);
+    const done = tool('b', 'output-available', 'search_threads', { output: { ok: true } });
+    expect(hasVisibleContent(only(done, running), true)).toBe(true);
   });
 });
 
@@ -144,6 +196,38 @@ describe('the end of the conversation', () => {
     expect(html).toContain('The connection stopped. Continue checks the saved work first.');
     expect(html).toContain('>Continue<');
     expect(stoppedReason('The daily limit is reached.')).toBe('The daily limit is reached.');
+    const silent = renderToStaticMarkup(
+      <AssistantTail
+        status={{ phase: 'error', text: '' }}
+        error={new Error('No answer came back.')}
+        continueLabel="Try again"
+        onContinue={() => {}}
+      />,
+    );
+    expect(silent).toContain('No answer came back.');
+    expect(silent).toContain('>Try again<');
+  });
+});
+
+describe('a kept reply', () => {
+  test('a save that ends after the control moved still reads Kept', async () => {
+    const control = (kept: boolean) => (
+      <HoldThisControl
+        messageId="m1"
+        conversationId="c1"
+        userText="Find the dates"
+        replyText="Thursday"
+        initiallyKept={kept}
+      />
+    );
+    let view!: ReactTestRenderer;
+    await act(async () => {
+      view = create(control(false));
+    });
+    expect(view.root.findByType('button').props['data-state']).toBe('idle');
+    await act(async () => view.update(control(true)));
+    expect(view.root.findByType('button').props['data-state']).toBe('kept');
+    await act(async () => view.unmount());
   });
 });
 
@@ -172,6 +256,15 @@ describe('a chat with no message', () => {
     ]);
     await act(async () => rows[1].props.onClick());
     expect(started).toEqual([GENERAL[1].id]);
+    // A draft is a request of its own: the rows cannot take the focus or a click.
+    await act(async () =>
+      view.update(
+        <QueryClientProvider client={new QueryClient()}>
+          <AssistantEmptyBelow show quiet suggestions={GENERAL} onStart={() => {}} />
+        </QueryClientProvider>,
+      ),
+    );
+    expect(view.root.findByType('ul').props.inert).toBe(true);
     await act(async () =>
       view.update(
         <QueryClientProvider client={new QueryClient()}>
@@ -270,7 +363,32 @@ describe('an item beside the conversation', () => {
     useClientStore.setState({
       aiBarOpen: start.aiBarOpen,
       assistantPresentation: start.assistantPresentation,
+      primaryView: start.primaryView,
     });
+  });
+
+  test('a mail opens on a page that can show it', () => {
+    const after = (primaryView: typeof start.primaryView) => {
+      useClientStore.setState({ aiBarOpen: true, assistantPresentation: 'full', primaryView });
+      showReaderBesideChat({ mobile: false });
+      const state = useClientStore.getState();
+      return [state.assistantPresentation, state.primaryView];
+    };
+    expect(after('calendar')).toEqual(['split', 'mail']);
+    expect(after('files')).toEqual(['split', 'mail']);
+    expect(after('today')).toEqual(['split', 'today']);
+  });
+
+  test('the header offers only the places that fit', () => {
+    const labels = (now: 'corner' | 'split' | 'full', splitFits: boolean) => {
+      const { shrink, grow } = frameMoves({ now, splitFits });
+      return [shrink?.to ?? null, grow?.to ?? null];
+    };
+    expect(labels('corner', true)).toEqual([null, 'split']);
+    expect(labels('corner', false)).toEqual([null, 'full']);
+    expect(labels('split', true)).toEqual(['corner', 'full']);
+    expect(labels('full', true)).toEqual(['split', null]);
+    expect(labels('full', false)).toEqual(['corner', null]);
   });
 
   test('a wide window splits, and a narrow one shows the page', () => {
@@ -312,6 +430,10 @@ describe('an item beside the conversation', () => {
     expect(
       about({ type: 'data-tool-shape', data: { kind: 'thread_list', items: [] } }, { type: 'text' }),
     ).toBeNull();
+    const file = (id: string) => ({ fileId: id, actions: [{ kind: 'open_document', documentId: id }] });
+    const files = (...items: unknown[]) => ({ type: 'data-tool-shape', data: { kind: 'files', items } });
+    expect(about(files(file('f1')))).toEqual({ kind: 'open_document', documentId: 'f1' } as never);
+    expect(about(files(file('f1'), file('f2')))).toBeNull();
     expect(conversationSubject({ role: 'user', parts: [thread('t1')] })).toBeNull();
     expect(conversationSubject(undefined)).toBeNull();
   });
@@ -325,7 +447,10 @@ describe('a tool without its own sentence', () => {
       failed: 'Searching calendar events failed',
     });
     expect(toolSentences('calendar_list_events', {}, { events: [] }).done).toBe(
-      'Found nothing on your calendar',
+      'Checked your calendar — no events in that time',
+    );
+    expect(toolSentences('calendar_list_events', {}, { events: [], truncated: true }).done).toBe(
+      'Checked part of your calendar',
     );
     expect(toolSentences('tasks_rename_board', {}).done).toBe('Renamed tasks board');
     expect(toolSentences('search', {}).running).toBe('Running search');

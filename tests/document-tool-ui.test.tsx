@@ -14,7 +14,7 @@ describe('document edit result UI', () => {
       />,
     );
     expect(markup).toContain('office=word-1');
-    expect(markup).toContain('Saved revision 2');
+    expect(markup).toContain('Open revision 2');
     expect(
       JSON.stringify(toolActivityLine('word_document_edit', {}, 'output-available', { ok: true })),
     ).toContain('Saved a new Word revision');
@@ -31,12 +31,12 @@ describe('document edit result UI', () => {
       <ToolUiDisplayPart toolName="document_edit" output={{ ...output, status: 'proposed' }} />,
     );
     expect(proposed).toContain('Review the suggestion');
-    expect(proposed).not.toContain('Saved revision');
+    expect(proposed).not.toContain('Open revision');
     expect(proposed).toContain('Clarify the plan');
     const applied = renderToStaticMarkup(
       <ToolUiDisplayPart toolName="document_edit" output={{ ...output, status: 'applied' }} />,
     );
-    expect(applied).toContain('Saved revision 4');
+    expect(applied).toContain('Open revision 4');
     expect(
       JSON.stringify(
         toolActivityLine('document_edit', {}, 'output-available', { ...output, status: 'proposed' }),

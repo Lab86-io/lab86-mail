@@ -62,7 +62,12 @@ describe('the native companion', () => {
       expect([pose, poseValue(pose, 'headTurn', 0)]).toEqual([pose, spec.headTurn]);
     }
     expect(Number(constant('breath')) * 1000).toBeCloseTo(bird.BIRD_MOTION.breath.ms);
-    expect(Number(constant('glide')) * 1000).toBeCloseTo(bird.BIRD_MOTION.glide.ms);
+    expect(Number(constant('fly')) * 1000).toBeCloseTo(bird.BIRD_MOTION.fly.ms);
+    expect(Number(constant('flyDown'))).toBe(bird.BIRD_MOTION.fly.down);
+    expect(Number(constant('flyHold'))).toBe(bird.BIRD_MOTION.fly.hold);
+    expect(Number(constant('flyRise'))).toBe(bird.BIRD_MOTION.fly.rise);
+    expect(Number(constant('flyTurn'))).toBe(bird.BIRD_MOTION.fly.turn);
+    expect(Number(constant('glanceTurn'))).toBe(bird.BIRD_MOTION.glance.turn);
     expect(Number(constant('land')) * 1000).toBeCloseTo(bird.BIRD_MOTION.land.ms);
     expect(Number(constant('landHold')) * 1000).toBeCloseTo(bird.BIRD_MOTION.land.holdMs);
   });

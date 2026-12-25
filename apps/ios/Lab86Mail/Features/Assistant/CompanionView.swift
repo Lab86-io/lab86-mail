@@ -57,7 +57,7 @@ struct CompanionView: View {
             }
         case .think:
             settle()
-            await glide()
+            await fly()
         case .done:
             await land()
         }
@@ -71,37 +71,54 @@ struct CompanionView: View {
         let half = CompanionBird.Motion.breath / 2
         while !Task.isCancelled {
             withAnimation(.easeInOut(duration: half)) { idle.breath = 1 - idle.breath }
-            await pause(half)
+            guard await pause(half) else { return }
         }
     }
 
     private func blink() async {
         while !Task.isCancelled {
-            await pause(CompanionBird.Motion.blinkEvery)
-            guard !Task.isCancelled else { return }
+            guard await pause(CompanionBird.Motion.blinkEvery) else { return }
             let half = CompanionBird.Motion.blink / 2
             withAnimation(.easeIn(duration: half)) { idle.lid = 0.08 }
-            await pause(half)
+            guard await pause(half) else { return }
             withAnimation(.easeOut(duration: half)) { idle.lid = 1 }
         }
     }
 
+    // It lifts its bill, looks up for a moment, and settles.
     private func glance() async {
+        let turn = 0.35
         while !Task.isCancelled {
-            await pause(CompanionBird.Motion.glanceEvery / 2)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.22)) { idle.facing = -1 }
-            await pause(CompanionBird.Motion.glanceHold)
-            withAnimation(.easeInOut(duration: 0.22)) { idle.facing = 1 }
-            await pause(CompanionBird.Motion.glanceEvery / 2)
+            guard await pause(CompanionBird.Motion.glanceEvery / 2) else { return }
+            withAnimation(.easeInOut(duration: turn)) { idle.look = 1 }
+            guard await pause(turn + CompanionBird.Motion.glanceHold) else { return }
+            withAnimation(.easeInOut(duration: turn)) { idle.look = 0 }
+            guard await pause(CompanionBird.Motion.glanceEvery / 2) else { return }
         }
     }
 
-    private func glide() async {
-        let half = CompanionBird.Motion.glide / 2
+    // Two beats, then a glide. Each time the wings go down, the body goes up.
+    private func fly() async {
+        let down = CompanionBird.Motion.flyDown
+        let hold = CompanionBird.Motion.flyHold
+        let cycle: [(share: Double, wings: CGFloat, lift: CGFloat, turn: Double)] = [
+            (0.14, down, 1, 1),
+            (0.14, 1, -1, 0.6),
+            (0.14, down, 1, 1),
+            (0.16, hold, 0, 0.6),
+            (0.22, hold, -0.33, 0.4),
+            (0.20, 1, -1, 0.6),
+        ]
         while !Task.isCancelled {
-            withAnimation(.easeInOut(duration: half)) { idle.glide = idle.glide == 1 ? -1 : 1 }
-            await pause(half)
+            for step in cycle {
+                let time = CompanionBird.Motion.fly * step.share
+                withAnimation(.easeInOut(duration: time)) {
+                    idle.wings = step.wings
+                    idle.lift = step.lift
+                    idle.turn = step.turn
+                }
+                guard await pause(time) else { return }
+            }
         }
     }
 
@@ -110,20 +127,27 @@ struct CompanionView: View {
         let time = CompanionBird.Motion.land
         idle = CompanionIdle(drop: -CompanionBird.Motion.landDrop)
         // One frame in the air, or the two changes become one.
-        await pause(0.02)
+        guard await pause(0.02) else { return }
         withAnimation(.easeIn(duration: time * 0.46)) {
             idle = CompanionIdle(drop: 0, stretch: CGSize(width: 1.05, height: 0.91))
         }
-        await pause(time * 0.46)
+        guard await pause(time * 0.46) else { return }
         withAnimation(.easeOut(duration: time * 0.26)) {
             idle = CompanionIdle(drop: -1.5, stretch: CGSize(width: 0.985, height: 1.03))
         }
-        await pause(time * 0.26)
+        guard await pause(time * 0.26) else { return }
         withAnimation(.easeInOut(duration: time * 0.28)) { idle = CompanionIdle() }
     }
 
-    private func pause(_ seconds: Double) async {
-        try? await Task.sleep(for: .seconds(seconds))
+    /// False when another pose took over. The old movement then stops, and it
+    /// does not write over the new pose.
+    private func pause(_ seconds: Double) async -> Bool {
+        do {
+            try await Task.sleep(for: .seconds(seconds))
+            return !Task.isCancelled
+        } catch {
+            return false
+        }
     }
 }
 
@@ -131,8 +155,14 @@ struct CompanionView: View {
 nonisolated struct CompanionIdle: Equatable, Sendable {
     var breath: CGFloat = 0
     var lid: CGFloat = 1
-    var facing: CGFloat = 1
-    var glide: CGFloat = 0
+    /// 1 is the head at its highest look.
+    var look: Double = 0
+    /// The height of the raised wings. Below 0 they point down.
+    var wings: CGFloat = 1
+    /// 1 is the top of the flight, -1 is the bottom.
+    var lift: CGFloat = 0
+    /// 1 is the largest tip of the body.
+    var turn: Double = 0
     var drop: CGFloat = 0
     var stretch = CGSize(width: 1, height: 1)
 }
@@ -168,42 +198,30 @@ private struct CompanionFigure: View {
 
     var body: some View {
         let ink = environment.theme.companionInk
-        ZStack {
-            wings(ink)
-            torso(ink)
-        }
-        .frame(width: size, height: size * CompanionBird.box.height / CompanionBird.box.width)
-        .rotationEffect(
-            .degrees(0.5 * CompanionBird.Motion.glideTurn * Double(idle.glide)),
-            anchor: anchor(CompanionBird.shoulder)
-        )
-        .offset(y: -0.5 * CompanionBird.Motion.glideRise * idle.glide * unit)
+        torso(ink)
+            .frame(width: size, height: size * CompanionBird.box.height / CompanionBird.box.width)
+            .rotationEffect(
+                .degrees(-CompanionBird.Motion.flyTurn * idle.turn),
+                anchor: anchor(CompanionBird.flyAxis)
+            )
+            .offset(y: -0.5 * CompanionBird.Motion.flyRise * idle.lift * unit)
     }
 
     private func anchor(_ point: CGPoint) -> UnitPoint {
         UnitPoint(x: point.x / CompanionBird.box.width, y: point.y / CompanionBird.box.height)
     }
 
-    private func wings(_ ink: CompanionInk) -> some View {
-        ZStack {
-            CompanionPart(source: CompanionBird.wingLeft).fill(ink.coat)
-            CompanionPart(source: CompanionBird.wingRight).fill(ink.coat)
-        }
-        .scaleEffect(
-            x: 1,
-            y: 1 - CompanionBird.Motion.glideFlex * (idle.glide + 1) / 2 * spec.open,
-            anchor: anchor(CompanionBird.shoulder)
-        )
-        .scaleEffect(
-            x: max(spec.open, 0.1),
-            y: max(spec.open, 0.5),
-            anchor: anchor(CompanionBird.shoulder)
-        )
-        .opacity(Double(spec.open))
+    private func raised(_ source: String, _ color: Color) -> some View {
+        CompanionPart(source: source)
+            .fill(color)
+            .scaleEffect(x: 1, y: idle.wings, anchor: anchor(CompanionBird.wingRoot))
+            .scaleEffect(max(spec.open, 0.4), anchor: anchor(CompanionBird.wingRoot))
+            .opacity(Double(spec.open))
     }
 
     private func torso(_ ink: CompanionInk) -> some View {
         ZStack {
+            raised(CompanionBird.wingFar, ink.far)
             CompanionPart(source: CompanionBird.feet)
                 .stroke(ink.bill, style: line(CompanionBird.feetLine))
                 .opacity(spec.feet)
@@ -213,6 +231,7 @@ private struct CompanionFigure: View {
             breathing(CompanionPart(source: CompanionBird.body).fill(ink.down))
             turning(face(ink))
             breathing(foldedWing(ink))
+            raised(CompanionBird.wingNear, ink.coat)
         }
         .scaleEffect(spec.scale, anchor: .topLeading)
         .offset(x: spec.x * unit, y: spec.y * unit)
@@ -251,10 +270,12 @@ private struct CompanionFigure: View {
         )
     }
 
-    // A flat turn: the head goes thin and comes out on the other side.
     private func turning(_ part: some View) -> some View {
         part
-            .scaleEffect(x: idle.facing, y: 1, anchor: anchor(CompanionBird.headAxis))
+            .rotationEffect(
+                .degrees(-CompanionBird.Motion.glanceTurn * idle.look),
+                anchor: anchor(CompanionBird.neck)
+            )
             .offset(y: -CompanionBird.Motion.nod * idle.breath * unit)
             .rotationEffect(.degrees(headTurn), anchor: anchor(CompanionBird.neck))
     }
@@ -288,6 +309,8 @@ private struct CompanionEye: Shape {
 /// The colors of the bird. They come from the palette of the user.
 struct CompanionInk {
     let coat: Color
+    /// The wing behind the body is lighter, so the two wings stay two.
+    let far: Color
     let down: Color
     let eye: Color
     let brow: Color
@@ -309,6 +332,7 @@ extension ThemeStore {
         }
         return CompanionInk(
             coat: accentColor,
+            far: color({ CompanionTone.far(chroma: chroma, isDark: $0) }, hue: hue),
             down: color({ CompanionTone.down(chroma: chroma, isDark: $0) }, hue: hue),
             eye: color({ CompanionTone.ink(chroma: chroma, isDark: $0) }, hue: hue),
             brow: color({ CompanionTone.brow(chroma: chroma, isDark: $0) }, hue: hue),
@@ -329,6 +353,10 @@ nonisolated enum CompanionTone {
 
     static func down(chroma: Double, isDark: Bool) -> Tone {
         mix(accent(chroma: chroma, isDark: isDark), into: (1, 0), share: isDark ? 0.10 : 0.03)
+    }
+
+    static func far(chroma: Double, isDark: Bool) -> Tone {
+        mix(accent(chroma: chroma, isDark: isDark), into: down(chroma: chroma, isDark: isDark), share: 0.6)
     }
 
     static func ink(chroma: Double, isDark: Bool) -> Tone {

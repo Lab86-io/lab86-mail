@@ -21,7 +21,7 @@ export function ThreadCard({ shape }: { shape: Extract<ToolShape, { kind: 'threa
           <span className="min-w-0 flex-1 truncate font-display text-[13px] font-semibold leading-snug">
             {shortFrom(item.from) || item.fromEmail || item.from}
           </span>
-          <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-text-faint)]">
+          <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-text-muted)]">
             {formatShortDate(item.dateIso)}
           </span>
         </div>

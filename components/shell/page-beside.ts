@@ -1,5 +1,6 @@
 import type { ShapeAction, ToolShape } from '@/lib/ai/tool-shapes';
 import { useClientStore } from '@/lib/client-state';
+import type { PrimaryView } from '@/lib/shared/types';
 import { ASSISTANT_SPLIT_MIN_WIDTH_PX } from './assistant-geometry';
 
 // An item that the conversation is about opens beside the conversation, in
@@ -28,10 +29,26 @@ export function showPageBesideChat(viewport: { mobile: boolean; width?: number }
   else if (state.assistantPresentation !== 'split') state.setAssistantPresentation('split');
 }
 
+/** The pages that can show an open mail beside them. */
+const READER_VIEWS: ReadonlySet<PrimaryView> = new Set<PrimaryView>(['mail', 'today', 'areas', 'agents']);
+
+export function showsReader(view: PrimaryView): boolean {
+  return READER_VIEWS.has(view);
+}
+
+/** The same, before a mail opens. A page with no reader gives its place to the inbox. */
+export function showReaderBesideChat(viewport?: { mobile: boolean; width?: number }) {
+  showPageBesideChat(viewport);
+  const state = useClientStore.getState();
+  if (!showsReader(state.primaryView)) state.setPrimaryView('mail');
+}
+
 const SUBJECT_ACTIONS: Partial<Record<ToolShape['kind'], ShapeAction['kind']>> = {
   thread: 'open_thread',
   event: 'open_event',
   document: 'open_document',
+  // One saved file comes as a list of one.
+  files: 'open_document',
 };
 
 /**
@@ -46,8 +63,11 @@ export function conversationSubject(message: { role?: string; parts?: unknown[] 
     const shape = part?.type === 'data-tool-shape' ? part.data : undefined;
     const wanted = shape ? SUBJECT_ACTIONS[shape.kind] : undefined;
     if (!shape || !wanted) continue;
+    // A list of files is a choice, not a subject.
+    if (shape.kind === 'files' && shape.items.length !== 1) continue;
     const actions = [
       ...('actions' in shape && Array.isArray(shape.actions) ? shape.actions : []),
+      ...(shape.kind === 'files' ? shape.items[0].actions : []),
       ...('item' in shape && shape.item && 'actions' in shape.item
         ? (shape.item.actions as ShapeAction[])
         : []),

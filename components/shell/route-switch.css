@@ -16,22 +16,34 @@
   font-weight: 500;
   line-height: 1;
   user-select: none;
-  cursor: pointer;
-}
-
-.route-switch[aria-disabled="true"] {
-  cursor: default;
 }
 
 .route-switch__word {
   position: relative;
+  align-self: stretch;
   padding-inline: 10px;
+  border-radius: calc(var(--radius-ui) - 3px);
   text-align: center;
+  cursor: pointer;
   transition: color var(--duration-fast);
 }
 
-.route-switch:not([aria-disabled="true"]):hover .route-switch__word:not([data-on]) {
+.route-switch__word[aria-disabled="true"],
+.route-switch__word[data-on] {
+  cursor: default;
+}
+
+.route-switch__word:not([data-on], [aria-disabled="true"]):hover {
   color: var(--color-text);
+}
+
+.route-switch__word[aria-disabled="true"]:not([data-on]) {
+  color: var(--color-text-faint);
+}
+
+.route-switch__word:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
 }
 
 .route-switch__word[data-on] {

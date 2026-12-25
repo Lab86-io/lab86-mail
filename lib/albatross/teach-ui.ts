@@ -764,7 +764,10 @@ export const TOOL_SENTENCES: Record<string, SentenceBuilder> = {
       running: 'Checking your calendar',
       done:
         n === 0
-          ? 'Found nothing on your calendar'
+          ? // A cut list with no match says nothing about the rest of that time.
+            out.truncated === true
+            ? 'Checked part of your calendar'
+            : 'Checked your calendar — no events in that time'
           : n != null
             ? `Found ${n} calendar event${n === 1 ? '' : 's'}`
             : 'Listed your calendar events',

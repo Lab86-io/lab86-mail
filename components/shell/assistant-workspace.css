@@ -126,6 +126,12 @@
   height: min(414px, calc(100% - var(--assistant-corner-inset) * 2));
 }
 
+/* A long draft or a file needs a taller field. The panel grows for it, so no control goes out of view. */
+.assistant-workspace[data-layout="corner"]
+.assistant-workspace__chat:has([data-chat-state="empty"][data-chat-draft]) {
+  height: min(468px, calc(100% - var(--assistant-corner-inset) * 2));
+}
+
 /* ---- closed: mounted, sized like the corner panel, out of every tree ---- */
 
 .assistant-workspace[data-open="false"] .assistant-workspace__chat {
@@ -278,7 +284,7 @@
 /* ======================================================================
    The launcher: the closed chat. The companion waits on it, and the same
    corner opens into the panel. While Albatross works with the chat closed,
-   the bird glides and the line says what happens.
+   the bird flies and the line says what happens.
    ====================================================================== */
 
 .assistant-launcher {

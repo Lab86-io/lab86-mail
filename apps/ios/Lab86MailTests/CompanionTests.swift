@@ -33,7 +33,7 @@ struct CompanionTests {
     }
 
     @Test func eachPartIsAWholePathInItsBox() {
-        // The open wings reach past the box on purpose; the glide is smaller.
+        // The raised wings reach past the box on purpose.
         let sitting = [
             CompanionBird.body, CompanionBird.head, CompanionBird.bill, CompanionBird.mouth,
             CompanionBird.brow, CompanionBird.eyeShut, CompanionBird.wing, CompanionBird.feet,
@@ -44,9 +44,14 @@ struct CompanionTests {
             #expect(bounds.width > 0)
             #expect(box.insetBy(dx: -1, dy: -1).contains(bounds), "\(source)")
         }
-        let wings = [CompanionBird.wingLeft, CompanionBird.wingRight].map { CompanionBird.path($0).boundingRect }
-        #expect(abs(wings[0].width - wings[1].width) < 0.5)
-        #expect(abs(wings[0].height - wings[1].height) < 0.5)
+        // In flight the wings stand over the body and stay close to the box.
+        let flying = CompanionBird.spec(.think)
+        for source in [CompanionBird.wingNear, CompanionBird.wingFar] {
+            let wing = CompanionBird.path(source).boundingRect
+            #expect(wing.minY < CompanionBird.path(CompanionBird.body).boundingRect.minY - 20)
+            #expect(wing.minX * flying.scale + flying.x > -4)
+            #expect(wing.minY * flying.scale + flying.y > 0)
+        }
         #expect(CompanionBird.path("Q1 2").isEmpty)
         #expect(CompanionBird.path("M1").isEmpty)
     }

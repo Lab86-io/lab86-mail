@@ -42,6 +42,8 @@ export interface ApprovalSummary {
   title: string;
   description?: string;
   metadata: Array<{ label: string; value: string }>;
+  /** The words that go out, in full, when the call sends a message. */
+  message?: string;
   confirmLabel: string;
   denyLabel: string;
   intent: 'default' | 'destructive';
@@ -189,6 +191,35 @@ function row(label: string, value: string) {
   return value ? [{ label, value }] : [];
 }
 
+/** The words that go out. HTML goes out in place of the plain body, so the card shows its text. */
+function messageOf(args: Rec): { message?: string } {
+  const words =
+    text(args.html)
+      .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+      .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim() || text(args.body);
+  return words ? { message: words } : {};
+}
+
+/** The name of each file that goes with the message. A file with no name counts as one file. */
+function attachmentNames(value: unknown): string {
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((entry) => {
+      const file = rec(entry);
+      return text(file.name) || text(file.url).split(/[?#]/)[0].split('/').pop() || 'One file';
+    })
+    .join(', ');
+}
+
 /** The approval card for one gated call. `maxPeople` is how many invitees it names. */
 export function approvalSummary(
   toolName: string,
@@ -222,7 +253,7 @@ export function approvalSummary(
       const when = whenText(args.scheduledFor, timeZone);
       return {
         title: `Schedule this email to ${to || 'the recipient'}`,
-        description: `The email goes out${when ? ` at ${when}` : ''} with no further check.`,
+        description: 'It goes out at that time with no further check.',
         metadata: [
           ...row('To', to),
           ...row('Cc', text(args.cc)),
@@ -230,7 +261,9 @@ export function approvalSummary(
           ...row('Subject', text(args.subject)),
           ...row('Send at', when),
           ...row('From', text(args.from) || text(args.account)),
+          ...row('Files', attachmentNames(args.attachments)),
         ],
+        ...messageOf(args),
         confirmLabel: 'Schedule',
         denyLabel: 'Cancel',
         intent: 'default',

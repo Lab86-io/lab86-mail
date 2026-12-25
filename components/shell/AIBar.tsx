@@ -74,14 +74,21 @@ import {
 } from '@/components/shell/AskHoldComposer';
 import { AssistantEmptyAbove, AssistantEmptyBelow } from '@/components/shell/AssistantEmpty';
 import { AssistantTail } from '@/components/shell/AssistantTail';
+import { type ChatFrame, frameMoves, useFrameState } from '@/components/shell/assistant-frame';
 import {
   assistantStatus,
   assistantWorks,
   launcherLine,
+  runningToolCallId,
   useAssistantActivity,
 } from '@/components/shell/assistant-status';
 import { HoldThisControl } from '@/components/shell/HoldThisControl';
-import { conversationSubject, showPageBesideChat } from '@/components/shell/page-beside';
+import {
+  conversationSubject,
+  showPageBesideChat,
+  showReaderBesideChat,
+  showsReader,
+} from '@/components/shell/page-beside';
 import { ALL_ACCOUNTS } from '@/components/shell/Rail';
 import { SecretNotice } from '@/components/shell/SecretNotice';
 import {
@@ -202,7 +209,9 @@ export function AIBarTrigger() {
   const setAiBarOpen = useClientStore((s) => s.setAiBarOpen);
   const aiBarOpen = useClientStore((s) => s.aiBarOpen);
   const threadFullscreen = useClientStore((s) => s.threadFullscreen);
-  const readerOpen = useClientStore((s) => !!(s.selectedThreadId || s.compose.mode));
+  const readerOpen = useClientStore(
+    (s) => !!((s.selectedThreadId && showsReader(s.primaryView)) || s.compose.mode),
+  );
   const primaryView = useClientStore((s) => s.primaryView);
   const assistantDocument = useClientStore((s) => s.assistantDocument);
   const workThreadOpen = useClientStore((s) => isWorkThreadOpen(s));
@@ -352,6 +361,7 @@ export function AssistantChat({
   const aiBarOpen = useClientStore((s) => s.aiBarOpen);
   const setAiBarOpen = useClientStore((s) => s.setAiBarOpen);
   const presentation = useClientStore((s) => s.assistantPresentation);
+  const { shrink, grow } = frameMoves(useFrameState(presentation));
   const setPresentation = useClientStore((s) => s.setAssistantPresentation);
   const account = useClientStore((s) => s.account);
   const threadAccount = useClientStore((s) => s.threadAccount);
@@ -533,6 +543,7 @@ export function AssistantChat({
     addToolResult,
     addToolApprovalResponse,
     regenerate,
+    clearError,
   } = useChat({
     // useChat retains its original transport until its id changes. Scope
     // changes must replace it for manual sends and approval continuations.
@@ -576,15 +587,20 @@ export function AssistantChat({
   // assistant turn ("loads, then nothing"). Transparently retry an empty turn a
   // couple times so the chat recovers instead of silently dropping.
   const emptyRetryCount = useRef(0);
+  /** The user stopped the last reply. Then nothing starts again and no page opens. */
+  const stoppedRef = useRef(false);
   useEffect(() => {
-    if (status !== 'ready') return;
+    if (status === 'submitted') stoppedRef.current = false;
+  }, [status]);
+  useEffect(() => {
+    if (status !== 'ready' || stoppedRef.current) return;
     const last = messages[messages.length - 1] as any;
     if (!last || last.role !== 'assistant') return;
     if (hasVisibleContent(last)) {
       emptyRetryCount.current = 0;
       return;
     }
-    if (emptyRetryCount.current >= 2) return; // cap retries; Continue button remains
+    if (emptyRetryCount.current >= EMPTY_REPLY_RETRIES) return; // The tail then offers Try again.
     emptyRetryCount.current += 1;
     void regenerate();
   }, [status, messages, regenerate]);
@@ -625,7 +641,8 @@ export function AssistantChat({
       sessionIdRef.current = null;
       setMessages([]);
     }
-  }, [scopeKey, setMessages]);
+    clearError();
+  }, [scopeKey, setMessages, clearError]);
 
   const loadSession = useCallback(
     async (id: string, mode: 'history' | 'automatic' | 'reattach' = 'history') => {
@@ -656,7 +673,7 @@ export function AssistantChat({
                 ...chat.scope,
                 label: links
                   ? links.length
-                    ? `${data.inboxName} · ${links.length} selected`
+                    ? `${data.inboxName}, ${links.length} selected`
                     : `${data.inboxName} inbox`
                   : 'Area',
               });
@@ -671,6 +688,8 @@ export function AssistantChat({
           if (chatScopeKind === 'global') setLastChatId(id);
           seedHandledToolCalls(handled.current, chat.messages);
           setMessages(chat.messages);
+          // An error belongs to the chat where it occurred.
+          clearError();
           return true;
         }
       } catch {
@@ -678,7 +697,7 @@ export function AssistantChat({
       }
       return false;
     },
-    [busy, chatScopeKind, setChatScope, setLastChatId, setMessages],
+    [busy, chatScopeKind, setChatScope, setLastChatId, setMessages, clearError],
   );
 
   // First open: pick up where the user left off — but only if that
@@ -852,6 +871,7 @@ export function AssistantChat({
   }, [steer, steerRun]);
   // The chat Stop also stops the reply on the server (T11).
   const stopReply = useCallback(() => {
+    stoppedRef.current = true;
     stop();
     if (threadSessionId && !preview)
       void fetch('/api/agent/stop', {
@@ -878,6 +898,19 @@ export function AssistantChat({
       .catch(() => undefined);
   }, [replyInProgress, threadWorkId, preview, setMessages]);
 
+  // A control that leaves the page gives the focus to the field. On a touch
+  // screen that would open the keyboard, so there the focus stays.
+  const focusComposer = useCallback(() => {
+    if (typeof window === 'undefined' || window.matchMedia?.('(pointer: coarse)').matches) return;
+    requestAnimationFrame(() => inputWrapRef.current?.querySelector('textarea')?.focus());
+  }, []);
+
+  // The button that changes the size can leave the page with it.
+  const moveTo = (frame: ChatFrame) => {
+    setPresentation(frame);
+    focusComposer();
+  };
+
   const startNewChat = useCallback(() => {
     if (busy) return;
     sessionLoadGenerationRef.current += 1;
@@ -885,7 +918,9 @@ export function AssistantChat({
     useClientStore.getState().clearBriefResponse();
     if (chatScopeKind === 'global') setLastChatId(null);
     setMessages([]);
-  }, [busy, chatScopeKind, setLastChatId, setMessages]);
+    clearError();
+    focusComposer();
+  }, [busy, chatScopeKind, setLastChatId, setMessages, clearError, focusComposer]);
 
   const { data: sessionsData } = useQuery({
     queryKey: ['chat-sessions', scopeKey],
@@ -950,7 +985,7 @@ export function AssistantChat({
         openComposeNew(draft);
       },
       openThread: (target) => {
-        showPageBesideChat();
+        showReaderBesideChat();
         routeEmailPreviewThread(target, { setThreadAccount, setSelectedThread });
       },
       personalDetails: personalDetails.data?.details,
@@ -1025,7 +1060,7 @@ export function AssistantChat({
         const args = (part as any).input || {};
         try {
           if (name === 'ui_focus_thread' && args.threadId) {
-            showPageBesideChat();
+            showReaderBesideChat();
             if (args.account) setThreadAccount(args.account);
             setSelectedThread(args.threadId);
           } else if (name === 'ui_set_query' && args.query) {
@@ -1040,7 +1075,7 @@ export function AssistantChat({
               body: args.body,
             });
           } else if (name === 'ui_open_reply') {
-            showPageBesideChat();
+            showReaderBesideChat();
             if (args.account) setThreadAccount(args.account);
             if (args.threadId) setSelectedThread(args.threadId);
             setPendingReplyBody(args.body || '');
@@ -1087,9 +1122,14 @@ export function AssistantChat({
     wasStreamingRef.current = streaming;
     if (!ended || thread || useClientStore.getState().assistantPresentation !== 'full') return;
     if (!useClientStore.getState().aiBarOpen) return;
-    const open = conversationSubject(messageSnapshot.current.at(-1));
+    // A stopped or failed reply, and a reply that waits for an answer, keep the chat in view.
+    if (stoppedRef.current || status !== 'ready') return;
+    const reply = messageSnapshot.current.at(-1);
+    if (!hasVisibleContent(reply)) return;
+    if (assistantStatus({ messages: messageSnapshot.current, streaming: false }).phase !== 'idle') return;
+    const open = conversationSubject(reply);
     if (open) void executeShapeAction(open, buildShapeActionDeps(qc));
-  }, [streaming, thread, qc]);
+  }, [streaming, status, thread, qc]);
 
   // Refresh server queries when any mutating mail tool finishes.
   useEffect(() => {
@@ -1281,10 +1321,19 @@ export function AssistantChat({
   }, [pendingBriefResponse, busy, thread, sendMessage, chatScopeKind, setChatScope, setLastChatId]);
 
   const last = messages[messages.length - 1];
-  const activity = assistantStatus({ messages, streaming, failed: Boolean(error) });
+  // The model ended with no words, also after the retries.
+  const noAnswer =
+    status === 'ready' &&
+    !stoppedRef.current &&
+    last?.role === 'assistant' &&
+    !hasVisibleContent(last) &&
+    emptyRetryCount.current >= EMPTY_REPLY_RETRIES;
+  const failure = error ?? (noAnswer ? NO_ANSWER : null);
+  const activity = assistantStatus({ messages, streaming, failed: Boolean(failure) });
   const empty = !thread && messages.length === 0 && !error;
   const [draftLength, setDraftLength] = useState(0);
-  const openMailSubject = useOpenMailSubject(thread ? null : selectedThreadId);
+  // A mail that stays selected behind the calendar or the files is not open.
+  const openMailSubject = useOpenMailSubject(thread || !showsReader(primaryView) ? null : selectedThreadId);
   const contextRows = contextSuggestions({
     scope: chatScopeKind,
     selectedMail: inboxLinkIds?.length,
@@ -1295,16 +1344,20 @@ export function AssistantChat({
   const startCapability = useStartCapability();
   const capabilityRows = useCapabilitySuggestions(aiBarOpen && empty && !contextRows);
   const suggestions: readonly AssistantSuggestion[] = contextRows ?? capabilityRows;
-  const chatTitle = empty
-    ? null
-    : chatSessions.find((session) => session._id === sessionIdRef.current)?.title ||
-      userTextFromMessage(messages.find((message) => message.role === 'user')).trim();
+  const firstQuestion = userTextFromMessage(messages.find((message) => message.role === 'user')).trim();
+  const savedTitle = chatSessions.find((session) => session._id === sessionIdRef.current)?.title?.trim();
+  // The first question already stands at the top of a short chat. The header names a longer one.
+  const chatTitle =
+    empty || (messages.length <= 2 && (!savedTitle || firstQuestion.startsWith(savedTitle.replace(/…$/, ''))))
+      ? null
+      : savedTitle || firstQuestion;
   // The launcher shows this work while the panel is closed. A Work thread is a page of its own.
   const inThread = Boolean(thread);
   useEffect(() => {
     if (!inThread)
       useAssistantActivity.getState().publish({ phase: activity.phase, text: activity.text }, aiBarOpen);
   }, [inThread, activity.phase, activity.text, aiBarOpen]);
+  useEffect(() => (inThread ? undefined : () => useAssistantActivity.getState().clear()), [inThread]);
   const lastMessageId = last?.id;
   const holdFor = (message: any, index: number) =>
     message.role === 'assistant' && sessionIdRef.current
@@ -1337,11 +1390,14 @@ export function AssistantChat({
       {messages.length || error ? (
         <AssistantTail
           status={activity}
-          error={error}
+          error={failure}
           runWorks={Boolean(steerRun)}
           // Long conversations can hit a limit mid-turn; let the user pick up
           // where it stopped (the server windows the transcript, so the retry fits).
-          onContinue={() => sendMessage(undefined, { body: { continuation: true } })}
+          continueLabel={noAnswer ? 'Try again' : 'Continue'}
+          onContinue={() =>
+            noAnswer ? void regenerate() : void sendMessage(undefined, { body: { continuation: true } })
+          }
           action={
             lastReplyHold && lastReplyText && last ? (
               <HoldReply key={last.id} messageId={last.id} replyText={lastReplyText} hold={lastReplyHold} />
@@ -1356,8 +1412,9 @@ export function AssistantChat({
     <section
       className="assistant-chat"
       data-chat-state={empty ? 'empty' : 'active'}
+      data-chat-draft={draftLength > 150 || pendingFiles.length > 0 ? 'long' : undefined}
       data-chat-place={thread ? 'thread' : presentation}
-      aria-label="Chat with attachments"
+      aria-label="Conversation"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes('Files')) event.preventDefault();
       }}
@@ -1420,7 +1477,12 @@ export function AssistantChat({
         <header data-assistant-header className="assistant-header">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="assistant-title" disabled={busy} title="Past chats">
+              <button
+                type="button"
+                className="assistant-title"
+                disabled={busy}
+                title={chatTitle || 'Past chats'}
+              >
                 <span className="truncate">{chatTitle || 'Past chats'}</span>
                 <ChevronDown aria-hidden className="size-3.5 shrink-0" />
               </button>
@@ -1448,7 +1510,7 @@ export function AssistantChat({
                     <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--color-text)]">
                       {session.title || 'Untitled chat'}
                     </span>
-                    <span className="shrink-0 text-[11px] text-[var(--color-text-faint)]">
+                    <span className="shrink-0 text-[11px] text-[var(--color-text-muted)]">
                       {formatDate(session.updatedAt)}
                     </span>
                   </DropdownMenuItem>
@@ -1462,24 +1524,16 @@ export function AssistantChat({
                 <Plus className="size-4" />
               </HeaderAction>
             )}
-            {presentation === 'corner' ? null : (
-              <HeaderAction
-                label={presentation === 'full' ? 'Show the page beside the chat' : 'Shrink to the corner'}
-                onClick={() => setPresentation(presentation === 'full' ? 'split' : 'corner')}
-                desktop
-              >
+            {shrink ? (
+              <HeaderAction label={shrink.label} onClick={() => moveTo(shrink.to)} desktop>
                 <Minimize2 className="size-[15px]" />
               </HeaderAction>
-            )}
-            {presentation === 'full' ? null : (
-              <HeaderAction
-                label={presentation === 'corner' ? 'Open beside the page' : 'Fill the window'}
-                onClick={() => setPresentation(presentation === 'corner' ? 'split' : 'full')}
-                desktop
-              >
+            ) : null}
+            {grow ? (
+              <HeaderAction label={grow.label} onClick={() => moveTo(grow.to)} desktop>
                 <Maximize2 className="size-[15px]" />
               </HeaderAction>
-            )}
+            ) : null}
             <HeaderAction label="Close" title="Close (⌘K)" onClick={() => setAiBarOpen(false)}>
               <X className="size-4" />
             </HeaderAction>
@@ -1581,7 +1635,7 @@ export function AssistantChat({
               {messages.map((m, i) => {
                 const isLast = i === messages.length - 1;
                 // A reply with no words yet is the companion's line only.
-                if (isLast && !hasVisibleContent(m)) return null;
+                if (isLast && !hasVisibleContent(m, streaming)) return null;
                 return (
                   <ChatContainerMessage key={m.id}>
                     <MessageView
@@ -1677,6 +1731,7 @@ export function AssistantChat({
                       <span className="truncate">{file.name}</span>
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={() => {
                           const next = pendingFilesRef.current.filter((_, i) => i !== index);
                           pendingFilesRef.current = next;
@@ -1690,6 +1745,14 @@ export function AssistantChat({
                       </button>
                     </span>
                   ))}
+                  {uploadingFiles ? (
+                    <span
+                      role="status"
+                      className="self-center px-1 text-[13px] text-[var(--color-text-muted)]"
+                    >
+                      {pendingFiles.length > 1 ? 'Uploading your files…' : 'Uploading your file…'}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </>
@@ -1726,9 +1789,12 @@ export function AssistantChat({
       {thread ? null : (
         <AssistantEmptyBelow
           show={empty}
+          // A draft or a file is a request of its own, so the rows step back.
+          quiet={draftLength > 0 || pendingFiles.length > 0}
           suggestions={suggestions}
           disabled={busy}
           onStart={(suggestion) => {
+            focusComposer();
             if (suggestion.prompt) void send(suggestion.prompt);
             else if (suggestion.href) startCapability({ kind: 'open', href: suggestion.href });
           }}
@@ -1781,13 +1847,17 @@ function HeaderAction({
   );
 }
 
-function hasVisibleContent(message: any): boolean {
+/** While a reply runs, its thoughts and its running step are the companion's line, not content. */
+export function hasVisibleContent(message: any, streaming = false): boolean {
   if (!message) return false;
   if (message.role === 'user') return true;
+  const carried = streaming ? runningToolCallId(message.parts) : null;
   for (const part of message.parts || []) {
     const type = part?.type;
+    if (carried && part?.toolCallId === carried) continue;
     if (type === 'text' && (part.text || '').trim()) return true;
-    if ((type === 'reasoning' || type === 'thinking') && (part.text || part.reasoning || '').trim())
+    const thought = type === 'reasoning' || type === 'thinking';
+    if (thought && (part.text || part.reasoning || '').trim() && (!streaming || part.state === 'done'))
       return true;
     if (typeof type === 'string' && (type.startsWith('tool-') || type === 'dynamic-tool')) return true;
   }
@@ -1871,16 +1941,24 @@ export const MessageView = memo(
       );
     }
     const replyText = streaming ? '' : replyTextFromMessage(message);
+    const segments = groupMessageParts(message.parts || []);
+    const lastWords = segments.findLastIndex(
+      (segment) => segment.kind === 'part' && segment.part.type === 'text',
+    );
     return (
       <MessageBubble from="assistant">
         <MessageBubbleContent className="flex w-full max-w-full flex-col gap-2.5 bg-transparent px-0 py-0">
           <Thought parts={message.parts || []} streaming={streaming} />
-          {groupMessageParts(message.parts || []).map((segment) =>
+          {segments.map((segment, index) =>
             segment.kind === 'work-log' ? (
               <WorkLog
                 key={segment.key}
                 rows={segment.rows}
-                finished={!streaming}
+                // The steps fold when the words after them start, so a long
+                // answer does not move when it ends.
+                finished={
+                  !streaming || (index < lastWords && segment.rows.every((row) => row.state !== 'running'))
+                }
                 renderRich={renderRichTool}
               />
             ) : segment.part.type === 'reasoning' || segment.part.type === 'thinking' ? null : (
@@ -2023,6 +2101,7 @@ function ChatComposer({
         value={value}
         onValueChange={setValue}
         canSend={Boolean(value.trim()) || hasFiles}
+        hasFiles={hasFiles}
         onSend={send}
         // "Ask now" on the Hold line: the text goes to chat. When chat cannot
         // take it yet, the composer puts it back without a loss of a newer draft.
@@ -2099,6 +2178,9 @@ export interface ChatPartHandlers {
   stepRun?: { runs: readonly ThreadRunView[]; render: (run: ThreadRunView, continues: boolean) => ReactNode };
 }
 const NO_SECURE_ITEMS: readonly SecureItemView[] = [];
+/** How many times an empty answer starts again without a word. */
+const EMPTY_REPLY_RETRIES = 2;
+const NO_ANSWER = new Error('No answer came back.');
 type SecureSheetOpener = NonNullable<ChatPartHandlers['secure']>['openSheet'];
 
 export const ChatPartContext = createContext<ChatPartHandlers>({ answer: () => {} });
@@ -2107,7 +2189,7 @@ function TimelineDivider({ label }: { label: string }) {
   return (
     <div
       data-slot="timeline-divider"
-      className="flex items-center gap-3 py-1 text-[11px] text-[var(--color-text-faint)]"
+      className="flex items-center gap-3 py-1 text-[11px] text-[var(--color-text-muted)]"
     >
       <span aria-hidden className="h-px flex-1 bg-[var(--color-border)]" />
       <span>{label}</span>

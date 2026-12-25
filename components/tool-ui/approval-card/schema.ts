@@ -21,6 +21,8 @@ export const SerializableApprovalCardSchema = z.object({
   description: z.string().optional(),
   icon: z.string().optional(),
   metadata: z.array(MetadataItemSchema).optional(),
+  /** The full words that go out. */
+  message: z.string().optional(),
 
   variant: z.enum(["default", "destructive"]).optional(),
 

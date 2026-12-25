@@ -2,7 +2,7 @@ import SwiftUI
 
 // The companion: one small albatross. The web owns the drawing
 // (components/companion/bird.ts); this file holds the same paths, poses, and
-// times, and CompanionBirdTests reads the web file to prove that they agree.
+// times, and tests/companion-native-parity.test.ts proves that they agree.
 // Everything here is plain data, so a test can read it without a view.
 
 /// What the bird does now.
@@ -11,7 +11,7 @@ enum CompanionPose: String, CaseIterable, Hashable, Sendable {
     case rest
     /// It bends to read the words that the person types.
     case listen
-    /// It glides while the work runs.
+    /// It flies while the work runs.
     case think
     /// It has landed. Its feet show and its eye is shut.
     case done
@@ -34,7 +34,7 @@ nonisolated struct CompanionPoseSpec: Equatable, Sendable {
     var headTurn: Double = 0
     /// 1 is folded over the body, 0 is gone.
     var folded: CGFloat = 1
-    /// 1 is fully open, 0 is gone.
+    /// 1 is fully raised, 0 is gone. Both wings grow from `wingRoot`.
     var open: CGFloat = 0
     var feet: Double = 0
     var eyeShut = false
@@ -50,17 +50,21 @@ nonisolated enum CompanionBird {
     static let brow = "M32.4 15.2C36.6 12.4 43.6 12.6 48.8 16.4C48.4 18 47 18.2 45 18C41 17.6 37.4 18.4 34.4 18.6C31.8 18.8 30.6 16.6 32.4 15.2Z"
     static let eyeShut = "M40.8 20.2C42 21.8 44.4 21.8 45.6 20.2"
     static let wing = "M0 39.5C9 36.5 19 32.5 29 33C38.5 33.5 42 38.5 38.5 43.5C34 50 22.5 50.5 12.5 46C15 45.4 17.4 44.4 19 43C12.5 43.8 5.5 42.6 0 39.5Z"
-    static let wingLeft = "M34 30C28 19.5 18.5 14.5 8.5 17C0.5 19 -6 25 -9.5 34C-3 28 4.5 25.6 11.5 26.8C20.5 28.4 26 36 34 38.5Z"
-    static let wingRight = "M32 30C38 19.5 47.5 14.5 57.5 17C65.5 19 72 25 75.5 34C69 28 61.5 25.6 54.5 26.8C45.5 28.4 40 36 32 38.5Z"
+    /// The raised wings of flight, from the side: one over the body, one behind it.
+    static let wingNear = "M33 42C31 34 27 27 21 20C13 10.5 1 4 -13 -4C-11 5 -5 13 2 20.5C7 26 8.5 36 14 42.5C20 48.5 31 48 33 42Z"
+    static let wingFar = "M36 36C35 26 32 17 27 9C22 1 14 -7 3 -13C5.5 -4 9.5 5 14 13C18 20.5 18 30 24 37Z"
     static let feet = "M22.5 56L22.5 61.5L29 61.5M33.5 56L33.5 61.5L40 61.5"
 
     static let eye = CGRect(x: 43.2 - 2.1, y: 20.4 - 2.4, width: 4.2, height: 4.8)
 
     /// Where each part turns or grows.
     static let neck = CGPoint(x: 34, y: 36)
-    static let headAxis = CGPoint(x: 36.5, y: 22)
     static let shoulder = CGPoint(x: 33, y: 33)
+    /// The raised wings beat about this point.
+    static let wingRoot = CGPoint(x: 24, y: 41)
     static let keel = CGPoint(x: 29, y: 57)
+    /// The whole bird tips about this point when it flies.
+    static let flyAxis = CGPoint(x: 33, y: 40)
     static let eyeCenter = CGPoint(x: 43.2, y: 20.4)
 
     static let mouthLine: CGFloat = 1.1
@@ -79,7 +83,7 @@ nonisolated enum CompanionBird {
         switch pose {
         case .rest: CompanionPoseSpec()
         case .listen: CompanionPoseSpec(headTurn: 10)
-        case .think: CompanionPoseSpec(x: 16.5, y: 15, scale: 0.54, folded: 0, open: 1)
+        case .think: CompanionPoseSpec(x: 8, y: 13, scale: 0.82, folded: 0, open: 1)
         case .done: CompanionPoseSpec(y: -1, feet: 1, eyeShut: true)
         }
     }
@@ -103,10 +107,15 @@ nonisolated enum CompanionBird {
         static let blink: Double = 0.17
         static let glanceEvery: Double = 27
         static let glanceHold: Double = 1.1
-        static let glide: Double = 3.4
-        static let glideRise: CGFloat = 2.2
-        static let glideTurn: Double = 2.5
-        static let glideFlex: CGFloat = 0.14
+        /// It lifts its bill by this turn. The head never mirrors.
+        static let glanceTurn: Double = 11
+        /// Two beats of the wings, then a glide. `flyDown` and `flyHold` are
+        /// heights of the wings, where 1 is fully raised.
+        static let fly: Double = 2.4
+        static let flyDown: CGFloat = -0.55
+        static let flyHold: CGFloat = 0.62
+        static let flyRise: CGFloat = 2.4
+        static let flyTurn: Double = 5
         static let land: Double = 0.62
         static let landDrop: CGFloat = 9
         static let landHold: Double = 1.9

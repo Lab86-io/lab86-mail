@@ -191,7 +191,7 @@ export function FirstBurden() {
           }}
           placeholder="My passport is expired, and I travel next month…"
           aria-label="The thing you keep meaning to handle"
-          className="min-h-24 w-full resize-none bg-transparent text-[16px] leading-relaxed text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-faint)]"
+          className="min-h-24 w-full resize-none bg-transparent text-[16px] leading-relaxed text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)]"
         />
         <div className="flex justify-end">
           <Button type="button" disabled={!typed || saving} onClick={() => void save()}>
@@ -206,7 +206,7 @@ export function FirstBurden() {
       ) : null}
       <div className="first-burden__below">
         <p className="pl-[12px]">You do not need to organize it first.</p>
-        <Button type="button" variant="ghost" onClick={finish} className="-mr-3">
+        <Button type="button" variant="ghost" onClick={finish} className="-mr-3 text-inherit">
           Do this later
         </Button>
       </div>

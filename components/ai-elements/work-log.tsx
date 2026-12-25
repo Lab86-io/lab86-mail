@@ -10,8 +10,8 @@ import {
   ThoughtChainStep,
   ThoughtChainTrigger,
 } from '@/components/odysseyui/thought-chain';
-import { toolActivityLine } from '@/lib/albatross/teach-ui';
 import {
+  rowSentence,
   settleWorkLogRows,
   shouldCollapseWorkLog,
   WORK_LOG_FOLD_MIN,
@@ -25,11 +25,10 @@ export type RenderRichTool = (toolName: string, output: any) => ReactNode;
 
 export interface WorkLogProps {
   rows: WorkLogRow[];
-  /** The assistant turn is over: header shows the duration, block may collapse. */
+  /** The assistant turn is over: the header says what was done, and a long block folds. */
   finished: boolean;
   /** Renders a successful show_* output with its designed component. */
   renderRich?: RenderRichTool;
-  now?: () => number;
 }
 
 /**
@@ -37,19 +36,11 @@ export interface WorkLogProps {
  * the companion's line at the end of the conversation, so it is not here too.
  * After the turn, three or more good steps fold into one line.
  */
-function WorkLogComponent({ rows: inputRows, finished, renderRich, now = Date.now }: WorkLogProps) {
+function WorkLogComponent({ rows: inputRows, finished, renderRich }: WorkLogProps) {
   const settled = settleWorkLogRows(inputRows, finished);
   const carried = finished ? null : settled.filter((row) => row.state === 'running').at(-1);
   const rows = carried ? settled.filter((row) => row !== carried) : settled;
-  // Timing: a block that mounts mid-turn measures itself; a block restored
-  // from history has no start and shows no duration.
-  const [startedAt] = useState<number | null>(() => (finished ? null : now()));
-  const [durationMs, setDurationMs] = useState<number | undefined>(undefined);
-  useEffect(() => {
-    if (finished && startedAt != null && durationMs == null) setDurationMs(Math.max(1, now() - startedAt));
-  }, [finished, startedAt, durationMs, now]);
-
-  const header = workLogHeader(settled, finished, durationMs);
+  const header = workLogHeader(settled);
   const collapsible = shouldCollapseWorkLog(settled, finished);
   const [open, setOpen] = useState(!collapsible);
   const touchedRef = useRef(false);
@@ -110,8 +101,6 @@ function WorkLogRowView({
   _isLast?: boolean;
 }) {
   const part = row.part;
-  const state = part.state || 'input-available';
-  const activity = toolActivityLine(row.toolName, part.input, state, part.output, part.errorText);
   const rich =
     row.state === 'done' && TOOL_UI_RENDERED_TOOLS.has(row.toolName) && part.output?.ok && renderRich
       ? renderRich(row.toolName, part.output)
@@ -125,7 +114,7 @@ function WorkLogRowView({
       status={row.state === 'running' ? 'active' : row.state === 'failed' ? 'failed' : 'done'}
     >
       <ThoughtChainTrigger expandable={content != null || Boolean(part.errorText)}>
-        {row.shape?.activity?.[row.state] ?? activity.text}
+        {rowSentence(row)}
       </ThoughtChainTrigger>
       <ThoughtChainContent>
         {row.state === 'failed' && part.errorText ? (

@@ -230,7 +230,7 @@ export function ToolUiDisplayPart({
             {Number(output.actionsApplied || 0)
               ? `Created ${Number(output.actionsApplied)} ${Number(output.actionsApplied) === 1 ? 'action' : 'actions'}`
               : ''}
-            {Number(output.actionsApplied || 0) && Number(output.calendarEventsCreated || 0) ? ' · ' : ''}
+            {Number(output.actionsApplied || 0) && Number(output.calendarEventsCreated || 0) ? ' and ' : ''}
             {Number(output.calendarEventsCreated || 0)
               ? `${Number(output.calendarEventsCreated)} ${Number(output.calendarEventsCreated) === 1 ? 'calendar hold' : 'calendar holds'}`
               : ''}
@@ -293,7 +293,7 @@ export function ToolUiDisplayPart({
             toolName === 'document_suggest_changes' || output.status === 'proposed'
               ? 'Review the suggestion in the editor'
               : output.status === 'applied' || toolName === 'word_document_edit'
-                ? `Saved revision ${output.revision} · Open file`
+                ? `Open revision ${output.revision}`
                 : 'Open the editable file'
           }
           summary={typeof output.summary === 'string' ? output.summary : undefined}
