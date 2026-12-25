@@ -30,13 +30,25 @@ struct MacMailSplitView: View {
             // A new route is a new reader, not the old one re-fed.
             .id(route)
         } else {
-            ContentUnavailableView(
-                "No Conversation Selected",
-                systemImage: "envelope.open",
-                description: Text("Choose a conversation from the list to read it here.")
-            )
-            .background(Color(uiColor: .systemBackground))
+            MacEmptyPane(text: "Choose a message to read it here.")
         }
+    }
+}
+
+/// The empty side of a split: one sentence in the display face on the same
+/// paper as the pane that replaces it. No picture and no second line.
+struct MacEmptyPane: View {
+    @Environment(AppEnvironment.self) private var environment
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(environment.theme.displayType.displayFont(size: 20, weight: .regular))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(environment.theme.paperColor)
     }
 }
 

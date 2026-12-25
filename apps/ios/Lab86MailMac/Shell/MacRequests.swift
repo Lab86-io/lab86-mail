@@ -27,6 +27,14 @@ final class MacRequests {
     // composer instead of the corner chat.
     private(set) var focusComposerToken = 0
 
+    // ⌘Y "Past Chats…" from the File menu. The corner panel or the chat
+    // window answers.
+    private(set) var pastChatsToken = 0
+
+    // True while the chat has its own window. The launcher and the panel
+    // leave the corner then: there is one conversation on screen.
+    private(set) var chatWindowOpen = false
+
     // ⌃⌘P and ⌃⌘I from the View menu. The open thread shows or hides the
     // pane named by `threadPaneTarget`.
     private(set) var threadPaneToken = 0
@@ -105,6 +113,15 @@ final class MacRequests {
 
     func requestComposerFocus() {
         focusComposerToken += 1
+    }
+
+    func requestPastChats() {
+        pastChatsToken += 1
+    }
+
+    func setChatWindowOpen(_ open: Bool) {
+        guard chatWindowOpen != open else { return }
+        chatWindowOpen = open
     }
 
     func requestThreadPane(_ target: MacThreadPaneMode) {
