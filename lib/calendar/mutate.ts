@@ -514,9 +514,15 @@ export async function rsvpCalendarEvent(input: {
   calendarId: string;
   eventId: string;
   status: 'yes' | 'no' | 'maybe';
+  /** The start that the user saw when they answered. */
+  expectedStartAt?: number;
 }) {
   const account = await getAccount(input.userId, input.accountId);
   const accountId = account.accountId;
+  const previous = await getMirrorEvent(input.userId, accountId, input.eventId, input.calendarId);
+  // The organizer gets the answer at once, so an answer for the old time never goes out.
+  if (input.expectedStartAt !== undefined && previous?.startAt !== input.expectedStartAt)
+    throw new Error('The event changed. Read it again, and then answer.');
   try {
     await withNylasRetry(
       () =>
@@ -532,7 +538,6 @@ export async function rsvpCalendarEvent(input: {
   } catch (err: any) {
     throw calendarMutationError(account, err, 'RSVP to the event');
   }
-  const previous = await getMirrorEvent(input.userId, accountId, input.eventId, input.calendarId);
   const operationId = await recordOperation({
     userId: input.userId,
     tool: 'calendar_rsvp_event',

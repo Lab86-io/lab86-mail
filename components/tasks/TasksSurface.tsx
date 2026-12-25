@@ -27,6 +27,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   type CSSProperties,
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -77,7 +78,7 @@ import { taskSourceColor } from '@/lib/shared/task-colors';
 import { normalizeUrl } from '@/lib/shared/url';
 import { cn } from '@/lib/utils';
 import { ProjectsLens } from './ProjectsLens';
-import { TaskActions } from './TaskActions';
+import { type MoveTask, type SaveTask, TaskActions, toggleTask } from './TaskActions';
 
 const boardsApi = api.boards;
 
@@ -912,6 +913,19 @@ function ColumnMenu({
 
 const CHECKBOX_DOES = ['complete', 'reopen'] as const;
 
+/** The two changes of a card that its actions need, on the same mutations as the board. */
+function useCardChanges() {
+  const updateCard = useConvexMutation(boardsApi.updateCard);
+  const moveCard = useConvexMutation(boardsApi.moveCard);
+  return useCallback(
+    (cardId: string): { save: SaveTask; move: MoveTask } => ({
+      save: (patch) => updateCard({ cardId: cardRef(cardId), ...patch }),
+      move: (to) => moveCard({ ...to, cardId: cardRef(cardId), columnId: columnRef(to.columnId) }),
+    }),
+    [updateCard, moveCard],
+  );
+}
+
 // To-do list mode: same data, grouped by column as checkable rows.
 function ListView({
   board,
@@ -924,7 +938,7 @@ function ListView({
   onOpenCard: (cardId: string) => void;
   onAddCard: (columnId: string) => void;
 }) {
-  const updateCard = useConvexMutation(boardsApi.updateCard);
+  const changesOf = useCardChanges();
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-3 pt-3">
       {board.columns.map((column) => {
@@ -955,11 +969,9 @@ function ListView({
                   <Checkbox
                     checked={Boolean(card.completedAt)}
                     disabled={!canEdit}
-                    onCheckedChange={(checked) => {
-                      void updateCard({
-                        cardId: cardRef(card.cardId),
-                        completedAt: checked ? Date.now() : null,
-                      }).catch((err: any) => toast.error(err?.message || 'Could not update'));
+                    onCheckedChange={() => {
+                      const { save, move } = changesOf(card.cardId);
+                      void toggleTask(card, save, move);
                     }}
                   />
                   <button
@@ -980,7 +992,7 @@ function ListView({
                   <TaskActions
                     card={card}
                     canEdit={canEdit}
-                    save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
+                    {...changesOf(card.cardId)}
                     onOpen={() => onOpenCard(card.cardId)}
                     // The checkbox of the row does these.
                     exclude={CHECKBOX_DOES}
@@ -1573,6 +1585,7 @@ function CardPanel({
   onClose: () => void;
 }) {
   const updateCard = useConvexMutation(boardsApi.updateCard);
+  const changesOf = useCardChanges();
   const deleteCard = useConvexMutation(boardsApi.deleteCard);
   const addComment = useConvexMutation(boardsApi.addComment);
   const generateUploadUrl = useConvexMutation(boardsApi.generateAttachmentUploadUrl);
@@ -1588,6 +1601,9 @@ function CardPanel({
   const [weight, setWeight] = useState(card.weight !== undefined ? String(card.weight) : '');
   const [assignees, setAssignees] = useState<string[]>(card.assignees || []);
   const [due, setDue] = useState(card.dueAt ? toLocalInputValue(card.dueAt) : '');
+  // "Move to tomorrow" in the menu, and its Undo, change the day of the card.
+  // The field follows, so Save does not write the old day back.
+  useEffect(() => setDue(card.dueAt ? toLocalInputValue(card.dueAt) : ''), [card.dueAt]);
   const [commentDraft, setCommentDraft] = useState('');
   const [descriptionMode, setDescriptionMode] = useState<MarkdownMode>('write');
   const [commentMode, setCommentMode] = useState<MarkdownMode>('write');
@@ -1726,7 +1742,8 @@ function CardPanel({
       <motion.button
         type="button"
         aria-label="Close card"
-        className="fixed inset-0 z-[70] cursor-default bg-black/50 backdrop-blur-[2px]"
+        // The layer of the menus and the dialogs: they come later in the page, so they are on top.
+        className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px]"
         onClick={onClose}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -1737,7 +1754,7 @@ function CardPanel({
         role="dialog"
         aria-modal="true"
         aria-label={card.title}
-        className="fixed inset-y-0 right-0 z-[80] flex h-auto w-[calc(100vw-24px)] flex-col overflow-hidden rounded-l-ui border-l border-[var(--color-border)] bg-[var(--color-bg-elevated)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]"
+        className="fixed inset-y-0 right-0 z-50 flex h-auto w-[calc(100vw-24px)] flex-col overflow-hidden rounded-l-ui border-l border-[var(--color-border)] bg-[var(--color-bg-elevated)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]"
         initial={{ opacity: 0.3, x: 72 }}
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: 56 }}
@@ -1769,12 +1786,9 @@ function CardPanel({
                 size="sm"
                 variant="outline"
                 className="h-8 px-3 text-[12px]"
-                onClick={async () => {
-                  try {
-                    await updateCard({ cardId: cardRef(card.cardId), completedAt: done ? null : Date.now() });
-                  } catch (err: any) {
-                    toast.error(err?.message || 'Could not update card');
-                  }
+                onClick={() => {
+                  const { save: change, move } = changesOf(card.cardId);
+                  void toggleTask(card, change, move);
                 }}
               >
                 {done ? 'Mark not done' : 'Mark done'}
@@ -1783,7 +1797,7 @@ function CardPanel({
             <TaskActions
               card={card}
               canEdit={canEdit}
-              save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
+              {...changesOf(card.cardId)}
               // The button beside the menu does these.
               exclude={CHECKBOX_DOES}
             />

@@ -66,14 +66,15 @@ enum ItemActions {
                 notMine,
             ])
         }
+        // The server starts no work on a closed item.
+        if item.isClosed { return unique([open, item.workID == nil ? nil : openWork]) }
         let ask = ItemAction(kind: .ask, label: "Ask Albatross to handle it")
-        if item.isClosed { return unique([open, ask]) }
         let answers: [ItemAction?] = item.kind == .rsvp
             ? [ItemAction(kind: .maybe, label: "Answer maybe"), ItemAction(kind: .decline, label: "Decline")]
             : [ItemAction(kind: .done, label: "Done")]
         return unique(
             [best(item)] + answers
-                + remindActions(now: now, timezone: timezone, before: item.eventStart)
+                + remindActions(now: now, timezone: timezone, before: remindDeadline(for: item, now: now))
                 + [open, item.workID == nil ? nil : openWork, ask, notMine]
         )
     }
@@ -95,7 +96,7 @@ enum ItemActions {
     static func trailingSwipe(for item: ObligationView, now: ObligationMillis, timezone: String?) -> [ItemAction] {
         if item.isClosed { return [] }
         if item.kind == .code { return [notMine] }
-        let times = remindActions(now: now, timezone: timezone, before: item.eventStart)
+        let times = remindActions(now: now, timezone: timezone, before: remindDeadline(for: item, now: now))
         let tomorrow = times.first { $0.label == "Remind me tomorrow" } ?? times.first
         return [tomorrow, notMine].compactMap(\.self)
     }
@@ -153,8 +154,13 @@ enum ItemActions {
         return ItemAction(kind: .pay, label: "Fix payment")
     }
 
+    /// The detail has the reply editor only for a mail that asks for a reply.
+    /// For the rest, the mail itself is where the user writes the answer.
     private static func reply(_ item: ObligationView) -> ItemAction {
-        item.draftReady ? ItemAction(kind: .openDraft, label: "Open draft") : ItemAction(kind: .reply, label: "Reply")
+        guard NeedsYouPresentation.canSendReply(item) else {
+            return ItemAction(kind: .openMail, label: "Reply in Mail")
+        }
+        return item.draftReady ? ItemAction(kind: .openDraft, label: "Open draft") : ItemAction(kind: .reply, label: "Reply")
     }
 
     private static func openPlace(_ item: ObligationView) -> ItemAction? {
@@ -169,10 +175,17 @@ enum ItemActions {
 
     private static let morningHour: ObligationMillis = 9
 
-    /// Three times at most, each a whole label, and never after the event
-    /// starts. So an event that starts soon has none.
+    /// The last moment that a reminder helps. An invitation and a preparation
+    /// end when the event starts. Other work can come after its event.
+    static func remindDeadline(for item: ObligationView, now: ObligationMillis) -> ObligationMillis? {
+        guard let start = item.eventStart else { return nil }
+        return item.kind == .rsvp || item.kind == .prepare || start > now ? start : nil
+    }
+
+    /// Three times at most, each a whole label, and never after the deadline.
+    /// So an event that starts soon, or that started, has none.
     static func remindActions(
-        now: ObligationMillis, timezone: String?, before start: ObligationMillis?
+        now: ObligationMillis, timezone: String?, before deadline: ObligationMillis?
     ) -> [ItemAction] {
         let clock = NeedsYouClock(timezone: timezone)
         let later = NeedsYouGrouping.laterOptions(now: now, timezone: timezone)
@@ -195,8 +208,8 @@ enum ItemActions {
             friday,
             option(.nextWeek, "Remind me next week"),
         ].compactMap(\.self)
-        guard let start, start > now else { return Array(all.prefix(3)) }
-        return Array(all.filter { ($0.until ?? 0) < start }.prefix(3))
+        guard let deadline else { return Array(all.prefix(3)) }
+        return Array(all.filter { ($0.until ?? 0) < deadline }.prefix(3))
     }
 
     /// The exact event of an answer: the day, the time, and who gets it.
@@ -216,43 +229,28 @@ enum ItemActions {
     static let promise = "Nothing is sent, booked, or paid until you approve it."
     static let instructionLimit = 600
 
-    /// The proposed instruction. The user can change each word of it.
+    /// The proposed instruction. The user can change each word of it. No name
+    /// of a sender is in it: a sender chooses that name, and it can hold an
+    /// order. The sheet shows the name above the words.
     static func instruction(for item: ObligationView) -> String {
-        let who = plainName(item.asker) ?? "them"
         switch item.kind {
-        case .reply: return "Draft a reply to \(who). Check my calendar and earlier mail first."
+        case .reply: return "Draft a reply. Check my calendar and earlier mail first."
         case .rsvp:
             return "Check my calendar around this event, and tell me if I can go. If I cannot, propose another time."
         case .change: return "Check what this changes in my calendar and my plans, and propose what to do."
         case .waiting:
-            return "Check if \(plainName(item.asker) ?? "they") answered in another place. If not, draft a short follow-up."
+            return "Check if the answer came in another place. If not, draft a short follow-up."
         case .prepare: return "Prepare me for this meeting: the people, the open questions, and the documents."
         case .code: return ""
         case .action, .unknown: break
         }
         switch verb(of: item.title) {
-        case .answer: return "Draft a reply to \(who). Check my calendar and earlier mail first."
+        case .answer: return "Draft a reply. Check my calendar and earlier mail first."
         case .pay: return "Check the amount, the due date, and the earlier bills, and tell me if something is wrong."
         case .sign: return "Read the document, and list what I agree to if I sign it."
         case .review: return "Read this, and list only what needs my decision."
         case nil: return "Do the parts that you can, and bring back only what needs me."
         }
-    }
-
-    /// "Dana Osei" gives "Dana". A company or an address stays whole.
-    static func shortName(_ name: String) -> String {
-        let words = name.split(whereSeparator: \.isWhitespace)
-        guard words.count == 2, words.allSatisfy({ matches(String($0), #"^\p{Lu}[\p{Ll}'’-]+$"#, caseless: false) })
-        else { return name }
-        return String(words[0])
-    }
-
-    /// The name for an instruction. A sender chooses the display name, so only
-    /// a short, plain name goes in. Anything else could be read as an order.
-    static func plainName(_ name: String) -> String? {
-        let short = shortName(name.trimmingCharacters(in: .whitespacesAndNewlines))
-        let plain = #"^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’.&-]*(?: [\p{L}\p{M}\p{N}'’.&-]+){0,2}$"#
-        return short.count <= 32 && matches(short, plain) ? short : nil
     }
 
     // MARK: - Words
@@ -268,8 +266,8 @@ enum ItemActions {
         return nil
     }
 
-    private static func matches(_ text: String, _ pattern: String, caseless: Bool = true) -> Bool {
-        text.range(of: pattern, options: caseless ? [.regularExpression, .caseInsensitive] : .regularExpression) != nil
+    private static func matches(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Each action one time: "Open mail" can be the best action and the place.

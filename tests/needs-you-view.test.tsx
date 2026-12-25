@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { DelegateDialog } from '../components/item-actions/ItemDialogs';
-import { entryActions } from '../components/needs-you/entryActions';
+import { entryActions, laterFor } from '../components/needs-you/entryActions';
 import { arrivalSentence, NeedsYouToast, newArrivals } from '../components/needs-you/NeedsYouArrivals';
 import { ObligationDetail } from '../components/needs-you/NeedsYouDetail';
 import { dueSentenceWord, joinedWords, NeedsYouRow, rowWords } from '../components/needs-you/NeedsYouRow';
@@ -283,7 +283,7 @@ describe('Home and the page read as one list', () => {
           error={null}
           copied={false}
           laterOpen={false}
-          laterOptions={[]}
+          laterOptions={laterFor(item, { now: NOW, timezone: TZ })}
           onLaterOpenChange={noop}
           onDone={noop}
           onLater={noop}
@@ -481,7 +481,7 @@ describe('the list', () => {
       obligation: { ...byId('ob_sow'), kind, source },
     });
     expect(joinedWords(entry('change', 'mail'), 2)).toBe('3 notices');
-    expect(joinedWords(entry('review', 'github'), 1)).toBe('GitHub and 1 more');
+    expect(joinedWords(entry('action', 'github'), 1)).toBe('GitHub and 1 more');
   });
 
   test('row words for a closed code and for an Albatross item', () => {

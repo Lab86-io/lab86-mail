@@ -1313,48 +1313,52 @@ function FileGrid({ items, onOpen }: { items: CloudFileItem[]; onOpen: (item: Cl
       {items.map((item) => {
         const Icon = fileIcon(item);
         return (
-          <button
-            type="button"
-            title={item.name}
-            key={`${item.provider}:${item.connectionId || ''}:${item.id}`}
-            onClick={() => void onOpen(item)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              void onOpen(item);
-            }}
-            className="group min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-2.5 text-left transition-colors hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
-          >
-            <span className="relative grid aspect-[1.45] place-items-center overflow-hidden rounded-lg bg-[var(--color-bg-subtle)]">
-              {item.thumbnailUrl && !failedThumbnails.has(item.thumbnailUrl) ? (
-                // biome-ignore lint/performance/noImgElement: provider thumbnail URLs are remote and short-lived.
-                <img
-                  src={item.thumbnailUrl}
-                  alt=""
-                  className="size-full object-cover"
-                  referrerPolicy="no-referrer"
-                  onError={() => setFailedThumbnails((current) => new Set(current).add(item.thumbnailUrl!))}
-                />
-              ) : (
-                <Icon
-                  className={cn(
-                    'size-8',
-                    item.isFolder
-                      ? 'fill-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                      : 'text-[var(--color-text-faint)]',
-                  )}
-                />
-              )}
-              <span className="absolute right-2 top-2 grid size-5 place-items-center rounded-md bg-[var(--color-bg)]/85 shadow-sm backdrop-blur">
-                <ProviderMark provider={item.provider} className="size-3" />
+          <div key={`${item.provider}:${item.connectionId || ''}:${item.id}`} className="relative min-w-0">
+            <button
+              type="button"
+              title={item.name}
+              onClick={() => void onOpen(item)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                void onOpen(item);
+              }}
+              className="w-full min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-2.5 text-left transition-colors hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+            >
+              <span className="relative grid aspect-[1.45] place-items-center overflow-hidden rounded-lg bg-[var(--color-bg-subtle)]">
+                {item.thumbnailUrl && !failedThumbnails.has(item.thumbnailUrl) ? (
+                  // biome-ignore lint/performance/noImgElement: provider thumbnail URLs are remote and short-lived.
+                  <img
+                    src={item.thumbnailUrl}
+                    alt=""
+                    className="size-full object-cover"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedThumbnails((current) => new Set(current).add(item.thumbnailUrl!))}
+                  />
+                ) : (
+                  <Icon
+                    className={cn(
+                      'size-8',
+                      item.isFolder
+                        ? 'fill-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                        : 'text-[var(--color-text-faint)]',
+                    )}
+                  />
+                )}
+                <span className="absolute right-2 top-2 grid size-5 place-items-center rounded-md bg-[var(--color-bg)]/85 shadow-sm backdrop-blur">
+                  <ProviderMark provider={item.provider} className="size-3" />
+                </span>
               </span>
-            </span>
-            <span className="mt-2 block truncate text-[12px] font-medium">{item.name}</span>
-            <span className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--color-text-faint)]">
-              <span>{formatDate(item.modifiedAt)}</span>
-              <span>{item.isFolder ? 'Folder' : formatBytes(item.size)}</span>
-            </span>
-          </button>
+              <span className="mt-2 block truncate text-[12px] font-medium">{item.name}</span>
+              <span className="mt-0.5 flex items-center justify-between gap-2 pr-10 text-[10.5px] md:pr-7 text-[var(--color-text-faint)]">
+                <span>{formatDate(item.modifiedAt)}</span>
+                <span>{item.isFolder ? 'Folder' : formatBytes(item.size)}</span>
+              </span>
+            </button>
+            <div className="absolute right-0.5 bottom-0.5">
+              <FileActions item={item} onOpen={onOpen} />
+            </div>
+          </div>
         );
       })}
     </div>

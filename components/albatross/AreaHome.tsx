@@ -32,7 +32,7 @@ import { SelectionAssignment } from '@/components/agents/SelectionAssignment';
 import { groupWork, type WorkListItem } from '@/components/albatross/AlbatrossesSurface';
 import { AlbatrossList, AlbatrossRow } from '@/components/albatross/primitives';
 import { InboxThreadRow, type ThreadRow } from '@/components/inbox/Inbox';
-import { ItemMenu } from '@/components/item-actions/ItemMenu';
+import { ItemMenu, mailRowButtons } from '@/components/item-actions/ItemMenu';
 import { useNeedsYouSnapshot } from '@/components/needs-you/data';
 import { BriefCanvas } from '@/components/report/brief-canvas/BriefCanvas';
 import { OptionList } from '@/components/tool-ui/option-list';
@@ -1423,7 +1423,7 @@ function AreaInbox({
                             preview: inboxRow.snippet,
                             category: inboxRow.smartCategory?.primary,
                           })}
-                          exclude={ROW_BUTTONS}
+                          exclude={mailRowButtons()}
                           className="max-h-96 w-64 overflow-y-auto"
                           trigger={
                             <button
@@ -1493,10 +1493,8 @@ function AreaInbox({
   );
 }
 
-/** The row has its own buttons for these. */
-const ROW_BUTTONS = ['archive', 'trash'] as const;
 const AREA_MENU_BUTTON =
-  'grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-45';
+  'grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:bg-transparent pointer-coarse:shadow-none';
 
 function AreaMoveMenu({
   areas,

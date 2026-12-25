@@ -816,6 +816,10 @@ export const calendarRsvpEvent = defineTool({
     calendarId: z.string(),
     eventId: z.string(),
     status: z.enum(['yes', 'no', 'maybe']),
+    expectedStartAt: z
+      .number()
+      .optional()
+      .describe('The start time (ms) that the user saw. The answer is refused when the event moved since.'),
   }),
   output: z.object({ ok: z.boolean(), operationId: z.string() }),
   async handler(args, ctx) {
@@ -826,6 +830,7 @@ export const calendarRsvpEvent = defineTool({
       calendarId: args.calendarId,
       eventId: args.eventId,
       status: args.status,
+      expectedStartAt: args.expectedStartAt,
     });
     return { ok: true, operationId: result.operationId };
   },

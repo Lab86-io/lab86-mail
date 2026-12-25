@@ -11,10 +11,10 @@ import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { useClientStore } from '@/lib/client-state';
 import type { ObligationAction, ObligationView } from '@/lib/obligations/contract';
 import {
-  postObligationAlbatross,
   postObligationDraft,
   postObligationReply,
   postSeenObligationAction,
+  postSeenObligationAlbatross,
   useNeedsYouOpenRequest,
 } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
@@ -70,7 +70,7 @@ function ConnectedNeedsYou({
   );
   const onStartAlbatross = useCallback(
     (obligation: ObligationView, instruction?: string) =>
-      postObligationAlbatross(obligation.id, undefined, undefined, instruction),
+      postSeenObligationAlbatross(obligation, instruction),
     [],
   );
   // The same landing as a capture: the thread itself, not the list.
