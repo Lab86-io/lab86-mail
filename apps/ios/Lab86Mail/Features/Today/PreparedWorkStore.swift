@@ -38,14 +38,14 @@ enum PreparedWorkPolicy {
     static func statusLine(_ item: PreparedItem, now: Date = .now, locale: Locale = .current) -> String {
         var line: String
         if item.needsRefresh {
-            line = "Sources changed · refresh before adopting"
+            line = "The sources changed after this draft. Refresh it first."
         } else if let preparedAt = item.preparedAt {
             let time = preparedAt.formatted(.dateTime.hour().minute().locale(locale))
             line = "Prepared \(time)"
         } else {
             line = "Preparing in the background"
         }
-        if item.userFiles != nil { line += " · Your file edits are saved" }
+        if item.userFiles != nil { line += ". Your file edits are saved." }
         return line
     }
 
@@ -58,7 +58,7 @@ enum PreparedWorkPolicy {
     }
 
     static func adoptLabel(_ item: PreparedItem) -> String {
-        item.workID != nil ? "Add to work" : "Adopt"
+        item.workID != nil ? "Add to work" : "Save to Work"
     }
 
     /// Adopt is allowed only for a prepared draft whose sources are current,

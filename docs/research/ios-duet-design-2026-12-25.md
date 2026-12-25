@@ -75,6 +75,17 @@ Craft (a switch in the top bar in place of a tab bar).
 - The sidebar keeps every page, with normal scroll. A held touch glides over
   the rows with haptics.
 
+### Fewer words
+
+A fact stays only if it helps a person decide or read. A mailbox or a source
+that works has no status line; one that fails says what to do. These left the
+screens: the percent of a category, the priority code, sync times, item counts,
+file sizes, version numbers, the name of a model, and the notes that explained a
+control. The words about an outside service and about approval stay.
+
+One fact is new. If a sender name shows one address and the mail comes from
+another, the reader shows the real address without a tap (`SenderCheck`).
+
 ### Corners
 
 An outer corner is the inner corner plus the gap. The composer has controls of
@@ -96,4 +107,5 @@ so it sits right in any corner.
 `ChatRefreshTests` (offers), `CompanionTests` and
 `tests/companion-native-parity.test.ts` (the drawing and the web file agree),
 `PlaceSwitchTests` (switch, composer, empty views, spoken rows), `ItemWordsTests`
-(words, times, requests), `TodayPageTests` (rows, schedule, invitation answer).
+(words, times, requests), `TodayPageTests` (rows, schedule, invitation answer),
+`MailPresentationTests` (the sender check).

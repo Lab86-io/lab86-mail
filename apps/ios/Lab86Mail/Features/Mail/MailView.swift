@@ -348,11 +348,7 @@ struct MailView: View {
             NavigationStack {
                 List(triageVerdicts) { verdict in
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(verdict.action.capitalized).font(.headline)
-                            Spacer()
-                            Text("P\(verdict.priority)").font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text(verdict.action.capitalized).font(.headline)
                         Text(verdict.reason).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -590,7 +586,7 @@ struct MailView: View {
         }
         Section {
             Button(thread.unread ? "Mark as read" : "Mark as unread") { toggleRead(thread) }
-            Button(thread.starred ? "Remove the star" : "Add a star") {
+            Button(thread.starred ? ItemWords.removeStar : ItemWords.addStar) {
                 Task { await environment.store.setStarred(!thread.starred, thread: thread) }
             }
             Button("Watch for reply") {
@@ -605,7 +601,7 @@ struct MailView: View {
                     }
                 }
             }
-            Button("Why this category?") { categoryInfoThread = thread }
+            Button("Why this mail is here") { categoryInfoThread = thread }
         }
         Section {
             Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
@@ -1074,15 +1070,8 @@ struct MailView: View {
             return fallback
         }
         switch account.sync.status {
-        case .ready:
-            if let date = account.sync.lastSyncedAt {
-                return "\(fallback), \(date.formatted(.relative(presentation: .named)))"
-            }
-            return "\(fallback), up to date"
-        case .backfilling: return "\(fallback), backfilling"
-        case .syncing: return "\(fallback), syncing"
         case .error: return "\(fallback), needs attention"
-        case .idle: return fallback
+        case .ready, .backfilling, .syncing, .idle: return fallback
         }
     }
 
@@ -1355,21 +1344,16 @@ private struct CategoryExplanationSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Classification") {
-                    LabeledContent("Category", value: MailCategoryScope.storedTitle(thread.category))
-                    if let confidence = thread.categoryConfidence {
-                        LabeledContent("Confidence", value: confidence.formatted(.percent.precision(.fractionLength(0))))
-                    }
-                    Text(thread.categoryReason ?? "Albatross has not stored an explanation for this thread yet.")
-                        .foregroundStyle(.secondary)
+                if let reason = thread.categoryReason?.nilIfBlank {
+                    Section(MailCategoryScope.storedTitle(thread.category)) { Text(reason) }
                 }
-                Section("Correct category") {
+                Section("Move it to") {
                     ForEach(MailCategoryCorrection.allCases) { correction in
                         Button(correction.title) { onCorrect(correction) }
                     }
                 }
             }
-            .navigationTitle("Why this category?")
+            .navigationTitle("Why this mail is here")
             .navigationBarTitleDisplayMode(.inline)
             #if os(macOS)
             // A Mac sheet has no swipe to close, and a list gives it no size.
@@ -1529,7 +1513,7 @@ private struct MailSnoozedRow: View {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.senderDisplayName)
-                        .font(environment.theme.displayType.displayFont(size: 16, weight: .regular))
+                        .font(.body)
                         .lineLimit(1)
                     if showsAccount, let email = row.accountEmail {
                         Text(email)
@@ -1559,6 +1543,7 @@ private struct MailSnoozedRow: View {
                     .multilineTextAlignment(.trailing)
                 Button("Unsnooze", action: onUnsnooze)
                     .buttonStyle(.bordered)
+                    .actionShape()
                     .controlSize(.small)
             }
         }

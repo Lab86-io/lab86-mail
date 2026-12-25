@@ -314,3 +314,30 @@ struct SenderAvatar: View {
             .lineLimit(1)
     }
 }
+
+/// The same rule as `lib/mail/sender-check.ts`: a sender name that shows one
+/// address while the mail comes from another is the oldest trick in mail. The
+/// reader then shows the real address without a tap.
+enum SenderCheck {
+    static func nameDisagrees(_ name: String?, address: String?) -> Bool {
+        let shown = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let real = (address ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let parts = real.split(separator: "@", omittingEmptySubsequences: false)
+        guard !shown.isEmpty, parts.count > 1, !parts[1].isEmpty, shown.lowercased() != real else { return false }
+        let inAddress = shown.firstMatch(of: /[a-z0-9._%+\-]+@([a-z0-9\-]+(?:\.[a-z0-9\-]+)+)/.ignoresCase())?.output.1
+        // Only endings that a person reads as a web address. "Ph.D" stays a name.
+        let inName = shown.firstMatch(
+            of: /\b((?:[a-z0-9\-]+\.)+(?:com|org|net|gov|edu|io|co\.uk|bank|app|dev))\b/.ignoresCase().wordBoundaryKind(.simple)
+        )?.output.1
+        guard let claimed = inAddress ?? inName else { return false }
+        return site(String(claimed)) != site(String(parts[1]))
+    }
+
+    /// The last two labels: enough to compare mail.shop.example.com with example.com.
+    private static func site(_ domain: String) -> String {
+        let labels = domain.lowercased().split(separator: ".").map(String.init)
+        let wide = labels.count > 1 && labels[labels.count - 1].count == 2
+            && ["co", "com", "org", "net", "gov", "ac", "edu"].contains(labels[labels.count - 2])
+        return labels.suffix(wide ? 3 : 2).joined(separator: ".")
+    }
+}

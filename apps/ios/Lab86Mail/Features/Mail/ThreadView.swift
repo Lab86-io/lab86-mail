@@ -420,9 +420,6 @@ struct ThreadView: View {
                     .font(environment.theme.displayType.displayItalicFont(size: 15))
                     .foregroundStyle(environment.theme.accentColor)
                 Spacer()
-                Text(answer.source.rawValue)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { summaryExpanded.toggle() }
                 } label: {
@@ -492,7 +489,7 @@ struct ThreadView: View {
                         else { await environment.store.markUnread(summary) }
                     }
                 }
-                Button(summary.starred ? "Unstar" : "Star", systemImage: summary.starred ? "star.slash" : "star") {
+                Button(summary.starred ? ItemWords.removeStar : ItemWords.addStar) {
                     Task { await environment.store.setStarred(!summary.starred, thread: summary) }
                 }
                 Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
@@ -696,6 +693,7 @@ private struct MessageSenderHeader: View {
     private var isExpanded: Bool { expandedMessageID == message.id }
     private var stacksMeta: Bool { dynamicTypeSize.isAccessibilitySize }
     private var senderName: String { EmailTextNormalizer.displayName(from: message.sender) ?? message.sender }
+    private var showsRealAddress: Bool { SenderCheck.nameDisagrees(senderName, address: message.fromEmail) }
 
     var body: some View {
         Button {
@@ -710,6 +708,12 @@ private struct MessageSenderHeader: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(stacksMeta ? 2 : 1)
+                    if showsRealAddress, let address = message.fromEmail {
+                        Text("Sent from \(address)")
+                            .font(.footnote)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if !isExpanded {
                         // A closed message is one short row: who, and how it
                         // starts.
@@ -967,11 +971,6 @@ private struct CommitmentReviewView: View {
                 Section("When") {
                     DatePicker("Starts", selection: $start)
                     DatePicker("Ends", selection: $end, in: start...)
-                }
-                Section {
-                    Label("Nothing is created until you tap Add. The operation is recorded and remains undoable.", systemImage: "checkmark.shield")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
                 if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
             }

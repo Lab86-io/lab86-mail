@@ -36,11 +36,9 @@ struct BriefSettingsView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(preferences.scheduleSummary)
-                        Text(preferences.weekendMode.detail)
-                        if preferences.weeklyReview {
-                            Text("The weekly review lists what you finished, what is still open, who you wait on, and next week, with Defer and Drop on each item. It replaces the Sunday edition.")
+                        if preferences.timezone == nil {
+                            Text("The time is in your calendar zone. You can set the zone in Notifications.")
                         }
-                        Text(zoneLine(preferences))
                     }
                 }
 
@@ -54,16 +52,10 @@ struct BriefSettingsView: View {
                     Text("Email")
                 } footer: {
                     if preferences.emailAvailable {
-                        Text("The edition goes to your sign-in address, with links back to each item.")
+                        Text("The edition goes to your sign-in address.")
                     } else {
                         Text(preferences.emailUnavailableReason ?? "Email delivery is not set up on this server yet.")
                     }
-                }
-
-                Section {
-                    Text("A missed delivery tries again each hour for four hours. Write a new edition from Today at any time.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
             } else if loadFailed {
                 Section {
@@ -87,13 +79,6 @@ struct BriefSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .disabled(isSaving)
         .task { await load() }
-    }
-
-    private func zoneLine(_ preferences: BriefPreferences) -> String {
-        if let timezone = preferences.timezone {
-            return "In \(timezone.replacingOccurrences(of: "_", with: " ")). The zone comes from Notifications."
-        }
-        return "In your calendar zone once it syncs. You can set the zone in Notifications."
     }
 
     // A control bound to one field. A change saves at once; the control

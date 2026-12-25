@@ -55,8 +55,6 @@ struct NotificationSettingsView: View {
                     .autocorrectionDisabled()
             } header: {
                 Text("Check-in schedule")
-            } footer: {
-                Text("Two freeform prompts ask what moved today and what matters tomorrow. Timezone uses an IANA identifier such as \(TimeZone.current.identifier).")
             }
 
             Section {
@@ -112,7 +110,7 @@ struct NotificationSettingsView: View {
                 )
                 .disabled(!preferences.emailFallbackEnabled)
             } footer: {
-                Text("Email is sent only when the scheduled check-in is still unanswered after this delay.")
+                Text("If you do not answer, an email comes after this delay.")
             }
 
             if let error = environment.notifications.preferencesError {

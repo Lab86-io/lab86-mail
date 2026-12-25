@@ -124,8 +124,6 @@ struct ConnectedSourceConnection: Identifiable, Equatable {
     let status: String
     let includeInBrief: Bool
     let includeInSearch: Bool
-    let lastSyncedAt: Date?
-    let itemCount: Int?
     let syncProblem: String?
 
     init?(json row: JSONValue) {
@@ -140,8 +138,6 @@ struct ConnectedSourceConnection: Identifiable, Equatable {
         status = row["status"]?.stringValue ?? "connected"
         includeInBrief = row["includeInBrief"]?.boolValue ?? true
         includeInSearch = row["includeInSearch"]?.boolValue ?? true
-        lastSyncedAt = CalendarDateParser.date(row["lastSyncedAt"])
-        itemCount = row["itemCount"]?.doubleValue.map(Int.init)
         // An older server has no lastSyncError; its sync-state error still counts.
         let legacyProblem = row["syncStatus"]?.stringValue == "error" ? row["syncError"]?.stringValue : nil
         syncProblem = status == "error"
@@ -187,14 +183,9 @@ struct ConnectedSourceConnection: Identifiable, Equatable {
         return "Disconnect \(name) (\(workspaceName))?"
     }
 
-    var statusText: String {
-        if needsReconnect { return "Reconnect needed. The saved sign-in no longer works." }
-        var pieces = ["Connected"]
-        if let date = lastSyncedAt {
-            pieces.append("synced \(date.formatted(.relative(presentation: .named)))")
-        }
-        if let itemCount { pieces.append("\(itemCount.formatted()) items") }
-        return pieces.joined(separator: ", ")
+    /// A connection that works has no status line.
+    var statusText: String? {
+        needsReconnect ? "Reconnect needed. The saved sign-in no longer works." : nil
     }
 
     /// The quiet note under a working connection whose last sync had a problem.
@@ -398,9 +389,11 @@ struct ConnectionsSettingsView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
-                    Text(connection.statusText)
-                        .font(.caption)
-                        .foregroundStyle(connection.needsReconnect ? .red : .secondary)
+                    if let status = connection.statusText {
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                     if let note = connection.syncProblemText {
                         Text(note)
                             .font(.caption2)

@@ -11,7 +11,6 @@ struct MailboxesSettingsView: View {
         let displayName: String?
         let syncStatus: String
         let corpusReady: Bool
-        let messagesSynced: Int?
         let syncError: String?
     }
 
@@ -57,8 +56,6 @@ struct MailboxesSettingsView: View {
                 }
             } header: {
                 Text("Connected")
-            } footer: {
-                Text("Mail stays readable while a full index or calendar resync runs.")
             }
 
             Section("Connect another mailbox") {
@@ -130,7 +127,7 @@ struct MailboxesSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mailbox.displayName?.nilIfEmpty ?? mailbox.email).font(.headline)
-                    Text("\(mailbox.email), \(mailbox.provider.capitalized)")
+                    Text(mailbox.email)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -170,9 +167,11 @@ struct MailboxesSettingsView: View {
                 }
                 .disabled(busyID != nil)
             }
-            Label(syncLabel(mailbox), systemImage: syncSymbol(mailbox))
-                .font(.caption)
-                .foregroundStyle(mailbox.syncStatus == "error" ? .red : .secondary)
+            if let line = syncLine(mailbox) {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(mailbox.syncStatus == "error" ? .red : .secondary)
+            }
             if let contacts = contactStatuses[mailbox.id] {
                 MailboxContactLine(
                     status: contacts,
@@ -207,7 +206,6 @@ struct MailboxesSettingsView: View {
                     displayName: row["displayName"]?.stringValue,
                     syncStatus: sync?["status"]?.stringValue ?? "idle",
                     corpusReady: sync?["corpusReady"]?.boolValue ?? false,
-                    messagesSynced: sync?["messagesSynced"]?.doubleValue.map(Int.init),
                     syncError: sync?["error"]?.stringValue
                 )
             }
@@ -329,23 +327,11 @@ struct MailboxesSettingsView: View {
         }
     }
 
-    private func syncLabel(_ mailbox: Mailbox) -> String {
+    /// A mailbox that works has no status line.
+    private func syncLine(_ mailbox: Mailbox) -> String? {
         if mailbox.status != "connected" { return "Disconnected" }
-        if mailbox.syncStatus == "error" { return mailbox.syncError ?? "Sync error" }
-        if mailbox.corpusReady {
-            return mailbox.messagesSynced.map { "Indexed, \($0.formatted()) messages" } ?? "Indexed"
-        }
-        if mailbox.syncStatus == "backfilling" || mailbox.syncStatus == "syncing" {
-            return mailbox.messagesSynced.map { "Indexing, \($0.formatted()) so far" } ?? "Indexing…"
-        }
-        return "Waiting for first sync"
-    }
-
-    private func syncSymbol(_ mailbox: Mailbox) -> String {
-        if mailbox.syncStatus == "error" || mailbox.status != "connected" {
-            return "exclamationmark.triangle"
-        }
-        return mailbox.corpusReady ? "checkmark.shield" : "arrow.triangle.2.circlepath"
+        if mailbox.syncStatus == "error" { return mailbox.syncError ?? "The last mail check failed." }
+        return mailbox.corpusReady ? nil : "Albatross reads your mail now"
     }
 }
 

@@ -41,12 +41,6 @@ struct PreparedWorkSection: View {
                             .font(.system(.subheadline, design: .serif).weight(.semibold))
                         Spacer(minLength: 0)
                     }
-                    Text("Research and draft files, updated as sources change. These stay in your Brief until you adopt them.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 4)
-                        .padding(.bottom, 12)
                 }
                 if let error = store.error {
                     Text(error)
@@ -219,7 +213,7 @@ struct PreparedWorkCard: View {
                     .controlSize(.small)
                     .disabled(busy || !dirty)
                     if dirty {
-                        Text("Save your edits before adopting or refreshing.")
+                        Text("Save your edits first.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -328,13 +322,8 @@ struct PreparedWorkCard: View {
                     Text(source?.title ?? "Source")
                         .font(.caption)
                 }
-                if let version = source?.version, !version.isEmpty {
-                    Text("· version \(version)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 if source?.partial == true {
-                    Text("· partial content")
+                    Text("(read in part)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
