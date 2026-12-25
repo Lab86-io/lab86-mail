@@ -164,3 +164,9 @@ a:focus-visible > .chat-file-result .chat-file-preview__page[data-page="2"] {
   background: transparent;
   box-shadow: none;
 }
+
+/* A step cuts what it holds while it folds. A cut shadow stays as gray squares
+   at the corners of a card, so a card in a step has its border only. */
+[data-slot="thought-chain"] :is(.surface-card, [class*="--shadow-soft"]) {
+  box-shadow: none;
+}

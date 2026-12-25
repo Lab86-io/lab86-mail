@@ -12,7 +12,7 @@ export function FilesCard({ shape }: { shape: Extract<ToolShape, { kind: 'files'
         {shape.items.map((item) => (
           <div
             key={`${item.connectionId}:${item.fileId}`}
-            className="border-t border-[var(--surface-border)] first:border-t-0"
+            className="border-t border-[var(--color-list-divider)] first:border-t-0"
           >
             <FileResult
               title={item.name}

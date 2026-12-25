@@ -167,7 +167,7 @@ globalThis.fetch = (async (input, init) => {
   if (url.pathname === '/api/nylas/status') return Response.json({ accounts: [account] });
   if (url.pathname === '/api/chats') {
     if (url.searchParams.get('id') === 'style-chat')
-      return Response.json({ ok: true, session: { messages: chatStyleMessages } });
+      return Response.json({ ok: true, session: { _id: 'style-chat', messages: chatStyleMessages } });
     if (init?.method === 'POST')
       requests.push({ path: url.pathname, body: JSON.parse(String(init.body || '{}')) });
     return Response.json({ sessions: [] });
