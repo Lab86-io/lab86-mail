@@ -1245,7 +1245,9 @@ function Attachments({
             <>
               <DialogHeader className="border-b border-[var(--color-border)] px-4 py-3 pr-11">
                 <DialogTitle className="truncate text-[14px]">{preview.filename}</DialogTitle>
-                <DialogDescription className="text-[11px]">{preview.meta || preview.previewLabel}</DialogDescription>
+                <DialogDescription className="text-[11px]">
+                  {preview.meta || preview.previewLabel}
+                </DialogDescription>
               </DialogHeader>
               <div className="min-h-0 bg-[var(--color-bg)] px-4 pb-4 pt-1">
                 <AttachmentPreview item={preview} />

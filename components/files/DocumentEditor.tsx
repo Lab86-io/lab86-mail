@@ -617,7 +617,6 @@ export function DocumentEditor({
             error={Boolean(saveError)}
             recovered={Boolean(recovered)}
             dirty={dirty}
-            revision={revisionRef.current}
             googleBehind={googleBehind}
           />
         </div>

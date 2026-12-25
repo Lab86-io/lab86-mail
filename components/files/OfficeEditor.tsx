@@ -336,7 +336,6 @@ export function OfficeEditor({
               error={Boolean(error || file.error)}
               recovered={false}
               dirty={changed}
-              revision={file.data?.currentRevision || 1}
               googleBehind={Boolean(
                 googleSync &&
                   file.data?.google &&
