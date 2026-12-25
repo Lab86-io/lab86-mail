@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { api, convexQuery } from '@/lib/hosted/convex';
 import { MobileConflictError, MobileNotFoundError } from '@/lib/mobile/v1/http';
@@ -39,7 +40,15 @@ export interface WidgetActionDependencies {
     args: Record<string, unknown>,
     userId: string,
   ): Promise<any>;
-  operationTool(userId: string, operationId: string): Promise<string | null>;
+  /** True when this widget made the change. */
+  isWidgetArchive(userId: string, operationId: string): Promise<boolean>;
+}
+
+const ORIGIN = 'inbox-widget:';
+
+/** Each archive from the widget has its own batch id, so Undo can know it. */
+export function madeByWidget(operation: { tool?: string; batchId?: string } | null): boolean {
+  return operation?.tool === 'archive_thread' && operation.batchId?.startsWith(ORIGIN) === true;
 }
 
 export const widgetActionDefaults: WidgetActionDependencies = {
@@ -51,12 +60,11 @@ export const widgetActionDefaults: WidgetActionDependencies = {
       agent: 'user',
       account: typeof args.account === 'string' ? args.account : undefined,
       userId,
+      ...(name === 'archive_thread' ? { operationBatchId: `${ORIGIN}${randomUUID()}` } : {}),
     });
   },
-  async operationTool(userId, operationId) {
-    const row = await convexQuery<{ tool?: string } | null>(api.operations.get, { userId, operationId });
-    return row?.tool ?? null;
-  },
+  isWidgetArchive: async (userId, operationId) =>
+    madeByWidget(await convexQuery(api.operations.get, { userId, operationId })),
 };
 
 async function closeItem(
@@ -107,7 +115,7 @@ export async function runWidgetAction(
     return operationId ? { ok: true, undo: { operationId }, undoForMs: UNDO_WINDOW_MS } : { ok: true };
   }
   if ('obligationId' in input) return closeItem(context, input.obligationId, 'undo', deps);
-  if ((await deps.operationTool(context.userId, input.operationId)) !== 'archive_thread')
+  if (!(await deps.isWidgetArchive(context.userId, input.operationId)))
     throw new MobileNotFoundError('The widget did not make this change.');
   await deps.invoke('undo_operation', { operationId: input.operationId }, context.userId);
   return { ok: true };

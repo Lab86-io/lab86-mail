@@ -3,7 +3,7 @@ import { createWidgetActionPost } from '../app/api/mobile/widget/inbox/action/ro
 import { createWidgetInboxDelete, createWidgetInboxGet } from '../app/api/mobile/widget/inbox/route';
 import { createWidgetSessionHandlers } from '../app/api/mobile/widget/session/route';
 import { AuthRequiredError } from '../lib/auth/current-user';
-import { runWidgetAction, type WidgetActionDependencies } from '../lib/mobile/widget/actions';
+import { madeByWidget, runWidgetAction, type WidgetActionDependencies } from '../lib/mobile/widget/actions';
 import {
   loadWidgetInbox,
   mayShowOneTimeCode,
@@ -267,20 +267,68 @@ describe('what the widget shows', () => {
   });
 });
 
+describe('replies without the Needs you ledger', () => {
+  test('a reply that is due today comes before a newer one, while that is still true', async () => {
+    const reply = (id: string, due: string, evaluatedHoursAgo: number, sentHoursAgo: number) =>
+      thread(id, {
+        lastDate: NOW - sentHoursAgo * HOUR,
+        jev: { due, evaluatedAt: NOW - evaluatedHoursAgo * HOUR, obligations: [{ kind: 'reply' }] },
+      });
+    const deps = inboxDeps({
+      category: byCategory(
+        [reply('newest', 'none', 1, 1), reply('old', 'today', 100, 100), reply('due', 'today', 5, 5)],
+        [],
+      ),
+    });
+    const inbox = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
+    expect(inbox.rows.map((row) => [row.threadId, row.due])).toEqual([
+      ['due', 'today'],
+      ['newest', undefined],
+      ['old', undefined],
+    ]);
+  });
+
+  test('an item of a disconnected account does not show', async () => {
+    const deps = inboxDeps({
+      flag: () => true,
+      needsYou: mock(async () => ({
+        enabled: true,
+        timezone: 'UTC',
+        items: [item('gone', { accountId: 'acct-old' }), item('kept')],
+      })),
+    });
+    const inbox = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
+    expect(inbox.rows.map((row) => row.threadId)).toEqual(['kept']);
+  });
+});
+
 describe('one-time codes never show', () => {
   test('finds a code in the visible text', () => {
     for (const title of [
       'Your verification code is 482913',
       '482 913 is your sign-in code',
       'Security alert: use PIN 4471',
+      'Your code is 482913',
+      '4821 is your Northwind code',
+      'Enter this login code: G7K2Q9',
+      'Here is your code KTX-RWM',
     ])
       expect(mayShowOneTimeCode({ title }), title).toBe(true);
     for (const title of [
       'Order 48291 has shipped',
       'Can you confirm the 2026 plan?',
       'Security review notes',
+      'Code review for the garden plan (#4821)',
+      'Our dress code for the party, the venue, and the parking for 2400 guests',
     ])
       expect(mayShowOneTimeCode({ title }), title).toBe(false);
+  });
+
+  test('the name of the sender counts, because the widget shows it', () => {
+    expect(mayShowOneTimeCode({ title: 'Hello', from: 'Login code 482913' })).toBe(true);
+    expect(mayShowOneTimeCode({ title: '482913', from: 'Northwind sign-in <no-reply@northwind.test>' })).toBe(
+      true,
+    );
   });
 
   test('drops code mail from both groups, by category and by text', async () => {
@@ -316,7 +364,7 @@ function actionDeps(extra: Partial<WidgetActionDependencies> = {}, record: any =
       cancelSend: mock(async () => true),
     } as any,
     invoke: mock(async () => ({ ok: true, operationId: 'op-1' })),
-    operationTool: mock(async () => 'archive_thread'),
+    isWidgetArchive: mock(async () => true),
     ...extra,
   };
 }
@@ -371,11 +419,20 @@ describe('widget actions', () => {
     await runWidgetAction(CONTEXT, { action: 'undo', obligationId: 'ob-1' }, deps);
     expect(deps.obligations.act).toHaveBeenCalledWith({ userId: 'user-1', id: 'ob-1', action: 'undo' });
 
-    const other = actionDeps({ operationTool: mock(async () => 'create_event') });
+    const other = actionDeps({ isWidgetArchive: mock(async () => false) });
     await expect(runWidgetAction(CONTEXT, { action: 'undo', operationId: 'op-2' }, other)).rejects.toThrow(
       'did not make this change',
     );
     expect(other.invoke).not.toHaveBeenCalled();
+    // The app can archive the same conversation. That Undo belongs to the app.
+    expect(madeByWidget({ tool: 'archive_thread', batchId: 'inbox-widget:1' })).toBe(true);
+    for (const row of [
+      { tool: 'archive_thread' },
+      { tool: 'archive_thread', batchId: 'turn-1' },
+      { tool: 'create_event', batchId: 'inbox-widget:1' },
+      null,
+    ])
+      expect(madeByWidget(row)).toBe(false);
   });
 
   test('it cannot recall a sent reply, close other work, or do an unknown action', async () => {
@@ -493,7 +550,7 @@ describe('widget routes', () => {
     const signedOut = createWidgetSessionHandlers({
       ...deps,
       requireCurrentUser: async () => {
-        throw new AuthRequiredError();
+        throw new AuthRequiredError('Sign in first.');
       },
     } as any);
     expect((await signedOut.POST(request('POST', { deviceID: 'device-01' }))).status).toBe(401);

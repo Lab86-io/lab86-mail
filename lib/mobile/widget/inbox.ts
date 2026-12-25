@@ -95,11 +95,24 @@ interface ThreadRow {
   unread: boolean;
   labels: string[];
   needsReply: boolean;
+  due?: 'today' | 'soon';
   categories: string[];
 }
 
-function threadRow(item: any): ThreadRow {
+/**
+ * The due answer of the mail reader, while it is still true. "Today" is a fact
+ * about the day of the answer, and "soon" is the three days after it.
+ */
+function currentDue(jev: any, at: number): ThreadRow['due'] {
+  const age = at - (Number(jev?.evaluatedAt) || 0);
+  if (jev?.due === 'today' && age < 18 * HOUR) return 'today';
+  if ((jev?.due === 'soon' || jev?.due === 'today') && age < 72 * HOUR) return 'soon';
+  return undefined;
+}
+
+function threadRow(item: any, at: number): ThreadRow {
   const smart = item?.smartCategory;
+  const due = currentDue(item?.jev, at);
   return {
     accountId: String(item?.account ?? item?.accountId ?? ''),
     threadId: String(item?._id ?? item?.providerThreadId ?? ''),
@@ -113,6 +126,7 @@ function threadRow(item: any): ThreadRow {
       item?.needsReply === true ||
       (Array.isArray(item?.jev?.obligations) &&
         item.jev.obligations.some((entry: any) => entry?.kind === 'reply')),
+    ...(due ? { due } : {}),
     categories: [smart?.primary, ...(Array.isArray(smart?.secondary) ? smart.secondary : [])].filter(
       (entry): entry is string => typeof entry === 'string',
     ),
@@ -120,17 +134,31 @@ function threadRow(item: any): ThreadRow {
 }
 
 const CODE_WORDS =
-  /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b/i;
-const CODE_SHAPE = /(?<![\d$€£.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)/;
+  /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b/gi;
+const CODE_NOUN = /\bcodes?\b/gi;
+const DIGITS = /(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)/;
+// "G7K2Q9" or "KTX-RWM". Capitals only, so ordinary words do not match.
+const LETTER_CODE =
+  /\b(?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b/;
+
+/** True when `shape` is within some words of a match of `words`. */
+function isNear(text: string, words: RegExp, shape: RegExp): boolean {
+  return [...text.matchAll(words)].some((word) =>
+    shape.test(text.slice(Math.max(0, word.index - 40), word.index + word[0].length + 40)),
+  );
+}
 
 /**
  * True when the visible text of a mail can hold a one-time code. It is wider
  * than the AutoFill rule on purpose: a wrong yes hides one row, and a wrong no
- * puts a sign-in code on a Home Screen.
+ * puts a sign-in code on a Home Screen. The widget has the same rule for its
+ * saved rows (OneTimeCodeText in WidgetInboxModel.swift).
  */
 export function mayShowOneTimeCode(text: { title: string; detail?: string; from?: string }): boolean {
-  const visible = `${text.title}\n${text.detail || ''}`;
-  if (CODE_WORDS.test(visible) && CODE_SHAPE.test(visible)) return true;
+  const visible = `${text.from || ''}\n${text.title}\n${text.detail || ''}`;
+  if (DIGITS.test(visible) && visible.match(CODE_WORDS)) return true;
+  if (isNear(visible, CODE_NOUN, DIGITS)) return true;
+  if (isNear(visible, CODE_NOUN, LETTER_CODE) || isNear(visible, CODE_WORDS, LETTER_CODE)) return true;
   return Boolean(
     extractOneTimeCode({
       subject: text.title,
@@ -168,6 +196,7 @@ function rowFromThread(row: ThreadRow, group: 'reply' | 'new'): WidgetInboxRow {
     ...(detail ? { detail } : {}),
     date: row.date,
     unread: row.unread,
+    ...(group === 'reply' && row.due ? { due: row.due } : {}),
     action: 'archive',
   };
 }
@@ -265,11 +294,12 @@ async function scopedThreads(
   scope: WidgetScope,
   userId: string,
   ledger: boolean,
+  at: number,
   deps: WidgetInboxDependencies,
 ): Promise<{ replies: ThreadRow[]; mail: ThreadRow[]; more: boolean }> {
   const limit = READ_LIMIT;
   if (scope.kind === 'area') {
-    const rows = (await deps.area({ userId, areaId: scope.id, limit })).map(threadRow);
+    const rows = (await deps.area({ userId, areaId: scope.id, limit })).map((row) => threadRow(row, at));
     return { replies: rows.filter((row) => row.needsReply), mail: rows, more: false };
   }
   const accountId = scope.kind === 'account' ? scope.id : undefined;
@@ -285,8 +315,8 @@ async function scopedThreads(
   ]);
   const page = scope.kind === 'main' ? mail : replies;
   return {
-    replies: replies.items.map(threadRow),
-    mail: mail.items.map(threadRow),
+    replies: replies.items.map((row) => threadRow(row, at)),
+    mail: mail.items.map((row) => threadRow(row, at)),
     more: Boolean(page.nextCursor || page.nextBefore),
   };
 }
@@ -316,7 +346,7 @@ export async function loadWidgetInbox(
 
   const snapshot = deps.flag(userId) ? await deps.needsYou(userId) : null;
   const ledger = snapshot?.enabled === true;
-  const read = await scopedThreads(scope, userId, ledger, deps);
+  const read = await scopedThreads(scope, userId, ledger, at, deps);
   const visible = (row: ThreadRow) =>
     Boolean(row.accountId && row.threadId) &&
     inInbox(row) &&
@@ -325,8 +355,14 @@ export async function loadWidgetInbox(
   const mail = read.mail.filter(visible);
   const byKey = new Map(mail.map((row) => [mailSourceKey(row.accountId, row.threadId), row]));
 
+  // An item can stay for a moment after its account was disconnected.
+  const connected = new Set(context.accounts.map((account) => account.id));
   const ledgerItems = (snapshot?.items ?? []).filter(
-    (item) => item.source === 'mail' && item.kind === 'reply' && item.accountId && item.threadId,
+    (item) =>
+      item.source === 'mail' &&
+      item.kind === 'reply' &&
+      connected.has(item.accountId || '') &&
+      Boolean(item.threadId),
   );
   const inScope = (item: ObligationView) =>
     scope.kind === 'account'
@@ -346,7 +382,7 @@ export async function loadWidgetInbox(
                 byKey.get(mailSourceKey(item.accountId as string, item.threadId as string)),
               ),
             )
-            .filter((row) => !mayShowOneTimeCode(row))
+            .filter((row) => !mayShowOneTimeCode({ ...row, from: row.sender }))
         : (await deps.senderNames(userId, read.replies.filter(visible))).map((row) =>
             rowFromThread(row, 'reply'),
           );
