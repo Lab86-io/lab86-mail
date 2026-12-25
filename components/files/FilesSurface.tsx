@@ -15,6 +15,7 @@ import {
   FileText,
   Folder,
   HardDrive,
+  MoreHorizontal,
   Search,
   Upload,
 } from 'lucide-react';
@@ -1310,13 +1311,6 @@ function FileActions({ item, onOpen }: { item: CloudFileItem; onOpen: (item: Clo
       }
     >
       <DropdownMenuItem onSelect={() => void onOpen(item)}>
-        {item.isFolder ? (
-          <FolderOpen className="size-3.5" />
-        ) : item.provider === 'albatross' ? (
-          <Download className="size-3.5" />
-        ) : (
-          <File className="size-3.5" />
-        )}
         {item.isFolder ? 'Open folder' : 'Open'}
       </DropdownMenuItem>
     </ItemMenu>
