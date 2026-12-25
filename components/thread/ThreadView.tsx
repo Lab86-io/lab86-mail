@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { toastWithUndo } from '@/components/inbox/mail-undo-toast';
+import { ItemActionList, ItemMenu } from '@/components/item-actions/ItemMenu';
 import { ThreadNeedsYou } from '@/components/needs-you/ThreadNeedsYouStrip';
 import { MAIL_PUSH_QUERY_KEY, saveMailPushSettings } from '@/components/settings/MailAlertsSettings';
 import { ALL_ACCOUNTS } from '@/components/shell/Rail';
@@ -20,12 +21,7 @@ import { CornerUpLeftIcon } from '@/components/ui/corner-up-left';
 import { CornerUpRightIcon } from '@/components/ui/corner-up-right';
 import { DeleteIcon } from '@/components/ui/delete';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MaximizeIcon } from '@/components/ui/maximize';
 import { MinimizeIcon } from '@/components/ui/minimize';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -35,6 +31,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { api } from '@/convex/_generated/api';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { contactSubject, mailSubject } from '@/lib/item-actions/subjects';
 import type { JevAssessment } from '@/lib/jev/contract';
 import { emailNeedsIsolatedFrame, sanitizeEmailFrameHtml, sanitizeEmailHtml } from '@/lib/sanitize';
 import { emailFromHeader, formatDate, shortFrom } from '@/lib/shared/format';
@@ -56,6 +53,9 @@ import { useAllowSend } from './use-allow-send';
 // offset matches the reader card the header now sits on.
 // The floating action bar's quiet buttons; the Albatross declaration beside
 // them carries its own accent-hover treatment.
+/** The strip and the reply bar have their own buttons for these. */
+const READER_BUTTONS = ['reply', 'open_draft', 'archive', 'trash'] as const;
+
 const BAR_BUTTON =
   'flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12.5px] text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-control)] hover:text-[var(--color-text)] disabled:pointer-events-none disabled:opacity-50';
 
@@ -555,8 +555,21 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
             <IconBtn title="Trash (#)" onClick={() => trash.mutate()}>
               <RowIcon icon={DeleteIcon} size={14} />
             </IconBtn>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+            <ItemMenu
+              item={mailSubject('mail_open', {
+                accountId: account,
+                threadId: threadId || '',
+                messageId: newest?._id,
+                subject: data.subject,
+                from: replyLabel,
+              })}
+              exclude={READER_BUTTONS}
+              className="w-56"
+              onChanged={refetchSearch}
+              onDone={(action) => {
+                if (action.id === 'remind') setSelectedThread(null);
+              }}
+              trigger={
                 <Button
                   type="button"
                   variant="ghost"
@@ -567,33 +580,29 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem
-                  className="text-[12.5px]"
-                  onSelectAfterClose={() => setUnsubscribeOpen(true)}
-                >
-                  Unsubscribe…
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="text-[12.5px]"
-                  disabled={block.isPending}
-                  onSelect={() => block.mutate()}
-                >
-                  Block sender
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="text-[12.5px]"
-                  disabled={markVip.isPending || !emailFromHeader(newest?.from)}
-                  onSelect={() => {
-                    const sender = emailFromHeader(newest?.from);
-                    if (sender) markVip.mutate(sender);
-                  }}
-                >
-                  Always push this sender
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              }
+            >
+              <DropdownMenuItem className="text-[12.5px]" onSelectAfterClose={() => setUnsubscribeOpen(true)}>
+                Unsubscribe…
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-[12.5px]"
+                disabled={block.isPending}
+                onSelect={() => block.mutate()}
+              >
+                Block sender
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-[12.5px]"
+                disabled={markVip.isPending || !emailFromHeader(newest?.from)}
+                onSelect={() => {
+                  const sender = emailFromHeader(newest?.from);
+                  if (sender) markVip.mutate(sender);
+                }}
+              >
+                Always push this sender
+              </DropdownMenuItem>
+            </ItemMenu>
           </div>
           <UnsubscribeDialog
             target={threadId ? { account, threadId, mailbox: mailboxEmail } : null}
@@ -891,12 +900,22 @@ function MessageCard({
     // surface already did the depth work.
     <article className="border-b border-[var(--color-border)]/70 last:border-b-0">
       <div className="grid w-full grid-cols-[30px_1fr_auto] items-center gap-3 py-2.5 text-left">
-        <ContactButton contact={sender} avatarSrc={photoUrl} onShowEmails={onShowContactEmails}>
+        <ContactButton
+          contact={sender}
+          account={account}
+          avatarSrc={photoUrl}
+          onShowEmails={onShowContactEmails}
+        >
           <Avatar name={sender.name} src={photoUrl} size={26} />
         </ContactButton>
         <div className="flex min-w-0 flex-col gap-0">
           <div className="flex min-w-0 items-center gap-2">
-            <ContactButton contact={sender} avatarSrc={photoUrl} onShowEmails={onShowContactEmails}>
+            <ContactButton
+              contact={sender}
+              account={account}
+              avatarSrc={photoUrl}
+              onShowEmails={onShowContactEmails}
+            >
               {/* font-display matches the sender voice everywhere else: the
                   list rows and the thread title. */}
               <span className="block truncate font-display text-[13px] font-semibold text-[var(--color-text)]">
@@ -905,7 +924,7 @@ function MessageCard({
             </ContactButton>
             {/* "to" is the mail convention; an arrow reads as a forward. */}
             <span className="shrink-0 text-[11.5px] italic text-[var(--color-text-faint)]">to</span>
-            <ContactButton contact={recipient} onShowEmails={onShowContactEmails}>
+            <ContactButton contact={recipient} account={account} onShowEmails={onShowContactEmails}>
               <span className="block truncate text-[11.5px] text-[var(--color-text-muted)]">
                 {recipient.name}
               </span>
@@ -976,13 +995,18 @@ function contactFromHeader(value: string | null | undefined, savedName?: string)
   return { name, email, raw };
 }
 
+/** The card of a person has its own "Show emails with them". */
+const CONTACT_BUTTONS = ['find_mail'] as const;
+
 function ContactButton({
   contact,
+  account,
   avatarSrc,
   children,
   onShowEmails,
 }: {
   contact: ContactInfo;
+  account: string;
   avatarSrc?: string | null;
   children: React.ReactNode;
   onShowEmails: (email: string) => void;
@@ -1020,12 +1044,11 @@ function ContactButton({
           >
             Show emails with them
           </button>
-          <a
-            href={`mailto:${contact.email}`}
-            className="flex h-8 items-center gap-2 rounded-md px-2 text-[12px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-          >
-            New email
-          </a>
+          <ItemActionList
+            item={contactSubject({ name: contact.name, email: contact.email }, account)}
+            exclude={CONTACT_BUTTONS}
+            itemClassName="flex h-8 items-center gap-2 rounded-md px-2 text-left text-[12px] text-[var(--color-text)] hover:bg-[var(--color-bg-subtle)]"
+          />
         </div>
       </PopoverContent>
     </Popover>

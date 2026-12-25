@@ -39,6 +39,7 @@ import {
 } from '@/components/ai-elements/confirmation';
 import { MailNav } from '@/components/inbox/MailNav';
 import { toastWithUndo, undoMailOperation } from '@/components/inbox/mail-undo-toast';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { OrbitRing } from '@/components/loading-ui/orbit-ring';
 import { Ring } from '@/components/loading-ui/ring';
 import { TextShimmer } from '@/components/loading-ui/text-shimmer';
@@ -69,6 +70,7 @@ import { api } from '@/convex/_generated/api';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { mailSubject } from '@/lib/item-actions/subjects';
 import { isAttentionView } from '@/lib/jev/contract';
 import { LIST_PREFETCH_MARGIN_PX, shouldRequestNextPage } from '@/lib/mail/list-pagination';
 import { resolveAccountScopedQuery } from '@/lib/mail/search/account-scope';
@@ -1540,6 +1542,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
               actionMenu
             ) : (
               <QuickFixMenu
+                item={item}
+                account={rowAccount}
                 customLabels={customLabels}
                 onApplyLabels={() => onApplyLabels(item)}
                 onCorrect={correct}
@@ -1601,22 +1605,38 @@ export const InboxThreadRow = memo(function InboxThreadRow({
   );
 });
 
+/** The row has its own buttons for these. */
+const ROW_BUTTONS = ['archive', 'trash'] as const;
+
 function QuickFixMenu({
+  item,
+  account,
   customLabels,
   onApplyLabels,
   onCorrect,
   onCreateLabel,
   onUndoLast,
 }: {
+  item: ThreadRow;
+  account: string;
   customLabels: any[];
   onApplyLabels: () => void;
   onCorrect: (action: string, payload?: Record<string, unknown>) => void;
   onCreateLabel: () => void;
   onUndoLast: () => void;
 }) {
+  const queryClient = useQueryClient();
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <ItemMenu
+      item={mailSubject('mail_row', {
+        accountId: account,
+        threadId: item._id,
+        subject: item.subject,
+        from: item.senderName || shortFrom(item.from || item.fromAddress || ''),
+      })}
+      exclude={ROW_BUTTONS}
+      onChanged={() => void queryClient.invalidateQueries({ queryKey: ['search'] })}
+      trigger={
         <button
           type="button"
           onClick={(event) => event.stopPropagation()}
@@ -1624,41 +1644,40 @@ function QuickFixMenu({
           title="More actions"
         >
           <MoreHorizontal className="size-3.5" />
-          <span className="sr-only">Fix classification</span>
+          <span className="sr-only">More actions</span>
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
-        <DropdownMenuItem onSelectAfterClose={onApplyLabels}>Apply smart labels</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Fix classification</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => onCorrect('never_main')}>Never Main</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onCorrect('always_noise')}>Always Noise</DropdownMenuItem>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>Move to...</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            {/* Needs reply is an attention view, not a place mail can be moved to:
+      }
+    >
+      <DropdownMenuItem onSelectAfterClose={onApplyLabels}>Apply smart labels</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Fix classification</DropdownMenuLabel>
+      <DropdownMenuItem onSelect={() => onCorrect('never_main')}>Never Main</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onCorrect('always_noise')}>Always Noise</DropdownMenuItem>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>Move to...</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent>
+          {/* Needs reply is an attention view, not a place mail can be moved to:
                 a rule with that primary hid the sender's mail from every view. */}
-            {(['main', 'codes', 'orders', 'finance_admin', 'review', 'noise'] as const).map((category) => (
-              <DropdownMenuItem key={category} onSelect={() => onCorrect('move_to', { category })}>
-                {SMART_CATEGORY_LABELS[category]}
-              </DropdownMenuItem>
-            ))}
-            {customLabels.length ? <DropdownMenuSeparator /> : null}
-            {customLabels.map((label) => (
-              <DropdownMenuItem
-                key={label._id}
-                onSelect={() => onCorrect('move_to', { customLabelId: label._id })}
-              >
-                {label.name}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuItem onSelect={onCreateLabel}>Create label from this</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onUndoLast}>Undo last smart rule</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {(['main', 'codes', 'orders', 'finance_admin', 'review', 'noise'] as const).map((category) => (
+            <DropdownMenuItem key={category} onSelect={() => onCorrect('move_to', { category })}>
+              {SMART_CATEGORY_LABELS[category]}
+            </DropdownMenuItem>
+          ))}
+          {customLabels.length ? <DropdownMenuSeparator /> : null}
+          {customLabels.map((label) => (
+            <DropdownMenuItem
+              key={label._id}
+              onSelect={() => onCorrect('move_to', { customLabelId: label._id })}
+            >
+              {label.name}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuItem onSelect={onCreateLabel}>Create label from this</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={onUndoLast}>Undo last smart rule</DropdownMenuItem>
+    </ItemMenu>
   );
 }
 

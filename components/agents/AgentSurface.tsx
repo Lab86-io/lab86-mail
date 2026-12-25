@@ -1,12 +1,14 @@
 'use client';
 
 import { type UseQueryResult, useConvexAuth, useQuery_experimental as useQuery } from 'convex/react';
-import { ArrowUpRight, Check, ChevronRight, Search, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronRight, Ellipsis, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { useClientStore } from '@/lib/client-state';
+import { agentItemSubject } from '@/lib/item-actions/subjects';
 import { sendAgentCommand } from '@/lib/mail/agent-client';
 import {
   type AgentCommand,
@@ -310,6 +312,9 @@ function Setup({
   );
 }
 
+/** The decision has its own buttons for these. */
+const DECISION_BUTTONS = ['review', 'retry', 'dismiss', 'open_work'] as const;
+
 export function Decision({
   item,
   agent,
@@ -340,9 +345,20 @@ export function Decision({
         <span className={styles.state}>
           {agent.name} · {agentStatusLabels[item.status]}
         </span>
-        <button type="button" onClick={close} aria-label="Close details">
-          <X size={16} />
-        </button>
+        <span className="inline-flex items-center gap-1">
+          <ItemMenu
+            item={agentItemSubject(item)}
+            exclude={DECISION_BUTTONS}
+            trigger={
+              <button type="button" aria-label={`More actions for ${item.subject || item.sender}`}>
+                <Ellipsis size={16} />
+              </button>
+            }
+          />
+          <button type="button" onClick={close} aria-label="Close details">
+            <X size={16} />
+          </button>
+        </span>
       </div>
       <h2>{item.subject || '(no subject)'}</h2>
       <p>

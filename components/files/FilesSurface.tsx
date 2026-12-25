@@ -42,6 +42,7 @@ import { DocumentsWaiting } from '@/components/files/DocumentsWaiting';
 import { FileLocationPicker } from '@/components/files/FileLocationPicker';
 import { OfficeEditor } from '@/components/files/OfficeEditor';
 import { AppleLogo, GoogleLogo, MicrosoftLogo } from '@/components/icons/provider-logos';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { Ring } from '@/components/loading-ui/ring';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -58,6 +59,7 @@ import { ODOO_SPREADSHEET_ENGINE } from '@/lib/documents/sheet-workbook';
 import { type DriveCapability, driveReconnectMessage } from '@/lib/files/drive-capabilities';
 import { fileMatchesType, mergeFilePages, readFilePage } from '@/lib/files/library-client';
 import type { CloudFileItem, CloudFileProvider } from '@/lib/files/providers';
+import { fileSubject } from '@/lib/item-actions/subjects';
 import { cn } from '@/lib/utils';
 import { SavedFilePane } from './SavedFilePane';
 
@@ -1359,10 +1361,16 @@ function FileGrid({ items, onOpen }: { items: CloudFileItem[]; onOpen: (item: Cl
   );
 }
 
+/** "Open" below the item actions opens a file or a folder in its own way. */
+const FILE_LEFT_OUT = ['open_file', 'open_source'] as const;
+const FOLDER_LEFT_OUT = [...FILE_LEFT_OUT, 'ask', 'make_task'] as const;
+
 function FileActions({ item, onOpen }: { item: CloudFileItem; onOpen: (item: CloudFileItem) => void }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <ItemMenu
+      item={fileSubject(item, providerLabel(item.provider))}
+      exclude={item.isFolder ? FOLDER_LEFT_OUT : FILE_LEFT_OUT}
+      trigger={
         <button
           type="button"
           aria-label={`Actions for ${item.name}`}
@@ -1372,20 +1380,19 @@ function FileActions({ item, onOpen }: { item: CloudFileItem; onOpen: (item: Clo
         >
           <MoreHorizontal className="size-4" />
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => void onOpen(item)}>
-          {item.isFolder ? (
-            <FolderOpen className="size-3.5" />
-          ) : item.provider === 'albatross' ? (
-            <Download className="size-3.5" />
-          ) : (
-            <File className="size-3.5" />
-          )}
-          {item.isFolder ? 'Open folder' : 'Open'}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      }
+    >
+      <DropdownMenuItem onSelect={() => void onOpen(item)}>
+        {item.isFolder ? (
+          <FolderOpen className="size-3.5" />
+        ) : item.provider === 'albatross' ? (
+          <Download className="size-3.5" />
+        ) : (
+          <File className="size-3.5" />
+        )}
+        {item.isFolder ? 'Open folder' : 'Open'}
+      </DropdownMenuItem>
+    </ItemMenu>
   );
 }
 

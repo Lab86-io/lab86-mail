@@ -144,6 +144,7 @@ import {
   isWorkThreadOpen,
   useClientStore,
 } from '@/lib/client-state';
+import { attachedItemContext } from '@/lib/item-actions/attach';
 import { mailSearchShortcutLabel } from '@/lib/mail/search/focus-contract';
 import type { SecureItemView, SecureRequestAnswer, SecureRequestInput } from '@/lib/secure/contract';
 import { detectSecretShapes, redactSecretShapes } from '@/lib/secure/redact';
@@ -1142,6 +1143,7 @@ export function AssistantChat({
       chatScopeKind === 'area' && chatScopeAreaId
         ? `This conversation is scoped to Albatross Area ${chatScopeAreaId}. Keep context and questions within that Area unless the user explicitly broadens scope.`
         : '',
+      attachedItemContext(sessionIdRef.current, trimmed),
     ]
       .filter(Boolean)
       .join('\n');

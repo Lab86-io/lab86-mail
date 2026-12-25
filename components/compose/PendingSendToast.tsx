@@ -1,7 +1,12 @@
 'use client';
 
-import { Send, Undo2 } from 'lucide-react';
+import { Ellipsis, Send, Undo2 } from 'lucide-react';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
+import { failedSendSubject } from '@/lib/item-actions/subjects';
 import type { DurablePendingSend } from './PendingSendProvider';
+
+/** "Restore draft" opens the message again, and the user sends it from there. */
+const TOAST_BUTTONS = ['send_again', 'discard'] as const;
 
 export function PendingSendToast({
   record,
@@ -102,13 +107,35 @@ export function PendingSendToast({
           {cancelling ? 'Undoing…' : 'Undo send'}
         </button>
       ) : recoverable ? (
-        <button
-          type="button"
-          onClick={onRestore}
-          className="h-9 shrink-0 rounded-lg border border-[var(--color-control-border)] px-3 text-[12px] font-medium text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
-        >
-          Restore draft
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={onRestore}
+            className="h-9 shrink-0 rounded-lg border border-[var(--color-control-border)] px-3 text-[12px] font-medium text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+          >
+            Restore draft
+          </button>
+          {record.status === 'failed' ? (
+            <ItemMenu
+              item={failedSendSubject({
+                id: record.id,
+                subject: record.draft.subject,
+                to: record.draft.to,
+                account: record.draft.account,
+              })}
+              exclude={TOAST_BUTTONS}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="More actions for this message"
+                  className="grid size-9 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-muted)] hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+                >
+                  <Ellipsis className="size-4" aria-hidden />
+                </button>
+              }
+            />
+          ) : null}
+        </>
       ) : null}
     </section>
   );
