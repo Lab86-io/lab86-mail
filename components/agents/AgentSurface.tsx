@@ -627,7 +627,7 @@ export function AgentWorkspace({
             <div key={m.workId} className={styles.watch}>
               <button type="button" onClick={() => openAgentWork(m.workId)}>
                 <small>
-                  {wantsUser(all.recentWork?.find((w) => w.workId === m.workId)?.status) ??
+                  {wantsUser(m.status) ??
                     `Until ${new Date(m.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}
                 </small>
                 <span>{m.title}</span>
@@ -790,6 +790,9 @@ export function AgentWorkspace({
                 <h2>
                   {search ? 'No results' : mode === 'Review' ? 'No decisions waiting' : 'No tracker rows yet'}
                 </h2>
+                {search && data.more ? (
+                  <p>Only the newest rows were searched.{agent ? '' : ' Select an agent to search more.'}</p>
+                ) : null}
                 {mode === 'Review' && visible.length > 0 && (
                   <button type="button" onClick={() => view('Table')}>
                     See the table

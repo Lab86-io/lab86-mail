@@ -3,7 +3,8 @@
  *
  * Each image was measured and looked at. A pair, a set of panels, a folding
  * screen, a scroll, a fan, a book cover, a sheet of studies, and a tall image
- * are not in this list, so the frame never gets one. A new work in the art list
+ * are not in this list, so the frame never gets one. A work with heads at places
+ * too far apart for the opening is not in it either. A new work in the art list
  * does not show until it is measured and added here.
  */
 export interface WideArt {
@@ -19,14 +20,12 @@ export const WIDE_ART: Readonly<Record<string, WideArt>> = {
   'https://www.metmuseum.org/art/collection/search/816624': { aspect: 1.35 },
   'https://clevelandart.org/art/1926.1664': { aspect: 1.25 },
   'https://www.metmuseum.org/art/collection/search/437999': { aspect: 1.39 },
-  'https://open.smk.dk/en/artwork/image/DEP566': { aspect: 1.31, heads: [0.25, 0.55] },
   'https://www.nga.gov/artworks/41620': { aspect: 1.73, heads: [0.3, 0.5] },
   'https://www.metmuseum.org/art/collection/search/438376': { aspect: 1.62 },
   'https://clevelandart.org/art/1955.140': { aspect: 1.59 },
   'https://open.smk.dk/en/artwork/image/KMS4857': { aspect: 1.33 },
   'https://www.metmuseum.org/art/collection/search/435882': { aspect: 1.26 },
   'https://clevelandart.org/art/1969.20': { aspect: 1.3 },
-  'https://open.smk.dk/en/artwork/image/KMS8562': { aspect: 1.32, heads: [0.02, 0.36] },
   'https://www.metmuseum.org/art/collection/search/436305': { aspect: 1.28 },
   'https://clevelandart.org/art/1980.235': { aspect: 1.3 },
   'https://open.smk.dk/en/artwork/image/KMS6883': { aspect: 1.35 },
@@ -135,7 +134,6 @@ export const WIDE_ART: Readonly<Record<string, WideArt>> = {
   'https://clevelandart.org/art/1934.125': { aspect: 1.47 },
   'https://open.smk.dk/en/artwork/image/KMS1272': { aspect: 1.4 },
   'https://www.nga.gov/artworks/169652': { aspect: 1.26 },
-  'https://clevelandart.org/art/1942.1200': { aspect: 1.33, heads: [0.03, 0.42] },
   'https://open.smk.dk/en/artwork/image/KMS4135': { aspect: 1.39 },
   'https://www.nga.gov/artworks/58523': { aspect: 1.39 },
   'https://clevelandart.org/art/1942.1310': { aspect: 1.49, heads: [0.28, 0.48] },
@@ -186,7 +184,6 @@ export const WIDE_ART: Readonly<Record<string, WideArt>> = {
   'https://www.nga.gov/artworks/148732': { aspect: 1.41 },
   'https://clevelandart.org/art/1953.510': { aspect: 1.42 },
   'https://open.smk.dk/en/artwork/image/KMS412': { aspect: 1.37 },
-  'https://www.nga.gov/artworks/154352': { aspect: 1.38, heads: [0.05, 0.42] },
   'https://clevelandart.org/art/1955.37.6': { aspect: 1.34 },
   'https://open.smk.dk/en/artwork/image/KMS443': { aspect: 1.38 },
   'https://www.nga.gov/artworks/169769': { aspect: 1.35 },

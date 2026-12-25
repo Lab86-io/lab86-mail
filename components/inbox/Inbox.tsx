@@ -1332,7 +1332,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
       )}
       style={active ? { boxShadow: 'inset 3px 0 var(--color-accent)' } : undefined}
     >
-      {/* One mark for each row: a row that needs the user has the dot of Needs you. */}
+      {/* One mark for each row: Needs you, then the priority, then unread. */}
       {priorityClass && !needsYou ? (
         <span
           role="img"
@@ -1390,7 +1390,9 @@ export const InboxThreadRow = memo(function InboxThreadRow({
           {/* The slot always renders so unread dots form a scannable column
               instead of trailing each name at a different x. Highlight voice
               (accent-3): unread is a status pop, not an action. Needs you takes
-              the slot when both are true; the bold words still say unread. */}
+              the slot when both are true, and a priority bar leaves it empty. The
+              bold words still say unread, and a screen reader hears it. */}
+          {item.unread ? <span className="sr-only">Unread</span> : null}
           {needsYou ? (
             <span
               role="img"
@@ -1404,7 +1406,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
               aria-hidden
               className={cn(
                 'size-1.5 shrink-0 rounded-full',
-                item.unread ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
+                item.unread && !priorityClass ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
               )}
             />
           )}

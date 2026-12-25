@@ -197,13 +197,18 @@ export function projectNotifications(input: {
   }
   if (input.checkin && ['scheduled', 'open'].includes(input.checkin.status)) {
     const row = input.checkin;
+    const day = new Date(`${row.localDate}T12:00:00`);
+    const today = day.toDateString() === new Date().toDateString();
     const id = `checkin:${row._id}`;
     items.set(id, {
       id,
       kind: 'checkin',
       title: 'Close the loop on your day',
       body: 'What moved today? What would you like to do tomorrow?',
-      context: '',
+      // An older check-in says which day the answer is about.
+      context: today
+        ? ''
+        : `For ${day.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}`,
       source: 'Daily check-in',
       createdAt: row.createdAt,
       attention: true,

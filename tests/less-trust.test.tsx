@@ -80,8 +80,8 @@ describe('one switch for the alerts of a browser', () => {
 });
 
 describe('one mark for each mail row', () => {
-  const marks = (props: { unread: boolean; needsYou?: string }) => {
-    const row = body(
+  const render = (props: { unread: boolean; needsYou?: string; priority?: number }) =>
+    body(
       <QueryClientProvider client={new QueryClient()}>
         <InboxThreadRow
           {...({
@@ -90,6 +90,7 @@ describe('one mark for each mail row', () => {
               from: 'Maya Chen <maya@example.com>',
               subject: 'Invoice',
               unread: props.unread,
+              triage: props.priority ? { priority: props.priority } : undefined,
             },
             rowId: 'a:t',
             rowAccount: 'a',
@@ -99,16 +100,30 @@ describe('one mark for each mail row', () => {
         />
       </QueryClientProvider>,
     );
-    return [...row.querySelectorAll('span[class*="size-1.5"][class*="rounded-full"]')].filter(
-      (dot) => !dot.className.includes('bg-transparent'),
-    );
-  };
+  const marks = (props: Parameters<typeof render>[0]) =>
+    [
+      ...render(props).querySelectorAll(
+        'span[class*="size-1.5"][class*="rounded-full"], span[class*="rounded-r-full"]',
+      ),
+    ].filter((mark) => !mark.className.includes('bg-transparent'));
   test('an unread row that needs the user shows only the mark of Needs you', () => {
     expect(marks({ unread: false })).toHaveLength(0);
     expect(marks({ unread: true })).toHaveLength(1);
     const both = marks({ unread: true, needsYou: 'Pay the invoice' });
     expect(both).toHaveLength(1);
     expect(both[0].getAttribute('aria-label')).toBe('Needs you: Pay the invoice');
+  });
+  test('an unread row with a high priority shows only the priority', () => {
+    const both = marks({ unread: true, priority: 1 });
+    expect(both).toHaveLength(1);
+    expect(both[0].getAttribute('aria-label')).toBe('High priority');
+    expect(marks({ unread: true, priority: 1, needsYou: 'Pay the invoice' })).toHaveLength(1);
+  });
+  test('a screen reader hears that a row is unread, with each mark', () => {
+    for (const props of [{}, { needsYou: 'Pay the invoice' }, { priority: 1 }]) {
+      expect(render({ unread: true, ...props }).textContent).toContain('Unread');
+      expect(render({ unread: false, ...props }).textContent).not.toContain('Unread');
+    }
   });
 });
 

@@ -386,9 +386,6 @@ function EmptyState({ filter }: { filter: ThreadFilter }) {
     <div className="mx-auto max-w-md py-20 text-center">
       <AlbatrossMark className="mx-auto mb-4 size-10 text-[var(--color-text-faint)]" />
       <h2 className="font-display text-[22px] font-normal">Nothing on your shoulders yet</h2>
-      <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
-        Tell Albatross what you keep meaning to handle.
-      </p>
       <button
         type="button"
         onClick={() => setCaptureOpen(true)}

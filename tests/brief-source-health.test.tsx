@@ -357,6 +357,25 @@ describe('the masthead source line', () => {
     expect(page({ ...source, status: 'error', detail: 'Mail has stopped.' })).toContain('Mail has stopped.');
   });
 
+  test('a check of the accounts that failed says so, with another try', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    await client
+      .fetchQuery({
+        queryKey: ['brief-sources', 'none'],
+        queryFn: () => Promise.reject(new Error('server text')),
+        retry: false,
+      })
+      .catch(() => {});
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <BriefSourceLine />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Albatross could not check your accounts.');
+    expect(html).toContain('Try again');
+    expect(html).not.toContain('server text');
+  });
+
   test('a source that read only a part says so, and does not say that it is up to date', () => {
     const source = briefSourceHealth(rows(), { now: NOW }).sources.find((item) => item.kind === 'connector');
     const detail = 'Part of the last GitHub sync had a problem. Some items can be missing.';

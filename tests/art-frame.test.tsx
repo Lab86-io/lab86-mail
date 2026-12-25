@@ -57,8 +57,8 @@ describe('the wide frame of Home', () => {
       for (let opening = 1.4; opening <= WIDEST_OPENING; opening += 0.2) {
         const shown = Math.min(1, work.aspect / opening);
         const start = (artFocus(work) / 100) * (1 - shown);
-        expect(start).toBeLessThanOrEqual(top + 0.02);
-        expect(start + shown).toBeGreaterThanOrEqual(Math.min(bottom, top + shown) - 0.04);
+        expect(start).toBeLessThanOrEqual(top + 0.005);
+        expect(start + shown).toBeGreaterThanOrEqual(bottom - 0.005);
       }
     }
   });

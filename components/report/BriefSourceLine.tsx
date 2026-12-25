@@ -133,7 +133,8 @@ export function BriefSourceLine({
   // A healthy brief has no line, and no empty space for one.
   const line =
     health.data && hasSourceLine(health.data) ? <BriefSourceLineView health={health.data} /> : null;
-  if (!line && !notes.length && !staleNote && !lead) return null;
+  const unknown = health.isError && !health.data;
+  if (!line && !unknown && !notes.length && !staleNote && !lead) return null;
   return (
     <div className={cn('flex flex-col gap-1', className)}>
       {lead}
@@ -148,6 +149,18 @@ export function BriefSourceLine({
         </p>
       ))}
       {line}
+      {unknown ? (
+        <p role="status" data-brief-source-unknown className={cn('text-[12px]', WARNING_TEXT)}>
+          Albatross could not check your accounts.{' '}
+          <button
+            type="button"
+            onClick={() => void health.refetch()}
+            className="font-medium underline underline-offset-2"
+          >
+            Try again
+          </button>
+        </p>
+      ) : null}
     </div>
   );
 }

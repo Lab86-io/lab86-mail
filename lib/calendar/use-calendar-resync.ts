@@ -163,6 +163,8 @@ export interface UseCalendarResync {
   resync: (reason: 'pull' | 'manual_http') => Promise<void>;
 }
 
+const FAILED: CalendarSyncError = { kind: 'failed' };
+
 interface Kick {
   baseline: SyncBaseline;
   reason: CalendarResyncClientReason;
@@ -292,7 +294,9 @@ export function useCalendarResync({
   const active = kick !== null || anyAccountSyncing(syncStates);
   // A later completed sync clears a stale failure sentence.
   const failedStale = error?.kind === 'failed' && active;
-  const shownError = failedStale ? null : error;
+  // An account whose last update failed is a problem, also when this page asked for nothing.
+  const accountFailed = !active && syncStates.some((state) => state.status === 'error');
+  const shownError = failedStale ? null : (error ?? (accountFailed ? FAILED : null));
 
   const resync = useCallback((reason: 'pull' | 'manual_http') => post(reason), [post]);
 

@@ -265,7 +265,8 @@ test('a watch whose last check failed says so in place of its end date', async (
   const watch = { workId: 'abc', title: 'Compare quotes', until: Date.now() + 86400000, remaining: 3 };
   const show = (status: string) =>
     render(
-      { ...data, agents: [], items: [], recentWork: [{ ...watch, status }], monitors: [watch] },
+      // The recent list holds four rows, so an older watch is not in it.
+      { ...data, agents: [], items: [], recentWork: [], monitors: [{ ...watch, status }] },
       undefined,
       '',
     );
@@ -274,6 +275,20 @@ test('a watch whose last check failed says so in place of its end date', async (
   expect(words(tree.root)).not.toContain('Until ');
   await show('No changes');
   expect(words(tree.root)).toContain('Until ');
+});
+
+test('a search that finds nothing says when it read only the newest rows', async () => {
+  const find = async (more: boolean, filter: string) => {
+    await render({ ...data, more }, undefined, filter);
+    const field = tree.root.findAllByType('input').find((input) => input.props.type === 'search')!;
+    await act(async () => field.props.onChange({ target: { value: 'zebra' } }));
+    return words(tree.root);
+  };
+  expect(await find(true, '')).toContain(
+    'Only the newest rows were searched. Select an agent to search more.',
+  );
+  expect(await find(true, 'a')).not.toContain('Select an agent');
+  expect(await find(false, '')).not.toContain('Only the newest rows');
 });
 
 test('Ask identifies the selected tracker even if another tracker has the same name', async () => {

@@ -126,6 +126,16 @@ describe('notification attention projection', () => {
     ).toBe(0);
   });
 
+  test('an older check-in says its day, and the check-in of today does not', () => {
+    const context = (localDate: string) =>
+      projectNotifications({ ...base, checkin: { _id: 'c1', localDate, status: 'open' } }).attention[0]
+        .context;
+    const now = new Date();
+    const two = (part: number) => String(part).padStart(2, '0');
+    expect(context(`${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`)).toBe('');
+    expect(context('2026-09-10')).toBe('For Thursday, Sep 10');
+  });
+
   test('terminal, mail, and wake deliveries do not pollute the execution inbox', () => {
     const notifications = ['acted', 'dismissed', 'expired'].map((status) => notice({ _id: status, status }));
     notifications.push(
