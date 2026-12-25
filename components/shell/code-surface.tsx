@@ -1,0 +1,55 @@
+'use client';
+
+import { type ComponentType, type ReactNode, startTransition, useEffect, useState } from 'react';
+
+export interface CodeLoader<M> {
+  (): Promise<M>;
+  /** The module, when its code is here. */
+  here?: M;
+}
+
+/** A load of code that knows when the code is here. A failed load can start again. */
+export function codeOf<M>(load: () => Promise<M>): CodeLoader<M> {
+  const start: CodeLoader<M> = () =>
+    load().then((mod) => {
+      start.here = mod;
+      return mod;
+    });
+  return start;
+}
+
+/**
+ * A surface with its own code. When the code is here, the surface renders at
+ * once. `next/dynamic` shows its waiting shape first in each case, and React
+ * then keeps that shape for 300 ms. A failed load goes to the error boundary.
+ *
+ * With `hydrates` the server draws the waiting shape, so the browser starts
+ * with the same shape.
+ */
+export function codeSurface<M, P extends object>(
+  load: CodeLoader<M>,
+  pick: (mod: M) => ComponentType<P>,
+  waiting: () => ReactNode = () => null,
+  { hydrates = false }: { hydrates?: boolean } = {},
+) {
+  return function CodeSurface(props: P) {
+    const [Code, setCode] = useState<ComponentType<P> | null>(() =>
+      load.here && !hydrates ? pick(load.here) : null,
+    );
+    const [failure, setFailure] = useState<{ error: unknown } | null>(null);
+    useEffect(() => {
+      if (Code) return;
+      let mounted = true;
+      load().then(
+        // The shape stays able to answer a tap while the surface renders.
+        (mod) => mounted && startTransition(() => setCode(() => pick(mod))),
+        (error) => mounted && setFailure({ error }),
+      );
+      return () => {
+        mounted = false;
+      };
+    }, [Code]);
+    if (failure) throw failure.error;
+    return Code ? <Code {...props} /> : waiting();
+  };
+}

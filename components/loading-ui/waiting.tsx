@@ -63,9 +63,20 @@ export function WaitingBar({ className }: { className?: string }) {
   return <div className={cn('waiting__bar rounded-full', className)} />;
 }
 
+/** The page script writes in the word, so React must not compare or replace what is in it. */
+const WRITTEN_BY_SCRIPT = { __html: '' };
+
 /** The place of one text of the last visit. `fillFrameRows` writes the text. */
 function Word({ name, className }: { name: string; className?: string }) {
-  return <span data-word={name} className={className} />;
+  return (
+    <span
+      data-word={name}
+      suppressHydrationWarning
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: always empty. The script writes plain text.
+      dangerouslySetInnerHTML={WRITTEN_BY_SCRIPT}
+      className={className}
+    />
+  );
 }
 
 /** Different lengths, so the lines read as text and not as a table. */
@@ -98,7 +109,12 @@ export function HomeListShape() {
             </span>
           </div>
           {rowsOf(6).map(({ key, title }) => (
-            <div key={key} data-frame-row className="border-b border-[var(--color-border)]">
+            <div
+              key={key}
+              data-frame-row
+              suppressHydrationWarning
+              className="border-b border-[var(--color-border)]"
+            >
               <div className="waiting__row flex min-h-[112px] items-start gap-4 pt-3 @[560px]:min-h-[63px]">
                 <WaitingBar className="size-7 shrink-0" />
                 <div className="min-w-0 flex-1">
@@ -152,7 +168,7 @@ export function MailRowsWaiting({
       {/* The place of the first date heading. */}
       {group ? <div className="waiting__first-head h-[33px]" /> : null}
       {rowsOf(count).map(({ key, title }) => (
-        <div key={key} data-frame-row={last && ''}>
+        <div key={key} data-frame-row={last && ''} suppressHydrationWarning>
           {last ? (
             <div className="waiting__head h-[33px] items-center gap-2.5 px-3 font-display text-[12.5px] italic leading-none text-[var(--color-text-muted)]">
               <Word name="head" />

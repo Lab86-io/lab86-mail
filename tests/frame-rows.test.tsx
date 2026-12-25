@@ -145,6 +145,41 @@ describe('the words of the last visit in the first paint', () => {
   });
 });
 
+describe('React takes over the frame of the server', () => {
+  test('without a repair, and the words stay', async () => {
+    loadPage('user_1', savedBy('user_1'));
+    const problems: unknown[] = [];
+    const report = console.error;
+    console.error = (...args) => void problems.push(args);
+    const { hydrateRoot } = await import('react-dom/client');
+    const row = list('mail').querySelector('[data-frame-row]');
+    const App = ({ size }: { size: number }) => (
+      <div data-size={size}>
+        <ShellFrame />
+      </div>
+    );
+    const page = dom.window.document.createElement('div');
+    page.dataset.size = '1';
+    page.append(...dom.window.document.body.childNodes);
+    dom.window.document.body.append(page);
+    let root!: ReturnType<typeof hydrateRoot>;
+    await act(async () => {
+      root = hydrateRoot(dom.window.document.body, <App size={1} />, {
+        onRecoverableError: (error) => void problems.push(error),
+      });
+    });
+    // The same elements, not new ones.
+    expect(list('mail').querySelector('[data-frame-row]')).toBe(row);
+    expect(words(list('mail'), 'lead')).toEqual(['Dana Whitfield', 'Sam Ode']);
+    // A later render does not take the words away.
+    await act(async () => root.render(<App size={2} />));
+    expect(words(list('mail'), 'text')).toHaveLength(2);
+    await act(async () => root.unmount());
+    console.error = report;
+    expect(problems).toEqual([]);
+  });
+});
+
 describe('a tap on a row before the app runs', () => {
   const tap = (index: number) =>
     (list('mail').querySelectorAll('.waiting__row')[index] as HTMLElement).dispatchEvent(

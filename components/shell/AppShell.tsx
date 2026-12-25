@@ -34,6 +34,7 @@ import {
 import { onFrameOpen } from '@/lib/shell/frame-rows';
 import { cn } from '@/lib/utils';
 import { AssistantWorkspace } from './AssistantWorkspace';
+import { codeSurface } from './code-surface';
 import { KeepFrameLook } from './KeepFrameLook';
 import { MobileNavigation } from './MobileNavigation';
 import { Rail } from './Rail';
@@ -76,65 +77,49 @@ const AIBarTrigger = dynamic(() => loadAssistantAfterSurface().then((mod) => mod
 const AssistantChat = dynamic(() => loadAssistantAfterSurface().then((mod) => mod.AssistantChat), {
   ssr: false,
 });
-const Today = dynamic(() => loadToday().then((mod) => mod.Today), {
-  loading: () => <BriefSkeleton masthead />,
-  ssr: false,
-});
-const Inbox = dynamic(() => loadInbox().then((mod) => mod.Inbox), {
-  loading: () => (
+const paper = () => <SurfacePaper />;
+const Today = codeSurface(
+  loadToday,
+  (mod) => mod.Today,
+  () => <BriefSkeleton masthead />,
+);
+const Inbox = codeSurface(
+  loadInbox,
+  (mod) => mod.Inbox,
+  () => (
     <SurfacePaper>
       <MailWaiting />
     </SurfacePaper>
   ),
-  ssr: false,
-});
-const ThreadView = dynamic(() => loadThreadView().then((mod) => mod.ThreadView), {
-  loading: () => (
+);
+const ThreadView = codeSurface(
+  loadThreadView,
+  (mod) => mod.ThreadView,
+  () => (
     <SurfacePaper>
       <div className="px-5 pt-28">
         <MessageLinesWaiting />
       </div>
     </SurfacePaper>
   ),
-  ssr: false,
-});
-const ActivitySurface = dynamic(() => loadActivitySurface().then((mod) => mod.ActivitySurface), {
-  loading: () => <SurfacePaper />,
-  ssr: false,
-});
-const AgentSurface = dynamic(() => loadAgentSurface().then((mod) => mod.AgentSurface), { ssr: false });
-const AlbatrossesSurface = dynamic(() => loadAlbatrossesSurface().then((mod) => mod.AlbatrossesSurface), {
-  loading: () => <SurfacePaper />,
-  ssr: false,
-});
-const AreaHome = dynamic(() => loadAreaHome().then((mod) => mod.AreaHome), {
-  loading: () => <SurfacePaper />,
-  ssr: false,
-});
-const WorkThread = dynamic(() => loadWorkThread().then((mod) => mod.WorkThread), {
-  loading: () => <SurfacePaper />,
-  ssr: false,
-});
-const CalendarSurface = dynamic(() => loadCalendarSurface().then((mod) => mod.CalendarSurface), {
-  loading: () => (
+);
+const ActivitySurface = codeSurface(loadActivitySurface, (mod) => mod.ActivitySurface, paper);
+const AgentSurface = codeSurface(loadAgentSurface, (mod) => mod.AgentSurface, paper);
+const AlbatrossesSurface = codeSurface(loadAlbatrossesSurface, (mod) => mod.AlbatrossesSurface, paper);
+const AreaHome = codeSurface(loadAreaHome, (mod) => mod.AreaHome, paper);
+const WorkThread = codeSurface(loadWorkThread, (mod) => mod.WorkThread, paper);
+const CalendarSurface = codeSurface(
+  loadCalendarSurface,
+  (mod) => mod.CalendarSurface,
+  () => (
     <SurfacePaper>
       <CalendarWaiting />
     </SurfacePaper>
   ),
-  ssr: false,
-});
-const FilesSurface = dynamic(() => loadFilesSurface().then((mod) => mod.FilesSurface), {
-  loading: () => <SurfacePaper />,
-  ssr: false,
-});
-const NeedsYouSurface = dynamic(() => loadNeedsYouSurface().then((mod) => mod.NeedsYouSurface), {
-  loading: () => <SurfacePaper />,
-  ssr: false,
-});
-const TasksSurface = dynamic(() => loadTasksSurface().then((mod) => mod.TasksSurface), {
-  loading: () => <SurfacePaper />,
-  ssr: false,
-});
+);
+const FilesSurface = codeSurface(loadFilesSurface, (mod) => mod.FilesSurface, paper);
+const NeedsYouSurface = codeSurface(loadNeedsYouSurface, (mod) => mod.NeedsYouSurface, paper);
+const TasksSurface = codeSurface(loadTasksSurface, (mod) => mod.TasksSurface, paper);
 
 // Each visible-pane permutation gets its own persisted layout so the inbox
 // doesn't snap to weird sizes when the reader or AI sidebar mounts/unmounts.
