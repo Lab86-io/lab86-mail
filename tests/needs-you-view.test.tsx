@@ -6,7 +6,7 @@ import { DelegateDialog } from '../components/item-actions/ItemDialogs';
 import { entryActions } from '../components/needs-you/entryActions';
 import { arrivalSentence, NeedsYouToast, newArrivals } from '../components/needs-you/NeedsYouArrivals';
 import { ObligationDetail } from '../components/needs-you/NeedsYouDetail';
-import { dueSentenceWord, NeedsYouRow, rowWords } from '../components/needs-you/NeedsYouRow';
+import { dueSentenceWord, joinedWords, NeedsYouRow, rowWords } from '../components/needs-you/NeedsYouRow';
 import { mailThreadOf } from '../components/needs-you/NeedsYouSurface';
 import {
   NEEDS_YOU_ROW_CAP,
@@ -472,6 +472,16 @@ describe('the list', () => {
     const page = doc(renderToStaticMarkup(<NeedsYouView {...harness({ items: many, extras: [] }).props} />));
     expect(page.querySelectorAll('[data-needs-you-row]')).toHaveLength(NEEDS_YOU_ROW_CAP);
     expect(page.body.textContent).toContain('Show 5 more');
+  });
+
+  test('a row that stands for more items says notices of one sender, or one matter in more places', () => {
+    const entry = (kind: ObligationView['kind'], source: ObligationView['source']) => ({
+      type: 'obligation' as const,
+      id: 'joined',
+      obligation: { ...byId('ob_sow'), kind, source },
+    });
+    expect(joinedWords(entry('change', 'mail'), 2)).toBe('3 notices');
+    expect(joinedWords(entry('review', 'github'), 1)).toBe('GitHub and 1 more');
   });
 
   test('row words for a closed code and for an Albatross item', () => {
