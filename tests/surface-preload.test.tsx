@@ -99,7 +99,7 @@ describe('a surface that does not load', () => {
     return view!;
   }
 
-  test('a failure of one surface does not stay on the next, and a thrown text still shows', async () => {
+  test('a failure of one surface does not stay on the next, and a thrown text is a failure too', async () => {
     const logged = spyOn(console, 'error').mockImplementation(() => {});
     const Throws = failing('plain text' as unknown as Error);
     const Fine = () => <p>Fine</p>;
@@ -111,7 +111,8 @@ describe('a surface that does not load', () => {
         </SurfaceErrorBoundary>,
       );
     });
-    expect(JSON.stringify(view?.toJSON())).toContain('plain text');
+    expect(JSON.stringify(view?.toJSON())).toContain('Calendar');
+    expect(JSON.stringify(view?.toJSON())).toContain('Try again');
     await act(async () => {
       view?.update(
         <SurfaceErrorBoundary surface="Today">
@@ -143,11 +144,11 @@ describe('a surface that does not load', () => {
     await act(async () => view.unmount());
   });
 
-  test('a render error says what happened and offers a retry', async () => {
+  test('a render error offers a retry and does not show the text of the code', async () => {
     const view = await render(new Error('Convex query failed'));
     const text = JSON.stringify(view.toJSON());
-    expect(text).toContain('hit an error.');
-    expect(text).toContain('Convex query failed');
+    expect(text).toContain('did not load.');
+    expect(text).not.toContain('Convex query failed');
     expect(text).toContain('Try again');
     await act(async () => view.unmount());
   });
