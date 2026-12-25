@@ -733,7 +733,7 @@ function BoardView({
                                   save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
                                   onOpen={() => setOpenCardId(item.id)}
                                   menuOnly={false}
-                                  barClassName="absolute -right-1.5 -top-1.5 rounded-[var(--radius-control)] bg-[var(--color-bg-elevated)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:mt-2 pointer-coarse:opacity-100 pointer-coarse:shadow-none"
+                                  barClassName="absolute -bottom-1.5 -right-1.5 rounded-[var(--radius-control)] bg-[var(--color-bg-elevated)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:mt-2 pointer-coarse:opacity-100 pointer-coarse:shadow-none"
                                 />
                               </div>
                             ) : null}

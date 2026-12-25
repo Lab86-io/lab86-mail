@@ -205,6 +205,8 @@ export interface NeedsYouRowProps {
   home?: boolean;
   /** How many more notices this row stands for (one sender on the Home list). */
   bundled?: number;
+  /** Something under the row belongs to it, and draws the line. */
+  undivided?: boolean;
   /** The first row of the Home list: only its first action has the solid fill. */
   lead?: boolean;
   /** A row of the Home list that is not due today: its first action stays neutral. */
@@ -258,6 +260,7 @@ export function NeedsYouRow({
   lead,
   quiet,
   registerRef,
+  undivided = false,
 }: NeedsYouRowProps) {
   const approval = entry.type === 'albatross' ? entry.item.approval : undefined;
   const approvalView = useApprovalView(approval);
@@ -293,7 +296,10 @@ export function NeedsYouRow({
   return (
     <li
       data-needs-you-row={entry.id}
-      className="group relative border-b border-[var(--color-list-divider,var(--color-border))]"
+      className={cn(
+        'group relative border-[var(--color-list-divider,var(--color-border))]',
+        !undivided && 'border-b',
+      )}
     >
       <button
         type="button"
@@ -333,7 +339,7 @@ export function NeedsYouRow({
               home
                 ? 'flex-wrap text-[13px]'
                 : // The actions sit at the end of this line. The title under it has the whole width.
-                  cn('text-[12px]', showsActions && 'min-h-7 items-center pr-[158px]'),
+                  cn('text-[12px]', showsActions && 'min-h-7 items-center pr-[158px] pointer-coarse:pr-0'),
             )}
           >
             <span
@@ -416,7 +422,11 @@ export function NeedsYouRow({
             'flex items-center gap-1',
             home
               ? 'flex-wrap pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:-translate-y-1/2 @[560px]:flex-nowrap @[560px]:pb-0 @[560px]:pl-0'
-              : cn('absolute top-[9px]', flush ? 'right-0' : 'right-3'),
+              : // A thumb needs 44 px, and that covers the title. So on a touch screen they stand under it.
+                cn(
+                  'absolute top-[9px] pointer-coarse:static pointer-coarse:pb-2.5',
+                  flush ? 'right-0 pointer-coarse:pl-10' : 'right-3 pointer-coarse:pl-[60px]',
+                ),
           )}
         >
           {approval && decides ? (

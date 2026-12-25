@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import type { UseQueryResult } from 'convex/react';
+import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { HomeDecisions, openHomeThread } from '../components/agents/AgentReviewLink';
@@ -50,6 +51,18 @@ const words = (row: ReactTestInstance): string =>
   row.children.map((c) => (typeof c === 'string' ? c : words(c))).join('');
 const globals = globalThis as Record<string, unknown>;
 const was = globals.IS_REACT_ACT_ENVIRONMENT;
+// The menu of a decision listens to the keys of the page.
+const dom = new JSDOM('<!doctype html><html><body></body></html>');
+const before = { window: globals.window, document: globals.document };
+beforeAll(() => {
+  Object.assign(globals, { window: dom.window, document: dom.window.document });
+});
+afterAll(() => {
+  for (const [name, value] of Object.entries(before)) {
+    if (value === undefined) delete globals[name];
+    else globals[name] = value;
+  }
+});
 afterEach(async () => {
   await act(async () => tree?.unmount());
   globals.IS_REACT_ACT_ENVIRONMENT = was;

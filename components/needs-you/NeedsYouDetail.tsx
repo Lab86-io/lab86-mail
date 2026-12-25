@@ -35,6 +35,7 @@ import {
 } from '@/lib/obligations/labels';
 import { todayRowLine } from '@/lib/obligations/today-page';
 import { cn } from '@/lib/utils';
+import { dueSentenceWord } from './NeedsYouRow';
 
 export interface DraftState {
   status: 'loading' | 'ready' | 'error';
@@ -268,15 +269,17 @@ export function ObligationDetail({
 }: ObligationDetailProps) {
   const closed = isClosedObligation(obligation);
   const hot = obligation.pushLevel === 'time_sensitive' || obligation.kind === 'code';
-  const due = dueSentence(obligation, now, timezone);
+  const label = dueLabel(obligation, now, timezone);
+  // The words of the row: a change has a time, and an invitation starts.
+  const due = dueSentence(obligation, now, timezone) && dueSentenceWord(obligation, label.text);
   const mail = obligation.source === 'mail';
   const calendar = obligation.source === 'calendar';
-  const label = obligation.sourceLabel?.trim();
+  const place = obligation.sourceLabel?.trim();
   const parts: SourcePart[] = [
     { key: 'source', node: sourceWord(obligation) },
     { key: 'asker', node: obligation.asker },
   ];
-  if (label && label !== obligation.asker) parts.push({ key: 'label', node: label });
+  if (place && place !== obligation.asker) parts.push({ key: 'label', node: place });
   parts.push({
     key: 'kind',
     node: (
@@ -286,7 +289,7 @@ export function ObligationDetail({
     ),
   });
   if (due) {
-    const short = dueLabel(obligation, now, timezone).tone !== 'plain';
+    const short = label.tone !== 'plain';
     parts.push({
       key: 'due',
       node: short ? <span className="text-[var(--color-accent-2)]">{due}</span> : due,
@@ -305,7 +308,7 @@ export function ObligationDetail({
   );
   const sourceCard = calendar ? (
     <Card kicker="The event" sub={eventStartLabel(obligation, now, timezone)} end={openSource}>
-      <p className="font-display text-[15px] font-medium leading-snug">{label || obligation.title}</p>
+      <p className="font-display text-[15px] font-medium leading-snug">{place || obligation.title}</p>
       {obligation.excerpt ? (
         <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-[var(--color-text-muted)]">
           {obligation.excerpt}
@@ -315,7 +318,7 @@ export function ObligationDetail({
   ) : (
     <Card
       kicker={mail ? 'From the mail' : `From ${sourceWord(obligation)}`}
-      sub={mail ? obligation.askerAddress : label}
+      sub={mail ? obligation.askerAddress : place}
       end={openSource}
     >
       {!mail && rowLeadKind(obligation) === 'person' ? (

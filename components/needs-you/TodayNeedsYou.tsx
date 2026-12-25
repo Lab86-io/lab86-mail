@@ -489,6 +489,7 @@ export function TodayNeedsYou({
                     home
                     bundled={others.length}
                     lead={rowIndex === 0}
+                    undivided={Boolean(errorFor(row))}
                     quiet={rowIndex > 0 && !row.urgent}
                     copied={copiedId === entry.id}
                     busy={
@@ -512,7 +513,10 @@ export function TodayNeedsYou({
                   />
                 </ul>
                 {errorFor(row) ? (
-                  <p role="alert" className="px-0 pb-2 text-[12px] text-[var(--color-danger)]">
+                  <p
+                    role="alert"
+                    className="border-b border-[var(--color-list-divider,var(--color-border))] pb-2.5 pl-[44px] text-[13px] text-[var(--color-danger)]"
+                  >
                     {errorFor(row)}
                   </p>
                 ) : null}
