@@ -372,7 +372,7 @@ function judge(
     if (evidence.eventLimit)
       limitEvent = eventForLimit(
         evidence.eventLimit,
-        { askerAddress: view.askerAddress, at: evidence.reasonAt ?? sourceAt },
+        { askerAddress: view.askerAddress, at: evidence.eventLimitAt ?? sourceAt },
         events,
         now,
         input.timezone,
@@ -541,6 +541,8 @@ function shared(a: Set<string>, b: Set<string>) {
   return [...a].filter((word) => b.has(word)).length;
 }
 
+/** The number of a paper: an invoice, an order, or a booking. */
+const NUMBERED = /^(?:invoice|order|booking|ticket|case|claim|policy):/;
 /** A link to one issue or one pull request. */
 const WORK_URL = /^url:.*\/(?:pull|pull-requests|merge_requests|issues|browse)\/[\w-]+/;
 
@@ -585,11 +587,14 @@ function matterNames(
   if (pull && pulls.get(pull) === 1) own.push(`pr:${pull}`);
   // Two events can have one title, so a title is a name to point to and no identity.
   if (view.kind === 'rsvp' && view.sourceLabel) known.push(`event:${view.sourceLabel.toLowerCase()}`);
-  const refs = (evidence.refs ?? []).filter((ref) => !NOT_A_KEY.test(ref));
+  const all = (evidence.refs ?? []).filter((ref) => !NOT_A_KEY.test(ref));
+  // "Ticket OPS-101" is one name, not a key and a ticket number.
+  const refs = all.filter((ref) => !NUMBERED.test(ref) || !all.includes(`key:${ref.replace(NUMBERED, '')}`));
   // A message about two issues is about neither of them alone, also when only one is open.
-  const several = ['key:', 'pr:', 'event:'].some(
-    (kind) => refs.filter((ref) => ref.startsWith(kind)).length > 1,
-  );
+  // An issue and an invoice are two pieces of work too.
+  const several =
+    ['key:', 'pr:', 'event:'].some((kind) => refs.filter((ref) => ref.startsWith(kind)).length > 1) ||
+    (refs.some((ref) => NUMBERED.test(ref)) && refs.some((ref) => /^(?:key|pr|event):/.test(ref)));
   const works = refs.filter((ref) => WORK_URL.test(ref)).length;
   const named = (!task && (several || works > 1) ? [] : refs).flatMap((ref) => {
     // An issue that names another issue is still its own work, and so is a pull request.
@@ -721,15 +726,14 @@ function groupMatters(all: Judged[]): Judged[][] {
     );
     if (targets.size === 1) join(index, [...targets][0]);
     if (targets.size) return;
-    // No open item has the name: two messages that give the same single name are one matter.
-    const kinds = named.map((ref) => ref.slice(0, ref.indexOf(':')));
-    for (const [at, ref] of named.entries())
-      if (
-        kinds.filter((kind) => kind === kinds[at]).length === 1 &&
-        !known.has(ref) &&
-        !ref.startsWith('event:')
-      )
-        byName.set(ref, [...(byName.get(ref) ?? []), index]);
+    // No open item has the name: two messages that give the same names are one matter.
+    // One that names an invoice and an order can ask for two things, so it does
+    // not join a message about the invoice alone.
+    const single = named.filter((ref) => !ref.startsWith('event:') && !ref.startsWith('url:'));
+    const kinds = new Set(single.map((ref) => ref.slice(0, ref.indexOf(':'))));
+    if (!single.length || kinds.size < single.length || single.some((ref) => known.has(ref))) return;
+    const key = [...single].sort().join(' ');
+    byName.set(key, [...(byName.get(key) ?? []), index]);
   };
   const isPull = (index: number) => Boolean(pullNumber(all[index].view));
   // A pull request joins its issue first, so a message that names both sees one

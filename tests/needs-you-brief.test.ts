@@ -114,13 +114,15 @@ describe('buildBriefNeedsYouRegion', () => {
     const second = view({ due: 'today', recommendation: pick(2, 'home') });
     const first = view({ due: 'today', recommendation: pick(1, 'home'), createdAt: NOW - 5 * HOUR });
     const quiet = view({ due: 'today', recommendation: pick(3, 'list') });
+    // Home puts an item without a recommendation last, and so does the lane.
+    const fresh = view({ due: 'today' });
     const built = buildBriefNeedsYouRegion({
-      items: [quiet, second, first],
+      items: [fresh, quiet, second, first],
       closed: [],
       now: NOW,
       timezone: ZONE,
     });
-    expect(built.items.map((item) => item.id)).toEqual([first.id, second.id]);
+    expect(built.items.map((item) => item.id)).toEqual([first.id, second.id, fresh.id]);
     expect(built.items.some((item) => 'recommendation' in item)).toBe(false);
   });
 

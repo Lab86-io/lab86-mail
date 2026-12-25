@@ -6,6 +6,8 @@
 // nothing else, so an instruction in a mail has no effect here.
 
 import { addDays } from 'date-fns';
+import { isSharedConsumerDomain } from '../albatross/area-home';
+import { emailFromHeader } from '../shared/format';
 import { parseIsoInTimezone } from '../shared/timezones';
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -307,17 +309,42 @@ interface Clock {
   offset?: string;
 }
 
+const CLOCK_TIMES =
+  /\b(?:(?:at|by|before|until|than) (?:the |our |my |your )?|(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day) (?=noon|midday))(?:(noon|midday)|(\d{1,2})(?::(\d{2}))?(?:\s*(a\.?m\.?|p\.?m\.?)(?![a-z])|(?=[^\d:]|$)))/gi;
+/** A word that starts another statement: "we meet at 3 PM, so please send it today". */
+const NEW_STATEMENT =
+  /[;:]|\b(?:and|but|so|because|since|which|when|while|then|please|i|we|you|they|he|she|it)\b/i;
+
+/** True when the clock time and the words of the day are in one statement. */
+function besides(sentence: string, clock: RegExpMatchArray, day: string) {
+  const [dayAt, clockAt] = [sentence.indexOf(day), clock.index ?? 0];
+  const gap =
+    dayAt < clockAt
+      ? sentence.slice(dayAt + day.length, clockAt)
+      : sentence.slice(clockAt + clock[0].length, dayAt);
+  return !NEW_STATEMENT.test(gap);
+}
+
 /**
  * "at noon", "by 5 pm", "before 11:00": the clock time of a limit, as "HH:MM"
  * and its words. "At 5:00" with no more words is `unclear`: only a day that is
- * already past 5 AM makes it 5 PM.
+ * already past 5 AM makes it 5 PM. A time with "at" counts only beside `day`.
  */
-function clockIn(words: string): Clock | undefined {
+function clockIn(words: string, day?: string): Clock | undefined {
   const sentence = words.replace(/\s+/g, ' ');
-  const match =
-    /\b(?:(?:at|by|before|until|than) (?:the |our |my |your )?|(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day) (?=noon|midday))(?:(noon|midday)|(\d{1,2})(?::(\d{2}))?(?:\s*(a\.?m\.?|p\.?m\.?)(?![a-z])|(?=[^\d:]|$)))/i.exec(
-      sentence,
+  const matches = [...sentence.matchAll(CLOCK_TIMES)];
+  // "We meet at 3 PM, so please send it by noon": the limit wins over a time that comes first.
+  // The end of a span is not a limit: "at 3 PM until 4 PM".
+  const limit = matches.find((entry, index) => {
+    if (!/^(?:by|before|until|than)/i.test(entry[0])) return false;
+    const last = matches[index - 1];
+    return !(
+      last &&
+      /^until/i.test(entry[0]) &&
+      !sentence.slice(last.index + last[0].length, entry.index).trim()
     );
+  });
+  const match = limit ?? matches.find((entry) => day === undefined || besides(sentence, entry, day));
   if (!match) return undefined;
   const rest = sentence.slice(match.index + match[0].length);
   const shift = OFFSET_AFTER.exec(rest);
@@ -332,7 +359,7 @@ function clockIn(words: string): Clock | undefined {
   const text = match[0] + (after?.[0] ?? '');
   if (match[1]) return { time: '12:00', text, ...place };
   const hour = Number(match[2]);
-  if (hour < 1 || hour > 23 || Number(match[3] ?? 0) > 59) return undefined;
+  if (hour > 23 || Number(match[3] ?? 0) > 59 || (hour < 1 && match[4])) return undefined;
   // "before 11:00" is a time without "am", and "by 16" or "by 2:00" is not clear.
   if (!match[4]) {
     if (!match[3]) return undefined;
@@ -340,7 +367,7 @@ function clockIn(words: string): Clock | undefined {
       time: `${String(hour).padStart(2, '0')}:${match[3]}`,
       text,
       ...place,
-      ...(hour < 7 ? { unclear: true } : {}),
+      ...(hour > 0 && hour < 7 ? { unclear: true } : {}),
     };
   }
   if (hour > 12) return undefined;
@@ -355,6 +382,9 @@ function clockIn(words: string): Clock | undefined {
 function momentOf(day: string, clock: Clock, zone: string, now: number) {
   if (clock.zone === null) return undefined;
   const at = parseIsoInTimezone(`${day}T${clock.time}:00${clock.offset ?? ''}`, clock.zone ?? zone, 'due');
+  // "By 00:30 today", written in the day, is the half hour after the next midnight.
+  if (clock.time < '01:00' && !clock.offset && !clock.zone && at <= now && day === localDay(now, zone))
+    return parseIsoInTimezone(`${ymd(addDays(localDate(now, zone), 1))}T${clock.time}:00`, zone, 'due');
   if (!clock.unclear) return at;
   return day === localDay(now, zone) && at <= now ? at + 12 * 3_600_000 : undefined;
 }
@@ -378,7 +408,7 @@ function sameDay(sentence: string, zone: string, now: number): Found | undefined
 
 function reading(found: Found, sentence: string, zone: string, now: number): DueReading {
   if (found.at !== undefined) return { at: found.at, wholeDay: false, text: found.text };
-  const clock = clockIn(sentence);
+  const clock = clockIn(sentence, found.text);
   const timed = clock && momentOf(found.day, clock, zone, now);
   if (!clock || timed === undefined) {
     const at = parseIsoInTimezone(`${found.day}T23:59:59`, zone, 'due') + 999;
@@ -492,27 +522,49 @@ export function matterRefs(text: string): string[] {
   return [...refs].slice(0, MAX_REFS);
 }
 
-/** The subject lines that only a calendar service writes: "Updated invitation: Standup @ Tue Nov 10". */
+/** The subject lines of a change to an event: "Updated invitation: Standup @ Tue Nov 10". */
 const CALENDAR_NOTICE =
-  /^\s*(?:(?:cancel(?:l)?ed|updated) (?:event|invitation|meeting)|(?:event|meeting|invitation) (?:cancel(?:l)?ed|updated))(?: with note)?\s*:/i;
-/** A person writes these too: "Accepted: the offer letter", "Updated: Q4 budget". */
+  /^\s*(?:(?:cancel(?:l)?ed|updated) (?:invitation|meeting)|(?:meeting|invitation) (?:cancel(?:l)?ed|updated))(?: with note)?\s*:/i;
+/** An airline, a shop, and a person write these too: "Cancelled: flight FR 88", "Accepted: the offer letter". */
 const MAYBE_NOTICE =
-  /^\s*(?:cancel(?:l)?ed|updated|accepted|declined|tentative(?:ly accepted)?)(?: with note)?\s*:/i;
+  /^\s*(?:(?:cancel(?:l)?ed|updated)(?: event)?|event (?:cancel(?:l)?ed|updated)|accepted|declined|tentative(?:ly accepted)?)(?: with note)?\s*:/i;
 const EVENT_DAY = /\s@\s+(?:sun|mon|tue|wed|thu|fri|sat)/i;
+/** What a calendar service writes in the body. "Add it to your calendar" is on each ticket, so it is no sign. */
+const CALENDAR_BODY =
+  /\bremoved from your calendar\b|\binvitation from google calendar\b|^\s*organi[sz]er\s*:|\bmicrosoft teams meeting\b|\bjoin with google meet\b|\binvite\.ics\b/im;
+/** "Rosa Diaz cancelled this event." A ticket shop writes "We" or "The organiser". */
+const PERSON_CHANGED =
+  /^\s*(?!(?:we|the|our|your)\b)\p{L}+(?:\s\p{L}+){0,3}\s(?:cancel(?:l)?ed|updated|changed|accepted|declined) this event\b/iu;
 const ASKS = /\?|\b(?:please|let me know|need|sign|approve|confirm|review)\b/i;
 
 /**
  * True for the mail that a calendar service sends when an event changes. The
- * calendar itself carries that change, so the mail is never an item. A mail
- * that asks for something is not such a notice.
+ * calendar itself carries that change, so the mail is never an item.
+ *
+ * "Cancelled: ..." alone is not enough, because a lost flight has that subject
+ * too. It needs a sign of a calendar: the sender, the day in the subject, the
+ * words of the body, or a colleague at the user's own company (`self`), whose
+ * calendar sends it for them.
  */
-export function isCalendarNotice(subject: string, body: string, from: string): boolean {
+export function isCalendarNotice(
+  subject: string,
+  body: string,
+  from: string,
+  self: Iterable<string> = [],
+): boolean {
   if (CALENDAR_NOTICE.test(subject)) return true;
   if (/\bcalendar-(?:notification|server|noreply)@/i.test(from)) return true;
-  if (/^\s*this event has been (?:cancel(?:l)?ed|updated|changed)\b/i.test(body)) return true;
+  if (/^\s*this event has been [^\n]*\bcalendar\b/i.test(body)) return true;
   if (!MAYBE_NOTICE.test(subject)) return false;
   if (EVENT_DAY.test(subject)) return true;
-  return !/^\s*updated/i.test(subject) && !ASKS.test(body);
+  if (ASKS.test(body)) return false;
+  if (CALENDAR_BODY.test(body) || PERSON_CHANGED.test(body)) return true;
+  if (/^\s*(?:event )?updated/i.test(subject)) return false;
+  const domainOf = (address: string | null) => address?.split('@')[1]?.toLowerCase();
+  const company = domainOf(emailFromHeader(from));
+  return Boolean(
+    company && !isSharedConsumerDomain(company) && [...self].some((address) => domainOf(address) === company),
+  );
 }
 
 /** A bill that the owner must pay, with no automatic payment. A renewal reminder is not one. */
