@@ -427,9 +427,7 @@ struct MacWorkThreadView: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
-        } action: { _, isAtBottom in
+        .onScrollGeometryChange(for: Bool.self) { $0.isAtEnd } action: { _, isAtBottom in
             atBottom = isAtBottom
         }
         .onChange(of: items.count) { _, _ in

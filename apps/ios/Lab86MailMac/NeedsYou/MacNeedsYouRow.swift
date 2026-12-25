@@ -202,9 +202,11 @@ struct MacNeedsYouExtraDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            Button(opensThread ? "Open thread" : "Open activity", action: onOpen)
-                .buttonStyle(.borderedProminent)
-                .tint(environment.theme.accentColor)
+            Button(action: onOpen) {
+                Text(opensThread ? "Open thread" : "Open activity").onSolidAccent()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(environment.theme.accentColor)
             Spacer(minLength: 0)
         }
         .padding(.horizontal)

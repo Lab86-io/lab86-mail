@@ -201,11 +201,16 @@ struct ChatLoadAuditTests {
         #if os(iOS)
         #expect(large.headingStyle.h1Font.normal.pointSize > base.headingStyle.h1Font.normal.pointSize)
         #expect(ChatMarkdownStyle.headingScale(for: .accessibility3, size: 28) > 1)
+        #expect(base.paragraphStyle.textFonts.normal.pointSize == 17)
+        #expect(large.paragraphStyle.textFonts.normal.pointSize > 30)
+        #expect(large.orderedListStyle.textFonts.normal.pointSize > 30)
+        #expect(large.inlineStyle.linkTextFont.pointSize == large.paragraphStyle.textFonts.normal.pointSize)
         #expect(ChatMarkdownStyle.contentSizeCategory(for: .accessibility3) == .accessibilityExtraLarge)
         #expect(ChatMarkdownStyle.contentSizeCategory(for: .large) == .large)
         #else
         #expect(large == base)
         #endif
         #expect(ChatMarkdownStyle.headingScale(for: .large, size: 28) == 1)
+        #expect(ChatMarkdownStyle.textScale(for: .large) == 1)
     }
 }

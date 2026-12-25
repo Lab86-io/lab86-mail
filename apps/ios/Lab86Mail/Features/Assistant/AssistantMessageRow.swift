@@ -418,8 +418,7 @@ struct AssistantApprovalCard: View {
             .buttonStyle(.bordered)
             .actionShape()
         Button { onDecision(true) } label: {
-            Text(approval.confirmLabel)
-                .foregroundStyle(approval.destructive ? .white : ThemeStore.onAccentColor)
+            Text(approval.confirmLabel).onSolidAccent(destructive: approval.destructive)
         }
         .buttonStyle(.borderedProminent)
         .actionShape()

@@ -631,13 +631,15 @@ struct RunBlockView: View {
                 StepRunLogView(lines: run.log, limit: nil)
                     .padding(.top, 6)
             } label: {
+                // The label of a disclosure takes the tint, so "secondary"
+                // is a pale green here. It has a colour of its own.
                 HStack(spacing: 6) {
                     Text(RunBlockCopy.logTitle)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(environment.theme.quietTextColor)
                     Text("\(run.log.count)")
                         .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(environment.theme.quietTextColor)
                 }
             }
         }

@@ -123,8 +123,10 @@ struct MacNeedsYouSplitView: View {
         } description: {
             Text(message)
         } actions: {
-            Button("Try again") {
+            Button {
                 Task { await store.load(environment.backend, force: true) }
+            } label: {
+                Text("Try again").onSolidAccent()
             }
             .buttonStyle(.borderedProminent)
         }
@@ -364,8 +366,10 @@ struct MacNeedsYouSplitView: View {
                     .font(.subheadline)
                     .lineLimit(2)
                 Spacer()
-                Button("Undo") {
+                Button {
                     Task { await store.undoLast(transport: environment.backend) }
+                } label: {
+                    Text("Undo").onSolidAccent()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(environment.theme.accentColor)
