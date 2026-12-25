@@ -1,4 +1,6 @@
 /** Development-only transport adapters for the real AppShell. */
+import { readFile } from 'node:fs/promises';
+
 export default {
   name: 'synthetic-providers',
   setup(builder) {
@@ -6,6 +8,21 @@ export default {
       path: args.path,
       namespace: 'fixture',
     }));
+    // The dev bundler of Bun loses the class names of a CSS module, so this gives them.
+    builder.onLoad({ filter: /\.module\.css$/ }, async ({ path }) => {
+      const css = await readFile(path, 'utf8');
+      const scope = path.split('/').pop().replace('.module.css', '');
+      const names = {};
+      const scoped = css.replace(/:global\(([^)]*)\)|\.([a-zA-Z_][\w-]*)/g, (_, plain, name) => {
+        if (plain !== undefined) return plain;
+        names[name] = `${scope}__${name}`;
+        return `.${names[name]}`;
+      });
+      return {
+        loader: 'js',
+        contents: `const id=${JSON.stringify(`css-${scope}`)}; if(!document.getElementById(id)){const style=document.createElement('style'); style.id=id; style.textContent=${JSON.stringify(scoped)}; document.head.append(style)} export default ${JSON.stringify(names)};`,
+      };
+    });
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
       loader: 'js',
       contents:

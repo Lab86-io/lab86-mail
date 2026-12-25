@@ -83,6 +83,12 @@ const DEFAULT_SETTINGS: CalendarSettings = {
   hourHeight: 64,
 };
 
+/** A phone has no room for seven columns: a title would be one letter. A stored choice stays. */
+export function firstCalendarView(view: TCalendarView): TCalendarView {
+  const phone = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches;
+  return phone && view === 'week' ? 'day' : view;
+}
+
 const CalendarContext = createContext({} as ICalendarContext);
 
 export function CalendarProvider({
@@ -105,7 +111,7 @@ export function CalendarProvider({
   const [settings, setSettings] = useLocalStorage<CalendarSettings>('calendar-settings-v2', {
     ...DEFAULT_SETTINGS,
     badgeVariant: badge,
-    view: view,
+    view: firstCalendarView(view),
   });
 
   const [badgeVariant, setBadgeVariantState] = useState<'dot' | 'colored'>(settings.badgeVariant);

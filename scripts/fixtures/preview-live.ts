@@ -4,6 +4,7 @@
  */
 
 import type { ScheduleEvent } from '../../components/needs-you/TodaySchedule';
+import { type AgentDesk, type MailAgent, needsReview } from '../../lib/mail/agents';
 import type {
   NeedsYouSnapshot,
   ObligationAction,
@@ -214,13 +215,119 @@ function snapshot(): NeedsYouSnapshot {
   };
 }
 
+const agent = (over: Partial<MailAgent> & Pick<MailAgent, '_id' | 'name' | 'instruction'>): MailAgent => ({
+  accountId: 'fixture',
+  sender: '',
+  subject: '',
+  action: 'reply',
+  fields: [],
+  status: 'active',
+  updatedAt: start - 2 * HOUR,
+  ...over,
+});
+
+const desk: AgentDesk = {
+  accounts: [{ accountId: 'fixture', email: 'alex@example.test' }],
+  agents: [
+    agent({
+      _id: 'agent-rates',
+      name: 'Rate questions',
+      sender: 'studio-north.example',
+      instruction: 'Answer rate questions with the current price list. Ask me before a discount.',
+    }),
+    agent({
+      _id: 'agent-receipts',
+      name: 'Receipts',
+      subject: 'receipt',
+      action: 'track',
+      instruction: 'Note the vendor, the total, and the date.',
+      fields: ['Vendor', 'Total', 'Date'],
+    }),
+  ],
+  items: [
+    {
+      _id: 'desk-1',
+      accountId: 'fixture',
+      agentId: 'agent-rates',
+      threadId: 'thread-6',
+      messageId: 'message-1',
+      sender: 'Studio North',
+      subject: 'Rate for two studio days',
+      receivedAt: start - 90 * MINUTE,
+      updatedAt: start - 80 * MINUTE,
+      status: 'ready',
+      summary: 'They ask for the price of two days in January.',
+      text: 'Hi,\n\nTwo studio days are $900 in January. Shall I hold January 14 and 15?\n\nAlex',
+    },
+    {
+      _id: 'desk-2',
+      accountId: 'fixture',
+      agentId: 'agent-receipts',
+      threadId: 'thread-8',
+      messageId: 'message-1',
+      sender: 'Bramble Press',
+      subject: 'Your receipt',
+      receivedAt: start - 20 * HOUR,
+      updatedAt: start - 20 * HOUR,
+      status: 'tracked',
+      summary: 'Paper samples, paid by card.',
+      values: ['Bramble Press', '$48.00', 'Dec 24'],
+    },
+  ],
+  paused: false,
+  more: false,
+};
+
+const card = (cardId: string, columnId: string, title: string, over: Record<string, unknown> = {}) => ({
+  cardId,
+  boardId: 'board-1',
+  columnId,
+  title,
+  order: Number(cardId.slice(-1)) * 1024,
+  ...over,
+});
+const board = {
+  boardId: 'board-1',
+  title: 'Studio',
+  role: 'owner',
+  publicToken: null,
+  ownerEmail: 'alex@example.test',
+  columns: ['To do', 'In progress', 'Done'].map((name, index) => ({
+    columnId: `column-${index}`,
+    name,
+    order: (index + 1) * 1024,
+  })),
+  cards: [
+    card('card-1', 'column-0', 'Collect three quotes for the printer', {
+      dueAt: at(17, 3),
+      priority: 'high',
+    }),
+    card('card-2', 'column-0', 'Send the shot list to Maya', { dueAt: at(12, 1) }),
+    card('card-3', 'column-1', 'Write the North House proposal', { labels: ['North House'] }),
+    card('card-4', 'column-2', 'Book the train tickets', { completedAt: start - DAY }),
+  ],
+  members: [],
+};
+
 const listeners = new Set<() => void>();
 const published: Record<string, unknown> = {
   'obligations:needsYou': snapshot(),
   'calendarData:myDayEvents': previewDay,
-  'mailAgents:attention': { accounts: [], agents: [], items: [], paused: false, more: false },
-  'mailAgents:desk': { accounts: [], agents: [], items: [], paused: false, more: false },
-  'mailAgents:count': 0,
+  'mailAgents:attention': { ...desk, items: desk.items.filter((item) => needsReview(item.status)) },
+  'mailAgents:desk': desk,
+  'mailAgents:count': 1,
+  'boards:listMyBoards': [
+    {
+      boardId: 'board-1',
+      title: board.title,
+      isDefault: true,
+      owned: true,
+      hasPublicLink: false,
+      updatedAt: start,
+    },
+  ],
+  'boards:getBoard': board,
+  'albatrossWork:listProjectsWithProgress': [],
   'albatrossStepRuns:openHandoffs': [],
   'albatrossNotifications:liveCenter': { notifications: [] },
   'albatrossNotifications:currentCheckin': null,
