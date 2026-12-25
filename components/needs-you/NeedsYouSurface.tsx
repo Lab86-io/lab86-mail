@@ -55,7 +55,8 @@ function ConnectedNeedsYou({
   );
   const onLoadDraft = useCallback((obligation: ObligationView) => postObligationDraft(obligation.id), []);
   const onSendReply = useCallback(
-    (obligation: ObligationView, body: string) => postObligationReply(obligation.id, body),
+    (obligation: ObligationView, body: string) =>
+      postObligationReply(obligation.id, body, fetch, obligation.messageId),
     [],
   );
   const onOpenSource = useCallback(

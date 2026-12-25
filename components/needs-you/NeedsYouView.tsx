@@ -29,6 +29,7 @@ import {
 } from '@/lib/obligations/groups';
 import { actionToastTitle, canSendReply } from '@/lib/obligations/labels';
 import { cn } from '@/lib/utils';
+import { useReadMail } from './data';
 import { entryActions, entrySubject, laterFor } from './entryActions';
 import { AlbatrossDetail, type DraftState, EmptyDetail, ObligationDetail } from './NeedsYouDetail';
 import { ClosedGroupHead, GroupHead, type NeedsYouListEntry, NeedsYouRow } from './NeedsYouRow';
@@ -157,6 +158,7 @@ export function NeedsYouView({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [overrides, setOverrides] = useState<ReadonlyMap<string, ObligationView>>(() => new Map());
   const [drafts, setDrafts] = useState<ReadonlyMap<string, DraftState>>(() => new Map());
+  const readMail = useReadMail(items);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // The failure belongs to one item: its row or its detail says it, and only there is Retry.
@@ -407,7 +409,7 @@ export function NeedsYouView({
       return perform(
         obligation.id,
         async () => {
-          const response = await onSendReply(obligation, body);
+          const response = await readMail.send(obligation, (item) => onSendReply(item, body));
           applyOverride(response.obligation);
           selectAfter(obligation.id);
           const until = response.undoUntil;
@@ -426,7 +428,7 @@ export function NeedsYouView({
         'Could not send the reply. The draft is still here.',
       );
     },
-    [drafts, perform, onSendReply, applyOverride, selectAfter, notify, onObligationAction],
+    [drafts, perform, onSendReply, readMail, applyOverride, selectAfter, notify, onObligationAction],
   );
   const copy = useCallback(
     (obligation: ObligationView) => {
@@ -466,6 +468,7 @@ export function NeedsYouView({
     if (!canSendReply(obligation) || isClosedObligation(obligation)) return;
     if (drafts.has(obligation.id) || draftRequests.current.has(obligation.id)) return;
     draftRequests.current.add(obligation.id);
+    readMail.open(obligation);
     setDrafts((current) =>
       new Map(current).set(obligation.id, { status: 'loading', to: [], body: '', edited: false }),
     );
@@ -486,7 +489,7 @@ export function NeedsYouView({
         );
       },
     );
-  }, [selected, drafts, onLoadDraft]);
+  }, [selected, drafts, onLoadDraft, readMail]);
 
   const minute = Math.floor(now / 60_000) * 60_000;
   const clock = useMemo(() => ({ now: minute, timezone }), [minute, timezone]);

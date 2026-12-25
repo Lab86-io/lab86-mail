@@ -3972,6 +3972,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000
+          },
+          "messageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
           }
         },
         "required": ["body"],

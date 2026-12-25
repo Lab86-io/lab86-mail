@@ -980,7 +980,13 @@ export const ObligationDraftResponseSchema = z.object({
   }),
 });
 
-export const ObligationReplyRequestSchema = z.object({ body: z.string().trim().min(1).max(20_000) }).strict();
+export const ObligationReplyRequestSchema = z
+  .object({
+    body: z.string().trim().min(1).max(20_000),
+    /** The mail that the user read. When a newer one came, the server answers 409 and sends nothing. */
+    messageId: z.string().min(1).max(512).optional(),
+  })
+  .strict();
 
 export const ObligationReplyResponseSchema = z.object({
   obligation: ObligationViewSchema,

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { ConfirmItemDialog, DelegateDialog } from '../components/item-actions/ItemDialogs';
+import { answerNote, ConfirmItemDialog, DelegateDialog } from '../components/item-actions/ItemDialogs';
 import {
   CALENDAR_NEEDS_YOU_COPY,
   CalendarNeedsYouItems,
@@ -29,7 +29,7 @@ import type { ThreadRow } from '../lib/albatross/threads';
 import type { ItemActionId } from '../lib/item-actions/contract';
 import { NEEDS_YOU_LANE_ID, withoutNeedsYouLane } from '../lib/obligations/brief-region';
 import type { ObligationAction, ObligationView } from '../lib/obligations/contract';
-import { UNDO_WINDOW_MS } from '../lib/obligations/contract';
+import { NEWER_MAIL, UNDO_WINDOW_MS } from '../lib/obligations/contract';
 import {
   NEEDS_YOU_FIXTURE_NOW,
   NEEDS_YOU_FIXTURE_TIMEZONE,
@@ -39,6 +39,7 @@ import {
   needsYouLetterFixture,
 } from '../lib/obligations/fixtures';
 import { groupNeedsYou, laterOptions } from '../lib/obligations/groups';
+import { SERIES_NOTE } from '../lib/obligations/labels';
 import {
   areaChooserSentence,
   calendarEventKey,
@@ -773,6 +774,11 @@ describe('the Today list acts in place', () => {
     expect(actions).toEqual([]);
     const dialog = renderer.root.findByType(ConfirmItemDialog);
     expect(dialog.props.item.title).toBe(byId('ob_rsvp').title);
+    // The item of a series stands for each date, and it does not say if there is a series.
+    expect(answerNote(dialog.props.item)).toEndWith(SERIES_NOTE);
+    expect(answerNote({ from: 'Dana Osei', email: 'dana@northwind.example' })).toBe(
+      'Dana Osei (dana@northwind.example) and the calendar get your answer at once. It has no Undo.',
+    );
     await press(() => dialog.props.onConfirm());
     expect(renderer.root.findAllByType(ConfirmItemDialog)).toHaveLength(0);
     expect(actions).toEqual([{ id: 'ob_rsvp', action: { action: 'rsvp', response: 'yes' } }]);
@@ -1078,6 +1084,32 @@ describe('the Today list acts in place', () => {
     expect(replies.length).toBe(1);
     expect(renderer.root.findAll((node) => node.props['data-today-reply'] === 'ob_sow').length).toBe(0);
     expect(undoOf(renderer, 'ob_sow')).toHaveLength(1);
+  });
+
+  test('a reply names the mail that was on the screen when it opened, and a newer mail stops it once', async () => {
+    const sent: (string | undefined)[] = [];
+    const list = (messageId: string) => few.map((item) => ({ ...item, messageId }));
+    const { props } = todayProps({
+      items: list('m_1'),
+      extras: [],
+      sendReply: async (obligation) => {
+        sent.push(obligation.messageId);
+        if (obligation.messageId !== 'm_2') throw new Error(NEWER_MAIL);
+        return { obligation: { ...obligation, state: 'done', closeReason: 'sent_reply' } };
+      },
+    });
+    const renderer = await mount(props);
+    await act(async () => {
+      button(renderer, 'ob_sow', 'Reply').props.onClick({ stopPropagation() {} });
+    });
+    await act(async () => renderer.update(<TodayNeedsYou {...props} items={list('m_2')} />));
+    const send = () =>
+      renderer.root.find((node) => node.type === 'button' && node.props.children === 'Send reply');
+    await act(async () => send().props.onClick());
+    expect(sent).toEqual(['m_1']);
+    expect(renderer.root.findAll((node) => node.children.includes(NEWER_MAIL)).length).toBeGreaterThan(0);
+    await act(async () => send().props.onClick());
+    expect(sent).toEqual(['m_1', 'm_2']);
   });
 
   test('the row opens its item and View all expands the queue in place', async () => {

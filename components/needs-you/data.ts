@@ -2,6 +2,7 @@
 
 import { useConvexAuth, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
+import { useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useLastSeen } from '@/hooks/use-last-seen';
 import type {
@@ -13,6 +14,7 @@ import type {
   ObligationReplyResponse,
   ObligationView,
 } from '@/lib/obligations/contract';
+import { NEWER_MAIL } from '@/lib/obligations/contract';
 import { needsYouForDisk } from '@/lib/shell/last-seen-rules';
 
 /*
@@ -100,8 +102,42 @@ export function postObligationReply(
   id: string,
   body: string,
   fetcher: Fetch = fetch,
+  messageId?: string,
 ): Promise<ObligationReplyResponse> {
-  return post(`${obligationPath(id)}/reply`, { body }, 'Could not send the reply.', fetcher);
+  const reply = messageId ? { body, messageId } : { body };
+  return post(`${obligationPath(id)}/reply`, reply, 'Could not send the reply.', fetcher);
+}
+
+type MailItem = Pick<ObligationView, 'id' | 'messageId'>;
+
+/**
+ * The mail that the user read before they wrote a reply. The list is live, so
+ * a newer mail can take its place while they write. The reply names the mail
+ * that they read, and the server refuses it when a newer one came. After that
+ * answer the next press is for the mail that is on the screen now.
+ */
+export function useReadMail(items: readonly MailItem[]) {
+  const latest = useRef(items);
+  latest.current = items;
+  const [read] = useState(() => new Map<string, string>());
+  return useMemo(
+    () => ({
+      /** The reply opens. */
+      open({ id, messageId }: MailItem) {
+        if (messageId && !read.has(id)) read.set(id, messageId);
+      },
+      async send<Item extends MailItem, Result>(item: Item, run: (item: Item) => Promise<Result>) {
+        const shown = latest.current.find((entry) => entry.id === item.id) ?? item;
+        try {
+          return await run({ ...item, messageId: read.get(item.id) ?? shown.messageId });
+        } catch (caught) {
+          if (caught instanceof Error && caught.message === NEWER_MAIL) read.delete(item.id);
+          throw caught;
+        }
+      },
+    }),
+    [read],
+  );
 }
 
 /**

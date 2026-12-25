@@ -219,7 +219,12 @@ enum ItemActions {
             let day = "\(NeedsYouLabels.longWeekday(start, timezone: timezone)), \(NeedsYouLabels.monthDay(start, timezone: timezone))"
             lines.append("\(day) at \(NeedsYouLabels.timeOfDay(start, timezone: timezone)).")
         }
-        lines.append("\(item.asker) gets your answer. It has no Undo.")
+        // A name alone does not say which person gets the answer.
+        let address = item.askerAddress.flatMap { $0 == item.asker ? nil : " (\($0))" } ?? ""
+        lines.append("\(item.asker)\(address) gets your answer. It has no Undo.")
+        // The invitation of a repeated event stands for the whole series, and
+        // the item does not say if the event repeats.
+        lines.append("If the event repeats, the answer is for every date.")
         return lines.joined(separator: " ")
     }
 
