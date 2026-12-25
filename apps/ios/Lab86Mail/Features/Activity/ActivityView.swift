@@ -62,11 +62,7 @@ struct ActivityView: View {
                     && visibleSuggestions.isEmpty
                     && (environment.store.workExecution.currentMove == nil || showsArchived)
                     && (environment.store.checkin == nil || showsArchived) {
-                    ContentUnavailableView(
-                        "Nothing needs your approval",
-                        systemImage: "checkmark.shield",
-                        description: Text("Check-ins, questions, suggestions, and actions that need a decision will appear here.")
-                    )
+                    ContentUnavailableView("You’re caught up", systemImage: "checkmark")
                 } else {
                     if !showsArchived, let move = environment.store.workExecution.currentMove {
                         Section("Do this next") {
@@ -90,9 +86,6 @@ struct ActivityView: View {
                     }
                     if !showsArchived, let checkin = environment.store.checkin {
                         Section("What did you actually get done today?") {
-                            Text("Tell Albatross what moved. Suggestions are evidence—you decide what is complete.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
                             TextEditor(text: $checkinText)
                                 .frame(minHeight: 110)
                                 .accessibilityLabel("What did you get done today")
@@ -143,9 +136,6 @@ struct ActivityView: View {
                             )
                         }
                         Section("What do you want to get done tomorrow?") {
-                            Text("Albatross turns this into Work and protects its first move on the calendar.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
                             TextEditor(text: $tomorrowText)
                                 .frame(minHeight: 110)
                                 .accessibilityLabel("What do you want to get done tomorrow")

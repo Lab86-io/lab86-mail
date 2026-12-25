@@ -33,8 +33,6 @@ struct AppearanceSettingsView: View {
                 brillianceSlider
             } header: {
                 Text("Palette")
-            } footer: {
-                Text("Turn the wheel to change the whole palette. Brilliance moves it from near-grey to vivid.")
             }
 
             Section("Display type") {
@@ -60,8 +58,6 @@ struct AppearanceSettingsView: View {
                     AccentSliders(title: "Second accent", hue: $theme.accent2Hue, chroma: $theme.accent2Chroma, color: theme.accent2Color)
                     AccentSliders(title: "Third accent", hue: $theme.accent3Hue, chroma: $theme.accent3Chroma, color: theme.accent3Color)
                 }
-            } footer: {
-                Text("Hue turns one color on the wheel. Intensity moves it from near-grey to saturated.")
             }
 
             Section {
@@ -75,7 +71,7 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("Surfaces")
             } footer: {
-                Text("Depth sets the distance between the page, its wells, and its sheets. Grain turns off with Reduce Transparency.")
+                Text("Grain turns off with Reduce Transparency.")
             }
         }
         .navigationTitle("Appearance")

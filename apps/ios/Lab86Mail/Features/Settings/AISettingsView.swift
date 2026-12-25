@@ -104,8 +104,6 @@ struct AISettingsView: View {
                         LabeledContent("Fast", value: "Provider default")
                     } header: {
                         Text("Models")
-                    } footer: {
-                        Text("Albatross selects the supported direct-provider models; no model identifier is stored locally.")
                     }
                 }
 
@@ -161,7 +159,9 @@ struct AISettingsView: View {
             if fastModel.isEmpty, let first = fastOptions.first { fastModel = first.id }
             if let plan = result["entitlement"]?["plan"]?.stringValue {
                 let status = result["entitlement"]?["status"]?.stringValue
-                planLabel = [plan.capitalized, status].compactMap { $0 }.joined(separator: ", ")
+                // A plan that works shows its name only.
+                let problem = status.flatMap { ["active", "trialing"].contains($0) ? nil : $0.replacingOccurrences(of: "_", with: " ") }
+                planLabel = [plan.capitalized, problem].compactMap { $0 }.joined(separator: ", ")
             }
             if let status = result["usage"]?["status"]?.stringValue {
                 usageLabel = status.replacingOccurrences(of: "_", with: " ").capitalized

@@ -113,7 +113,7 @@ struct FilesView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Connected drives stay private to your account. Albatross requests write access so you can publish and sync edits.")
+            Text("An edit here changes the original file in your drive.")
         }
         #if os(iOS)
         .sheet(isPresented: $showsFileImporter) {
@@ -565,7 +565,6 @@ struct FilesView: View {
 
     private func fileDetail(_ item: CloudFileItem) -> String {
         var parts: [String] = []
-        if let size = item.size { parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)) }
         if let date = item.modifiedAt { parts.append(date.formatted(.relative(presentation: .named))) }
         return parts.isEmpty ? (item.isFolder ? "Folder" : "File") : parts.joined(separator: ", ")
     }

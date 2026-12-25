@@ -348,11 +348,7 @@ struct MailView: View {
             NavigationStack {
                 List(triageVerdicts) { verdict in
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(verdict.action.capitalized).font(.headline)
-                            Spacer()
-                            Text("P\(verdict.priority)").font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text(verdict.action.capitalized).font(.headline)
                         Text(verdict.reason).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -605,7 +601,7 @@ struct MailView: View {
                     }
                 }
             }
-            Button("Why this category?") { categoryInfoThread = thread }
+            Button("Why this mail is here") { categoryInfoThread = thread }
         }
         Section {
             Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
@@ -1074,15 +1070,8 @@ struct MailView: View {
             return fallback
         }
         switch account.sync.status {
-        case .ready:
-            if let date = account.sync.lastSyncedAt {
-                return "\(fallback), \(date.formatted(.relative(presentation: .named)))"
-            }
-            return "\(fallback), up to date"
-        case .backfilling: return "\(fallback), backfilling"
-        case .syncing: return "\(fallback), syncing"
         case .error: return "\(fallback), needs attention"
-        case .idle: return fallback
+        case .ready, .backfilling, .syncing, .idle: return fallback
         }
     }
 
@@ -1355,21 +1344,16 @@ private struct CategoryExplanationSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Classification") {
-                    LabeledContent("Category", value: MailCategoryScope.storedTitle(thread.category))
-                    if let confidence = thread.categoryConfidence {
-                        LabeledContent("Confidence", value: confidence.formatted(.percent.precision(.fractionLength(0))))
-                    }
-                    Text(thread.categoryReason ?? "Albatross has not stored an explanation for this thread yet.")
-                        .foregroundStyle(.secondary)
+                if let reason = thread.categoryReason?.nilIfBlank {
+                    Section(MailCategoryScope.storedTitle(thread.category)) { Text(reason) }
                 }
-                Section("Correct category") {
+                Section("Move it to") {
                     ForEach(MailCategoryCorrection.allCases) { correction in
                         Button(correction.title) { onCorrect(correction) }
                     }
                 }
             }
-            .navigationTitle("Why this category?")
+            .navigationTitle("Why this mail is here")
             .navigationBarTitleDisplayMode(.inline)
             #if os(macOS)
             // A Mac sheet has no swipe to close, and a list gives it no size.

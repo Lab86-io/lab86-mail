@@ -418,7 +418,7 @@ struct MailAgentsView: View {
         Picker("Agent", selection: $model.agentID) {
             Text("All agents").tag("")
             ForEach(desk.agents) { agent in
-                Text(agent.name + (agent.status == "active" ? "" : " · \(agent.status.capitalized)")).tag(agent.id)
+                Text(agent.name + (agent.status == "active" ? "" : ", \(agent.status)")).tag(agent.id)
             }
         }
         .pickerStyle(.menu)
@@ -426,14 +426,13 @@ struct MailAgentsView: View {
             Section(agent.actionLabel) {
                 Text(agent.instruction)
                 Text([desk.accounts.first(where: { $0.accountId == agent.accountId })?.email ?? "Disconnected",
-                      agent.sender, agent.subject.isEmpty ? "" : "Subject contains “\(agent.subject)”",
-                      agent.fields.joined(separator: " · ")].filter { !$0.isEmpty }.joined(separator: "\n"))
+                      agent.sender, agent.subject.isEmpty ? "" : "Subject contains “\(agent.subject)”"].filter { !$0.isEmpty }.joined(separator: "\n"))
                     .font(.subheadline).foregroundStyle(.secondary)
                 if agent.status == "active" {
                     Button("Check last 20") { control("scan", agent) }.disabled(desk.paused)
                     Button("Pause") { control("pause", agent) }
                 } else {
-                    Text("Matching mail goes to the model provider. You approve each reply, task or investigation.").font(.footnote)
+                    Text("An outside service reads the matching mail. Nothing goes out until you approve it.").font(.footnote)
                     Button(agent.status == "paused" ? "Resume" : "Start agent") { control("activate", agent) }
                     Button("Remove agent", role: .destructive) { removing = true }
                         .confirmationDialog("Remove this agent and its history?", isPresented: $removing) {
@@ -458,7 +457,6 @@ struct MailAgentsView: View {
         } else {
             ForEach(rows) { row($0, desk) }
         }
-        if model.showingSelection && desk.more { Text("Showing up to 100 recent reviews and 100 other updates.").font(.footnote) }
     }
 
     private func control(_ op: String, _ agent: MailAgentDesk.Agent) {
@@ -708,7 +706,7 @@ private struct AgentSetup: View {
                         Button("Start agent") { start() }
                             .disabled(model.busy || name.nilIfBlank == nil || instruction.nilIfBlank == nil || accountID.isEmpty ||
                                       (sender.nilIfBlank == nil && subject.nilIfBlank == nil) || columns.count > 4)
-                    } footer: { Text("Choose up to four columns. Matching new messages go to the model provider. You approve each reply, task or investigation.") }
+                    } footer: { Text("Choose up to four columns. An outside service reads the matching mail. Nothing goes out until you approve it.") }
                 } else { Text("Connect a mailbox in Settings to start an agent.") }
             }
             .navigationTitle("New agent")
