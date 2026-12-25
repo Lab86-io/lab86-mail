@@ -65,11 +65,13 @@ struct MacReadyForYouRow: View {
             .buttonStyle(.plain)
             .help("Open work")
             if let next {
-                Button(busy ? "Opening…" : next.label, action: onAct)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(busy)
-                    .help(next.detail ?? next.label)
+                Button(action: onAct) {
+                    Text(busy ? "Opening…" : next.label).onSolidAccent()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(busy)
+                .help(next.detail ?? next.label)
             }
         }
         .padding(.vertical, 12)

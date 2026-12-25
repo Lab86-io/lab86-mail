@@ -1084,7 +1084,7 @@ private struct TodayNeedsYouRow: View {
             .frame(minWidth: dynamicTypeSize.isAccessibilitySize ? nil : primaryWidth, minHeight: 28)
         let perform = { if showReview { onReview() } else { onAction(button.action) } }
         if isLead {
-            Button(action: perform) { label.foregroundStyle(ThemeStore.onAccentColor) }
+            Button(action: perform) { label.onSolidAccent() }
                 .buttonStyle(.borderedProminent)
                 .actionShape()
                 .tint(environment.theme.accentColor)
@@ -1197,7 +1197,7 @@ private struct TodayReplyCard: View {
     }
 
     @ViewBuilder private var controls: some View {
-        Button(action: onSend) { Text("Send reply").foregroundStyle(ThemeStore.onAccentColor) }
+        Button(action: onSend) { Text("Send reply").onSolidAccent() }
             .buttonStyle(.borderedProminent)
             .actionShape()
             .tint(environment.theme.accentColor)

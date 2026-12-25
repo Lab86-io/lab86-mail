@@ -143,7 +143,7 @@ struct ComposeView: View {
                         } else {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(canSend ? ThemeStore.onAccentColor : .white)
                                 .frame(width: 32, height: 32)
                                 .background(
                                     Circle().fill(

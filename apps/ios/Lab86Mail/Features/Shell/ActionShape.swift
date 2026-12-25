@@ -43,26 +43,34 @@ extension View {
     }
 }
 
-/// The words of a solid button on the phone. The dark accent is light, and the
-/// white words of the system have a contrast of 2.3 to 1 on it. A button that
-/// is off has a grey ground, so there the words stay with the system.
+/// The words of a solid button. The dark accent is light, and the white words
+/// of the system have a contrast of 2.3 to 1 on it. A button is grey while it
+/// is off, and on the Mac also while its window is not in front. On grey the
+/// words stay with the system.
 private struct SolidAccentWords: ViewModifier {
+    let color: Color
     @Environment(\.isEnabled) private var isEnabled
+    #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
+    private var isSolid: Bool { isEnabled && appearsActive }
+    #else
+    private var isSolid: Bool { isEnabled }
+    #endif
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(isEnabled ? AnyShapeStyle(ThemeStore.onAccentColor) : AnyShapeStyle(.secondary))
+        if isSolid {
+            content.foregroundStyle(color)
+        } else {
+            content
+        }
     }
 }
 
 extension View {
-    /// The Mac keeps the system colour: it is also right in a window that is
-    /// not in front.
-    @ViewBuilder func onSolidAccent() -> some View {
-        #if os(iOS)
-        modifier(SolidAccentWords())
-        #else
-        self
-        #endif
+    /// For the label of a `.borderedProminent` button. A destructive button is
+    /// red, and its words are white.
+    func onSolidAccent(destructive: Bool = false) -> some View {
+        modifier(SolidAccentWords(color: destructive ? .white : ThemeStore.onAccentColor))
     }
 }
 

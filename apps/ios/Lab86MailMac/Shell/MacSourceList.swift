@@ -157,6 +157,9 @@ struct MacSourceList: View {
             .help("Settings (Command-Comma)")
             .accessibilityHint("Opens account and app settings")
         }
+        // The rows of the list scroll below this foot. Without a ground, the
+        // last row shows through the line and the word.
+        .background(.bar)
     }
 
     private var searchRow: some View {

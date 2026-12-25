@@ -75,7 +75,9 @@ struct InboxWidgetView: View {
                 ViewThatFits(in: .vertical) {
                     SmallLetter(item: lead, board: board, lines: 2)
                     SmallLetter(item: lead, board: board, lines: 1)
-                    // With large text, the button matters more than the subject.
+                    // With large text, the name and the subject say more than the due date.
+                    SmallLetter(item: lead, board: board, lines: 1, showsReason: false)
+                    // The button matters more than the subject.
                     SmallLetter(item: lead, board: board, lines: 0)
                     SmallLetter(item: lead, board: board, lines: 2, showsButton: false)
                     SmallLetter(item: lead, board: board, lines: 1, showsButton: false)
@@ -232,26 +234,42 @@ private struct SmallLetter: View {
     let item: WidgetInboxBoard.Item
     let board: WidgetInboxBoard
     let lines: Int
+    var showsReason = true
     var showsButton = true
     @Environment(\.widgetInk) private var ink
     @Environment(\.widgetType) private var type
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var isClosed: Bool { item.phase == .closed }
+    /// The result of a press, and the time of old rows, always stay.
+    private var hidesReason: Bool { !showsReason && item.phase == .open && !board.isStale }
+
+    /// VoiceOver says the parts that have no room.
+    private var spokenName: String {
+        var parts = [board.spokenName(of: item.row)]
+        if hidesReason, let due = item.row.dueText(at: board.date) { parts.append(due) }
+        if lines == 0 { parts.append(item.row.title) }
+        return parts.joined(separator: ". ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) { reason; Spacer(minLength: 4); place }
-                // The account says more than the second half of "New in Main".
-                if item.phase == .open, item.row.group == .new, item.row.dueText(at: board.date) == nil {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) { heading("New"); Spacer(minLength: 4); place }
+            if !hidesReason {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) { reason; Spacer(minLength: 4); place }
+                    // The account says more than the second half of "New in Main".
+                    if item.phase == .open, item.row.group == .new, item.row.dueText(at: board.date) == nil {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) { heading("New"); Spacer(minLength: 4); place }
+                    }
+                    reason
                 }
-                reason
+                .lineLimit(1)
             }
-            .lineLimit(1)
             Spacer(minLength: 0)
-            Text(item.row.sender).font(type.name(18)).lineLimit(1).privacySensitive()
-                .accessibilityLabel(board.spokenName(of: item.row) + (lines > 0 ? "" : ". \(item.row.title)"))
+            // Large text gets smaller before the family name is cut.
+            Text(item.row.sender).font(type.name(18)).lineLimit(1).shrinksToWidth(textSize > .large ? 0.7 : 1)
+                .privacySensitive()
+                .accessibilityLabel(spokenName)
             if lines > 0 {
                 Text(item.row.title).font(type.body(14)).lineLimit(lines).padding(.top, 2).privacySensitive()
             }
@@ -268,7 +286,7 @@ private struct SmallLetter: View {
 
     @ViewBuilder private var reason: some View {
         if isClosed {
-            heading(item.row.action == .archive ? "Archived" : "Closed")
+            heading(item.closedWord)
         } else if item.note != nil || item.row.dueText(at: board.date) != nil {
             WhenLine(item: item, board: board)
         } else if item.row.group == .new {
@@ -375,7 +393,8 @@ private struct TopLetter: View {
                 }
                 .privacySensitive()
                 HStack(alignment: .center, spacing: 7) {
-                    WhenLine(item: item, board: board).lineLimit(1).minimumScaleFactor(0.6)
+                    WhenLine(item: item, board: board).lineLimit(1).shrinksToWidth(0.6)
+                        .layoutPriority(1)
                     Spacer(minLength: 0)
                     if item.row.group == .reply, let reply = item.row.link(reply: true) {
                         Link(destination: reply) { WidgetButtonLabel("Reply", isMain: true) }
@@ -498,7 +517,7 @@ private struct ClosedLine: View {
     @Environment(\.widgetType) private var type
 
     var body: some View {
-        Text("\(item.row.action == .archive ? "Archived" : "Closed") \(Text(item.row.sender).font(type.name(15)))")
+        Text("\(Text(item.closedWord).font(type.strong(13))) \(Text(item.row.sender).font(type.name(15)))")
             .font(type.body(14))
             .foregroundStyle(ink.soft)
             .lineLimit(lines)
@@ -589,7 +608,7 @@ private struct WidgetNotice: View {
                     .frame(maxWidth: 74, minHeight: 36, maxHeight: 72, alignment: .leading)
                 Spacer(minLength: 0)
             }
-            Text(title).font(type.name(18)).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(type.name(18)).lineLimit(WidgetInboxBoard.titleLines(title)).shrinksToWidth(0.7)
             if withText, let text {
                 Text(text).font(type.body(13)).foregroundStyle(ink.soft).fixedSize(horizontal: false, vertical: true)
             }
@@ -609,10 +628,26 @@ private struct LetterLink<Label: View>: View {
 
     var body: some View {
         if let url {
-            Link(destination: url) { label }.accessibilityElement(children: .combine)
+            Link(destination: url) { wide }.accessibilityElement(children: .combine)
         } else {
-            label
+            wide
         }
+    }
+
+    /// A link centers its lines and is only as wide as its words. Here the lines start
+    /// at the left, and the letter fills the row, so each button is at the right edge.
+    private var wide: some View {
+        label
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension View {
+    /// Makes text smaller only when it is too wide. A stack that is almost full offers a
+    /// line less height than it needs, and `minimumScaleFactor` alone also follows that.
+    fileprivate func shrinksToWidth(_ factor: CGFloat) -> some View {
+        minimumScaleFactor(factor).fixedSize(horizontal: false, vertical: true)
     }
 }
 
