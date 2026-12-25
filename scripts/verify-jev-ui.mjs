@@ -31,7 +31,10 @@ try {
         .getAttribute('aria-checked'),
       'false',
     );
-    const promo = page.getByRole('switch', { name: 'Offers and event invitations in the Brief', exact: true });
+    const promo = page.getByRole('switch', {
+      name: 'Offers and event invitations in the Brief',
+      exact: true,
+    });
     await promo.focus();
     await page.keyboard.press('Space');
     await page.waitForFunction(
