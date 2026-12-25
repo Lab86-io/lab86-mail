@@ -78,6 +78,8 @@ export const context = query({
       ctx.db
         .query('connectedAccounts')
         .withIndex('by_user', (q) => q.eq('userId', session.userId))
+        // Old accounts leave before the limit, so they cannot push out one that is connected.
+        .filter((q) => q.neq(q.field('status'), 'disconnected'))
         .take(MAX_ACCOUNTS),
       ctx.db
         .query('areas')
@@ -87,9 +89,11 @@ export const context = query({
     return {
       userId: session.userId,
       expiresAt: session.expiresAt,
-      accounts: accounts
-        .filter((row) => row.status !== 'disconnected')
-        .map((row) => ({ id: row.accountId, email: row.email, name: row.displayName ?? null })),
+      accounts: accounts.map((row) => ({
+        id: row.accountId,
+        email: row.email,
+        name: row.displayName ?? null,
+      })),
       areas: areas
         .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99) || a.name.localeCompare(b.name))
         .map((row) => ({ id: String(row._id), name: row.name })),

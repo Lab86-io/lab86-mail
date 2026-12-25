@@ -38,6 +38,18 @@ const create = (t: TestConvex<typeof schema>, tokenHash: string, deviceId = 'pho
 const context = (t: TestConvex<typeof schema>, tokenHash: string) =>
   t.query(sessions.context, { internalSecret: SECRET, tokenHash });
 
+const account = (accountId: string, status: 'connected' | 'disconnected') => ({
+  userId: 'owner',
+  accountId,
+  email: `${accountId}@example.test`,
+  provider: 'google' as const,
+  grantId: accountId,
+  status,
+  scopes: [],
+  createdAt: NOW,
+  updatedAt: NOW,
+});
+
 describe('widget sessions', () => {
   test('a token finds its owner, the connected accounts, and the active Areas', async () => {
     const t = convexTest(schema, modules);
@@ -46,17 +58,7 @@ describe('widget sessions', () => {
         ['acct-a', 'connected'],
         ['acct-b', 'disconnected'],
       ] as const)
-        await ctx.db.insert('connectedAccounts', {
-          userId: 'owner',
-          accountId,
-          email: `${accountId}@example.test`,
-          provider: 'google',
-          grantId: accountId,
-          status,
-          scopes: [],
-          createdAt: NOW,
-          updatedAt: NOW,
-        });
+        await ctx.db.insert('connectedAccounts', account(accountId, status));
       for (const [name, status, userId] of [
         ['Kitchen', 'active', 'owner'],
         ['Old job', 'archived', 'owner'],
@@ -70,6 +72,17 @@ describe('widget sessions', () => {
     expect(found?.accounts).toEqual([{ id: 'acct-a', email: 'acct-a@example.test', name: null }]);
     expect(found?.areas.map((area) => area.name)).toEqual(['Kitchen']);
     expect(await context(t, 'hash-unknown')).toBeNull();
+  });
+
+  test('many old accounts do not push out the connected one', async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      for (let index = 0; index < 60; index += 1)
+        await ctx.db.insert('connectedAccounts', account(`old-${index}`, 'disconnected'));
+      await ctx.db.insert('connectedAccounts', account('current', 'connected'));
+    });
+    await create(t, 'hash-1');
+    expect((await context(t, 'hash-1'))?.accounts.map((row) => row.id)).toEqual(['current']);
   });
 
   test('a new token replaces the old one of the device only', async () => {
