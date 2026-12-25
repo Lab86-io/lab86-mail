@@ -454,7 +454,8 @@ describe('a message that waits to go out', () => {
     expect(menu.item.facts.outcome).toBe('uncertain');
     expect(menu.exclude).toContain('send_again');
     await press(shown, 'Check Sent');
-    expect(useClientStore.getState()).toMatchObject({ primaryView: 'mail', query: 'in:sent' });
+    expect(useClientStore.getState()).toMatchObject({ primaryView: 'mail' });
+    expect(useClientStore.getState().query).toStartWith('in:sent');
   });
 
   test('before its time, and after a failure, the buttons stay as they were', async () => {

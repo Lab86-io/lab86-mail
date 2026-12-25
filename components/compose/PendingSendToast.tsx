@@ -4,6 +4,7 @@ import { Ellipsis, Send, Undo2 } from 'lucide-react';
 import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { useClientStore } from '@/lib/client-state';
 import { failedSendSubject } from '@/lib/item-actions/subjects';
+import { QUICK_SEARCH_QUERIES } from '@/lib/mail/search/constants';
 import type { DurablePendingSend } from './PendingSendProvider';
 
 /** "Restore draft" opens the message again, and the user sends it from there. */
@@ -12,7 +13,7 @@ const TOAST_BUTTONS = ['send_again', 'discard', 'open_mail'] as const;
 /** The only place that says if the message went out. */
 function openSent() {
   const store = useClientStore.getState();
-  store.setQuery('in:sent');
+  store.setQuery(QUICK_SEARCH_QUERIES.sent);
   store.setSelectedThread(null);
   store.setPrimaryView('mail');
 }
