@@ -93,6 +93,9 @@ struct TodayLivePage: View {
                     alignment: .leading
                 )
             }
+            #if os(iOS)
+            AddInboxWidgetView(theme: environment.theme)
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Self.margin)
