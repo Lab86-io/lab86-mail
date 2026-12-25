@@ -4,8 +4,6 @@ import { useQuery as useHTTPQuery } from '@tanstack/react-query';
 import { useMutation as useConvexMutation, useQuery_experimental as useConvexQuery } from 'convex/react';
 import {
   CalendarClock,
-  Circle,
-  CircleCheck,
   Download,
   ExternalLink,
   FileArchive,
@@ -79,6 +77,7 @@ import { taskSourceColor } from '@/lib/shared/task-colors';
 import { normalizeUrl } from '@/lib/shared/url';
 import { cn } from '@/lib/utils';
 import { ProjectsLens } from './ProjectsLens';
+import { TaskActions } from './TaskActions';
 
 const boardsApi = api.boards;
 
@@ -717,33 +716,26 @@ function BoardView({
                             >
                               <CardFace card={card} fallbackTitle={item.name} />
                             </button>
-                            {/* Highest-frequency action surfaced on hover; the
-                                full action set still lives in the card panel. */}
-                            {canEdit && card ? (
-                              <button
-                                type="button"
-                                title={done ? 'Mark not done' : 'Mark done'}
-                                // KanbanCard opens from its wrapper's pointerup;
-                                // swallow it so the toggle doesn't also open.
-                                onPointerUp={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void updateCard({
-                                    cardId: cardRef(card.cardId),
-                                    completedAt: done ? null : Date.now(),
-                                  }).catch((err: any) =>
-                                    toast.error(err?.message || 'Could not update card'),
-                                  );
-                                }}
-                                className="absolute -right-1 -top-1 grid size-6 place-items-center rounded-md bg-[var(--color-bg-elevated)] text-[var(--color-text-faint)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity hover:text-[var(--color-accent)] focus-visible:opacity-100 group-hover:opacity-100"
+                            {/* The actions sit in the corner of the card. Their
+                                result, with Undo, is a line under it. */}
+                            {card ? (
+                              // KanbanCard opens from its wrapper's pointerup, and a
+                              // dialog of an action is a child of the card in React.
+                              // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the events of its own buttons
+                              <div
+                                onPointerUp={(event) => event.stopPropagation()}
+                                onKeyDown={(event) => event.stopPropagation()}
+                                className="empty:hidden"
                               >
-                                {done ? (
-                                  <CircleCheck className="size-4 text-[var(--color-accent)]" />
-                                ) : (
-                                  <Circle className="size-4" />
-                                )}
-                                <span className="sr-only">{done ? 'Mark not done' : 'Mark done'}</span>
-                              </button>
+                                <TaskActions
+                                  card={card}
+                                  canEdit={canEdit}
+                                  save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
+                                  onOpen={() => setOpenCardId(item.id)}
+                                  menuOnly={false}
+                                  barClassName="absolute -right-1.5 -top-1.5 rounded-[var(--radius-control)] bg-[var(--color-bg-elevated)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:mt-2 pointer-coarse:opacity-100 pointer-coarse:shadow-none"
+                                />
+                              </div>
                             ) : null}
                           </div>
                         </KanbanCard>
@@ -910,6 +902,8 @@ function ColumnMenu({
   );
 }
 
+const CHECKBOX_DOES = ['complete', 'reopen'] as const;
+
 // To-do list mode: same data, grouped by column as checkable rows.
 function ListView({
   board,
@@ -975,6 +969,15 @@ function ListView({
                     </span>
                   </button>
                   <CardMetaChips card={card} />
+                  <TaskActions
+                    card={card}
+                    canEdit={canEdit}
+                    save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
+                    onOpen={() => onOpenCard(card.cardId)}
+                    // The checkbox of the row does these.
+                    exclude={CHECKBOX_DOES}
+                    className="shrink-0 items-end"
+                  />
                 </li>
               ))}
               {!cards.length ? (
@@ -1155,10 +1158,9 @@ function CardFace({ card, fallbackTitle }: { card?: BoardCard; fallbackTitle: st
       card.assignees?.length);
   return (
     <div className="space-y-2">
-      {/* pr-5 leaves room for the hover "mark done" toggle at the top-right corner. */}
       <p
         className={cn(
-          'pr-5 text-[13.5px] font-semibold leading-snug text-[var(--color-text)]',
+          'text-[13.5px] font-semibold leading-snug text-[var(--color-text)]',
           done && 'text-[var(--color-text-faint)] line-through',
         )}
       >
@@ -1767,9 +1769,16 @@ function CardPanel({
                   }
                 }}
               >
-                {done ? 'Reopen' : 'Mark done'}
+                {done ? 'Mark not done' : 'Mark done'}
               </Button>
             ) : null}
+            <TaskActions
+              card={card}
+              canEdit={canEdit}
+              save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
+              // The button beside the menu does these.
+              exclude={CHECKBOX_DOES}
+            />
             {canEdit ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>

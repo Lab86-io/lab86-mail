@@ -1,0 +1,233 @@
+'use client';
+
+// The actions inside a menu or a card that a surface already has: a mail row,
+// the open mail, a person, a file. The menu closes on a choice, so the result
+// shows as a toast with its Undo.
+
+import {
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { toast } from 'sonner';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { useClientStore } from '@/lib/client-state';
+import type { ItemAction, ItemActionId, ItemSubject } from '@/lib/item-actions/contract';
+import type { ItemActionDeps, ItemOutcome } from '@/lib/item-actions/run';
+import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
+import { ItemMenuEntries, menuGroups } from './ItemActionBar';
+import { ItemDialogHost } from './ItemDialogs';
+import { type ItemActionHandlers, useItemActions } from './useItemActions';
+
+type Notify = Pick<typeof toast, 'success' | 'error' | 'loading'>;
+
+export interface ItemMenuOptions {
+  item: ItemSubject;
+  /** When the menu opened: "Remind me tomorrow" counts from here. */
+  now?: number;
+  timezone?: string;
+  /** What the surface already shows another way. */
+  exclude?: readonly ItemActionId[];
+  handlers?: ItemActionHandlers;
+  deps?: ItemActionDeps;
+  /** The list reads its data again: after a change, a failure, and an Undo. */
+  onChanged?: () => void;
+  /** After a change: the reader closes the mail that left the inbox. */
+  onDone?: (action: ItemAction) => void;
+  notify?: Notify;
+}
+
+function openWork(workId: string) {
+  const store = useClientStore.getState();
+  store.setPrimaryView('albatrosses');
+  store.setSelectedWorkId(workId);
+}
+
+/** The item actions, with each result told in a toast. */
+export function useToldItemActions({
+  item,
+  now,
+  timezone,
+  exclude,
+  handlers,
+  deps,
+  onChanged,
+  onDone,
+  notify = toast,
+}: ItemMenuOptions) {
+  const id = useId();
+  const settled = useRef(false);
+  const [mountedAt] = useState(() => Date.now());
+  const at = now ?? mountedAt;
+  const clock = useMemo(() => ({ now: at, timezone }), [at, timezone]);
+
+  const tell = useCallback(
+    (action: ItemAction, outcome: ItemOutcome) => {
+      settled.current = true;
+      const { undo, workId } = outcome;
+      notify.success(outcome.word, {
+        id,
+        duration: UNDO_WINDOW_MS,
+        action: undo
+          ? {
+              label: 'Undo',
+              onClick: () =>
+                void undo().then(
+                  () => {
+                    notify.success('Undone', { id: `${id}:undo` });
+                    onChanged?.();
+                  },
+                  (error: unknown) =>
+                    notify.error(
+                      error instanceof Error ? error.message : 'Couldn’t undo it. Try again in Activity.',
+                    ),
+                ),
+            }
+          : workId
+            ? { label: 'Open work', onClick: () => openWork(workId) }
+            : undefined,
+      });
+      onChanged?.();
+      onDone?.(action);
+    },
+    [id, notify, onChanged, onDone],
+  );
+  const fail = useCallback(
+    (_action: ItemAction, text: string) => {
+      settled.current = true;
+      notify.error(text, { id });
+      onChanged?.();
+    },
+    [id, notify, onChanged],
+  );
+  const state = useItemActions({ item, clock, handlers, deps, exclude, onDone: tell, onFailed: fail });
+  const { status } = state;
+  useEffect(() => {
+    if (status.type === 'working') notify.loading('Starting…', { id });
+    // The word shows at once. The answer of the server adds Undo, or says why not.
+    else if (status.type === 'done' && !settled.current) notify.success(status.word, { id });
+  }, [status, id, notify]);
+  const { run: start } = state;
+  const run = useCallback<typeof start>(
+    (action, option) => {
+      settled.current = false;
+      start(action, option);
+    },
+    [start],
+  );
+  return { ...state, run };
+}
+
+function Host({
+  state,
+  options,
+}: {
+  state: ReturnType<typeof useToldItemActions>;
+  options: ItemMenuOptions;
+}) {
+  return (
+    <ItemDialogHost
+      request={state.asking ? { item: options.item, action: state.asking } : null}
+      timezone={options.timezone}
+      onConfirm={(request, instruction) => state.confirm(request.action, instruction)}
+      onClose={state.closeDialog}
+    />
+  );
+}
+
+function LoadedMenu({
+  align,
+  className,
+  children,
+  options,
+}: {
+  align: 'start' | 'end';
+  className?: string;
+  children?: ReactNode;
+  options: ItemMenuOptions;
+}) {
+  const state = useToldItemActions(options);
+  const groups = menuGroups(state.actions);
+  return (
+    <>
+      <DropdownMenuContent align={align} className={className} onClick={(event) => event.stopPropagation()}>
+        <ItemMenuEntries groups={groups} onRun={state.run} />
+        {groups.length && children ? <DropdownMenuSeparator /> : null}
+        {children}
+      </DropdownMenuContent>
+      <Host state={state} options={options} />
+    </>
+  );
+}
+
+/**
+ * The menu of a row. A list can have hundreds of rows, so a row works out its
+ * actions only after its menu opened for the first time.
+ */
+export function ItemMenu({
+  trigger,
+  align = 'end',
+  className,
+  children,
+  defaultOpen = false,
+  ...options
+}: ItemMenuOptions & {
+  trigger: ReactElement;
+  align?: 'start' | 'end';
+  className?: string;
+  /** The other choices of this surface, below the item actions. */
+  children?: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [openedAt, setOpenedAt] = useState(() => (defaultOpen ? Date.now() : 0));
+  return (
+    <DropdownMenu
+      open={open}
+      onOpenChange={(value) => {
+        if (value) setOpenedAt(Date.now());
+        setOpen(value);
+      }}
+    >
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      {openedAt ? (
+        <LoadedMenu align={align} className={className} options={{ now: openedAt, ...options }}>
+          {children}
+        </LoadedMenu>
+      ) : null}
+    </DropdownMenu>
+  );
+}
+
+/** The actions as the lines of a card, such as the card of a person. */
+export function ItemActionList({ itemClassName, ...options }: ItemMenuOptions & { itemClassName: string }) {
+  const state = useToldItemActions(options);
+  return (
+    <>
+      {menuGroups(state.actions)
+        .flat()
+        .map((entry) => (
+          <button
+            key={entry.key}
+            type="button"
+            data-item-action={entry.key}
+            onClick={() => state.run(entry.action, entry.option)}
+            className={itemClassName}
+          >
+            {entry.label}
+          </button>
+        ))}
+      <Host state={state} options={options} />
+    </>
+  );
+}
