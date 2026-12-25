@@ -322,6 +322,13 @@ export function mobileOpenAPIV1() {
                       description:
                         'Set to the displayed updatedAt when preparing a new item from Home. Stale or linked items return 409.',
                     },
+                    instruction: {
+                      type: 'string',
+                      minLength: 1,
+                      maxLength: 600,
+                      description:
+                        'What the user asks Albatross to do with the item. The safety rules of the run stay the same.',
+                    },
                   },
                 },
               },
