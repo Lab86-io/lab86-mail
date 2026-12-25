@@ -146,7 +146,7 @@ struct LaterShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            RuledSectionHeader(title: "Later", hint: "Sleeps until its date.")
+            RuledSectionHeader(title: "Later")
                 .padding(.horizontal, 20)
 
             if useVerticalLayout {

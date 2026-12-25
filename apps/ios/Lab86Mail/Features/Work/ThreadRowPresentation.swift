@@ -32,14 +32,6 @@ enum ThreadListSection: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    var hint: String {
-        switch self {
-        case .needsYou: "Albatross cannot move these without you."
-        case .inProgress: "Albatross works on these now."
-        case .open: "Nothing waits on you here."
-        }
-    }
-
     /// Whether the section rule carries the accent.
     var asksForYou: Bool { self == .needsYou }
 }

@@ -130,7 +130,7 @@ struct MailboxesSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mailbox.displayName?.nilIfEmpty ?? mailbox.email).font(.headline)
-                    Text("\(mailbox.email) · \(mailbox.provider.capitalized)")
+                    Text("\(mailbox.email), \(mailbox.provider.capitalized)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -333,10 +333,10 @@ struct MailboxesSettingsView: View {
         if mailbox.status != "connected" { return "Disconnected" }
         if mailbox.syncStatus == "error" { return mailbox.syncError ?? "Sync error" }
         if mailbox.corpusReady {
-            return mailbox.messagesSynced.map { "Indexed · \($0.formatted()) messages" } ?? "Indexed"
+            return mailbox.messagesSynced.map { "Indexed, \($0.formatted()) messages" } ?? "Indexed"
         }
         if mailbox.syncStatus == "backfilling" || mailbox.syncStatus == "syncing" {
-            return mailbox.messagesSynced.map { "Indexing · \($0.formatted()) so far" } ?? "Indexing…"
+            return mailbox.messagesSynced.map { "Indexing, \($0.formatted()) so far" } ?? "Indexing…"
         }
         return "Waiting for first sync"
     }

@@ -178,7 +178,6 @@ struct WorkView: View {
                 ForEach(openSections, id: \.section) { group in
                     threadSection(
                         group.section.label,
-                        hint: group.section.hint,
                         accent: group.section.asksForYou,
                         rows: group.rows,
                         showsSelection: showsSelection
@@ -190,7 +189,6 @@ struct WorkView: View {
                 if showsClosed, !closedRows.isEmpty {
                     threadSection(
                         WorkViewCopy.finished,
-                        hint: WorkViewCopy.finishedHint,
                         accent: false,
                         rows: closedRows,
                         showsSelection: showsSelection
@@ -382,7 +380,6 @@ struct WorkView: View {
     /// Needs-you carries the accent; everything else is a hairline.
     private func threadSection(
         _ label: String,
-        hint: String,
         accent: Bool,
         rows: [ThreadListRow],
         showsSelection: Bool
@@ -392,7 +389,7 @@ struct WorkView: View {
                 threadRow(row, showsSelection: showsSelection)
             }
         } header: {
-            RuledSectionHeader(title: label, hint: hint, accent: accent)
+            RuledSectionHeader(title: label, accent: accent)
         }
     }
 
@@ -514,7 +511,7 @@ struct WorkView: View {
                 .listRowBackground(environment.theme.subtleColor)
             }
         } header: {
-            RuledSectionHeader(title: "Areas", hint: "The parts of life these belong to.")
+            RuledSectionHeader(title: "Areas")
         }
     }
 
@@ -646,7 +643,6 @@ struct WorkView: View {
 /// The words of the list that are not a row's.
 enum WorkViewCopy {
     static let finished = "Finished"
-    static let finishedHint = "These reached the outcome you wanted, or you put them down."
     static let markRead = "Mark as read"
     static let markUnread = "Mark as unread"
     static let archiveTitle = "Archive this Albatross?"

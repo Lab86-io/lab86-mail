@@ -177,7 +177,7 @@ struct ConnectedSourceConnection: Identifiable, Equatable {
         for part in [workspaceName, accountEmail].compactMap({ $0 }) where !parts.contains(part) {
             parts.append(part)
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     /// "Disconnect Slack (Acme)?": the workspace tells two Slack rows apart.
@@ -194,7 +194,7 @@ struct ConnectedSourceConnection: Identifiable, Equatable {
             pieces.append("synced \(date.formatted(.relative(presentation: .named)))")
         }
         if let itemCount { pieces.append("\(itemCount.formatted()) items") }
-        return pieces.joined(separator: " · ")
+        return pieces.joined(separator: ", ")
     }
 
     /// The quiet note under a working connection whose last sync had a problem.

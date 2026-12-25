@@ -311,7 +311,7 @@ struct UnsupportedQuestionCard: View {
             if question.isAnswered {
                 Text(Self.skipped)
                     .font(.footnote)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             } else {
                 HStack {
                     Spacer(minLength: 0)

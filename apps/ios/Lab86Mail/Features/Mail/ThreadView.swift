@@ -422,7 +422,7 @@ struct ThreadView: View {
                 Spacer()
                 Text(answer.source.rawValue)
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { summaryExpanded.toggle() }
                 } label: {

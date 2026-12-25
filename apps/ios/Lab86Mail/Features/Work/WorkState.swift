@@ -229,19 +229,6 @@ enum WorkState: String, CaseIterable, Sendable {
         }
     }
 
-    var hint: String {
-        switch self {
-        case .needsYou: "Albatross cannot move these without you."
-        case .inProgress: "Albatross is working on these."
-        case .waiting: "These depend on somebody or something else."
-        case .unresolved: "You put these down, but Albatross never got an answer."
-        case .paused: "You stopped these on purpose."
-        case .done: "These reached the outcome you wanted."
-        case .released: "You decided these no longer deserved your attention."
-        case .archived: "Hidden from the list."
-        }
-    }
-
     /// Whether the section rule carries the accent. Only what is asking for the
     /// user earns it.
     var asksForYou: Bool { self == .needsYou || self == .unresolved }

@@ -143,7 +143,9 @@ struct MailPresentationTests {
         #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .mail, hasNestedDestination: false))
         #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .chat, hasNestedDestination: false))
         #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .files, hasNestedDestination: false))
-        for tab: PrimaryTab in [.today, .tasks, .calendar, .work] {
+        // Calendar has its own plus in the bar.
+        #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .calendar, hasNestedDestination: false))
+        for tab: PrimaryTab in [.today, .tasks, .work] {
             #expect(GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: tab, hasNestedDestination: false))
             #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: tab, hasNestedDestination: true))
         }

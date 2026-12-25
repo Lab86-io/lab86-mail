@@ -104,7 +104,7 @@ struct QuickSteerForm: View {
                         if let at = row.live?.lastActivityAt {
                             Text(at.formatted(date: .omitted, time: .shortened))
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                         }
                         Text(preview)
                             .font(.caption)

@@ -110,7 +110,7 @@ struct NoteReceiptView: View {
             if receipt.offersSendAgain, let onSendAgain {
                 Text("·")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                 Button(NoteReceiptPresentation.sendAgain, action: onSendAgain)
                     .buttonStyle(.borderless)
                     .font(.caption2.weight(.medium))

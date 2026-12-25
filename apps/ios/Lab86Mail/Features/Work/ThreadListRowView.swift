@@ -63,7 +63,7 @@ struct ThreadListRowView: View {
             if let time {
                 Text(time)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .fixedSize()
             }
         }
@@ -94,7 +94,7 @@ struct ThreadListRowView: View {
                 if let area {
                     Text(area)
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if hasDraft {
