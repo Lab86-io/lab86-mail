@@ -590,7 +590,7 @@ struct MailView: View {
         }
         Section {
             Button(thread.unread ? "Mark as read" : "Mark as unread") { toggleRead(thread) }
-            Button(thread.starred ? "Remove the star" : "Add a star") {
+            Button(thread.starred ? ItemWords.removeStar : ItemWords.addStar) {
                 Task { await environment.store.setStarred(!thread.starred, thread: thread) }
             }
             Button("Watch for reply") {
@@ -1529,7 +1529,7 @@ private struct MailSnoozedRow: View {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.senderDisplayName)
-                        .font(environment.theme.displayType.displayFont(size: 16, weight: .regular))
+                        .font(.body)
                         .lineLimit(1)
                     if showsAccount, let email = row.accountEmail {
                         Text(email)
@@ -1559,6 +1559,7 @@ private struct MailSnoozedRow: View {
                     .multilineTextAlignment(.trailing)
                 Button("Unsnooze", action: onUnsnooze)
                     .buttonStyle(.bordered)
+                    .actionShape()
                     .controlSize(.small)
             }
         }

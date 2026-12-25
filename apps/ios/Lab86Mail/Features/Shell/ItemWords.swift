@@ -6,6 +6,8 @@ enum ItemWords {
     static let archive = "Archive"
     static let delete = "Delete"
     static let done = "Done"
+    static let addStar = "Add a star"
+    static let removeStar = "Remove the star"
     static let copyCode = "Copy code"
     static let makeTask = "Make a task"
     static let openMail = "Open mail"

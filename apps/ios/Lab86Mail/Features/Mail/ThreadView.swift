@@ -492,7 +492,7 @@ struct ThreadView: View {
                         else { await environment.store.markUnread(summary) }
                     }
                 }
-                Button(summary.starred ? "Unstar" : "Star", systemImage: summary.starred ? "star.slash" : "star") {
+                Button(summary.starred ? ItemWords.removeStar : ItemWords.addStar) {
                     Task { await environment.store.setStarred(!summary.starred, thread: summary) }
                 }
                 Button(ItemWords.delete, systemImage: "trash", role: .destructive) {

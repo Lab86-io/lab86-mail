@@ -185,7 +185,7 @@ struct AssistantDraftArtifactContent: View {
         case .pending:
             return "Sending"
         case .scheduled(let sendAt):
-            return "Scheduled · \(sendAt.formatted(date: .abbreviated, time: .shortened))"
+            return "Scheduled for \(sendAt.formatted(date: .abbreviated, time: .shortened))"
         case .sent:
             return "Sent"
         case .unconfirmed:
@@ -199,7 +199,7 @@ struct AssistantDraftArtifactContent: View {
         switch store.saveState(for: key) {
         case .saving: return "Saving…"
         case .saved: return "Saved"
-        case .failed: return "Couldn’t save · kept here"
+        case .failed: return "Not saved yet. Your text is here."
         case .idle: return record.isEdited ? "Edited" : "Draft"
         }
     }
