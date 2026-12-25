@@ -11,9 +11,6 @@ import {
   endOfYear,
   format,
   isSameDay,
-  isSameMonth,
-  isSameWeek,
-  isSameYear,
   isValid,
   parseISO,
   startOfDay,
@@ -71,19 +68,6 @@ export function navigateDate(date: Date, view: TCalendarView, direction: 'previo
   };
 
   return operations[view](date, 1);
-}
-
-export function getEventsCount(events: IEvent[], date: Date, view: TCalendarView): number {
-  const compareFns: Record<TCalendarView, (d1: Date, d2: Date) => boolean> = {
-    day: isSameDay,
-    week: isSameWeek,
-    month: isSameMonth,
-    year: isSameYear,
-    agenda: isSameMonth,
-  };
-
-  const compareFn = compareFns[view];
-  return events.filter((event) => compareFn(parseISO(event.startDate), date)).length;
 }
 
 export function groupEvents(dayEvents: IEvent[]): IEvent[][] {

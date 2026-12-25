@@ -1,12 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   anyAccountSyncing,
   type CalendarSyncError,
   type CalendarSyncStateView,
   oldestSyncedAt,
-  syncStatusLine,
 } from './sync-copy';
 
 // The client side of `POST /api/calendar/resync`. One hook owns three
@@ -151,7 +150,6 @@ export interface UseCalendarResyncInput {
 
 export interface UseCalendarResync {
   // The header sentence.
-  line: string;
   // True while a kicked or server-started sync runs. Drives the sync status.
   active: boolean;
   // True while a request is in flight.
@@ -286,12 +284,7 @@ export function useCalendarResync({
   const failedStale = error?.kind === 'failed' && active;
   const shownError = failedStale ? null : error;
 
-  const line = useMemo(
-    () => syncStatusLine({ lastSyncedAt, nowMs, syncing: active, error: shownError }),
-    [lastSyncedAt, nowMs, active, shownError],
-  );
-
   const resync = useCallback((reason: 'pull' | 'manual_http') => post(reason), [post]);
 
-  return { line, active, busy, error: shownError, lastSyncedAt, resync };
+  return { active, busy, error: shownError, lastSyncedAt, resync };
 }

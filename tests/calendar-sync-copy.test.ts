@@ -1,79 +1,53 @@
 import { describe, expect, test } from 'bun:test';
 import {
   anyAccountSyncing,
+  calendarProblemLine,
   isPendingEventRow,
   oldestSyncedAt,
   retryLine,
   SYNC_FAILED_LINE,
   syncedAtByAccount,
-  syncedLine,
-  syncStatusLine,
 } from '../lib/calendar/sync-copy';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 
-describe('syncedLine', () => {
-  test('reads "Not synced yet" without a completed sync', () => {
-    expect(syncedLine(null, NOW)).toBe('Not synced yet');
-    expect(syncedLine(undefined, NOW)).toBe('Not synced yet');
-    expect(syncedLine(0, NOW)).toBe('Not synced yet');
-  });
-
-  test('reads "just now" under one minute and counts minutes, hours, days', () => {
-    expect(syncedLine(NOW - 20_000, NOW)).toBe('Synced just now');
-    expect(syncedLine(NOW - MIN, NOW)).toBe('Synced 1 minute ago');
-    expect(syncedLine(NOW - 4 * MIN, NOW)).toBe('Synced 4 minutes ago');
-    expect(syncedLine(NOW - 90 * MIN, NOW)).toBe('Synced 1 hour ago');
-    expect(syncedLine(NOW - 5 * 60 * MIN, NOW)).toBe('Synced 5 hours ago');
-    expect(syncedLine(NOW - 26 * 60 * MIN, NOW)).toBe('Synced 1 day ago');
-    expect(syncedLine(NOW - 3 * 24 * 60 * MIN, NOW)).toBe('Synced 3 days ago');
-  });
-
-  test('a future timestamp reads as just now', () => {
-    expect(syncedLine(NOW + 5_000, NOW)).toBe('Synced just now');
-  });
-});
-
 describe('retryLine', () => {
   test('counts minutes, then seconds', () => {
-    expect(retryLine(NOW + 3 * MIN, NOW)).toBe('Too many syncs. Try again in 3 minutes.');
-    expect(retryLine(NOW + MIN, NOW)).toBe('Too many syncs. Try again in 1 minute.');
-    expect(retryLine(NOW + 30_000, NOW)).toBe('Too many syncs. Try again in 30 seconds.');
-    expect(retryLine(NOW, NOW)).toBe('Too many syncs. Try again in 1 second.');
+    expect(retryLine(NOW + 3 * MIN, NOW)).toBe('Too many tries. Try again in 3 minutes.');
+    expect(retryLine(NOW + MIN, NOW)).toBe('Too many tries. Try again in 1 minute.');
+    expect(retryLine(NOW + 30_000, NOW)).toBe('Too many tries. Try again in 30 seconds.');
+    expect(retryLine(NOW, NOW)).toBe('Too many tries. Try again in 1 second.');
   });
 });
 
-describe('syncStatusLine', () => {
-  test('error wins, then the active sync, then the age', () => {
-    expect(
-      syncStatusLine({ lastSyncedAt: NOW - MIN, nowMs: NOW, syncing: true, error: { kind: 'failed' } }),
-    ).toBe(SYNC_FAILED_LINE);
-    expect(
-      syncStatusLine({
-        lastSyncedAt: NOW - MIN,
-        nowMs: NOW,
-        syncing: true,
-        error: { kind: 'limited', retryAt: NOW + 2 * MIN },
-      }),
-    ).toBe('Too many syncs. Try again in 2 minutes.');
-    expect(syncStatusLine({ lastSyncedAt: NOW - MIN, nowMs: NOW, syncing: true, error: null })).toBe(
-      'Syncing',
-    );
-    expect(syncStatusLine({ lastSyncedAt: NOW - 4 * MIN, nowMs: NOW, syncing: false, error: null })).toBe(
-      'Synced 4 minutes ago',
+describe('calendarProblemLine', () => {
+  const healthy = { lastSyncedAt: NOW - 4 * MIN, nowMs: NOW, error: null };
+
+  test('a healthy or a new calendar has no sentence', () => {
+    expect(calendarProblemLine(healthy)).toBeNull();
+    expect(calendarProblemLine({ ...healthy, lastSyncedAt: null })).toBeNull();
+    expect(calendarProblemLine({ ...healthy, lastSyncedAt: NOW - 23 * 60 * MIN })).toBeNull();
+  });
+
+  test('a failure and a limit say what to do', () => {
+    expect(calendarProblemLine({ ...healthy, error: { kind: 'failed' } })).toBe(SYNC_FAILED_LINE);
+    expect(calendarProblemLine({ ...healthy, error: { kind: 'limited', retryAt: NOW + 2 * MIN } })).toBe(
+      'Too many tries. Try again in 2 minutes.',
     );
   });
 
-  test('an expired rate limit falls through to the age', () => {
-    expect(
-      syncStatusLine({
-        lastSyncedAt: NOW - 4 * MIN,
-        nowMs: NOW,
-        syncing: false,
-        error: { kind: 'limited', retryAt: NOW - 1 },
-      }),
-    ).toBe('Synced 4 minutes ago');
+  test('an expired limit is not a problem any more', () => {
+    expect(calendarProblemLine({ ...healthy, error: { kind: 'limited', retryAt: NOW - 1 } })).toBeNull();
+  });
+
+  test('a calendar with no update for a day says for how long', () => {
+    expect(calendarProblemLine({ ...healthy, lastSyncedAt: NOW - 26 * 60 * MIN })).toBe(
+      'No update for 1 day. Try again.',
+    );
+    expect(calendarProblemLine({ ...healthy, lastSyncedAt: NOW - 3 * 24 * 60 * MIN })).toBe(
+      'No update for 3 days. Try again.',
+    );
   });
 });
 

@@ -13,7 +13,6 @@ import { SyncStatus } from '@/components/calendar/SyncStatus';
 import { usePullToResync } from '@/components/calendar/usePullToResync';
 import { CalendarNeedsYouProvider } from '@/components/needs-you/CalendarNeedsYou';
 import { Button } from '@/components/ui/button';
-import { CalendarDaysIcon } from '@/components/ui/calendar-days';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
@@ -216,7 +215,7 @@ export function CalendarSurface() {
         const account = event.accountId || defaultCalendar?.accountId;
         const calendarId = event.calendarId || defaultCalendar?.providerCalendarId;
         if (!account || !calendarId) {
-          toast.error('No writable calendar is synced yet.');
+          toast.error('Connect a calendar that you can edit first.');
           throw new Error('No writable calendar');
         }
         try {
@@ -309,16 +308,13 @@ export function CalendarSurface() {
         <SurfaceHeader status={syncStatus} />
         <div className="grid flex-1 place-items-center px-6">
           <div className="flex max-w-md flex-col items-center gap-3 text-center">
-            <span className="grid size-12 place-items-center rounded-ui border border-[var(--color-border)] bg-[var(--color-bg-elevated)] text-[var(--color-text-muted)] shadow-[var(--shadow-soft)]">
-              <CalendarDaysIcon size={22} />
-            </span>
             <p className="font-display text-[16px] font-semibold text-[var(--color-text)]">
-              {unauthorized.length ? CALENDAR_ACCESS_TITLE : 'No calendars synced yet'}
+              {unauthorized.length ? CALENDAR_ACCESS_TITLE : 'No calendars yet'}
             </p>
             <p className="text-[13px] leading-relaxed text-[var(--color-text-muted)]">
               {unauthorized.length
                 ? CALENDAR_ACCESS_BODY
-                : 'Connect an account in Settings, or wait a moment while the first sync completes.'}
+                : 'Connect an account in Settings. A new account can take a moment.'}
             </p>
             {unauthorized.length ? (
               <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -349,8 +345,7 @@ export function CalendarSurface() {
               className="inline-flex items-center gap-1 rounded-ui border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-0.5 text-[11.5px] text-[var(--color-text)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               title={state.error || 'Reconnect the account and select calendar access'}
             >
-              {state.email || state.accountId.slice(0, 8)}
-              <span className="text-[var(--color-accent)]">· reconnect</span>
+              Reconnect {state.email || state.accountId.slice(0, 8)}
             </a>
           ))}
         </div>
@@ -368,8 +363,14 @@ export function CalendarSurface() {
           <CalendarNeedsYouProvider>
             <CalendarSearchSelection />
             <DndProvider>
-              <CalendarHeader />
-              <CalendarColorBar calendars={calendars} colorByCalendar={colorByCalendar} status={syncStatus} />
+              <CalendarHeader
+                controls={
+                  <>
+                    <CalendarList calendars={calendars} colorByCalendar={colorByCalendar} />
+                    {syncStatus}
+                  </>
+                }
+              />
               {/* Pull on touch: the body offsets with resistance and springs
                 back. A pull past the threshold posts a resync. */}
               <div
@@ -388,24 +389,24 @@ export function CalendarSurface() {
   );
 }
 
-// The calendar row exposes names as space allows and keeps sync at its trailing edge.
-export function CalendarColorBar({
+/** The calendars and their colours, one step away: the event itself names its calendar. */
+function CalendarList({
   calendars,
   colorByCalendar,
-  status,
 }: {
   calendars: any[];
   colorByCalendar: Map<string, string>;
-  status?: ReactNode;
 }) {
   const setCalendarColor = useConvexMutation(api.calendarData.setCalendarColor);
   const visible = calendars.filter((cal) => !cal.hidden);
   return (
-    <div
-      data-calendar-color-bar
-      className="flex min-w-0 items-center gap-2 border-b border-[var(--color-border)] px-2 py-1"
-    >
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm" className="text-[12px] font-normal">
+          Calendars
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex max-h-[60vh] w-64 flex-col overflow-y-auto p-1.5">
         {visible.map((cal) => {
           const current = colorByCalendar.get(cal.providerCalendarId);
           return (
@@ -414,7 +415,7 @@ export function CalendarColorBar({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="min-w-0 max-w-full justify-start px-2 text-[11.5px] font-normal"
+                  className="w-full min-w-0 justify-start px-2 text-[12.5px] font-normal"
                   aria-label={`Change colour for ${cal.name}`}
                 >
                   <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: current }} />
@@ -444,9 +445,8 @@ export function CalendarColorBar({
             </Popover>
           );
         })}
-      </div>
-      <div className="shrink-0">{status}</div>
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
