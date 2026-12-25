@@ -78,7 +78,14 @@ import { taskSourceColor } from '@/lib/shared/task-colors';
 import { normalizeUrl } from '@/lib/shared/url';
 import { cn } from '@/lib/utils';
 import { ProjectsLens } from './ProjectsLens';
-import { type MoveTask, type SaveTask, TaskActions, toggleTask } from './TaskActions';
+import {
+  type MoveTask,
+  type SaveTask,
+  TaskActions,
+  toggleTask,
+  toLocalInputValue,
+  useDueField,
+} from './TaskActions';
 
 const boardsApi = api.boards;
 
@@ -1600,10 +1607,7 @@ function CardPanel({
   const [priority, setPriority] = useState<string>(card.priority || '');
   const [weight, setWeight] = useState(card.weight !== undefined ? String(card.weight) : '');
   const [assignees, setAssignees] = useState<string[]>(card.assignees || []);
-  const [due, setDue] = useState(card.dueAt ? toLocalInputValue(card.dueAt) : '');
-  // "Move to tomorrow" in the menu, and its Undo, change the day of the card.
-  // The field follows, so Save does not write the old day back.
-  useEffect(() => setDue(card.dueAt ? toLocalInputValue(card.dueAt) : ''), [card.dueAt]);
+  const [due, setDue] = useDueField(card.dueAt);
   const [commentDraft, setCommentDraft] = useState('');
   const [descriptionMode, setDescriptionMode] = useState<MarkdownMode>('write');
   const [commentMode, setCommentMode] = useState<MarkdownMode>('write');
@@ -2536,12 +2540,6 @@ function NameDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-function toLocalInputValue(epoch: number): string {
-  const date = new Date(epoch);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 // Current time as an ISO 8601 string carrying the user's local UTC offset, so

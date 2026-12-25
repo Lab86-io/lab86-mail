@@ -18,7 +18,14 @@ import { homeActionSubject } from '../components/needs-you/HomeActions';
 import { ledgerHandlers } from '../components/needs-you/ObligationActions';
 import { scheduleSubject, TodaySchedule } from '../components/needs-you/TodaySchedule';
 import { factSubject, WorthKnowing } from '../components/needs-you/WorthKnowing';
-import { TaskActions, taskHandlers, taskSubject, toggleTask } from '../components/tasks/TaskActions';
+import {
+  TaskActions,
+  taskHandlers,
+  taskSubject,
+  toggleTask,
+  toLocalInputValue,
+  useDueField,
+} from '../components/tasks/TaskActions';
 import { DropdownMenu, DropdownMenuContent } from '../components/ui/dropdown-menu';
 import { useClientStore } from '../lib/client-state';
 import { itemActions } from '../lib/item-actions/rules';
@@ -308,6 +315,24 @@ describe('what each surface gives', () => {
 
 describe('a task', () => {
   const card = { cardId: 'card_1', title: 'Send the August numbers', dueAt: SAMPLE_NOW };
+
+  test('the due field of the open card follows a move from the menu, and keeps what the user types', async () => {
+    function Field({ dueAt }: { dueAt?: number }) {
+      const [due, setDue] = useDueField(dueAt);
+      return <input value={due} onChange={(event) => setDue(event.target.value)} />;
+    }
+    const renderer = await render(<Field dueAt={SAMPLE_NOW} />);
+    const field = () => renderer.root.findByType('input').props;
+    expect(field().value).toBe(toLocalInputValue(SAMPLE_NOW));
+    await act(async () => field().onChange({ target: { value: '2026-11-02T09:00' } }));
+    await act(async () => renderer.update(<Field dueAt={SAMPLE_NOW} />));
+    expect(field().value).toBe('2026-11-02T09:00');
+    const tomorrow = SAMPLE_NOW + 24 * 60 * 60_000;
+    await act(async () => renderer.update(<Field dueAt={tomorrow} />));
+    expect(field().value).toBe(toLocalInputValue(tomorrow));
+    await act(async () => renderer.update(<Field />));
+    expect(field().value).toBe('');
+  });
 
   test('done, not done, and a new day keep the old value for Undo', async () => {
     const saves: unknown[] = [];

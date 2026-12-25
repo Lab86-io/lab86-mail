@@ -5,7 +5,7 @@
 // everywhere, and Undo puts the old value back through the same mutation. A
 // finished card moves to another column, so its Undo is in a toast.
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   type ItemMenuOptions,
@@ -26,6 +26,26 @@ export interface TaskCard {
   completedAt?: number;
   columnId?: string;
   order?: number;
+}
+
+/** A time as the value of a date and time field, in the zone of the browser. */
+export function toLocalInputValue(epoch: number): string {
+  const date = new Date(epoch);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * The due field of the open card. "Move to tomorrow" in the menu, and its Undo,
+ * change the day of the card while the card is open. The field follows, so Save
+ * does not write the old day back.
+ */
+export function useDueField(dueAt?: number) {
+  const value = dueAt ? toLocalInputValue(dueAt) : '';
+  const field = useState(value);
+  const [, setDue] = field;
+  useEffect(() => setDue(value), [value, setDue]);
+  return field;
 }
 
 /** Puts the card between these two places of a column. */
