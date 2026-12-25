@@ -565,15 +565,23 @@ export const myDayEvents = query({
       // One meeting can sit in two accounts under the same provider id.
       id: `${row.accountId}:${row.providerEventId}`,
       accountId: row.accountId,
+      calendarId: row.providerCalendarId,
       title: row.title,
       startAt: row.startAt,
       endAt: row.endAt,
       ...(row.allDay ? { allDay: true } : {}),
       ...(row.location ? { location: row.location } : {}),
       ...(row.status ? { status: row.status } : {}),
+      ...joinLink(row.conferencing),
     }));
   },
 });
+
+/** The link of the call, for Join on the schedule. Only https: a calendar can hold any text. */
+function joinLink(conferencing: any): { joinUrl?: string } {
+  const url = conferencing?.details?.url || conferencing?.details?.meetingUrl || conferencing?.url;
+  return typeof url === 'string' && /^https:\/\//i.test(url) ? { joinUrl: url } : {};
+}
 
 // The same window read as listEvents, plus a `truncated` flag when the cap cut
 // rows off. Tools use it so that a partial list is never shown as complete.

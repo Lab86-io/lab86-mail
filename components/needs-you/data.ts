@@ -96,16 +96,18 @@ export function postObligationReply(
 
 /**
  * "Start in Albatross": with a `workId`, the item goes into that thread and a
- * run starts; without one, a new Albatross starts from the item.
+ * run starts; without one, a new Albatross starts from the item. The
+ * instruction is what the user asked for in "Ask Albatross to handle it".
  */
 export function postObligationAlbatross(
   id: string,
   fetcher: Fetch = fetch,
   homeVersion?: number,
+  instruction?: string,
 ): Promise<ObligationAlbatrossResponse> {
   return post(
     `${obligationPath(id)}/albatross`,
-    { homeVersion },
+    { homeVersion, ...(instruction ? { instruction } : {}) },
     'Could not start this in Albatross.',
     fetcher,
   );

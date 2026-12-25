@@ -2,45 +2,38 @@
 
 // The Needs you strip in the mail reader (docs/research/needs-you-web-2-design-2026-11-02.md).
 // A thread with an open item shows one strip under the title bar: what the
-// user owes, why, and Draft reply, Done, Later. The items come from the one
-// snapshot subscription; no query runs for the thread.
+// user owes, why, the best action, and a menu with the rest. The items come
+// from the one snapshot subscription; no query runs for the thread.
 
 import { useCallback, useMemo } from 'react';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { useClientStore } from '@/lib/client-state';
+import type { ItemActionDeps } from '@/lib/item-actions/run';
 import type { ObligationView } from '@/lib/obligations/contract';
-import { type LaterOption, laterOptions } from '@/lib/obligations/groups';
-import { canSendReply } from '@/lib/obligations/labels';
 import { mailThreadKey, obligationsByThread, threadStripWords } from '@/lib/obligations/surfaces';
 import { cn } from '@/lib/utils';
 import { requestNeedsYouItem, useNeedsYouSnapshot } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
 import { ObligationLead } from './NeedsYouRow';
+import { ObligationActions } from './ObligationActions';
 import { useNowMs } from './useNeedsYou';
 import { type ObligationPost, useObligationActions } from './useObligationActions';
 
 export const THREAD_STRIP_COPY = {
   kicker: 'Needs you',
-  draftReply: 'Draft reply',
-  done: 'Done',
-  later: 'Later',
-  open: 'Open in Needs you',
 } as const;
+
+/** The mail is open already. */
+const HERE = ['open_mail'] as const;
 
 export interface ThreadNeedsYouStripProps {
   items: readonly ObligationView[];
   now: number;
   timezone: string;
   post?: ObligationPost;
-  /** "Draft reply": the item opens on the page, where the prepared draft is. */
+  /** Reply: the item opens on the page, where the prepared draft is. */
   onDraftReply: (obligation: ObligationView) => void;
-  onOpen: (obligation: ObligationView) => void;
+  /** The app behind the actions. The tests give their own. */
+  deps?: ItemActionDeps;
   className?: string;
 }
 
@@ -51,7 +44,7 @@ export function ThreadNeedsYouStrip({
   timezone,
   post,
   onDraftReply,
-  onOpen,
+  deps,
   className,
 }: ThreadNeedsYouStripProps) {
   const actions = useObligationActions({ post });
@@ -62,11 +55,8 @@ export function ThreadNeedsYouStrip({
     return first.done ? [] : first.value;
   }, [merged, now]);
   const words = threadStripWords(open);
-  const later = useMemo(() => laterOptions(now, timezone), [now, timezone]);
   if (!words) return null;
   const { lead, others } = words;
-  const busy = actions.busyId === lead.id;
-  const error = actions.error?.id === lead.id ? actions.error.text : null;
   const hot = lead.pushLevel === 'time_sensitive';
   return (
     <div
@@ -97,61 +87,18 @@ export function ThreadNeedsYouStrip({
         {lead.why ? (
           <p className="mt-0.5 text-[12px] leading-[17px] text-[var(--color-text-muted)]">{lead.why}</p>
         ) : null}
-        {error ? (
-          <p role="alert" className="mt-1 text-[12px] text-[var(--color-danger)]">
-            {error}
-          </p>
-        ) : null}
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        {canSendReply(lead) ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 px-2.5 text-[12px]"
-            disabled={busy}
-            onClick={() => onDraftReply(lead)}
-          >
-            {THREAD_STRIP_COPY.draftReply}
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2.5 text-[12px]"
-            disabled={busy}
-            onClick={() => onOpen(lead)}
-          >
-            {THREAD_STRIP_COPY.open}
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2.5 text-[12px]"
-          disabled={busy}
-          onClick={() => void actions.act(lead, { action: 'done' })}
-        >
-          {THREAD_STRIP_COPY.done}
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="ghost" className="h-7 px-2.5 text-[12px]" disabled={busy}>
-              {THREAD_STRIP_COPY.later}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {later.map((option: LaterOption) => (
-              <DropdownMenuItem
-                key={option.id}
-                onSelect={() => void actions.act(lead, { action: 'later', until: option.until })}
-              >
-                {option.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+      <ObligationActions
+        obligation={lead}
+        ledger={actions}
+        onReply={onDraftReply}
+        now={now}
+        timezone={timezone}
+        tone="soft"
+        deps={deps}
+        exclude={HERE}
+        className="ml-auto shrink-0 items-end"
+      />
     </div>
   );
 }
@@ -176,13 +123,7 @@ function ConnectedStrip({ accountId, threadId }: { accountId: string; threadId: 
   );
   if (!snapshot?.enabled || !items.length) return null;
   return (
-    <ThreadNeedsYouStrip
-      items={items}
-      now={nowMs}
-      timezone={snapshot.timezone}
-      onDraftReply={openItem}
-      onOpen={openItem}
-    />
+    <ThreadNeedsYouStrip items={items} now={nowMs} timezone={snapshot.timezone} onDraftReply={openItem} />
   );
 }
 

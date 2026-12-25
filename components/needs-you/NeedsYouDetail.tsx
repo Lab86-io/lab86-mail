@@ -13,13 +13,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { APPROVAL_COPY, approvalDetailParts } from '@/lib/albatross/approval-decision';
+import type { ItemAction, RemindOption } from '@/lib/item-actions/contract';
 import type { ObligationView } from '@/lib/obligations/contract';
 import { isClosedObligation, type LaterOption } from '@/lib/obligations/groups';
 import {
-  actionNote,
-  albatrossNote,
   canSendReply,
-  canStartAlbatross,
   closeReasonLabel,
   dueSentence,
   eventStartLabel,
@@ -28,7 +26,6 @@ import {
   kindLabel,
   obligationSentence,
   openInLabel,
-  primaryAction,
   rowLeadKind,
   safeSourceUrl,
   sourceWord,
@@ -242,7 +239,9 @@ export interface ObligationDetailProps {
   onCopy: () => void;
   onOpenSource: () => void;
   onRsvp: (response: 'yes' | 'no' | 'maybe') => void;
-  onStartAlbatross: () => void;
+  /** What the user can do with the item, best first (lib/item-actions). */
+  actions: readonly ItemAction[];
+  onAction: (action: ItemAction, option?: RemindOption) => void;
   onOpenWork: (workId: string) => void;
   onRetry?: () => void;
 }
@@ -266,7 +265,8 @@ export function ObligationDetail({
   onCopy,
   onOpenSource,
   onRsvp,
-  onStartAlbatross,
+  actions,
+  onAction,
   onOpenWork,
   onRetry,
 }: ObligationDetailProps) {
@@ -341,7 +341,7 @@ export function ObligationDetail({
     <DropdownMenu open={laterOpen} onOpenChange={onLaterOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="h-11" disabled={busy}>
-          Later
+          Remind me
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
@@ -363,14 +363,17 @@ export function ObligationDetail({
       Done
     </Button>
   );
-  const start = (primary: boolean) =>
-    primary ? (
-      <Button className="h-11" disabled={busy} onClick={onStartAlbatross}>
-        Start in Albatross
-      </Button>
-    ) : (
-      <QuietLink onClick={onStartAlbatross}>Start in Albatross</QuietLink>
-    );
+  // The best action, when this pane does not already have it as Send reply, an answer, or Done.
+  const [best] = actions;
+  const lead =
+    best && !['reply', 'open_draft', 'accept', 'done', 'copy_code'].includes(best.id) ? best : null;
+  const act = (action: ItemAction) => (
+    <Button className="h-11" disabled={busy} onClick={() => onAction(action)}>
+      {action.label}
+    </Button>
+  );
+  const askAction = actions.find((action) => action.id === 'ask');
+  const ask = askAction ? <QuietLink onClick={() => onAction(askAction)}>{askAction.label}</QuietLink> : null;
 
   if (obligation.kind === 'code') {
     const expiresAt = obligation.code?.expiresAt;
@@ -425,11 +428,7 @@ export function ObligationDetail({
     );
   }
 
-  const primary = primaryAction(obligation);
-  const note =
-    primary === 'start_albatross'
-      ? `${albatrossNote(obligation)} Done closes this. Undo for 10 seconds.`
-      : actionNote(obligation);
+  const reply = canSendReply(obligation);
   return (
     <>
       <SourceLine parts={parts} when={whenLabel(obligation.createdAt, now, timezone)} />
@@ -474,53 +473,51 @@ export function ObligationDetail({
       ) : null}
       {closed ? (
         <ClosedLine obligation={obligation} now={now} timezone={timezone} />
-      ) : primary === 'rsvp' ? (
+      ) : obligation.kind === 'rsvp' ? (
         <Actions
-          note={note}
+          // The pane shows the whole event, so an answer here needs no second question.
+          note="Your answer goes to the organizer at once. It has no Undo."
           error={error}
           busy={busy}
           onRetry={onRetry}
-          end={canStartAlbatross(obligation) ? start(false) : null}
+          end={ask}
         >
           <Button className="h-11 min-w-20" disabled={busy} onClick={() => onRsvp('yes')}>
-            Yes
-          </Button>
-          <Button variant="ghost" className="h-11" disabled={busy} onClick={() => onRsvp('no')}>
-            No
+            Accept
           </Button>
           <Button variant="ghost" className="h-11" disabled={busy} onClick={() => onRsvp('maybe')}>
             Maybe
+          </Button>
+          <Button variant="ghost" className="h-11" disabled={busy} onClick={() => onRsvp('no')}>
+            Decline
           </Button>
           {later}
           {notMine}
         </Actions>
       ) : (
         <Actions
-          note={note}
+          note={
+            reply
+              ? 'Send reply answers in the thread. Done closes this without a reply. Undo for 10 seconds.'
+              : 'Done closes this. Undo for 10 seconds.'
+          }
           error={error}
           busy={busy}
           onRetry={onRetry}
-          end={canStartAlbatross(obligation) && primary !== 'start_albatross' ? start(false) : null}
+          end={ask}
         >
-          {primary === 'send_reply' ? (
-            <>
-              <Button
-                className="h-11"
-                disabled={busy || draft?.status === 'loading' || !draft?.body.trim()}
-                onClick={onSendReply}
-              >
-                Send reply
-              </Button>
-              {done(false)}
-            </>
-          ) : primary === 'start_albatross' ? (
-            <>
-              {start(true)}
-              {done(false)}
-            </>
-          ) : (
-            done(true)
-          )}
+          {reply ? (
+            <Button
+              className="h-11"
+              disabled={busy || draft?.status === 'loading' || !draft?.body.trim()}
+              onClick={onSendReply}
+            >
+              Send reply
+            </Button>
+          ) : lead ? (
+            act(lead)
+          ) : null}
+          {done(!reply && !lead)}
           {later}
           {notMine}
         </Actions>
@@ -543,8 +540,7 @@ function ClosedLine({
     <p className="mt-auto border-t border-[var(--color-border)] pt-5 text-[12px] text-[var(--color-text-muted)]">
       <span className="font-medium text-[var(--color-success)]">
         {closeReasonLabel(obligation.closeReason)}
-      </span>
-      {' · '}
+      </span>{' '}
       {whenLabel(at, now, timezone)}
     </p>
   );
