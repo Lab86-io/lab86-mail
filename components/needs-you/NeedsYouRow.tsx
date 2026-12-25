@@ -27,7 +27,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { type ApprovalView, approvalRowLine } from '@/lib/albatross/approval-decision';
-import type { ObligationSource, ObligationView } from '@/lib/obligations/contract';
+import {
+  OBLIGATION_SOURCE_LABELS,
+  type ObligationSource,
+  type ObligationView,
+} from '@/lib/obligations/contract';
 import type { LaterOption, NeedsYouEntry, NeedsYouGroup } from '@/lib/obligations/groups';
 import { isClosedObligation } from '@/lib/obligations/groups';
 import {
@@ -317,6 +321,12 @@ function placeWords(entry: NeedsYouListEntry, source: string, inline: boolean | 
   return place && place !== asker && !title.includes(place) ? place : '';
 }
 
+/** A row that stands for more items: notices of one sender, or one matter in more than one place. */
+export function joinedWords(entry: NeedsYouListEntry, more: number) {
+  if (entry.type !== 'obligation' || entry.obligation.kind === 'change') return `${more + 1} notices`;
+  return `${OBLIGATION_SOURCE_LABELS[entry.obligation.source]} and ${more} more`;
+}
+
 /** The word of a row whose first action only opens the item: what the person does there. */
 export function firstActionWord(obligation: Pick<ObligationView, 'source' | 'title'>): string {
   return /^review\b/i.test(obligation.title) ? 'Review' : 'Open';
@@ -503,7 +513,7 @@ export function NeedsYouRow({
                   )}
                 />
                 <span className="truncate">
-                  {bundled > 0 ? `${bundled + 1} notices` : placeWords(entry, words.source, actionsInline)}
+                  {bundled > 0 ? joinedWords(entry, bundled) : placeWords(entry, words.source, actionsInline)}
                 </span>
               </span>
             ) : null}
