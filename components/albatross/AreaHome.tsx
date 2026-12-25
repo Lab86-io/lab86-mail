@@ -70,8 +70,8 @@ import {
   areaOverviewBadges,
   areaOverviewPriority,
   areaOverviewStatus,
-  evidenceRollup,
   formatEventTime,
+  hasAreaEvidence,
   mergeNeedsYouRows,
   type NeedsYouRow,
   projectProgress,
@@ -403,18 +403,7 @@ function AreaChooser() {
         return score || a.name.localeCompare(b.name);
       })
     : undefined;
-  const totals =
-    areas?.reduce(
-      (acc, area) => {
-        const counts = area.workCounts ?? emptyOverviewCounts;
-        acc.needsYou += counts.needsYou;
-        acc.plans += counts.plans;
-        acc.events += counts.events;
-        acc.tasks += counts.tasks;
-        return acc;
-      },
-      { needsYou: 0, plans: 0, events: 0, tasks: 0 },
-    ) ?? null;
+  const needsYou = (areas ?? []).reduce((sum, area) => sum + (area.workCounts?.needsYou ?? 0), 0);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -435,15 +424,11 @@ function AreaChooser() {
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="border-b border-[var(--color-border)]/55 px-4 py-3">
-            <p className="max-w-3xl text-[13px] leading-relaxed text-[var(--color-text-muted)]">
-              {totals && totals.needsYou > 0
-                ? areaChooserSentence(totals.needsYou)
-                : totals && totals.plans + totals.events + totals.tasks > 0
-                  ? `${totals.plans} active ${totals.plans === 1 ? 'plan' : 'plans'} · ${totals.events} ${totals.events === 1 ? 'event' : 'events'} · ${totals.tasks} ${totals.tasks === 1 ? 'task' : 'tasks'} linked to areas.`
-                  : 'Your areas are quiet right now.'}
+          {needsYou > 0 ? (
+            <p className="max-w-3xl border-b border-[var(--color-border)]/55 px-4 py-3 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
+              {areaChooserSentence(needsYou)}
             </p>
-          </div>
+          ) : null}
           <div className="grid auto-rows-min grid-cols-1 gap-3 p-4 sm:grid-cols-2 min-[1200px]:grid-cols-3">
             {(ranked ?? areas).map((area) => (
               <AreaChooserCard key={area._id} area={area} onOpen={() => setSelectedAreaId(area._id)} />
@@ -857,7 +842,7 @@ function AreaHomeContent({
     upcomingBounded: home.counts.evidence.events.hasMore,
   });
   const brief = areaBriefState(home.livingBrief, headline);
-  const evidence = evidenceRollup({
+  const hasEvidence = hasAreaEvidence({
     mail: home.counts.evidence.mail,
     events: home.counts.evidence.events,
     tasks: home.counts.evidence.tasks,
@@ -929,9 +914,9 @@ function AreaHomeContent({
                 <NeedsYouSection rows={needsYou} bounded={needsYouBounded} />
                 <ProjectsSection projects={home.projects} count={home.counts.projects} />
                 <WorkSections rows={workRows} />
-                {shouldShowEvidenceBand(evidence.length, home.counts.places) ? (
+                {shouldShowEvidenceBand(hasEvidence, home.counts.places) ? (
                   <>
-                    <EvidenceHeader segments={evidence} />
+                    <EvidenceHeader />
                     <div className="grid gap-x-9 min-[1180px]:grid-cols-[minmax(0,1fr)_340px]">
                       <div className="min-w-0">
                         <EventsSection events={home.events} count={sectionCount('events')} />
@@ -1273,7 +1258,7 @@ function AreaInbox({
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-accent-soft)] px-3 py-2 text-[12px]">
             <span className="font-semibold text-[var(--color-text)]">
               {selectedVisibleKeys.length} selected
-              {selectedRows.length > 50 ? ' · Limit bulk actions to 50' : ''}
+              {selectedRows.length > 50 ? '. Select 50 or fewer.' : ''}
             </span>
             <Button
               size="sm"
@@ -1532,11 +1517,10 @@ function LivingProjectPulse({ pulse, areaName }: { pulse?: AreaPulseData; areaNa
   const projects = pulse?.projects || [];
   if (!projects.length) return null;
   const questions = projects.flatMap((row) => row.pendingQuestions);
-  const routines = projects.reduce((count, row) => count + row.routines.length, 0);
   const steps = projects.slice(0, 5).map((row) => ({
     id: row.project._id,
     label: row.project.title,
-    description: `${row.completedTaskCount}/${row.taskCount} tasks · ${row.routines.length} ${row.routines.length === 1 ? 'routine' : 'routines'}`,
+    description: row.taskCount ? `${row.completedTaskCount} of ${row.taskCount} tasks done` : undefined,
     status: (row.taskCount > 0 && row.completedTaskCount >= row.taskCount
       ? 'completed'
       : row.project.status === 'active'
@@ -1554,11 +1538,10 @@ function LivingProjectPulse({ pulse, areaName }: { pulse?: AreaPulseData; areaNa
         >
           <span className="size-2 rounded-full bg-[var(--color-accent)]" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span className="block text-[10px] text-[var(--color-text-faint)]">Live project pulse</span>
             <span className="block truncate text-[12px] font-medium">
-              {projects.length} {projects.length === 1 ? 'project' : 'projects'} · {routines}{' '}
-              {routines === 1 ? 'routine' : 'routines'}
-              {questions.length ? ` · ${questions.length} question${questions.length === 1 ? '' : 's'}` : ''}
+              {questions.length
+                ? `${questions.length} ${questions.length === 1 ? 'question' : 'questions'} for you`
+                : 'Projects'}
             </span>
           </span>
           <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} aria-hidden />
@@ -2112,14 +2095,11 @@ function BriefLead({
 
 // The header that opens the quieter supporting-evidence band, so mail/events/
 // tasks/context read as source material beneath the brief and work, not as
-// peers of them. The rollup summarizes volume in one line.
-function EvidenceHeader({ segments }: { segments: ReturnType<typeof evidenceRollup> }) {
+// peers of them.
+function EvidenceHeader() {
   return (
     <div className="flex items-baseline gap-2.5 px-3 pb-1 pt-7">
       <span className="font-display text-[13px] italic leading-none text-[var(--color-text)]">Evidence</span>
-      <span className="text-[11px] leading-none text-[var(--color-text-faint)]">
-        {segments.map((s) => s.label).join(' · ')}
-      </span>
       <span className="h-px flex-1 self-center bg-[var(--color-border)]/70" />
     </div>
   );
@@ -2403,7 +2383,7 @@ function ProjectsSection({ projects, count }: { projects: AreaProjectRow[]; coun
               <div className="mt-0.5 flex items-center gap-2">
                 {project.activeSprint ? (
                   <span className="min-w-0 flex-1 truncate text-[10.5px] text-[var(--color-text-faint)]">
-                    Current sprint · {project.activeSprint.title}
+                    {project.activeSprint.title}
                   </span>
                 ) : (
                   <span className="min-w-0 flex-1" />
@@ -2574,7 +2554,7 @@ function EventsSection({ events, count }: { events: AreaEventRow[]; count: numbe
               </div>
               <span className="truncate text-[11.5px] text-[var(--color-text-muted)]">
                 {formatEventTime(event.startAt, event.endAt, event.allDay)}
-                {event.location ? ` · ${event.location}` : ''}
+                {event.location ? `, ${event.location}` : ''}
               </span>
             </div>
           </div>

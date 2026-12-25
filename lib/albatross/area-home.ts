@@ -1193,34 +1193,19 @@ export interface EvidenceCountsLike {
   facts: { verified: number; candidate: number };
 }
 
-// The one-line rollup above the supporting Evidence band: only non-zero facets,
-// in a fixed order, so a noisy mailbox is summarized rather than dumped. Mail,
-// events, and tasks are bounded previews — when more exist than were shown, the
-// label reads "30+ threads" (honest about the cap) rather than a false exact
-// total. Facts are exact. Empty array when the area has no evidence yet (the
-// band then hides).
-export function evidenceRollup(counts: EvidenceCountsLike): AreaPulseSegment[] {
-  const segments: AreaPulseSegment[] = [];
-  const pushPreview = (id: string, preview: EvidencePreview, one: string, many: string) => {
-    const n = Math.max(0, Math.floor(Number(preview?.shown ?? 0)));
-    if (n <= 0) return;
-    const noun = n === 1 && !preview.hasMore ? one : many;
-    segments.push({ id, label: preview.hasMore ? `${n}+ ${noun}` : `${n} ${noun}` });
-  };
-  const pushExact = (id: string, n: number, one: string, many: string) => {
-    if (n > 0) segments.push({ id, label: `${n} ${n === 1 ? one : many}` });
-  };
-  pushPreview('mail', counts.mail, 'thread', 'threads');
-  pushPreview('events', counts.events, 'event', 'events');
-  pushPreview('tasks', counts.tasks, 'task', 'tasks');
-  pushExact('verified', counts.facts.verified, 'verified fact', 'verified facts');
-  pushExact('candidate', counts.facts.candidate, 'context ask', 'context asks');
-  return segments;
+// The supporting Evidence band hides when the area has nothing to show. Each
+// section names its own rows, so the band header has no summary of counts.
+export function hasAreaEvidence(counts: EvidenceCountsLike): boolean {
+  return (
+    [counts.mail, counts.events, counts.tasks].some((preview) => Number(preview?.shown ?? 0) > 0) ||
+    counts.facts.verified > 0 ||
+    counts.facts.candidate > 0
+  );
 }
 
 // Places are supporting evidence too, even when an Area has no linked
 // mail/events/tasks/context yet. Keep this gate pure so the only-places state
 // cannot disappear behind the artifact rollup condition again.
-export function shouldShowEvidenceBand(evidenceSegments: number, places: number): boolean {
-  return evidenceSegments > 0 || places > 0;
+export function shouldShowEvidenceBand(hasEvidence: boolean, places: number): boolean {
+  return hasEvidence || places > 0;
 }

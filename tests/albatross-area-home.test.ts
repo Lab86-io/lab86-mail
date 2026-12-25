@@ -18,10 +18,10 @@ import {
   areaOverviewPriority,
   areaOverviewStatus,
   areaPulse,
-  evidenceRollup,
   extractAreaPlaces,
   faviconUrlForDomain,
   formatEventTime,
+  hasAreaEvidence,
   intentDisplayTitle,
   isAutomaticAreaLink,
   isDeterministicAutomaticAreaLink,
@@ -1099,61 +1099,25 @@ describe('projectStateMeta', () => {
   });
 });
 
-describe('evidenceRollup', () => {
-  const preview = (shown: number, hasMore = false) => ({ shown, hasMore });
+describe('hasAreaEvidence', () => {
+  const none = {
+    mail: { shown: 0, hasMore: false },
+    events: { shown: 0, hasMore: false },
+    tasks: { shown: 0, hasMore: false },
+    facts: { verified: 0, candidate: 0 },
+  };
 
-  test('only non-zero facets in a fixed order, with singular/plural', () => {
-    const segments = evidenceRollup({
-      mail: preview(17),
-      events: preview(0),
-      tasks: preview(1),
-      facts: { verified: 2, candidate: 1 },
-    });
-    expect(segments.map((s) => s.id)).toEqual(['mail', 'tasks', 'verified', 'candidate']);
-    expect(segments.map((s) => s.label)).toEqual([
-      '17 threads',
-      '1 task',
-      '2 verified facts',
-      '1 context ask',
-    ]);
-  });
-
-  test('a bounded preview reads "N+" and never claims a false exact total', () => {
-    const segments = evidenceRollup({
-      mail: preview(30, true),
-      events: preview(3, false),
-      tasks: preview(1, true),
-      facts: { verified: 0, candidate: 0 },
-    });
-    expect(segments.map((s) => s.label)).toEqual(['30+ threads', '3 events', '1+ tasks']);
-  });
-
-  test('a single shown row that is not bounded stays singular', () => {
-    const segments = evidenceRollup({
-      mail: preview(1, false),
-      events: preview(0),
-      tasks: preview(0),
-      facts: { verified: 0, candidate: 0 },
-    });
-    expect(segments.map((s) => s.label)).toEqual(['1 thread']);
-  });
-
-  test('a quiet area yields no rollup (band hides)', () => {
-    expect(
-      evidenceRollup({
-        mail: preview(0),
-        events: preview(0),
-        tasks: preview(0),
-        facts: { verified: 0, candidate: 0 },
-      }),
-    ).toEqual([]);
+  test('one row or one fact is enough, and a quiet area has none', () => {
+    expect(hasAreaEvidence(none)).toBe(false);
+    expect(hasAreaEvidence({ ...none, events: { shown: 1, hasMore: false } })).toBe(true);
+    expect(hasAreaEvidence({ ...none, facts: { verified: 0, candidate: 1 } })).toBe(true);
   });
 });
 
 describe('shouldShowEvidenceBand', () => {
   test('keeps a places-only Area visible in the supporting evidence band', () => {
-    expect(shouldShowEvidenceBand(0, 2)).toBe(true);
-    expect(shouldShowEvidenceBand(0, 0)).toBe(false);
-    expect(shouldShowEvidenceBand(1, 0)).toBe(true);
+    expect(shouldShowEvidenceBand(false, 2)).toBe(true);
+    expect(shouldShowEvidenceBand(false, 0)).toBe(false);
+    expect(shouldShowEvidenceBand(true, 0)).toBe(true);
   });
 });

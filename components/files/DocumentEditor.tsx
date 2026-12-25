@@ -1236,7 +1236,7 @@ function SemanticGoogleDocumentEditor({
           {model.kind === 'doc' ? (
             <div className="mx-auto max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed">
               <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-                Text excerpt · tables, images and formatting may not appear here
+                This is the text only. Tables and images do not show here.
               </p>
               {model.blocks.map((block) => (
                 <p key={block.id} className="mb-3">
@@ -1658,9 +1658,6 @@ function DocumentHistory({
         </Button>
       </header>
       <div className="min-h-0 overflow-auto p-3">
-        <p className="mb-4 text-xs leading-relaxed text-[var(--color-text-muted)]">
-          Restoring creates a new revision. Your earlier versions remain available.
-        </p>
         {blocked ? (
           <p role="status" className="mb-3 text-xs">
             Save or recover your current edits before restoring.
@@ -1682,19 +1679,16 @@ function DocumentHistory({
         {history.data?.revisions.map((revision) => (
           <article key={revision.revision} className="border-b border-[var(--color-border)] py-3">
             <div className="flex items-center justify-between gap-2 text-xs font-medium">
-              <span>Revision {revision.revision}</span>
+              <time dateTime={new Date(revision.createdAt).toISOString()}>
+                {new Date(revision.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+              </time>
               {revision.revision === currentRevision ? (
                 <span className="text-[var(--color-text-muted)]">Current</span>
               ) : null}
             </div>
-            <p className="mt-1 text-xs">{revision.title}</p>
-            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{revision.reason}</p>
-            <time
-              className="mt-1 block text-[10px] text-[var(--color-text-faint)]"
-              dateTime={new Date(revision.createdAt).toISOString()}
-            >
-              {new Date(revision.createdAt).toLocaleString()} · {revision.actor}
-            </time>
+            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+              {revision.actor === 'user' ? 'You' : 'Albatross'}: {revision.reason}
+            </p>
             {revision.revision !== currentRevision ? (
               <Button
                 className="mt-2"
@@ -1702,7 +1696,7 @@ function DocumentHistory({
                 size="xs"
                 disabled={blocked || restore.isPending}
                 onClick={() => {
-                  if (window.confirm(`Restore revision ${revision.revision} as a new revision?`))
+                  if (window.confirm('Restore this version? Your current version stays in this list.'))
                     restore.mutate(revision.revision);
                 }}
               >
