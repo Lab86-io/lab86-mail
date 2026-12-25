@@ -71,6 +71,8 @@ export function useItemActions({
   // The request of the last action. Undo reads it, so an Undo before the answer waits for the answer.
   const request = useRef<Promise<ItemOutcome | null> | null>(null);
   const busy = useRef(false);
+  // The user pressed Undo before the answer: the change that lands is on its way back already.
+  const takenBack = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -95,6 +97,7 @@ export function useItemActions({
     async (action: ItemAction, input: ItemRunInput): Promise<ItemOutcome | string> => {
       const own = handlers?.[action.id];
       busy.current = true;
+      takenBack.current = false;
       const running = (async () =>
         own
           ? ((await own(input)) ?? { word: action.done, opened: true })
@@ -113,6 +116,8 @@ export function useItemActions({
 
   const show = useCallback(
     (action: ItemAction, result: ItemOutcome | string) => {
+      // Undo follows this change, so the row does not say Done a second time.
+      if (takenBack.current && typeof result !== 'string' && result.undo) return;
       // A surface that tells the result outside the row hears it even when the row is gone.
       if (typeof result === 'string') onFailed?.(action, result);
       else if (!result.opened) onDone?.(action, result);
@@ -167,7 +172,8 @@ export function useItemActions({
    */
   const confirm = useCallback(
     async (action: ItemAction, instruction?: string): Promise<string | null> => {
-      if (busy.current) return null;
+      // Null would close the dialog as if the answer went out.
+      if (busy.current) return 'The last change is not saved yet. Try again.';
       const result = await attempt(action, { confirmed: true, ...(instruction ? { instruction } : {}) });
       if (typeof result === 'string') return result;
       show(action, result);
@@ -181,9 +187,12 @@ export function useItemActions({
     const { action } = status;
     if (timer.current) clearTimeout(timer.current);
     setStatus(IDLE);
+    if (busy.current) takenBack.current = true;
     const outcome = await request.current;
     // Without an outcome the action itself failed, and `show` already said why.
     if (!outcome?.undo) return;
+    // The next change waits: it must not reach the server before this Undo.
+    busy.current = true;
     try {
       await outcome.undo();
       if (mounted.current) setStatus(IDLE);
@@ -195,6 +204,8 @@ export function useItemActions({
           action,
           text: `Couldn’t undo it. ${reason || 'Try again in Activity.'}`,
         });
+    } finally {
+      busy.current = false;
     }
   }, [status]);
 
