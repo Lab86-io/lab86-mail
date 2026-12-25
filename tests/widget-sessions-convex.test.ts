@@ -82,15 +82,15 @@ describe('widget sessions', () => {
     expect((await context(t, 'tablet-1'))?.userId).toBe('owner');
   });
 
-  test('sign-out ends the device at once, and no other person can end it', async () => {
+  test('sign-out ends the token at once, and a second call changes nothing', async () => {
     const t = convexTest(schema, modules);
     await create(t, 'phone-1');
-    const revoke = (userId: string) =>
-      t.mutation(sessions.revoke, { internalSecret: SECRET, userId, deviceId: 'phone' });
-    expect(await revoke('someone-else')).toEqual({ revoked: 0 });
-    expect(await context(t, 'phone-1')).not.toBeNull();
-    expect(await revoke('owner')).toEqual({ revoked: 1 });
+    await create(t, 'tablet-1', 'tablet');
+    const revoke = (tokenHash: string) => t.mutation(sessions.revoke, { internalSecret: SECRET, tokenHash });
+    expect(await revoke('phone-1')).toEqual({ revoked: true });
     expect(await context(t, 'phone-1')).toBeNull();
+    expect(await context(t, 'tablet-1')).not.toBeNull();
+    expect(await revoke('phone-1')).toEqual({ revoked: false });
   });
 
   test('a session ends by itself, and old rows go away', async () => {
@@ -117,9 +117,7 @@ describe('widget sessions', () => {
   test('every function needs the internal secret', async () => {
     const t = convexTest(schema, modules);
     await expect(t.query(sessions.context, { tokenHash: 'x' })).rejects.toThrow('internal secret');
-    await expect(t.mutation(sessions.revoke, { userId: 'owner', deviceId: 'phone' })).rejects.toThrow(
-      'internal secret',
-    );
+    await expect(t.mutation(sessions.revoke, { tokenHash: 'x' })).rejects.toThrow('internal secret');
   });
 
   test('account deletion sweeps the table and the export hides the hash', () => {

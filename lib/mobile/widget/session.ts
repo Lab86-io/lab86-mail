@@ -7,7 +7,8 @@ import { api, convexMutation, convexQuery } from '@/lib/hosted/convex';
 // random, and the server stores only its hash.
 
 export const WIDGET_TOKEN_HEADER = 'x-lab86-widget-token';
-export const WIDGET_SESSION_MS = 45 * 24 * 60 * 60_000;
+/** The app renews the token when it opens. A phone that is not used signs its widget out. */
+export const WIDGET_SESSION_MS = 30 * 24 * 60 * 60_000;
 const TOKEN_PATTERN = /^wgt_[A-Za-z0-9_-]{43}$/;
 
 export interface WidgetContext {
@@ -30,14 +31,12 @@ export function hashWidgetToken(token: string): string {
 
 export interface WidgetSessionDependencies {
   create(input: { userId: string; deviceId: string; tokenHash: string; expiresAt: number }): Promise<unknown>;
-  revoke(input: { userId: string; deviceId: string }): Promise<unknown>;
   randomToken(): string;
   now(): number;
 }
 
 export const widgetSessionDefaults: WidgetSessionDependencies = {
   create: (input) => convexMutation(api.widgetSessions.create, input),
-  revoke: (input) => convexMutation(api.widgetSessions.revoke, input),
   randomToken: () => `wgt_${randomBytes(32).toString('base64url')}`,
   now: () => Date.now(),
 };
@@ -52,15 +51,28 @@ export async function issueWidgetSession(
   return { token, expiresAt };
 }
 
+function widgetToken(request: Request): string {
+  const token = request.headers.get(WIDGET_TOKEN_HEADER)?.trim() || '';
+  if (!TOKEN_PATTERN.test(token)) throw new WidgetSessionError();
+  return token;
+}
+
 /** The owner of the widget token on a request. Throws WidgetSessionError when there is none. */
 export async function requireWidgetContext(
   request: Request,
   read: (tokenHash: string) => Promise<WidgetContext | null> = (tokenHash) =>
     convexQuery<WidgetContext | null>(api.widgetSessions.context, { tokenHash }),
 ): Promise<WidgetContext> {
-  const token = request.headers.get(WIDGET_TOKEN_HEADER)?.trim() || '';
-  if (!TOKEN_PATTERN.test(token)) throw new WidgetSessionError();
-  const context = await read(hashWidgetToken(token));
+  const context = await read(hashWidgetToken(widgetToken(request)));
   if (!context) throw new WidgetSessionError();
   return context;
+}
+
+/** Ends the session of the token on the request. A second call changes nothing. */
+export async function endWidgetSession(
+  request: Request,
+  revoke: (tokenHash: string) => Promise<unknown> = (tokenHash) =>
+    convexMutation(api.widgetSessions.revoke, { tokenHash }),
+): Promise<void> {
+  await revoke(hashWidgetToken(widgetToken(request)));
 }

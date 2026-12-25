@@ -47,17 +47,17 @@ export const create = mutation({
   },
 });
 
+/** The device ends its own session with the token it holds, also after the app signed out. */
 export const revoke = mutation({
-  args: { internalSecret: v.optional(v.string()), userId: v.string(), deviceId: v.string() },
+  args: { internalSecret: v.optional(v.string()), tokenHash: v.string() },
   handler: async (ctx, args) => {
     requireInternalSecret(args.internalSecret);
-    const rows = await ctx.db
+    const session = await ctx.db
       .query('widgetSessions')
-      .withIndex('by_user', (q) => q.eq('userId', args.userId))
-      .collect();
-    const mine = rows.filter((row) => row.deviceId === args.deviceId);
-    for (const row of mine) await ctx.db.delete(row._id);
-    return { revoked: mine.length };
+      .withIndex('by_token', (q) => q.eq('tokenHash', args.tokenHash))
+      .unique();
+    if (session) await ctx.db.delete(session._id);
+    return { revoked: Boolean(session) };
   },
 });
 

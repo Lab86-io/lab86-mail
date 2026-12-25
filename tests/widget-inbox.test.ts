@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { createWidgetActionPost } from '../app/api/mobile/widget/inbox/action/route';
-import { createWidgetInboxGet } from '../app/api/mobile/widget/inbox/route';
+import { createWidgetInboxDelete, createWidgetInboxGet } from '../app/api/mobile/widget/inbox/route';
 import { createWidgetSessionHandlers } from '../app/api/mobile/widget/session/route';
 import { AuthRequiredError } from '../lib/auth/current-user';
 import { runWidgetAction, type WidgetActionDependencies } from '../lib/mobile/widget/actions';
@@ -15,6 +15,7 @@ import {
   widgetRowLimit,
 } from '../lib/mobile/widget/inbox';
 import {
+  endWidgetSession,
   hashWidgetToken,
   issueWidgetSession,
   requireWidgetContext,
@@ -435,6 +436,15 @@ describe('widget routes', () => {
     expect(load).toHaveBeenCalledWith(CONTEXT, { kind: 'account', id: 'acct-a' }, 4);
   });
 
+  test('sign-out ends the token with the token itself', async () => {
+    const revoke = mock(async () => undefined);
+    const end = createWidgetInboxDelete((request) => endWidgetSession(request, revoke));
+    expect((await end(withToken(TOKEN))).status).toBe(200);
+    expect(revoke).toHaveBeenCalledWith(hashWidgetToken(TOKEN));
+    expect((await end(withToken(''))).status).toBe(401);
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
   test('a request without a widget token gets 401 with its own code', async () => {
     for (const handler of [createWidgetInboxGet(), createWidgetActionPost()]) {
       const response = await handler(
@@ -461,11 +471,10 @@ describe('widget routes', () => {
     expect(wrong.status).toBe(400);
   });
 
-  test('only the signed-in app makes and ends a widget token', async () => {
+  test('only the signed-in app makes a widget token', async () => {
     const sessions = {
       ...widgetSessionDefaults,
       create: mock(async () => undefined),
-      revoke: mock(async () => undefined),
     };
     const user = { userId: 'user-1', email: 'sam@studio.test', name: 'Sam', source: 'clerk' as const };
     const deps = { requireCurrentUser: async () => user, rateLimit: mock(async () => undefined), sessions };
@@ -480,8 +489,6 @@ describe('widget routes', () => {
     expect(made.headers.get('cache-control')).toBe('no-store');
     expect((await made.json()).token).toMatch(/^wgt_/);
     expect((await handlers.POST(request('POST', {}))).status).toBe(400);
-    expect((await handlers.DELETE(request('DELETE', { deviceID: 'device-01' }))).status).toBe(200);
-    expect(sessions.revoke).toHaveBeenCalledWith({ userId: 'user-1', deviceId: 'device-01' });
 
     const signedOut = createWidgetSessionHandlers({
       ...deps,
@@ -490,6 +497,5 @@ describe('widget routes', () => {
       },
     } as any);
     expect((await signedOut.POST(request('POST', { deviceID: 'device-01' }))).status).toBe(401);
-    expect((await signedOut.DELETE(request('DELETE', { deviceID: 'device-01' }))).status).toBe(401);
   });
 });

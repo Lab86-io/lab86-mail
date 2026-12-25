@@ -1,7 +1,7 @@
 import { mobileJSON, mobileRequestID } from '@/lib/mobile/v1/http';
 import { widgetErrorResponse } from '@/lib/mobile/widget/http';
 import { loadWidgetInbox, parseWidgetScope, widgetRowLimit } from '@/lib/mobile/widget/inbox';
-import { requireWidgetContext } from '@/lib/mobile/widget/session';
+import { endWidgetSession, requireWidgetContext } from '@/lib/mobile/widget/session';
 import { enforceLocalRateLimit } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
@@ -35,3 +35,18 @@ export function createWidgetInboxGet(deps: typeof defaults = defaults) {
 }
 
 export const GET = createWidgetInboxGet();
+
+/** Sign-out: the device ends its widget token with the token itself. */
+export function createWidgetInboxDelete(end: (request: Request) => Promise<void> = endWidgetSession) {
+  return async function widgetInboxDelete(request: Request) {
+    const requestID = mobileRequestID(request);
+    try {
+      await end(request);
+      return mobileJSON({ ok: true }, undefined, requestID);
+    } catch (error) {
+      return widgetErrorResponse(error, requestID);
+    }
+  };
+}
+
+export const DELETE = createWidgetInboxDelete();

@@ -24,7 +24,7 @@ async function deviceID(request: Request): Promise<string> {
   return value;
 }
 
-/** The signed-in app gets the token of the Inbox widget here, and ends it at sign-out. */
+/** The signed-in app gets the token of the Inbox widget here. */
 export function createWidgetSessionHandlers(deps: typeof defaults = defaults) {
   return {
     async POST(request: Request) {
@@ -39,17 +39,7 @@ export function createWidgetSessionHandlers(deps: typeof defaults = defaults) {
         return mobileErrorResponse(error, requestID);
       }
     },
-    async DELETE(request: Request) {
-      const requestID = mobileRequestID(request);
-      try {
-        const { userId } = await deps.requireCurrentUser();
-        await deps.sessions.revoke({ userId, deviceId: await deviceID(request) });
-        return mobileJSON({ ok: true }, undefined, requestID);
-      } catch (error) {
-        return mobileErrorResponse(error, requestID);
-      }
-    },
   };
 }
 
-export const { POST, DELETE } = createWidgetSessionHandlers();
+export const { POST } = createWidgetSessionHandlers();
