@@ -321,6 +321,17 @@ describe('the instruction of the user', () => {
     expect(calls.prepare[0].note).toContain('The user asks: Compare it.');
   });
 
+  test('reaches work that exists already, but only for the item that the user saw', async () => {
+    const { deps, calls } = harness({ record: view({ workId: 'w1' }) });
+    const input = { homeVersion: NOW, instruction: 'Compare it.' };
+    expect(await startObligationInAlbatross(caller, 'ob1', deps, input)).toMatchObject({ workId: 'w1' });
+    expect(calls.link).toHaveLength(1);
+    await expect(
+      startObligationInAlbatross(caller, 'ob1', deps, { ...input, homeVersion: NOW - 1 }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(calls.link).toHaveLength(1);
+  });
+
   test('accepts only a version and a short instruction', async () => {
     expect(await read('')).toEqual({});
     expect(await read({})).toEqual({});

@@ -115,10 +115,10 @@ export type ItemApproval = 'none' | 'review' | 'confirm';
  */
 export type ItemUndo = 'window' | 'record' | 'none';
 
-/** The verb that a request names, when its title says one. */
 /** What the title of an item says about its state. */
 export type ItemSignal = 'review' | 'checks_failed' | 'payment_failed';
 
+/** The verb that a request names, when its title says one. */
 export type ItemVerb = 'pay' | 'sign' | 'review' | 'answer';
 
 /**
@@ -168,6 +168,8 @@ export interface ItemFacts {
   outcome?: 'ready' | 'working' | 'failed' | 'uncertain';
   /** `github`: the item asks for a review, or its checks failed. */
   signal?: ItemSignal;
+  /** The mail holds a sign-in code. The code is a secret, whatever place shows the mail. */
+  signInCode?: boolean;
 }
 
 /** One item, in the words that the user sees, with the ids that the existing routes need. */

@@ -1632,6 +1632,8 @@ function QuickFixMenu({
         threadId: item._id,
         subject: item.subject,
         from: item.senderName || shortFrom(item.from || item.fromAddress || ''),
+        preview: item.snippet,
+        category: item.smartCategory?.primary,
       })}
       exclude={ROW_BUTTONS}
       onChanged={() => void queryClient.invalidateQueries({ queryKey: ['search'] })}

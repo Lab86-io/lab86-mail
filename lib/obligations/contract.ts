@@ -271,7 +271,8 @@ export type ObligationAction =
   | { action: 'not_mine' }
   | { action: 'undo' }
   /** Calendar `rsvp` items only. Closes the item as `event_passed` after the answer is sent. */
-  | { action: 'rsvp'; response: 'yes' | 'no' | 'maybe' };
+  /** `version`: the `updatedAt` that the user saw. The server refuses the answer when the event changed since. */
+  | { action: 'rsvp'; response: 'yes' | 'no' | 'maybe'; version?: number };
 
 /** `api.obligations.needsYou` (Convex query, signed-in user). */
 export interface NeedsYouSnapshot {

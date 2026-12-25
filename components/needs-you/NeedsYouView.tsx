@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowUpRight } from 'lucide-react';
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useRetainedApprovals } from '@/components/albatross/ApprovalDecision';
 import { appItemActionDeps } from '@/components/item-actions/deps';
@@ -160,12 +160,14 @@ export function NeedsYouView({
   const [drafts, setDrafts] = useState<ReadonlyMap<string, DraftState>>(() => new Map());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The failure belongs to one item: its row or its detail says it, and only there is Retry.
+  const [error, setError] = useState<{ id: string; text: string } | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const [laterOpen, setLaterOpen] = useState(false);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const detailRef = useRef<HTMLElement>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const retryRef = useRef<(() => Promise<void>) | null>(null);
+  const retryRef = useRef<{ id: string; operation: () => Promise<void> } | null>(null);
   const handledRequest = useRef<number | null>(null);
   const draftRequests = useRef(new Set<string>());
 
@@ -224,7 +226,9 @@ export function NeedsYouView({
   const flat = useMemo(() => listGroups.flatMap((group) => group.shown), [listGroups]);
   const allEntries = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
   const selected = allEntries.find((entry) => entry.id === selectedId) ?? null;
-  const focusable = flat.find((entry) => entry.id === selectedId)?.id ?? flat[0]?.id ?? null;
+  // The row that has the focus is the one in the tab order, so Tab goes from it to its own actions.
+  const focusable =
+    [focusedId, selectedId].find((id) => id && flat.some((entry) => entry.id === id)) ?? flat[0]?.id ?? null;
   const hasOpenItems = groups.some((group) => group.id !== 'closed_today');
 
   const applyOverride = useCallback((obligation: ObligationView) => {
@@ -243,11 +247,13 @@ export function NeedsYouView({
 
   const focusRow = useCallback((id: string | null) => {
     if (!id) return;
+    setFocusedId(id);
     rowRefs.current.get(id)?.focus({ preventScroll: false });
   }, []);
 
   const open = useCallback((entry: NeedsYouListEntry) => {
     setSelectedId(entry.id);
+    setFocusedId(entry.id);
     setError(null);
     setLaterOpen(false);
     if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1023px)').matches) {
@@ -285,14 +291,14 @@ export function NeedsYouView({
       if (busyId) return failure;
       setBusyId(id);
       setError(null);
-      retryRef.current = operation;
+      retryRef.current = { id, operation };
       try {
         await operation();
         retryRef.current = null;
         return null;
       } catch (caught) {
         const text = caught instanceof Error && caught.message ? caught.message : failure;
-        setError(text);
+        setError({ id, text });
         return text;
       } finally {
         setBusyId(null);
@@ -614,10 +620,10 @@ export function NeedsYouView({
   };
 
   const busy = (id: string) => busyId === id;
+  const errorOf = (id: string) => (error?.id === id ? error.text : null);
   const retry = () => {
-    const operation = retryRef.current;
-    if (operation && selected)
-      void perform(selected.id, operation, 'Still could not save this. Please try again.');
+    const last = retryRef.current;
+    if (last) void perform(last.id, last.operation, 'Still could not save this. Please try again.');
   };
 
   return (
@@ -681,10 +687,13 @@ export function NeedsYouView({
                   {group.shown.length ? (
                     <ul>
                       {group.shown.map((entry) => {
-                        return (
+                        // The detail says why its own item failed. Another row says it here.
+                        const failure = selectedId === entry.id ? null : errorOf(entry.id);
+                        const row = (
                           <NeedsYouRow
                             key={entry.id}
                             entry={entry}
+                            undivided={Boolean(failure)}
                             now={now}
                             timezone={timezone}
                             selected={selectedId === entry.id}
@@ -700,6 +709,18 @@ export function NeedsYouView({
                               else rowRefs.current.delete(entry.id);
                             }}
                           />
+                        );
+                        if (!failure) return row;
+                        return (
+                          <Fragment key={entry.id}>
+                            {row}
+                            <li
+                              role="alert"
+                              className="border-b border-[var(--color-list-divider,var(--color-border))] pb-2.5 pl-[60px] pr-5 text-[13px] text-[var(--color-danger)]"
+                            >
+                              {failure}
+                            </li>
+                          </Fragment>
                         );
                       })}
                     </ul>
@@ -746,9 +767,9 @@ export function NeedsYouView({
                   now={now}
                   timezone={timezone}
                   busy={busy(selected.id)}
-                  error={error}
+                  error={errorOf(selected.id)}
                   onAction={() => void albatross(selected.item)}
-                  onRetry={retryRef.current ? retry : undefined}
+                  onRetry={errorOf(selected.id) && retryRef.current?.id === selected.id ? retry : undefined}
                 />
               ) : (
                 <ObligationDetail
@@ -757,7 +778,7 @@ export function NeedsYouView({
                   timezone={timezone}
                   draft={drafts.get(selected.id)}
                   busy={busy(selected.id)}
-                  error={error}
+                  error={errorOf(selected.id)}
                   copied={copiedId === selected.id}
                   laterOpen={laterOpen}
                   laterOptions={later}
@@ -783,7 +804,7 @@ export function NeedsYouView({
                   actions={entryActions(selected, clock)}
                   onAction={(action, option) => run(selected, action, option)}
                   onOpenWork={onOpenWork}
-                  onRetry={retryRef.current ? retry : undefined}
+                  onRetry={errorOf(selected.id) && retryRef.current?.id === selected.id ? retry : undefined}
                 />
               )}
             </div>

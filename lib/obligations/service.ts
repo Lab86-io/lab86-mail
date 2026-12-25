@@ -118,7 +118,13 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('later'), until: z.number().finite() }).strict(),
   z.object({ action: z.literal('not_mine') }).strict(),
   z.object({ action: z.literal('undo') }).strict(),
-  z.object({ action: z.literal('rsvp'), response: z.enum(['yes', 'no', 'maybe']) }).strict(),
+  z
+    .object({
+      action: z.literal('rsvp'),
+      response: z.enum(['yes', 'no', 'maybe']),
+      version: z.number().int().nonnegative().optional(),
+    })
+    .strict(),
 ]);
 
 const replySchema = z.object({ body: z.string().trim().min(1).max(20_000) }).strict();
@@ -195,6 +201,9 @@ export async function runObligationAction(
     if (view.kind !== 'rsvp' || !view.accountId || !view.eventId || !record.calendarId)
       throw new ObligationApiError('Only an invitation has an answer.', 400);
     if (!isOpen(view)) throw new ObligationApiError('This item is already closed.', 409);
+    // The user approved the event as it was on the screen. A new time needs a new answer.
+    if (action.version !== undefined && action.version !== view.updatedAt)
+      throw new ObligationApiError('The event changed. Read it again, and then answer.', 409);
     const target = {
       accountId: view.accountId,
       calendarId: record.calendarId,

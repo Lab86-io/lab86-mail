@@ -80,6 +80,16 @@ export function postObligationAction(
   return post(obligationPath(id), action, 'Could not save this change.', fetcher);
 }
 
+/** The same, for an item on the screen. An answer to an invitation is for the event that the user saw. */
+export function postSeenObligationAction(
+  obligation: Pick<ObligationView, 'id' | 'updatedAt'>,
+  action: ObligationAction,
+  fetcher: Fetch = fetch,
+): Promise<ObligationActionResponse> {
+  const seen = action.action === 'rsvp' ? { version: obligation.updatedAt, ...action } : action;
+  return postObligationAction(obligation.id, seen, fetcher);
+}
+
 /** The prepared reply of a mail `reply` obligation. */
 export function postObligationDraft(id: string, fetcher: Fetch = fetch): Promise<ObligationDraftResponse> {
   return post(`${obligationPath(id)}/draft`, {}, 'Could not prepare a draft.', fetcher);

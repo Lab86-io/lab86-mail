@@ -7,7 +7,7 @@ import { ItemActions, type ItemActionsProps } from '../components/item-actions/I
 import { ConfirmItemDialog, DelegateDialog, eventTime } from '../components/item-actions/ItemDialogs';
 import { useClientStore } from '../lib/client-state';
 import { clearAttachedItems } from '../lib/item-actions/attach';
-import type { ItemActionId, ItemSubject } from '../lib/item-actions/contract';
+import type { ItemAction, ItemActionId, ItemSubject } from '../lib/item-actions/contract';
 import { itemActions } from '../lib/item-actions/rules';
 import type { ItemActionDeps } from '../lib/item-actions/run';
 import { SAMPLE_ITEMS, SAMPLE_NOW, SAMPLE_ZONE } from '../lib/item-actions/samples';
@@ -235,6 +235,39 @@ describe('the result', () => {
     const renderer = await mount(SAMPLE_ITEMS.task, { deps, onDone: (action) => done.push(action.id) });
     await choose(renderer, 'complete');
     expect(done).toEqual(['complete']);
+  });
+
+  test('after the window the item has its actions again, and it opens the work that it started', async () => {
+    const now = SAMPLE_ITEMS.schedule_line.startAt as number;
+    const item: ItemSubject = {
+      ...SAMPLE_ITEMS.schedule_line,
+      joinUrl: 'https://meet.example.com/pilot',
+      facts: { phase: 'later' },
+    };
+    const handlers = {
+      prepare: async () => ({ word: 'Started', workId: 'work_9', undoUntil: Date.now() + 20 }),
+    };
+    const { deps } = server();
+    const renderer = await mount(item, { deps, handlers, now: now - 60 * 60_000 });
+    await choose(renderer, 'prepare');
+    expect(buttons(renderer)).toEqual(['Open work']);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+    const shown = () => renderer.root.findByType(ItemActionBar).props.actions.map((a: ItemAction) => a.id);
+    expect(shown()[0]).toBe('open_work');
+    expect(shown()).not.toContain('prepare');
+    // The meeting starts: Join leads, and the old result does not hide it.
+    await act(async () =>
+      renderer.update(
+        <ItemActions
+          item={{ ...item, facts: { phase: 'now' } }}
+          now={now}
+          timezone={SAMPLE_ZONE}
+          deps={deps}
+          handlers={handlers}
+        />,
+      ),
+    );
+    expect(buttons(renderer)[0]).toBe('Join');
   });
 
   test('started work keeps its link in view', async () => {

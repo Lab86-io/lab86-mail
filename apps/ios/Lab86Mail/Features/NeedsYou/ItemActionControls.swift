@@ -69,7 +69,11 @@ final class ItemActionRunner {
     /// The user saw the exact answer and its event, and pressed it.
     func send(_ pending: PendingAnswer, environment: AppEnvironment) async -> Bool {
         guard let response = pending.action.rsvp else { return false }
-        return await environment.needsYou.act(.rsvp(response), on: pending.item.id, transport: environment.backend)
+        return await environment.needsYou.act(
+            .rsvp(response, version: pending.item.updatedAt),
+            on: pending.item.id,
+            transport: environment.backend
+        )
     }
 
     /// Starts background work and opens it. The work has its own approvals.

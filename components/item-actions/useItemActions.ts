@@ -13,7 +13,6 @@ import {
   type ItemActionDeps,
   type ItemOutcome,
   type ItemRunInput,
-  LEAVES_LIST,
   runItemAction,
 } from '@/lib/item-actions/run';
 import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
@@ -30,18 +29,19 @@ export type ItemStatus =
   | { type: 'idle' }
   /** The request runs, and the result is not sure yet: an answer, or a start. */
   | { type: 'working'; action: ItemAction }
-  | {
-      type: 'done';
-      action: ItemAction;
-      word: string;
-      undoable: boolean;
-      workId?: string;
-      /** The item left its list. */
-      left: boolean;
-    }
+  | { type: 'done'; action: ItemAction; word: string; undoable: boolean; workId?: string }
   | { type: 'failed'; action: ItemAction; text: string };
 
 const IDLE: ItemStatus = { type: 'idle' };
+
+/** Without a zone from the surface, "tomorrow" is the tomorrow of this device, and not of UTC. */
+function deviceTimezone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface UseItemActionsInput {
   item: ItemSubject;
@@ -57,7 +57,7 @@ export interface UseItemActionsInput {
 }
 
 export function useItemActions({
-  item,
+  item: shown,
   clock,
   handlers,
   deps = appItemActionDeps,
@@ -66,6 +66,12 @@ export function useItemActions({
   onFailed,
 }: UseItemActionsInput) {
   const [status, setStatus] = useState<ItemStatus>(IDLE);
+  const [started, setStarted] = useState<{ itemId: string; workId: string } | null>(null);
+  const work = started?.itemId === shown.id ? started.workId : undefined;
+  const item = useMemo<ItemSubject>(
+    () => (work ? { ...shown, workId: work, facts: { ...shown.facts, inAlbatross: true } } : shown),
+    [shown, work],
+  );
   // The action that waits for its dialog.
   const [asking, setAsking] = useState<ItemAction | null>(null);
   // The request of the last action. Undo reads it, so an Undo before the answer waits for the answer.
@@ -85,7 +91,7 @@ export function useItemActions({
 
   const actions = useMemo(
     () =>
-      itemActions(item, clock).filter(
+      itemActions(item, { now: clock.now, timezone: clock.timezone ?? deviceTimezone() }).filter(
         (action) =>
           !exclude?.includes(action.id) && (handlers?.[action.id] || canRunItemAction(item, action.id)),
       ),
@@ -124,24 +130,21 @@ export function useItemActions({
       if (!mounted.current) return;
       if (typeof result === 'string') return setStatus({ type: 'failed', action, text: result });
       if (result.opened) return setStatus(IDLE);
-      const left = LEAVES_LIST.has(action.id);
-      const undoable = Boolean(result.undo);
-      setStatus({ type: 'done', action, word: result.word, undoable, workId: result.workId, left });
-      // Started work stays in view with its link. Everything else ends with the Undo window.
-      if (result.workId) return;
+      const { workId } = result;
+      // From now on the item has this work, so its button opens it and does not start it again.
+      if (workId) setStarted({ itemId: item.id, workId });
+      setStatus({ type: 'done', action, word: result.word, undoable: Boolean(result.undo), workId });
       const wait = result.undoUntil ? result.undoUntil - deps.now() : UNDO_WINDOW_MS;
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(
         () => {
-          if (!mounted.current) return;
-          setStatus((current) =>
-            current.type !== 'done' ? current : left ? { ...current, undoable: false } : IDLE,
-          );
+          // An item that is still here has its actions again: a meeting can start, a task can move twice.
+          if (mounted.current) setStatus((current) => (current.type === 'done' ? IDLE : current));
         },
         Math.max(0, wait),
       );
     },
-    [deps, onDone, onFailed],
+    [deps, onDone, onFailed, item.id],
   );
 
   /** The press on the button or on a menu item. */
@@ -157,7 +160,6 @@ export function useItemActions({
           action,
           word: action.done,
           undoable: action.undo !== 'none',
-          left: LEAVES_LIST.has(action.id),
         });
       else if (action.effect === 'delegates') setStatus({ type: 'working', action });
       else setStatus(IDLE);

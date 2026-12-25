@@ -11,10 +11,10 @@ import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { useClientStore } from '@/lib/client-state';
 import type { ObligationAction, ObligationView } from '@/lib/obligations/contract';
 import {
-  postObligationAction,
   postObligationAlbatross,
   postObligationDraft,
   postObligationReply,
+  postSeenObligationAction,
   useNeedsYouOpenRequest,
 } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
@@ -50,7 +50,7 @@ function ConnectedNeedsYou({
   }, [openRequest, clearOpenRequest]);
 
   const onObligationAction = useCallback(
-    (obligation: ObligationView, action: ObligationAction) => postObligationAction(obligation.id, action),
+    (obligation: ObligationView, action: ObligationAction) => postSeenObligationAction(obligation, action),
     [],
   );
   const onLoadDraft = useCallback((obligation: ObligationView) => postObligationDraft(obligation.id), []);

@@ -6,7 +6,7 @@ import { DelegateDialog } from '../components/item-actions/ItemDialogs';
 import { entryActions } from '../components/needs-you/entryActions';
 import { arrivalSentence, NeedsYouToast, newArrivals } from '../components/needs-you/NeedsYouArrivals';
 import { ObligationDetail } from '../components/needs-you/NeedsYouDetail';
-import { dueSentenceWord, rowWords } from '../components/needs-you/NeedsYouRow';
+import { dueSentenceWord, joinedWords, NeedsYouRow, rowWords } from '../components/needs-you/NeedsYouRow';
 import { mailThreadOf } from '../components/needs-you/NeedsYouSurface';
 import {
   NEEDS_YOU_ROW_CAP,
@@ -474,6 +474,16 @@ describe('the list', () => {
     expect(page.body.textContent).toContain('Show 5 more');
   });
 
+  test('a row that stands for more items says notices of one sender, or one matter in more places', () => {
+    const entry = (kind: ObligationView['kind'], source: ObligationView['source']) => ({
+      type: 'obligation' as const,
+      id: 'joined',
+      obligation: { ...byId('ob_sow'), kind, source },
+    });
+    expect(joinedWords(entry('change', 'mail'), 2)).toBe('3 notices');
+    expect(joinedWords(entry('review', 'github'), 1)).toBe('GitHub and 1 more');
+  });
+
   test('row words for a closed code and for an Albatross item', () => {
     const closedCode: NeedsYouEntry<NotificationItem> = {
       type: 'obligation',
@@ -723,6 +733,47 @@ describe('the detail', () => {
     expect(h.toasts).toEqual([]);
   });
 
+  test('a failure and its Retry stay with their own item', async () => {
+    const h = harness({
+      onObligationAction: async () => {
+        throw new Error('You are offline.');
+      },
+    });
+    const renderer = await mount(h.props);
+    const alerts = () =>
+      renderer.root
+        .findAll((node) => typeof node.type === 'string' && node.props.role === 'alert')
+        .map((node) => node.type);
+    const act1 = (id: string, actionId: string) => {
+      const row = renderer.root.findAll((node) => node.type === NeedsYouRow && node.props.entry.id === id)[0];
+      const action = row.props.actions.find((entry: { id: string }) => entry.id === actionId);
+      return row.props.onAction(action);
+    };
+    // Another item is open in the detail. The failed row says why, and the detail offers no Retry.
+    await act(async () => rowButton(renderer, 'ob_sow').props.onClick());
+    await act(async () => act1('ob_review', 'done'));
+    expect(alerts()).toEqual(['li']);
+    expect(buttonNamed(renderer, 'Retry')).toBeUndefined();
+    // Its own detail has both.
+    await act(async () => act1('ob_sow', 'done'));
+    expect(alerts()).toEqual(['div']);
+    expect(buttonNamed(renderer, 'Retry')).toBeDefined();
+  });
+
+  test('Tab goes from the row that has the focus to its own actions', async () => {
+    const renderer = await mount(harness().props);
+    const inOrder = () =>
+      renderer.root
+        .findAll((node) => node.type === NeedsYouRow && node.props.focusable)
+        .map((node) => node.props.entry.id);
+    const [first] = inOrder();
+    await act(async () =>
+      rowButton(renderer, first).props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, target: null }),
+    );
+    expect(inOrder()).toHaveLength(1);
+    expect(inOrder()[0]).not.toBe(first);
+  });
+
   test('an open request selects its item', async () => {
     const h = harness({ openRequest: { id: 'ob_flight', at: 1 } });
     const renderer = await mount(h.props);
@@ -898,7 +949,7 @@ describe('an approval on the page', () => {
   test('Approve and Decline are on the row, Approve first, and the row keeps its state word', async () => {
     const renderer = await mount(withApproval());
     expect(buttonsOf(rowOf(renderer)).filter(Boolean)).toEqual(['Approve', 'Decline']);
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('Approve from the row sends the tool call and the row says what happened', async () => {
@@ -927,7 +978,7 @@ describe('an approval on the page', () => {
       'Approved. The invite went out. Albatross goes on with the next part.',
     );
     expect(buttonsOf(rowOf(renderer)).filter(Boolean)).toEqual([]);
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('a claiming row offers no press on the row or in the detail', async () => {
@@ -941,7 +992,7 @@ describe('an approval on the page', () => {
     expect(buttonsOf(rowOf(renderer)).filter(Boolean)).toEqual([]);
     const detail = renderer.root.findByProps({ 'aria-label': 'Details' });
     expect(detail.findAll((node) => node.type === 'button' && node.props.children === 'Approve')).toEqual([]);
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('the detail shows who gets it before the control, and a failure shows the real message', async () => {
@@ -963,7 +1014,7 @@ describe('an approval on the page', () => {
     expect(alert[0].children).toEqual(['This was already declined.']);
     // The row can try again.
     expect(buttonNamed(renderer, 'Approve')).toBeTruthy();
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('Cmd+Enter in the detail is Approve, and the live queue dropping the row keeps its words', async () => {
@@ -987,7 +1038,7 @@ describe('an approval on the page', () => {
     expect(textOf(rowOf(renderer))).toContain('Approved. The invite went out.');
     // The count leaves the decided row out: the fixture's three items are in Now.
     expect(textOf(renderer.root.findByType('header'))).toContain('3 now');
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('the note leaves after the decision, and the quiet link stays', async () => {
@@ -1002,6 +1053,6 @@ describe('an approval on the page', () => {
     expect(words).toContain('Declined. Nothing went out.');
     expect(words).not.toContain('It goes out only after you approve it.');
     expect(buttonNamed(renderer, 'Open the Albatross')).toBeTruthy();
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 });

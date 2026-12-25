@@ -919,6 +919,45 @@ describe('the Today list acts in place', () => {
     ]);
   });
 
+  test('an Undo before the first answer leaves the other notices of the sender alone', async () => {
+    const notice = (id: string, createdAt: number): ObligationView => ({
+      ...byId('ob_card'),
+      id,
+      kind: 'change',
+      asker: 'Lumen Hosting',
+      sourceKey: `mail:acct:${id}`,
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const first = Promise.withResolvers<void>();
+    const logged: string[] = [];
+    const { props } = todayProps({
+      items: [notice('n1', NOW - 1000), notice('n2', NOW - 2000), notice('n3', NOW - 3000)],
+      extras: [],
+      post: async (obligation, action) => {
+        logged.push(`${action.action}:${obligation.id}`);
+        if (action.action === 'undo')
+          return { obligation: { ...obligation, state: 'open', updatedAt: NOW + 120_000 } };
+        await first.promise;
+        return {
+          obligation: { ...obligation, state: 'done', closedAt: NOW, updatedAt: NOW + 60_000 },
+          undoUntil: Date.now() + UNDO_WINDOW_MS,
+        };
+      },
+    });
+    const renderer = await mount(props);
+    await act(async () => menuAction(renderer, 'n1', 'done')?.());
+    await act(async () => undoOf(renderer, 'n1')[0].props.onClick({ stopPropagation() {} }));
+    expect(logged).toEqual(['done:n1']);
+    await act(async () => {
+      first.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // The lead comes back. The other two never closed, so nothing asks to undo them.
+    expect(logged).toEqual(['done:n1', 'undo:n1']);
+    expect(undoOf(renderer, 'n1')).toHaveLength(0);
+  });
+
   test('a lead notice that fails leaves the other notices of its sender open', async () => {
     const notice = (id: string, createdAt: number): ObligationView => ({
       ...byId('ob_card'),

@@ -25,7 +25,7 @@ import { useClientStore } from '@/lib/client-state';
 import type { ItemAction, ItemActionId, ItemSubject } from '@/lib/item-actions/contract';
 import type { ItemActionDeps, ItemOutcome } from '@/lib/item-actions/run';
 import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
-import { ItemMenuEntries, menuGroups } from './ItemActionBar';
+import { ItemActionBar, ItemMenuEntries, menuGroups } from './ItemActionBar';
 import { ItemDialogHost } from './ItemDialogs';
 import { type ItemActionHandlers, useItemActions } from './useItemActions';
 
@@ -206,6 +206,33 @@ export function ItemMenu({
         </LoadedMenu>
       ) : null}
     </DropdownMenu>
+  );
+}
+
+/**
+ * The button and the menu of a card that can move to another list. Its result
+ * is a toast: a line in the card would go with the card, and Undo with it.
+ */
+export function MovingItemActions({
+  menuOnly,
+  className,
+  ...options
+}: ItemMenuOptions & { menuOnly?: boolean; className?: string }) {
+  const state = useToldItemActions(options);
+  return (
+    <>
+      <ItemActionBar
+        actions={state.actions}
+        name={options.item.title}
+        size="compact"
+        tone="quiet"
+        menuOnly={menuOnly}
+        busy={state.status.type === 'working'}
+        onRun={state.run}
+        className={className}
+      />
+      <Host state={state} options={options} />
+    </>
   );
 }
 

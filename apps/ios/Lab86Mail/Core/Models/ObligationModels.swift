@@ -373,7 +373,9 @@ enum ObligationAction: Hashable, Sendable {
     case later(until: ObligationMillis)
     case notMine
     case undo
-    case rsvp(RSVPResponse)
+    /// `version` is the `updatedAt` of the event on the screen. The server
+    /// refuses the answer when the event changed since.
+    case rsvp(RSVPResponse, version: ObligationMillis? = nil)
 
     enum RSVPResponse: String, Hashable, Sendable, CaseIterable {
         case yes
@@ -396,7 +398,11 @@ enum ObligationAction: Hashable, Sendable {
         case .later(let until): .object(["action": .string("later"), "until": .number(until)])
         case .notMine: .object(["action": .string("not_mine")])
         case .undo: .object(["action": .string("undo")])
-        case .rsvp(let response): .object(["action": .string("rsvp"), "response": .string(response.rawValue)])
+        case .rsvp(let response, let version):
+            .object(
+                ["action": .string("rsvp"), "response": .string(response.rawValue)]
+                    .merging(version.map { ["version": .number($0)] } ?? [:]) { _, new in new }
+            )
         }
     }
 
@@ -407,7 +413,7 @@ enum ObligationAction: Hashable, Sendable {
         case .later: "Later"
         case .notMine: "Not mine"
         case .undo: "Undone"
-        case .rsvp(let response): "Answered \(response.label.lowercased())"
+        case .rsvp(let response, _): "Answered \(response.label.lowercased())"
         }
     }
 }

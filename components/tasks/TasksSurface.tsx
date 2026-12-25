@@ -713,7 +713,8 @@ function BoardView({
                               <CardFace card={card} fallbackTitle={item.name} />
                             </button>
                             {/* The actions sit in the corner of the card. Their
-                                result, with Undo, is a line under it. */}
+                                result, with Undo, is a toast: a finished card
+                                moves to another column. */}
                             {card ? (
                               // KanbanCard opens from its wrapper's pointerup, and a
                               // dialog of an action is a child of the card in React.
@@ -727,9 +728,16 @@ function BoardView({
                                   card={card}
                                   canEdit={canEdit}
                                   save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
+                                  move={(to) =>
+                                    moveCard({
+                                      ...to,
+                                      cardId: cardRef(card.cardId),
+                                      columnId: columnRef(to.columnId),
+                                    })
+                                  }
                                   onOpen={() => setOpenCardId(item.id)}
                                   menuOnly={false}
-                                  barClassName="absolute -bottom-1.5 -right-1.5 rounded-[var(--radius-control)] bg-[var(--color-bg-elevated)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:mt-2 pointer-coarse:opacity-100 pointer-coarse:shadow-none"
+                                  className="absolute -bottom-1.5 -right-1.5 rounded-[var(--radius-control)] bg-[var(--color-bg-elevated)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:mt-2 pointer-coarse:opacity-100 pointer-coarse:shadow-none"
                                 />
                               </div>
                             ) : null}
@@ -972,7 +980,7 @@ function ListView({
                     onOpen={() => onOpenCard(card.cardId)}
                     // The checkbox of the row does these.
                     exclude={CHECKBOX_DOES}
-                    className="shrink-0 items-end"
+                    className="shrink-0"
                   />
                 </li>
               ))}

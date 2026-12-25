@@ -38,6 +38,7 @@ import { api } from '@/convex/_generated/api';
 import { useLastSeen } from '@/hooks/use-last-seen';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { holdsSignInCode } from '@/lib/item-actions/rules';
 import { contactSubject, mailSubject } from '@/lib/item-actions/subjects';
 import type { JevAssessment } from '@/lib/jev/contract';
 import { senderNameDisagrees } from '@/lib/mail/sender-check';
@@ -407,6 +408,17 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   const newest = ordered[0];
   const replyAnchor = newest?._id || null;
   const replyLabel = newest ? shortFrom(newest.from) : undefined;
+  // A sign-in code stays in the mail, and it can be in any message of the thread.
+  const signInCode = useMemo(
+    () =>
+      ordered.some((message) =>
+        holdsSignInCode(
+          message.subject,
+          `${message.snippet || ''}\n${(message.textBody || '').slice(0, 4_000)}`,
+        ),
+      ),
+    [ordered],
+  );
   useEffect(() => {
     if (pendingReplyBody == null) return;
     if (!threadId || !replyAnchor) return;
@@ -575,6 +587,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
                 messageId: newest?._id,
                 subject: data.subject,
                 from: replyLabel,
+                signInCode,
               })}
               exclude={READER_BUTTONS}
               className="w-56"
