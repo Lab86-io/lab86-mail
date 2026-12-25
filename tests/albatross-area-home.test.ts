@@ -1047,6 +1047,7 @@ describe('projectStateMeta', () => {
     expect(projectStateMeta('active')).toEqual({ label: 'Active', tone: 'active' });
     expect(projectStateMeta('paused')).toEqual({ label: 'Paused', tone: 'paused' });
     expect(projectStateMeta('done').tone).toBe('neutral');
+    expect(projectStateMeta('archived')).toEqual({ label: 'Archived', tone: 'neutral' });
     expect(projectStateMeta('on_hold')).toEqual({ label: 'on hold', tone: 'neutral' });
     expect(projectStateMeta(null)).toEqual({ label: 'Project', tone: 'neutral' });
   });

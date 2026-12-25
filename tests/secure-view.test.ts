@@ -264,6 +264,12 @@ describe('the allow block', () => {
     expect(allowQuestion({ kind: 'date_of_birth', itemLabel: 'Date of birth', site: 'ny.gov' })).toBe(
       'Use your date of birth on ny.gov?',
     );
+    expect(allowQuestion({ kind: 'sign_in', itemLabel: 'Harbor Bank', site: 'harborbank.test' })).toBe(
+      'Use your Harbor Bank sign-in on harborbank.test?',
+    );
+    expect(allowQuestion({ kind: 'api_key', itemLabel: 'Harbor Maps', site: 'maps.test' })).toBe(
+      'Use your Harbor Maps key on maps.test?',
+    );
     expect(
       allowReason({
         kind: 'date_of_birth',
@@ -331,6 +337,13 @@ describe('the ask_secure_detail card and the save offer', () => {
     );
     expect(secureRequestExistsTitle(secureRequestFixture)).toBe(
       'Your sign-in for springfieldwater.gov is saved',
+    );
+    expect(secureRequestExistsTitle({ kind: 'id_number', label: 'Passport number' })).toBe(
+      'Your passport number is saved',
+    );
+    expect(secureRequestExistsTitle({ kind: 'date_of_birth' })).toBe('Your date of birth is saved');
+    expect(secureRequestExistsTitle({ kind: 'api_key', site: 'maps.test' })).toBe(
+      'Your key for maps.test is saved',
     );
   });
 

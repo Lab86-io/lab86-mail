@@ -97,6 +97,17 @@ describe('text helpers', () => {
     expect(requestLine('Nice to meet you all.', 'action')).toBeUndefined();
   });
 
+  test('a promise in the second half of a sentence is the line, and a very short one keeps the sentence', () => {
+    expect(requestLine("The draft is here — we'll fix the broken link on Monday.", 'waiting')).toBe(
+      "We'll fix the broken link on Monday.",
+    );
+    expect(requestLine("Thanks; I'll do it.", 'waiting')).toBe("Thanks; I'll do it.");
+    // A sentence that asks first is a request.
+    expect(requestLine("Please check the draft — we'll fix the broken link on Monday.", 'action')).toBe(
+      "Please check the draft — we'll fix the broken link on Monday.",
+    );
+  });
+
   test('fallback titles and why lines name the kind in plain words', () => {
     expect(fallbackTitle('reply', 'Re: Budget approval')).toBe('Reply about Budget approval');
     expect(fallbackTitle('action', 'Form')).toBe('Action needed: Form');
@@ -325,6 +336,38 @@ describe('the rule table (mailObligations)', () => {
       MONDAY,
     );
     expect(self).toMatchObject({ asker: 'Owner', askerAddress: 'owner@example.test' });
+  });
+
+  test('waiting shows the newest promise of the other person, not the question of the owner', () => {
+    const message = (id: string, from: string, body: string, hours: number) => ({
+      id,
+      from,
+      to: 'owner@example.test',
+      body,
+      date: MONDAY + hours * 3_600_000,
+    });
+    const [item] = mailObligations(
+      verdict({
+        obligations: [
+          {
+            kind: 'waiting',
+            evidence: { messageId: 'm1', text: 'Could you send the signed lease?' },
+            probability: 0.99,
+          },
+        ],
+      }),
+      facts({
+        messages: [
+          message('m1', 'Owner <owner@example.test>', 'Could you send the signed lease?', 0),
+          message('m2', '"Marco Ruiz" <marco@ruiz.test>', "We'll look at it this week.", 1),
+          message('m3', '"Marco Ruiz" <marco@ruiz.test>', 'I will send the signed lease on Thursday.', 2),
+          message('m4', 'Owner <owner@example.test>', 'I will wait for it.', 3),
+        ],
+      }),
+      settings,
+      MONDAY,
+    );
+    expect(item).toMatchObject({ kind: 'waiting', title: 'I will send the signed lease on Thursday.' });
   });
 
   test('a new problem on a booking, an account, or a bill is time-sensitive; another change is in-app only', () => {
