@@ -109,6 +109,10 @@ the thresholds in `lib/classifier/catalog.ts`.
 "High" starts at `noulHigh` (0.75 for Jev 1.13). Push needs a higher value,
 0.85 to start. Tune both values with `scripts/eval-jev-mail.ts`.
 
+A source that names the user needs a lower value. `docs/recommendations.md` has
+these rules, and it says how Home picks its rows, orders them, and joins the
+items of one matter.
+
 ### What Jev does not do
 
 - **Speed.** Jev runs in a cron every 5 minutes, with a second stage for
