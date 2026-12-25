@@ -4,7 +4,9 @@ Albatross is a companion that reads the accounts you connect, brings you the few
 
 It has three main places. **Home** shows what to decide. **Inbox** shows the mail of every connected account. **Ask** is the conversation, and it starts work that continues in the background. The calendar, files, plans, and mail agents are one step away.
 
-<!-- Screenshot slot: add docs/images/home.png here. Use only the synthetic preview, never a real account. -->
+![Home, with invented data: the items that need you, each with one button, beside the schedule of the day](docs/images/home.jpg)
+
+<!-- Make this picture only from the synthetic preview, never from a real account. -->
 
 ## Why it is more than a chat
 
