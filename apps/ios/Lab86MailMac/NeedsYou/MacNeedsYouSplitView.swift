@@ -70,7 +70,6 @@ struct MacNeedsYouSplitView: View {
                 .frame(minWidth: MacNeedsYouLayout.detailMinWidth, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle("Needs you")
-        .navigationSubtitle(NeedsYouGrouping.summary(of: groups).line)
     }
 
     /// The reads, the clock, the pending target, the selection follow-up,
@@ -178,16 +177,10 @@ struct MacNeedsYouSplitView: View {
     }
 
     private var emptyRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Nothing needs you right now.")
-                .font(environment.theme.displayType.displayFont(size: 19, weight: .regular))
-            Text("New items appear here when something needs an answer, a decision, or a code.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 18)
+        Text("Nothing needs you right now.")
+            .font(environment.theme.displayType.displayFont(size: 19, weight: .regular))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 18)
     }
 
     @ViewBuilder private func groupSection(_ group: NeedsYouGroup) -> some View {
@@ -200,7 +193,7 @@ struct MacNeedsYouSplitView: View {
                 }
             }
         } else {
-            RuledSectionHeader(title: group.label, hint: "\(group.entries.count)", accent: group.id == .now)
+            RuledSectionHeader(title: group.label, accent: group.id == .now)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 4)
@@ -296,30 +289,39 @@ struct MacNeedsYouSplitView: View {
         )
     }
 
-    /// The same verbs as the detail, then the open link. Sentence case, as
-    /// the row menus of the source list are.
+    /// Every action of the row, in one order: close it, move it, open it, hand
+    /// it over, refuse it. The times are whole labels, so no menu opens inside
+    /// the menu. Sentence case, as the row menus of the source list are.
     @ViewBuilder private func rowMenu(_ obligation: ObligationView) -> some View {
-        if MacNeedsYouLayout.canCopy(obligation), let code = obligation.code {
-            Button("Copy code") { copy(code.value) }
-        }
-        if MacNeedsYouLayout.canMarkDone(obligation) {
-            Button("Done") { Task { await act(.done, on: obligation.id) } }
+        Section {
+            if MacNeedsYouLayout.canCopy(obligation), let code = obligation.code {
+                Button("Copy code") { copy(code.value) }
+            }
+            if MacNeedsYouLayout.canMarkDone(obligation) {
+                Button("Done") { Task { await act(.done, on: obligation.id) } }
+            }
         }
         if MacNeedsYouLayout.canSnooze(obligation) {
-            Menu("Later") {
+            Section {
                 ForEach(laterOptions) { option in
-                    Button(option.label) { Task { await act(.later(until: option.until), on: obligation.id) } }
+                    Button(MacNeedsYouLayout.remindLabel(option)) {
+                        Task { await act(.later(until: option.until), on: obligation.id) }
+                    }
                 }
             }
         }
+        Section {
+            if let label = MacNeedsYouLayout.openLabel(obligation) {
+                Button(label) { openSource(obligation) }
+            }
+            if MacNeedsYouLayout.canStartInAlbatross(obligation) {
+                Button("Start in Albatross") { Task { await startInAlbatross(obligation) } }
+            }
+        }
         if MacNeedsYouLayout.canDismiss(obligation) {
-            Button("Not mine") { Task { await act(.notMine, on: obligation.id) } }
-        }
-        if MacNeedsYouLayout.canStartInAlbatross(obligation) {
-            Button("Start in Albatross") { Task { await startInAlbatross(obligation) } }
-        }
-        if let label = NeedsYouPresentation.openInLabel(obligation) {
-            Button(label) { openSource(obligation) }
+            Section {
+                Button("Not mine") { Task { await act(.notMine, on: obligation.id) } }
+            }
         }
     }
 
@@ -342,14 +344,13 @@ struct MacNeedsYouSplitView: View {
         }
     }
 
-    private var emptyDetail: some View {
-        let caughtUp = visibleIDs.isEmpty
-        return ContentUnavailableView {
-            Text(caughtUp ? "You’re caught up." : "No item selected")
-        } description: {
-            Text(caughtUp
-                ? "New items appear here when something needs an answer, a decision, or a code."
-                : "Choose an item from the list to read it here.")
+    // The list already says when nothing waits, so the detail stays empty
+    // paper then.
+    @ViewBuilder private var emptyDetail: some View {
+        if visibleIDs.isEmpty {
+            environment.theme.paperColor
+        } else {
+            MacEmptyPane(text: "Choose an item to read it here.")
         }
     }
 
@@ -372,7 +373,7 @@ struct MacNeedsYouSplitView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(12)
-            .background(.regularMaterial, in: .rect(cornerRadius: 18))
+            .background(.regularMaterial, in: .rect(cornerRadius: MacCorner.field))
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
             .transition(.move(edge: .bottom).combined(with: .opacity))

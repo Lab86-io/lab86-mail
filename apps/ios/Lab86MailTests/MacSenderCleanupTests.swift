@@ -145,10 +145,10 @@ struct MacSenderCleanupTests {
     @Test
     func eachSenderRowNamesItsMailAndItsLastDate() throws {
         let row = try #require(SenderCleanupRow(json: Self.cleanupRow("news@acme.com", threads: 14, unread: 12)))
-        #expect(MacSenderCleanupModel.detailLine(row) == "news@acme.com · 14 threads, 12 unread")
+        #expect(MacSenderCleanupModel.detailLine(row) == "news@acme.com: 14 threads, 12 unread")
 
         let read = try #require(SenderCleanupRow(json: Self.cleanupRow("one@acme.com", threads: 1, unread: 0)))
-        #expect(MacSenderCleanupModel.detailLine(read) == "one@acme.com · 1 thread")
+        #expect(MacSenderCleanupModel.detailLine(read) == "one@acme.com: 1 thread")
 
         var dated = Self.cleanupRow("dated@acme.com")
         if case .object(var fields) = dated {
@@ -156,7 +156,7 @@ struct MacSenderCleanupTests {
             dated = .object(fields)
         }
         let withDate = try #require(SenderCleanupRow(json: dated))
-        #expect(MacSenderCleanupModel.detailLine(withDate).hasPrefix("dated@acme.com · 3 threads, 2 unread · last "))
+        #expect(MacSenderCleanupModel.detailLine(withDate).hasPrefix("dated@acme.com: 3 threads, 2 unread, last "))
     }
 }
 #endif
