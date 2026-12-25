@@ -15,7 +15,14 @@ import {
   type RecommendedStep,
 } from './contract';
 import { localDate, usableZone, ymd } from './evidence';
-import { type CalendarEventFacts, clip, otherPeople, ownParticipant, type RowEvidence } from './rules';
+import {
+  type CalendarEventFacts,
+  clip,
+  otherPeople,
+  ownParticipant,
+  PROMISED,
+  type RowEvidence,
+} from './rules';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -82,6 +89,7 @@ const AGENDA_PEOPLE = 8;
 /** Senders that the signals keep, and for how long. */
 const SIGNAL_SENDERS = 300;
 const SIGNAL_MAX_AGE_MS = 90 * DAY_MS;
+const SAME_TAP_MS = 10_000;
 
 /** The compact form of one calendar event, or null when it takes no time of the user. */
 export function agendaEvent(event: CalendarEventFacts, selfAddresses: readonly string[]): AgendaEvent | null {
@@ -126,8 +134,10 @@ export function countSignal(
   kind: SignalKind,
   by: 1 | -1,
   now: number,
-): Record<string, SenderSignals> {
+): Readonly<Record<string, SenderSignals>> {
   const row = signals[key] ?? { at: now };
+  // One tap on a row of five notices closes five items. That is one answer about the sender.
+  if (by === 1 && (row[kind] ?? 0) > 0 && now - row.at < SAME_TAP_MS) return signals;
   const next = { ...signals, [key]: { ...row, [kind]: Math.max(0, (row[kind] ?? 0) + by), at: now } };
   return Object.fromEntries(
     Object.entries(next)
@@ -148,6 +158,8 @@ const FOLLOW_UP_MS = 4 * DAY_MS;
 const RSVP_HOME_MS = 3 * DAY_MS;
 /** Below this confidence an item stays on the full page. */
 export const HOME_CONFIDENCE = 0.6;
+/** A limit this far away can wait on the full page. */
+const FAR_DUE_MS = 7 * DAY_MS;
 /** A meeting with more people says nothing about one question. */
 const SMALL_MEETING = 6;
 
@@ -159,6 +171,9 @@ function words(at: number, zone: string, options: Intl.DateTimeFormatOptions) {
 
 const clock = (at: number, zone: string) =>
   words(at, zone, { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
+const hourOf = (at: number, zone: string) =>
+  Number(words(at, zone, { hour: 'numeric', hourCycle: 'h23' })) +
+  Number(words(at, zone, { minute: 'numeric' })) / 60;
 const longDay = (at: number, zone: string) => words(at, zone, { month: 'long', day: 'numeric' });
 
 interface Days {
@@ -192,6 +207,14 @@ function ago(at: number, days: Days): string {
   const distance = -days.distance(at);
   if (distance <= 0) return 'today';
   return distance === 1 ? 'yesterday' : `${distance} days ago`;
+}
+
+/** "today", "since yesterday", "since Monday", "since October 30". */
+function since(at: number, days: Days): string {
+  const distance = -days.distance(at);
+  if (distance <= 0) return 'today';
+  if (distance === 1) return 'since yesterday';
+  return `since ${distance < 7 ? words(at, days.zone, { weekday: 'long' }) : longDay(at, days.zone)}`;
 }
 
 /** "today at 2 PM", "tomorrow at 2 PM", "on Thursday at 2 PM". */
@@ -274,6 +297,8 @@ interface Judged {
   home: boolean;
   /** How soon it needs the user, in days. A smaller number comes first. */
   pressure: number;
+  /** A chat message that only points to another item: "I just sent you an email about it". */
+  pointer?: boolean;
 }
 
 function isService(view: ObligationView, evidence: RowEvidence) {
@@ -350,11 +375,17 @@ function judge(
         input.timezone,
       );
     if (limitEvent) due = { at: limitEvent.startAt, wholeDay: false, fact: eventFact(view, limitEvent) };
+    else if (view.dueAt !== undefined && evidence.dueField)
+      due = {
+        at: view.dueAt,
+        wholeDay: true,
+        fact: stateFact(view, `Due date in ${OBLIGATION_SOURCE_LABELS[view.source]}`, view.dueAt),
+      };
     else if (view.dueAt !== undefined && evidence.dueText)
       due = {
         at: view.dueAt,
         wholeDay: evidence.dueWholeDay !== false,
-        fact: quoteFact(base, evidence.dueText),
+        fact: quoteFact(base, evidence.dueText, evidence.dueSaidAt, evidence.dueMessageId),
       };
   }
   const dueAt = due?.at ?? view.dueAt;
@@ -415,6 +446,9 @@ function judge(
 
 /** Some kinds need more than a clear answer: they come to Home only when the time is right. */
 function belongsOnHome({ view, evidence, dueAt, sourceAt, overlap }: Judged, now: number): boolean {
+  // A limit in a week or more waits on the full page, unless something hangs on it.
+  if (dueAt !== undefined && dueAt - now >= FAR_DUE_MS && !evidence.reason && view.kind !== 'rsvp')
+    return false;
   switch (view.kind) {
     // Another person has it: only a late answer is work for the user.
     case 'waiting':
@@ -446,13 +480,21 @@ function pressureOf(judged: Judged, days: Days): number {
   if (view.kind === 'waiting') pressure = dueAt !== undefined && dueAt < now ? 3 : 5;
   else if (dueAt !== undefined) {
     const distance = days.distance(dueAt);
-    const weight = (consequence ? -0.1 : 0) + (view.kind === 'rsvp' ? 0.1 : 0) + (service ? 0.05 : 0);
+    const weight = (consequence ? -0.1 : 0) + (service ? 0.05 : 0);
+    // On one day, work that a person needs comes before an invitation to answer.
+    const answer = view.kind === 'rsvp' ? 0.1 : 0;
     // A limit that passed long ago did not hold the user: it does not lead for ever.
     if (dueAt < now) pressure = now - dueAt > 7 * DAY_MS ? 2 : 0.05;
     else if (distance === 0) {
-      const hours = judged.due && !judged.due.wholeDay ? (dueAt - now) / HOUR_MS : 10;
-      pressure = 0.15 + hours / 48 + weight;
-    } else pressure = distance + 0.3 + weight;
+      const timed = Boolean(judged.due && !judged.due.wholeDay);
+      const hours = timed ? (dueAt - now) / HOUR_MS : 10;
+      // On one day the clock decides, and the weight only splits a tie.
+      pressure = 0.15 + hours / 48 + weight * (timed ? 0.1 : 0.3) + answer;
+    } else {
+      // On a later day the clock decides too. A limit without a time is the end of the work day.
+      const hour = judged.due && !judged.due.wholeDay ? hourOf(dueAt, days.zone) : 17;
+      pressure = distance + hour / 48 + weight * 0.1;
+    }
   } else if (view.kind === 'change') {
     pressure = !evidence.problem && view.pushLevel === 'none' ? 8 : evidence.problem === 'booking' ? 2 : 0.9;
   } else if (consequence) pressure = 3.6 - 0.1 * Math.min(age, 5);
@@ -492,28 +534,101 @@ function shared(a: Set<string>, b: Set<string>) {
   return [...a].filter((word) => b.has(word)).length;
 }
 
-/** The keys that tie an item to other items about the same matter. */
-function matterKeys(judged: Judged, ownUrls: ReadonlySet<string>): string[] {
-  const { view, evidence } = judged;
-  if (view.kind === 'code') return [];
-  const keys = view.source === 'calendar' ? [] : [`source:${view.sourceKey}`];
+/** What an item is, and what its text names. */
+interface MatterNames {
+  /** Two items with one of these are the same item, or notices of one sender. */
+  own: string[];
+  /** The names that other items can point to. */
+  known: string[];
+  /** The names in the text of this item. */
+  named: string[];
+}
+
+function matterNames(
+  { view, evidence }: Judged,
+  pulls: ReadonlyMap<string, number>,
+  ownUrls: ReadonlySet<string>,
+): MatterNames {
+  if (view.kind === 'code') return { own: [], known: [], named: [] };
+  const own = view.source === 'calendar' ? [] : [`source:${view.sourceKey}`];
+  const known: string[] = [];
   const domain = view.askerAddress?.split('@')[1]?.toLowerCase() ?? '';
   // The notices of one sender: the same name at the same domain.
   if (view.kind === 'change')
-    keys.push(`sender:${view.accountId}:${view.asker.trim().toLowerCase()}:${domain}`);
-  if (view.kind === 'rsvp' && view.sourceLabel) keys.push(`event:${view.sourceLabel.toLowerCase()}`);
-  if (view.url && ownUrls.has(view.url)) keys.push(`url:${view.url}`);
-  for (const ref of evidence.refs ?? []) {
-    if (ref.startsWith('url:')) {
-      // A link joins only to the item that it opens, never to another mention.
-      if (ownUrls.has(ref.slice(4))) keys.push(ref);
-    } else if (ref.startsWith('key:')) {
-      if (!NOT_A_KEY.test(ref)) keys.push(ref);
-    } else if (ref.startsWith('event:')) keys.push(ref);
+    own.push(`sender:${view.accountId}:${view.asker.trim().toLowerCase()}:${domain}`);
+  if (view.url) own.push(`url:${view.url}`);
+  const issue =
+    view.source === 'atlassian' ? /^[A-Z][A-Z0-9]*-\d+/.exec(view.sourceLabel ?? '')?.[0] : undefined;
+  if (issue) own.push(`key:${issue}`);
+  // Two repositories can have the same number, and then "PR 412" is not clear.
+  const pull = pullNumber(view);
+  if (pull && pulls.get(pull) === 1) own.push(`pr:${pull}`);
+  // Two events can have one title, so a title is a name to point to and no identity.
+  if (view.kind === 'rsvp' && view.sourceLabel) known.push(`event:${view.sourceLabel.toLowerCase()}`);
+  const named = (evidence.refs ?? []).flatMap((ref) => {
+    // An issue that names another issue is still its own work, and so is a pull request.
+    if (ref.startsWith('key:')) return issue || NOT_A_KEY.test(ref) ? [] : [ref];
+    if (ref.startsWith('pr:')) return pull || pulls.get(ref.slice(3)) !== 1 ? [] : [ref];
+    // A link joins only to the item that it opens, never to another mention.
+    if (ref.startsWith('url:')) return ownUrls.has(ref.slice(4)) ? [ref] : [];
+    if (ref.startsWith('event:')) return [ref];
     // An invoice or order number means something only at its own company.
-    else if (domain) keys.push(`${ref}@${domain}`);
-  }
-  return keys;
+    return domain ? [`${ref}@${domain}`] : [];
+  });
+  return { own, known: [...own, ...known], named: named.filter((ref) => !own.includes(ref)) };
+}
+
+/** Words that each message can hold, so two messages that share them are not about one thing. */
+const SMALL_WORDS = new Set(
+  'about after again also another any anything asap back because been being both check chance come could does done each else email even ever everything first from give going good have hello here into just know last later least left like little long look made mail make many maybe message mind more most much must need needs next only other over please point question quick quickly really reply right same send sent should since some something soon still sure take tell than thank thanks that their them then there these they thing things this those time today tomorrow tonight under until update very want wants week weeks well were what when where which while will with work would yesterday your yours monday tuesday wednesday thursday friday saturday sunday morning afternoon evening noon'.split(
+    ' ',
+  ),
+);
+
+/** The words of a text that name something. */
+function namingWords(text: string): Set<string> {
+  return new Set([...tokens(text)].filter((word) => word.length > 3 && !SMALL_WORDS.has(word)));
+}
+
+const POINTS_TO_MAIL =
+  /\b(?:e-?mailed you|(?:sent|send|dropped) you (?:an?|the) (?:e-?mail|mail|note)|(?:my|the|an?) (?:e-?mail|mail) (?:about|on|re)\b|in your inbox)/i;
+const POINTER_WINDOW_MS = 2 * DAY_MS;
+
+/** The item that a chat message is about, or -1. The person must be the same, and the words must agree. */
+function pointsTo(judged: Judged, all: readonly Judged[]): number {
+  const { view, sourceAt } = judged;
+  if (view.source !== 'slack' || !view.asker.trim()) return -1;
+  const text = `${view.title} ${view.excerpt ?? ''}`;
+  const own = namingWords(text);
+  const name = view.asker.trim().toLowerCase();
+  // "I just sent you an email" needs one shared name of a thing. Without it, the words must agree closely.
+  const needed = POINTS_TO_MAIL.test(text) ? 1 : 5;
+  const people = tokens(name);
+  let best = -1;
+  let most = needed - 1;
+  all.forEach((other, index) => {
+    if (other.view.kind === 'code') return;
+    const written = `${other.view.title} ${other.view.excerpt ?? ''}`;
+    // A document names the person in its text. A mail and a comment have an author.
+    const same =
+      other.view.asker.trim().toLowerCase() === name ||
+      (other.view.source === 'drive' && written.toLowerCase().includes(name));
+    if (!same || (other.view.source !== 'mail' && other.view.source !== 'drive')) return;
+    if (Math.abs(other.sourceAt - sourceAt) > POINTER_WINDOW_MS) return;
+    const words = namingWords(`${written} ${other.view.sourceLabel ?? ''}`);
+    const count = [...own].filter((word) => words.has(word) && !people.has(word)).length;
+    if (count > most) {
+      most = count;
+      best = index;
+    }
+  });
+  return best;
+}
+
+/** The number of a pull request in the label of its row, "northwind/web #482". */
+function pullNumber(view: ObligationView): string | undefined {
+  if (view.source !== 'github' && view.source !== 'bitbucket') return undefined;
+  return /#(\d+)$/.exec(view.sourceLabel ?? '')?.[1];
 }
 
 function groupMatters(all: Judged[]): Judged[][] {
@@ -523,16 +638,66 @@ function groupMatters(all: Judged[]): Judged[][] {
     while (parent[at] !== at) at = parent[at] = parent[parent[at]];
     return at;
   };
-  const byKey = new Map<string, number>();
+  const join = (index: number, other: number) => {
+    parent[find(index)] = find(other);
+  };
+  const pulls = new Map<string, number>();
+  for (const { view } of all) {
+    const number = pullNumber(view);
+    if (number) pulls.set(number, (pulls.get(number) ?? 0) + 1);
+  }
   const ownUrls = new Set(all.flatMap(({ view }) => (view.url ? [view.url] : [])));
-  all.forEach((judged, index) => {
-    for (const key of matterKeys(judged, ownUrls)) {
-      const other = byKey.get(key);
-      if (other === undefined) byKey.set(key, index);
-      else parent[find(index)] = find(other);
+  const names = all.map((judged) => matterNames(judged, pulls, ownUrls));
+  const byOwn = new Map<string, number>();
+  const known = new Map<string, number[]>();
+  names.forEach((entry, index) => {
+    for (const key of entry.own) {
+      const other = byOwn.get(key);
+      if (other === undefined) byOwn.set(key, index);
+      else join(index, other);
     }
+    for (const key of entry.known) known.set(key, [...(known.get(key) ?? []), index]);
   });
-  // Work for a meeting joins the preparation of that meeting when both name the same thing.
+  // Done on a row closes each item of it, so an item joins only when its words
+  // point to one matter. "Can you compare OPS-101 and OPS-202?" stays alone.
+  const byName = new Map<string, number[]>();
+  const pointTo = (index: number) => {
+    const { named } = names[index];
+    const targets = new Set(
+      named
+        .flatMap((ref) => known.get(ref) ?? [])
+        .map(find)
+        .filter((root) => root !== find(index)),
+    );
+    if (targets.size === 1) join(index, [...targets][0]);
+    if (targets.size) return;
+    // No open item has the name: two messages that give the same single name are one matter.
+    const kinds = named.map((ref) => ref.slice(0, ref.indexOf(':')));
+    for (const [at, ref] of named.entries())
+      if (
+        kinds.filter((kind) => kind === kinds[at]).length === 1 &&
+        !known.has(ref) &&
+        !ref.startsWith('event:')
+      )
+        byName.set(ref, [...(byName.get(ref) ?? []), index]);
+  };
+  const isPull = (index: number) => Boolean(pullNumber(all[index].view));
+  // A pull request joins its issue first, so a message that names both sees one
+  // matter. Two pull requests for one issue are two reviews.
+  const pullsOf = new Map<string, number>();
+  names.forEach(({ named }, index) => {
+    if (isPull(index)) for (const ref of named) pullsOf.set(ref, (pullsOf.get(ref) ?? 0) + 1);
+  });
+  all.forEach((_, index) => {
+    if (isPull(index) && names[index].named.every((ref) => pullsOf.get(ref) === 1)) pointTo(index);
+  });
+  all.forEach((_, index) => {
+    if (!isPull(index)) pointTo(index);
+  });
+  for (const [first, ...others] of byName.values()) for (const other of others) join(other, first);
+  // Work for a meeting joins the preparation of that meeting when both name the
+  // same thing. Two requests for one meeting are two pieces of work, so neither joins.
+  const forMeeting = new Map<number, number[]>();
   all.forEach((judged, index) => {
     if (!judged.limitEvent) return;
     const prepare = all.findIndex(
@@ -545,7 +710,16 @@ function groupMatters(all: Judged[]): Judged[][] {
     if (prepare < 0) return;
     const other = all[prepare].view;
     if (shared(tokens(judged.view.title), tokens(`${other.title} ${other.excerpt ?? ''}`)) >= 2)
-      parent[find(index)] = find(prepare);
+      forMeeting.set(prepare, [...(forMeeting.get(prepare) ?? []), index]);
+  });
+  for (const [prepare, work] of forMeeting) if (new Set(work.map(find)).size === 1) join(work[0], prepare);
+  // A chat message about a mail or a document of the same person is one matter with it.
+  all.forEach((judged, index) => {
+    const target = pointsTo(judged, all);
+    if (target < 0) return;
+    // The mail leads the message about it. The person who asks leads the document.
+    (all[target].view.source === 'mail' ? judged : all[target]).pointer = true;
+    join(index, target);
   });
   const groups = new Map<number, Judged[]>();
   all.forEach((judged, index) => {
@@ -558,6 +732,7 @@ function groupMatters(all: Judged[]): Judged[][] {
     group.sort(
       (a, b) =>
         Number(b.home) - Number(a.home) ||
+        Number(Boolean(a.pointer)) - Number(Boolean(b.pointer)) ||
         // What the user must do leads the notice about it.
         Number(a.view.kind === 'change') - Number(b.view.kind === 'change') ||
         Number(a.view.kind === 'prepare') - Number(b.view.kind === 'prepare') ||
@@ -571,10 +746,14 @@ function groupMatters(all: Judged[]): Judged[][] {
 // ---- The words -----------------------------------------------------------------
 
 function whatLine({ view, evidence }: Judged): string {
-  if (view.kind === 'waiting') return clip(`Follow up with ${view.asker}: "${view.title}"`, WHAT_CHARS);
-  if (evidence.promise) return clip(`Your promise to ${view.asker}: "${view.title}"`, WHAT_CHARS);
+  if (view.kind === 'waiting') return clip(`Follow up with ${view.asker}: “${view.title}”`, WHAT_CHARS);
+  // The line stands alone here, so it names the person too.
+  if (evidence.promise) return clip(view.title.replace(PROMISED, `${PROMISED} ${view.asker}`), WHAT_CHARS);
   return clip(view.title, WHAT_CHARS);
 }
+
+/** The mention that opens a chat message. The reader knows their own name. */
+const MENTION = /^@[\p{L}\p{N}_.'-]+(?:\s+\p{Lu}[\p{L}'-]+)?[,:]?\s+/u;
 
 interface Reason {
   text: string;
@@ -586,17 +765,19 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   const { view, evidence, sourceAt } = lead;
   const reasons: Reason[] = [];
   const add = (text: string, fact: RecommendationFact) => reasons.push({ text, fact });
-  const quoted = group.find((entry) => entry.evidence.reason && entry.evidence.reason !== view.title);
+  const quoted = group.find(
+    (entry) => !entry.pointer && entry.evidence.reason && entry.evidence.reason !== view.title,
+  );
   const quote = () => {
     if (!quoted) return;
-    const text = clip(quoted.evidence.reason!, QUOTE_CHARS);
-    add(`"${text}"`, quoteFact(quoted, text, quoted.evidence.reasonAt, quoted.evidence.reasonMessageId));
+    const text = clip((quoted.evidence.reason ?? '').replace(MENTION, ''), QUOTE_CHARS);
+    add(`“${text}”`, quoteFact(quoted, text, quoted.evidence.reasonAt, quoted.evidence.reasonMessageId));
   };
   if (view.kind === 'code') return reasons;
   if (lead.overlap) {
     const { overlap } = lead;
     add(
-      `Overlaps "${clip(overlap.title, 60)}" at ${clock(overlap.startAt, days.zone)}, which you accepted.`,
+      `Overlaps “${clip(overlap.title, 60)}” at ${clock(overlap.startAt, days.zone)}, which you accepted.`,
       eventFact(view, overlap),
     );
     return reasons;
@@ -625,21 +806,19 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   const threads = new Set(notices.map((entry) => entry.view.sourceKey));
   if (threads.size > 1) {
     const first = Math.min(...notices.map((entry) => entry.sourceAt));
-    add(
-      `${threads.size} notices since ${longDay(first, days.zone)}.`,
-      stateFact(view, `${threads.size} notices`, first),
-    );
+    add(`${threads.size} notices ${since(first, days)}.`, stateFact(view, `${threads.size} notices`, first));
   }
   quote();
   if (lead.limitEvent)
     add(
-      `Before "${clip(lead.limitEvent.title, 60)}", ${moment(lead.limitEvent.startAt, days)}.`,
+      `Before “${clip(lead.limitEvent.title, 60)}”, ${moment(lead.limitEvent.startAt, days)}.`,
       eventFact(view, lead.limitEvent),
     );
-  if ((evidence.asks ?? 1) > 1)
+  const asks = evidence.asks ?? 1;
+  if (asks > 1)
     add(
-      `${view.asker} asked ${evidence.asks} times since ${longDay(sourceAt, days.zone)}.`,
-      stateFact(view, `Asked ${evidence.asks} times`, sourceAt),
+      `${view.asker} asked ${asks === 2 ? 'twice' : `${asks} times`} ${since(sourceAt, days)}.`,
+      stateFact(view, `Asked ${asks} times`, sourceAt),
     );
   if (lead.meeting)
     add(`You meet ${view.asker} ${moment(lead.meeting.startAt, days)}.`, eventFact(view, lead.meeting));
@@ -651,10 +830,13 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   else if (evidence.state === 'review_requested')
     add(`${view.asker} waits for your review.`, stateFact(view, 'Review requested', sourceAt));
   else if (view.source === 'atlassian')
-    add('This issue is assigned to you.', stateFact(view, 'Assigned to you', sourceAt));
+    if (evidence.named)
+      // The tracker names the user as the assignee, or this is only an issue that asks for work.
+      add('This issue is assigned to you.', stateFact(view, 'Assigned to you', sourceAt));
+    else add(`Changed in Jira ${ago(sourceAt, days)}.`, stateFact(view, 'Changed', sourceAt));
   else if (view.source === 'granola')
     add(
-      `From the notes of "${clip(view.sourceLabel || 'your meeting', 60)}", ${ago(sourceAt, days)}.`,
+      `From the notes of “${clip(view.sourceLabel || 'your meeting', 60)}”, ${ago(sourceAt, days)}.`,
       stateFact(view, 'Meeting notes', sourceAt),
     );
   else if (view.kind === 'change')

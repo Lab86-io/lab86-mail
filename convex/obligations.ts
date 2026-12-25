@@ -237,26 +237,35 @@ async function putSmallDoc(
   else await ctx.db.insert('userDocs', { userId, kind, key: 'default', doc, createdAt: at, updatedAt: at });
 }
 
-/** Counts what the user did with an item of a sender. Undo takes the count back. */
+/** The signals of the saved row. A list, because a field name in Convex takes ASCII only and a name does not. */
+function senderSignals(doc: { senders?: Array<SenderSignals & { key: string }> } | undefined) {
+  return Object.fromEntries((doc?.senders ?? []).map(({ key, ...entry }) => [key, entry])) as Record<
+    string,
+    SenderSignals
+  >;
+}
+
+/**
+ * Counts what the user did with an item of a sender. Undo takes the count
+ * back. It gives true when the count changed: one tap that closes five
+ * notices counts once, so its Undo must also take back only one.
+ */
 async function recordSignal(
   ctx: MutationCtx,
   row: Pick<Obligation, 'userId' | 'kind' | 'source' | 'asker' | 'askerAddress'>,
   kind: SignalKind,
   by: 1 | -1,
   at: number,
-) {
+): Promise<boolean> {
   const key = row.kind === 'code' ? undefined : senderSignalKey(row);
-  if (!key) return;
+  if (!key) return false;
   const saved = await smallDoc(ctx, row.userId, SIGNALS_KIND);
-  const senders = (saved?.doc?.senders ?? {}) as Record<string, SenderSignals>;
-  await putSmallDoc(
-    ctx,
-    row.userId,
-    SIGNALS_KIND,
-    saved,
-    { senders: countSignal(senders, key, kind, by, at) },
-    at,
-  );
+  const before = senderSignals(saved?.doc);
+  const next = countSignal(before, key, kind, by, at);
+  if (next === before) return false;
+  const senders = Object.entries(next).map(([name, entry]) => ({ key: name, ...entry }));
+  await putSmallDoc(ctx, row.userId, SIGNALS_KIND, saved, { senders }, at);
+  return true;
 }
 
 /** Keeps the compact calendar in step with changed or deleted events. It writes only when a kept event changes. */
@@ -289,28 +298,35 @@ async function updateAgenda(
 }
 
 /**
- * The views with their recommendation. The reason of the recommendation is
- * also the "why" of the view, so a client that does not know the
- * recommendation shows the same reason.
+ * The views with their recommendation. Its reason and its due time are also the
+ * `why` and the `dueAt` of the view, so a client that does not know the
+ * recommendation shows the same facts.
  */
 function withRecommendations(
   entries: Array<{ view: ObligationView; row: Obligation }>,
   agenda: { events?: AgendaEvent[] } | undefined,
-  signals: { senders?: Record<string, SenderSignals> } | undefined,
+  signals: Parameters<typeof senderSignals>[0],
   at: number,
   timezone: string,
 ): ObligationView[] {
   const picks = recommend({
     items: entries.map(({ view, row }) => ({ view, evidence: row.evidence, sourceAt: row.sourceAt })),
     events: agenda?.events ?? [],
-    signals: signals?.senders ?? {},
+    signals: senderSignals(signals),
     now: at,
     timezone,
   });
   return entries.map(({ view }) => {
     const recommendation = picks.get(view.id);
     if (!recommendation) return view;
-    return { ...view, ...(recommendation.why ? { why: recommendation.why } : {}), recommendation };
+    // A limit that the calendar gives ("before the board call") is the due time of the row too.
+    const dated = view.kind !== 'code' && view.kind !== 'rsvp' && view.kind !== 'prepare';
+    return {
+      ...view,
+      ...(recommendation.why ? { why: recommendation.why } : {}),
+      ...(dated && recommendation.due ? { dueAt: recommendation.due.at } : {}),
+      recommendation,
+    };
   });
 }
 
@@ -946,8 +962,8 @@ export const act = mutation({
         updatedAt: at,
       });
       await ctx.db.patch(row._id, restore(row));
-      if (row.state === 'dismissed') await recordSignal(ctx, row, 'notMine', -1, at);
-      else if (row.state === 'done') await recordSignal(ctx, row, 'handled', -1, at);
+      if (undo.counted)
+        await recordSignal(ctx, row, row.state === 'dismissed' ? 'notMine' : 'handled', -1, at);
       if (undo.correctionId) {
         await putBriefCorrection(ctx, row.userId, undo.correctionId, undo.previousCorrection ?? null);
         // The other rows of the thread that the same Not mine closed.
@@ -1003,7 +1019,7 @@ export const act = mutation({
       // Done on a reply without a sent reply: no second check (decision 8).
       const reason: ObligationCloseReason =
         row.kind === 'reply' && !(await userReplied(ctx, row)) ? 'user_done_no_reply' : 'user_done';
-      await recordSignal(ctx, row, 'handled', 1, at);
+      const counted = await recordSignal(ctx, row, 'handled', 1, at);
       await ctx.db.patch(row._id, {
         state: 'done',
         closeReason: reason,
@@ -1012,7 +1028,7 @@ export const act = mutation({
         closedMessageId,
         pushHeldUntil: undefined,
         pushHoldReason: undefined,
-        undo: { until, ...previous },
+        undo: { until, ...previous, ...(counted ? { counted } : {}) },
         updatedAt: at,
       });
       return result(until);
@@ -1041,11 +1057,12 @@ export const act = mutation({
         state: entry.state as OpenState,
         snoozedUntil: entry.snoozedUntil,
         ...(withCorrection && correctionId ? { correctionId, previousCorrection } : {}),
+        ...(withCorrection && counted ? { counted } : {}),
       },
       updatedAt: at,
     });
+    const counted = await recordSignal(ctx, row, 'notMine', 1, at);
     await ctx.db.patch(row._id, dismiss(row, true));
-    await recordSignal(ctx, row, 'notMine', 1, at);
     if (correctionId)
       for (const entry of await threadSiblings(ctx, row))
         await ctx.db.patch(entry._id, dismiss(entry, false));
@@ -1073,7 +1090,7 @@ export const recordReply = mutation({
     const at = now();
     const thread = await threadRow(ctx, row);
     const undoUntil = args.pendingId && args.fireAt && args.fireAt > at ? args.fireAt : undefined;
-    await recordSignal(ctx, row, 'handled', 1, at);
+    const counted = await recordSignal(ctx, row, 'handled', 1, at);
     await ctx.db.patch(row._id, {
       state: 'done',
       closeReason: 'sent_reply',
@@ -1088,6 +1105,7 @@ export const recordReply = mutation({
             state: row.state as OpenState,
             snoozedUntil: row.snoozedUntil,
             pendingId: args.pendingId,
+            ...(counted ? { counted } : {}),
           }
         : undefined,
       updatedAt: at,

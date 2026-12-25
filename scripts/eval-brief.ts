@@ -3,7 +3,9 @@
  *
  *   bun run eval:brief                    replay the recorded classifier answers (free)
  *   bun run eval:brief --live             ask the classifier for the answers that are missing, and record them
+ *   bun run eval:brief --set third        one set only: written, second, or third
  *   bun run eval:brief --world tuesday    one morning only
+ *   bun run eval:brief --quiet            the misses and the scores, without the Home rows
  *   bun run eval:brief --json out.json    also write the full report
  *   bun run eval:brief --trace "text"     print the classifier answers for the sources with this text
  *
@@ -11,51 +13,75 @@
  */
 import { writeFileSync } from 'node:fs';
 import { AnswerBook, runWorld } from '../tests/evals/brief/harness';
-import { PARTS, scoreWorld, totalScore, WEIGHTS } from '../tests/evals/brief/score';
-import { EVAL_WORLDS } from '../tests/evals/brief/worlds';
+import {
+  type EvalReport,
+  PARTS,
+  scoreWorld,
+  totalScore,
+  WEIGHTS,
+  type WorldScore,
+} from '../tests/evals/brief/score';
+import { EVAL_SETS } from '../tests/evals/brief/sets';
 
 const flag = (name: string) => {
   const at = process.argv.indexOf(name);
   return at > 0 ? process.argv[at + 1] : undefined;
 };
-const live = process.argv.includes('--live');
-const only = flag('--world');
+const has = (name: string) => process.argv.includes(name);
+const live = has('--live');
 const key = live ? process.env.OPENROUTER_API_KEY : undefined;
 if (live && !key) throw new Error('OPENROUTER_API_KEY is required for --live.');
-const book = new AnswerBook(
-  flag('--answers') ?? new URL('../tests/evals/brief/answers.json', import.meta.url).pathname,
-  key,
-);
-const worlds = EVAL_WORLDS.filter((world) => !only || world.id === only);
-const scores = [];
-for (const world of worlds) {
-  const reading = await runWorld(world, book);
-  scores.push(scoreWorld(reading));
-}
-const report = totalScore(scores);
-for (const world of report.worlds) {
-  console.log(`\n${world.world}`);
-  world.home.forEach((row, index) => {
-    const joined = row.joined.length ? `  (+ ${row.joined.join(', ')})` : '';
+const answers = new URL('../tests/evals/brief/answers.jsonl', import.meta.url).pathname;
+const book = new AnswerBook(flag('--answers') ?? answers, key);
+const onlySet = flag('--set');
+const onlyWorld = flag('--world');
+if (onlySet && !EVAL_SETS[onlySet])
+  throw new Error(`No set ${onlySet}: use ${Object.keys(EVAL_SETS).join(', ')}.`);
+
+function print(name: string, report: EvalReport) {
+  console.log(`\n${name}: score ${report.score} of 100`);
+  for (const part of PARTS) {
+    const { right, of } = report.parts[part];
     console.log(
-      `  ${index + 1}. ${row.item}${joined}\n     ${row.what}\n     ${row.why}\n     due ${row.due || '-'}, step ${row.step}`,
+      `  ${part.padEnd(10)} ${String(right).padStart(3)} of ${String(of).padEnd(3)} (weight ${WEIGHTS[part]})`,
     );
-  });
-  for (const miss of world.misses)
-    console.log(`  miss ${miss.part}: ${miss.item} (${miss.about}): ${miss.got}, wanted ${miss.wanted}`);
-  for (const fact of world.ungrounded) console.log(`  NOT IN THE SOURCE: ${fact}`);
+  }
 }
-console.log(`\nScore ${report.score} of 100`);
-for (const part of PARTS) {
-  const { right, of } = report.parts[part];
-  console.log(
-    `  ${part.padEnd(10)} ${String(right).padStart(3)} of ${String(of).padEnd(3)} (weight ${WEIGHTS[part]})`,
-  );
+
+const reports: Record<string, EvalReport> = {};
+const all: WorldScore[] = [];
+for (const [name, worlds] of Object.entries(EVAL_SETS)) {
+  if (onlySet && name !== onlySet) continue;
+  const scores: WorldScore[] = [];
+  for (const world of worlds) {
+    if (onlyWorld && world.id !== onlyWorld) continue;
+    const score = scoreWorld(await runWorld(world, book));
+    scores.push(score);
+    console.log(`\n${world.id}`);
+    if (!has('--quiet'))
+      score.home.forEach((row, index) => {
+        const joined = row.joined.length ? `  (+ ${row.joined.join(', ')})` : '';
+        console.log(
+          `  ${index + 1}. ${row.item}${joined}\n     ${row.what}\n     ${row.why}\n     due ${row.due || '-'}, step ${row.step}`,
+        );
+      });
+    for (const miss of score.misses)
+      console.log(`  miss ${miss.part}: ${miss.item} (${miss.about}): ${miss.got}, wanted ${miss.wanted}`);
+    for (const fact of score.ungrounded) console.log(`  NOT IN THE SOURCE: ${fact}`);
+    if (!has('--quiet'))
+      for (const due of score.unstatedDues) console.log(`  due time that the set does not state: ${due}`);
+  }
+  if (!scores.length) continue;
+  reports[name] = totalScore(scores);
+  all.push(...scores);
 }
+for (const [name, report] of Object.entries(reports)) print(name, report);
+if (Object.keys(reports).length > 1) print('all', totalScore(all));
 console.log(
   `Classifier: ${book.calls} calls, ${book.inputTokens} input tokens, ${book.live} live ($${book.liveCostUsd.toFixed(4)})`,
 );
-if (live && !only) book.save();
+// A part of the sets must not drop the answers of the other parts.
+if (live && !onlySet && !onlyWorld) book.save();
 const traced = flag('--trace');
 if (traced)
   for (const { state, answers } of book.trace) {
@@ -69,6 +95,6 @@ const out = flag('--json');
 if (out)
   writeFileSync(
     out,
-    `${JSON.stringify(report, (_key, value) => (value instanceof RegExp ? String(value) : value), 2)}\n`,
+    `${JSON.stringify(reports, (_key, value) => (value instanceof RegExp ? String(value) : value), 2)}\n`,
   );
 process.exit(0);

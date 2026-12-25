@@ -27,6 +27,7 @@ import {
   isOpenBill,
   localDate,
   matterRefs,
+  talksToProgram,
   usableZone,
   ymd,
 } from './evidence';
@@ -80,6 +81,11 @@ export interface RowEvidence {
   dueText?: string;
   /** False when the words also give a clock time. */
   dueWholeDay?: boolean;
+  /** The due time is a field of the source system, not words of its text. */
+  dueField?: boolean;
+  /** The time and the message of `dueText`, when a later message of the thread gives it. */
+  dueSaidAt?: number;
+  dueMessageId?: string;
   /** The words that name an event as the limit: "before the board call". */
   eventLimit?: string;
   /** The sentence that says what stops, ends, or costs. */
@@ -100,6 +106,9 @@ export interface RowEvidence {
   /** The names of the matter: issue keys, invoice numbers, links. */
   refs?: string[];
 }
+
+/** The start of the line of a promise that the user made. */
+export const PROMISED = 'You promised';
 
 /** One obligation that a thread wants, before it is stored. */
 export interface WantedObligation {
@@ -334,17 +343,31 @@ const LEANS_BACK =
 
 /** A request whose object is only a pronoun: "Please pay it by November 16." The sentence before names the thing. */
 const LEANING_OBJECT =
-  /^(?:please |kindly |can you |could you |would you )*(?:pay|sign|send|return|review|approve|confirm|complete|check|fix|update|read|forward|share) (?:it|this|that|them|these|those)(?=\s*(?:[.?!,]|$)|\s+(?:by|before|today|tomorrow|back|when|if|as|and|to|on|until)\b)/iu;
+  /^(?:please |kindly |can you |could you |would you )*(?:pay|sign|send|return|review|approve|confirm|complete|check|fix|update|read|forward|share) (?:it|this|that|them|these|those)(?=\s*(?:[.?!,]|$)|\s+(?:in|out|over|by|before|today|tomorrow|back|when|if|as|and|to|on|until)\b)/iu;
+
+/** The words that a document service puts before a comment. The first group is its author. */
+const COMMENT_FROM =
+  /^(?:comment from ([^:@]{2,60})|([^:@]{2,60}?) mentioned [^:]{2,60} in a comment)(?: on [^:]{2,40})?:\s*['"‘“]?/i;
+
+/**
+ * "The kits are late—can you pick a carrier?": the request alone is the line
+ * of the row. The words before it stay in the source.
+ */
+const REQUEST_AFTER_DASH =
+  /^[^?]{12,}?\s*[—–]\s*(?=(?:please|can|could|would|will|do|does|did|are|is|have|any chance|let me know)\b)(?!(?:\S+\s+){1,2}(?:it|this|that|these|those|they|them)\b)(?=(?:\S+\s+){4})/iu;
 
 /** The words that open a message to one person: "Hi Nora,", "Nora,", "@Nora Castell". They say nothing. */
 function withoutGreeting(sentence: string): string {
   const cut = sentence
-    .replace(/^(?:comment from [^:]{2,60}:\s*)/i, '')
+    .replace(COMMENT_FROM, '')
     .replace(
       /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))(?:\s+[\p{L}'.-]+){0,3}\s*[,!:-]\s*/iu,
       '',
     )
-    .replace(/^@[\p{L}\p{N}_.'-]+(?:\s+\p{Lu}[\p{L}'-]+)?[,:]?\s+/u, '')
+    .replace(/^(?:(?:hi|hello|hey)\s+)?@[\p{L}\p{N}_.'-]+(?:\s+\p{Lu}[\p{L}'-]+)?[,:]?\s+/iu, '')
+    .replace(/^(?:hi|hello|hey)\s+(?=\p{Ll})/iu, '')
+    .replace(/^[—–-]\s+/u, '')
+    .replace(REQUEST_AFTER_DASH, '')
     .replace(
       /^(?!(?:today|tomorrow|tonight|(?:sun|mon|tues|wednes|thurs|fri|satur)day),)\p{Lu}[\p{L}'-]+,\s+(?=(?:please|can|could|would|will|which|what|when|where|who|how|do|does|did|are|is|have|any)\b)/iu,
       '',
@@ -363,9 +386,20 @@ interface Ask {
   sentence: string;
 }
 
+/** The part of a long sentence that holds the promise: "Here it is — I'll fix the link later." */
+function promiseClause(sentence: string): string | undefined {
+  const parts = sentence.split(/\s+[—–-]\s+|;\s+/);
+  // A sentence that asks first is a request, whatever it promises later.
+  if (REQUEST_CUE.test(parts[0])) return undefined;
+  const part = parts.length > 1 ? parts.find((entry) => PROMISE_CUE.test(entry)) : undefined;
+  if (!part || part.length < 12) return undefined;
+  return part.charAt(0).toUpperCase() + part.slice(1);
+}
+
 /** The sentence of the evidence that says what is owed, or undefined. */
 function askOf(all: readonly string[], kind: ObligationKind): Ask | undefined {
-  const find = (test: (sentence: string) => boolean) => all.findIndex(test);
+  const find = (test: (sentence: string) => boolean) =>
+    all.findIndex((sentence) => !talksToProgram(sentence) && test(sentence));
   const first = (...tests: Array<(sentence: string) => boolean>) => {
     for (const test of tests) {
       const index = find(test);
@@ -386,13 +420,17 @@ function askOf(all: readonly string[], kind: ObligationKind): Ask | undefined {
           : find((sentence) => REQUEST_CUE.test(sentence) || PROMISE_CUE.test(sentence));
   if (index < 0) return undefined;
   const sentence = all[index];
+  const promise = kind === 'action' || kind === 'waiting' ? promiseClause(sentence) : undefined;
+  if (promise) return { sentence, full: sentence, line: clip(promise, TITLE_CHARS) };
   const leans = LEANS_BACK.test(sentence) || LEANING_OBJECT.test(sentence);
   const before = index > 0 && leans ? all[index - 1] : undefined;
   const joined = before ? `${withoutGreeting(before)} ${sentence}` : undefined;
+  // Too long together: the sentence that names the thing says more than "Please send it in".
+  const alone = before && LEANING_OBJECT.test(sentence) ? before : sentence;
   return {
     sentence,
     full: before ? `${before} ${sentence}` : sentence,
-    line: joined && joined.length <= TITLE_CHARS ? joined : clip(withoutGreeting(sentence), TITLE_CHARS),
+    line: joined && joined.length <= TITLE_CHARS ? joined : clip(withoutGreeting(alone), TITLE_CHARS),
   };
 }
 
@@ -519,10 +557,14 @@ function mailEvidence(
     })),
   ].reverse();
   let due: DueReading | undefined;
+  let dueSource: { at: number; id?: string } | undefined;
   let eventLimit: string | undefined;
   let reason: { text: string; at: number; id?: string } | undefined;
   for (const source of sources) {
-    due ??= dueFromSentences(source.lines, source.ask, timezone, source.at);
+    if (!due) {
+      due = dueFromSentences(source.lines, source.ask, timezone, source.at);
+      if (due) dueSource = source;
+    }
     eventLimit ??= kind === 'change' ? undefined : eventLimitWords(source.lines);
     const line = reason ? undefined : consequenceLine(source.lines, ask?.sentence);
     if (line) reason = { text: line, at: source.at, ...(source.id ? { id: source.id } : {}) };
@@ -545,6 +587,9 @@ function mailEvidence(
     ...(due ? { due } : {}),
     evidence: {
       ...(due ? { dueText: due.text, dueWholeDay: due.wholeDay } : {}),
+      ...(dueSource?.id && dueSource.id !== message?.id
+        ? { dueSaidAt: dueSource.at, dueMessageId: dueSource.id }
+        : {}),
       ...(eventLimit ? { eventLimit } : {}),
       ...(reason
         ? { reason: reason.text, reasonAt: reason.at, ...(reason.id ? { reasonMessageId: reason.id } : {}) }
@@ -574,6 +619,42 @@ function mailEvidence(
  *
  * Each push also needs the probability of the push bar (PUSH_PROBABILITY).
  */
+/** From this routine-notice answer on, a weak ask stays closed. */
+const LIKELY_ROUTINE_MAX = 0.35;
+
+/**
+ * "Reply with your sign-off by 3 PM today" is a reply and an action, so the
+ * classifier splits its yes and neither answer passes the bar. The item opens
+ * when three facts agree: one answer is at least NAMED_PROBABILITY, the
+ * newest message is from another person and asks in words, and those words
+ * give a limit. It opens in the app only.
+ */
+function likelyAsk(
+  assessment: JevAssessment,
+  facts: MailThreadFacts,
+  self: Set<string>,
+  timezone: string,
+): { kind: 'reply' | 'action'; messageId: string; text: string; probability: number } | undefined {
+  const { reply = 0, action = 0 } = assessment.probabilities;
+  const routine = routineNoticeProbability(assessment) ?? 0;
+  const kind = reply >= action ? 'reply' : 'action';
+  const probability = Math.max(reply, action);
+  // Above the bar, the classifier already gave its item, or it found no message for it.
+  if (probability < NAMED_PROBABILITY || probability >= OPEN_PROBABILITY) return undefined;
+  if (routine > LIKELY_ROUTINE_MAX) return undefined;
+  const message = facts.messages.at(-1);
+  const from = emailFromHeader(message?.from);
+  if (!message || !from || self.has(from)) return undefined;
+  if (isCalendarNotice(message.subject || facts.subject, message.body, message.from)) return undefined;
+  const lines = sentences(message.body);
+  if (!lines.some((line) => REQUEST_CUE.test(line))) return undefined;
+  const reading = dueFromSentences(lines, askOf(lines, kind)?.full, timezone, message.date);
+  if (!reading) return undefined;
+  // The classifier sees the limit too, or the words give a clock time: "before our 3pm pickup".
+  if (assessment.due !== 'today' && assessment.due !== 'soon' && reading.wholeDay) return undefined;
+  return { kind, messageId: message.id, text: message.body, probability };
+}
+
 /**
  * A date in the words orders the row, but it does not push alone: the
  * classifier must also see a limit. A better reader must not mean more pushes.
@@ -609,9 +690,14 @@ export function mailObligations(
     const { asker, askerAddress } = askerOf(message, self);
     const words = mailEvidence(kind, evidence.text, message, facts, self, settings.timezone, now);
     const excerpt = clip(ownText(evidence.text) || evidence.text, EXCERPT_CHARS);
+    const line = requestLine(evidence.text, kind) ?? fallbackTitle(kind, facts.subject);
     return {
       kind,
-      title: requestLine(evidence.text, kind) ?? fallbackTitle(kind, facts.subject),
+      // The row names the other person, so without these words the promise reads as theirs.
+      title:
+        words.evidence.promise && PROMISE_CUE.test(line)
+          ? `${PROMISED}: “${clip(line.replace(/\.$/, ''), TITLE_CHARS - 20)}”`
+          : line,
       asker,
       ...(askerAddress ? { askerAddress } : {}),
       why: whyLine(kind, asker, assessment.subjectKind),
@@ -652,6 +738,9 @@ export function mailObligations(
     }
     wanted.push(item);
   }
+  const likely = likelyAsk(assessment, facts, self, settings.timezone);
+  if (likely && !wanted.some((item) => item.kind === 'reply' || item.kind === 'action'))
+    wanted.push(build(likely.kind, likely, likely.probability));
   if (
     assessment.meaningfulChange &&
     assessment.changeEvidence &&
@@ -813,6 +902,8 @@ export interface ContentItemFacts {
   body?: string;
   /** The source names the user: a mention, a direct message, or an assignment. */
   directed?: boolean;
+  /** The due date field of the source system, "2026-11-17". */
+  dueDate?: string;
 }
 
 /** The connector row of one content item (convex/schema.ts `mcpItems`), as the rules read it. */
@@ -874,6 +965,7 @@ export function contentItemFacts(
     ...(facts.length ? { ownerFacts: facts } : {}),
     ...(row?.summary ? { body: row.summary } : {}),
     ...(directed ? { directed } : {}),
+    ...(typeof raw.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.due) ? { dueDate: raw.due } : {}),
   };
 }
 
@@ -902,7 +994,7 @@ function namedAsk(
   if (!name.length) return undefined;
   const who = name.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const task = new RegExp(
-    `(?:@(?:${who})\\b.*\\b(?:please|can you|could you|to)\\b|\\b(?:${who})\\s+(?:will|to|must|should|needs to|has to|agreed to)\\b)`,
+    `(?:@(?:${who})\\b.*\\b(?:please|can you|could you|to)\\b|\\b(?:${who})\\s+(?:will|to|must|should|needs to|has to|agreed to)\\b|\\b(?:${who}),\\s+(?:please|can|could|would|will) \\w)`,
   );
   return lines.find((line) => task.test(line));
 }
@@ -952,14 +1044,19 @@ export function contentObligation(
   // The source names the user: a smaller probability is enough.
   if (!labels.actionable && !(named && probability >= NAMED_PROBABILITY)) return null;
   const sourceName = OBLIGATION_SOURCE_LABELS[source];
-  const said = typeof named === 'string' ? /^comment from ([^:@]{2,60}):/i.exec(named)?.[1] : undefined;
-  const author = item.author?.trim() || said?.trim();
+  const comment = typeof named === 'string' ? COMMENT_FROM.exec(named) : null;
+  const author = item.author?.trim() || (comment?.[1] ?? comment?.[2])?.trim();
   const asker = clip(author || sourceName, 80);
   const askerAddress = emailFromHeader(author) || undefined;
   const due = labels.due ?? 'none';
   const ask = typeof named === 'string' ? named : askOf(lines, 'action')?.full;
-  const dueReading = dueFromSentences(lines, ask, settings.timezone, item.modifiedAt);
-  const dueAt = dueReading?.at;
+  // The due field of a tracker is a fact. The words of the item count only without it.
+  const dueReading = item.dueDate
+    ? undefined
+    : dueFromSentences(lines, ask, settings.timezone, item.modifiedAt);
+  const dueAt = item.dueDate
+    ? parseIsoInTimezone(`${item.dueDate}T23:59:59`, usableZone(settings.timezone), 'due') + 999
+    : dueReading?.at;
   const facts = item.ownerFacts ?? [];
   const lead = facts.map((fact) => OWNER_FACT_TITLES[fact]).find(Boolean);
   const topic = clip(plainLine(item.title || sourceName), 120);
@@ -970,14 +1067,20 @@ export function contentObligation(
       : typeof named === 'string'
         ? clip(withoutGreeting(named), TITLE_CHARS)
         : requestLine(unflattened(body), 'action');
-  const title = lead ? `${lead}: ${topic}` : (line ?? `Action needed: ${topic}`);
+  // The stored title of a chat message starts with its channel and its author.
+  const plain = source === 'slack' && lines[0] ? clip(withoutGreeting(lines[0]), TITLE_CHARS) : undefined;
+  const title = lead ? `${lead}: ${topic}` : (line ?? plain ?? `Action needed: ${topic}`);
   const workId = labels.workId && !labels.workId.startsWith('proposal:') ? labels.workId : undefined;
   const excerpt = clip(item.text, EXCERPT_CHARS);
-  const reason = consequenceLine(lines, typeof named === 'string' ? named : undefined);
+  // The title of a review names the change, so the row also shows what the author asks.
+  const reason =
+    consequenceLine(lines, typeof named === 'string' ? named : undefined) ??
+    (lead ? askOf(lines, 'reply')?.sentence : undefined);
   const eventLimit = eventLimitWords(lines);
   const refs = matterRefs(`${item.sourceLabel ?? ''}\n${item.title}\n${body}`);
   const evidence: RowEvidence = {
     ...(dueReading ? { dueText: dueReading.text, dueWholeDay: dueReading.wholeDay } : {}),
+    ...(item.dueDate ? { dueField: true } : {}),
     ...(eventLimit ? { eventLimit } : {}),
     ...(reason ? { reason, reasonAt: item.modifiedAt } : {}),
     ...(named ? { named: true } : {}),

@@ -22,7 +22,11 @@ import type { NotificationItem } from '@/components/notifications/model';
 import { Avatar } from '@/components/ui/avatar';
 import { type ApprovalView, approvalRowLine } from '@/lib/albatross/approval-decision';
 import type { ItemAction } from '@/lib/item-actions/contract';
-import type { ObligationSource, ObligationView } from '@/lib/obligations/contract';
+import {
+  OBLIGATION_SOURCE_LABELS,
+  type ObligationSource,
+  type ObligationView,
+} from '@/lib/obligations/contract';
 import type { NeedsYouEntry, NeedsYouGroup } from '@/lib/obligations/groups';
 import { isClosedObligation } from '@/lib/obligations/groups';
 import {
@@ -202,7 +206,7 @@ export interface NeedsYouRowProps {
   flush?: boolean;
   /** The Home list: larger words, and the actions at the right of a wide row or under a narrow one. */
   home?: boolean;
-  /** How many more notices this row stands for (one sender on the Home list). */
+  /** How many more items this row stands for: notices of one sender, or one matter in more places. */
   bundled?: number;
   /** The first row of the Home list: only its first action has the solid fill. */
   lead?: boolean;
@@ -230,6 +234,12 @@ export function dueSentenceWord(obligation: Pick<ObligationView, 'kind'>, text: 
     : (FULL_DAYS[text] ?? text);
   const when = word.replace(/^(today|tomorrow|yesterday) /, '$1, ');
   return `${obligation.kind === 'rsvp' || obligation.kind === 'prepare' ? 'Starts' : 'Due'} ${when}`;
+}
+
+/** A row that stands for more items: notices of one sender, or one matter in more than one place. */
+export function joinedWords(entry: NeedsYouListEntry, more: number) {
+  if (entry.type !== 'obligation' || entry.obligation.kind === 'change') return `${more + 1} notices`;
+  return `${OBLIGATION_SOURCE_LABELS[entry.obligation.source]} and ${more} more`;
 }
 
 export function NeedsYouRow({
@@ -265,7 +275,7 @@ export function NeedsYouRow({
   const urgent = obligation?.pushLevel === 'time_sensitive' && !closed;
   const dueWord = obligation && !closed ? dueSentenceWord(obligation, due.text) : due.text;
   const decides = Boolean(approval && approvalView?.canDecide);
-  const place = bundled > 0 ? `${bundled + 1} notices` : words.place;
+  const place = bundled > 0 ? joinedWords(entry, bundled) : words.place;
   const showsActions = !result && !closed && Boolean(onAction) && actions.length > 0;
   // A code never goes into a label that a screen reader or a log can keep.
   const name = obligation?.kind === 'code' ? 'sign-in code' : words.line;
