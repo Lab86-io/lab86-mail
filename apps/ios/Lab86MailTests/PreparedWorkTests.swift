@@ -216,13 +216,13 @@ struct PreparedWorkTests {
         let english = Locale(identifier: "en_US")
 
         #expect(PreparedWorkPolicy.statusLine(prepared, locale: english).hasPrefix("Prepared "))
-        #expect(PreparedWorkPolicy.statusLine(preparing, locale: english) == "Sources changed · refresh before adopting")
+        #expect(PreparedWorkPolicy.statusLine(preparing, locale: english) == "The sources changed after this draft. Refresh it first.")
         #expect(
             PreparedWorkPolicy.statusLine(PreparedItem(id: "x"), locale: english) == "Preparing in the background"
         )
         #expect(
             PreparedWorkPolicy.statusLine(PreparedItem(id: "x", userFiles: []), locale: english)
-                == "Preparing in the background · Your file edits are saved"
+                == "Preparing in the background. Your file edits are saved."
         )
 
         #expect(PreparedWorkPolicy.shapeLabel(prepared) == "Project")
@@ -230,7 +230,7 @@ struct PreparedWorkTests {
         let related = PreparedItem(id: "r", draft: PreparedDraft(title: "T"), workID: "work_1")
         #expect(PreparedWorkPolicy.shapeLabel(related) == "For existing work")
         #expect(PreparedWorkPolicy.adoptLabel(related) == "Add to work")
-        #expect(PreparedWorkPolicy.adoptLabel(prepared) == "Adopt")
+        #expect(PreparedWorkPolicy.adoptLabel(prepared) == "Save to Work")
 
         #expect(PreparedWorkPolicy.canAdopt(prepared, busy: false, dirty: false))
         #expect(!PreparedWorkPolicy.canAdopt(prepared, busy: true, dirty: false))

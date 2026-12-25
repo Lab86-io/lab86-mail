@@ -47,6 +47,7 @@ struct ShortcutReferenceView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .paperPage()
         .navigationTitle("Keyboard shortcuts")
         .navigationBarTitleDisplayMode(.inline)
     }

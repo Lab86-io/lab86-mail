@@ -131,6 +131,9 @@ struct DictationButton: View {
     @Environment(\.scenePhase) private var phase
     let voice: ConversationVoice
     @Binding var draft: String
+    /// The Ask bar moves this button from one row to the other when it opens.
+    /// The bar owns the voice there and stops it when the bar goes away.
+    var stopsOnDisappear = true
     var onStart: () -> Void = {}
     @State private var capture: Task<Void, Never>?
 
@@ -147,7 +150,7 @@ struct DictationButton: View {
             Image(systemName: voice.input.isCapturing ? "stop.circle.fill" : "mic")
                 .foregroundStyle(voice.input.isCapturing ? Color.red : Color.primary)
                 .frame(width: 38, height: 38)
-                .contentShape(Rectangle())
+                .contentShape(Rectangle().inset(by: -3))
         }
         .buttonStyle(.plain)
         .disabled(voice.input.isFinishing || phase != .active)
@@ -159,7 +162,7 @@ struct DictationButton: View {
             voice.input.sceneChanged(next)
             if next == .background { capture?.cancel() }
         }
-        .onDisappear { stop() }
+        .onDisappear { if stopsOnDisappear { stop() } }
     }
 
     private func stop() {
@@ -170,6 +173,15 @@ struct DictationButton: View {
 
 enum VoiceTurn: Equatable {
     case ready, listening, waiting, speaking, paused, review
+
+    /// The bird bends to listen, flies while Albatross works, and else rests.
+    var companionPose: CompanionPose {
+        switch self {
+        case .listening: .listen
+        case .waiting: .think
+        case .ready, .speaking, .paused, .review: .rest
+        }
+    }
 
     var title: String {
         switch self {
@@ -236,13 +248,8 @@ struct VoiceConversationView: View {
         NavigationStack {
             VStack(spacing: 20) {
                 Spacer(minLength: 6)
-                Image(systemName: turn == .waiting ? "ellipsis.circle" : turn == .review ? "hand.raised" : "waveform")
-                    .font(.system(size: 46, weight: .medium))
-                    .symbolEffect(.variableColor.iterative, isActive: turn == .listening || turn == .speaking)
-                    .foregroundStyle(environment.theme.accentColor)
-                    .frame(width: 108, height: 108)
-                    .background(environment.theme.accentColor.opacity(0.10), in: Circle())
-                    .accessibilityHidden(true)
+                CompanionView(pose: turn.companionPose, size: 132)
+                    .frame(height: 150)
                 Text(turn.title).font(.title2.bold()).accessibilityAddTraits(.updatesFrequently)
                 ScrollView {
                     VStack(spacing: 16) {

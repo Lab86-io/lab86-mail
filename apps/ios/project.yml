@@ -241,7 +241,8 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         SUPPORTS_MACCATALYST: false
 
-  # Both widgets consume expiring or time-aware App Group snapshots from the app.
+  # The Today widget reads an expiring App Group snapshot from the app. The Inbox
+  # widget reads the server with its own narrow token (docs/inbox-widget.md).
   Lab86MailWidget:
     type: app-extension
     platform: iOS
@@ -249,6 +250,8 @@ targets:
       - path: Lab86MailWidget
       - path: Lab86Mail/Core/Widget/TodayWidgetSnapshot.swift
       - path: Lab86Mail/Core/Widget/InboxWidgetSnapshot.swift
+      - path: Lab86Mail/Core/Widget/Inbox
+      - path: Lab86Mail/Resources/Fonts
     configFiles:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig

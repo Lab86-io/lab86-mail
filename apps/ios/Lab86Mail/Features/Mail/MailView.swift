@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MailView: View {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.showsPlaceSwitch) private var showsPlaceSwitch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchText = ""
     @State private var accountScope: Set<String> = []
     @State private var selection = MailScopeSelection()
@@ -26,32 +28,10 @@ struct MailView: View {
     @State private var answeredSearchQuery: String?
     @State private var categoryCounts = MailCategoryCountsModel()
 
-    static var tomorrowMorning: Date {
-        let calendar = Calendar.autoupdatingCurrent
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: .now) ?? .now
-        return calendar.date(bySettingHour: 8, minute: 0, second: 0, of: tomorrow) ?? tomorrow
-    }
-
-    static var laterToday: Date {
-        Calendar.autoupdatingCurrent.date(byAdding: .hour, value: 3, to: .now) ?? .now
-    }
-
-    static var nextWeekMorning: Date {
-        let calendar = Calendar.autoupdatingCurrent
-        let next = calendar.date(byAdding: .day, value: 7, to: .now) ?? .now
-        return calendar.date(bySettingHour: 8, minute: 0, second: 0, of: next) ?? next
-    }
-
-    @ViewBuilder private func snoozeMenu(_ thread: MailThreadSummary) -> some View {
-        Menu("Snooze") {
-            Button("Later today") {
-                Task { await environment.store.snooze(thread, until: Self.laterToday) }
-            }
-            Button("Tomorrow morning") {
-                Task { await environment.store.snooze(thread, until: Self.tomorrowMorning) }
-            }
-            Button("Next week") {
-                Task { await environment.store.snooze(thread, until: Self.nextWeekMorning) }
+    @ViewBuilder private func remindChoices(_ thread: MailThreadSummary) -> some View {
+        ForEach(RemindTimes.options(now: .now, timezone: environment.needsYou.timezone)) { option in
+            Button(option.label) {
+                Task { await environment.store.snooze(thread, until: option.date) }
             }
         }
     }
@@ -60,6 +40,7 @@ struct MailView: View {
         @Bindable var navigation = environment.navigation
         List(selection: $selectedThreadKeys) {
             if mailboxScope == .snoozed {
+                scopeNotice
                 snoozedSection(navigation: navigation)
             } else {
                 // The category strip is the list's first (non-pinned) row so the
@@ -70,6 +51,7 @@ struct MailView: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
+                    scopeNotice
                     // A mailbox whose sign-in ended is not a mail scope until it
                     // reconnects. Say so where the mail would be.
                     ForEach(environment.store.reconnectAccounts) { account in
@@ -85,7 +67,10 @@ struct MailView: View {
                         // asking instead of calling the view empty.
                         loadMoreRow
                     case .empty(let copy):
-                        MailEmptyStateView(copy: copy)
+                        let action = MailEmptyAction.resolve(
+                            searchText: searchText, mailbox: mailboxScope, selection: selection
+                        )
+                        MailEmptyStateView(copy: copy, action: action) { perform(action) }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
@@ -122,7 +107,11 @@ struct MailView: View {
         // scrolls clear of it (D9).
         .contentMargins(.bottom, Self.bottomBarClearance, for: .scrollContent)
         #endif
+        #if os(iOS)
+        .navigationTitle(PrimaryTab.mail.title)
+        #else
         .navigationTitle("Mail")
+        #endif
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // Mail owns its bottom bar: the system search field beside the
@@ -139,7 +128,7 @@ struct MailView: View {
                     .disabled(selectedThreads.isEmpty)
                 }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Trash", systemImage: "trash", role: .destructive) {
+                    Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
                         performBulkRemoval(label: "Moved to Trash") { threads in
                             await environment.store.bulkTrash(threads)
                         }
@@ -164,60 +153,81 @@ struct MailView: View {
                 }
             } else {
                 #if os(iOS)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Ask", systemImage: PrimaryTab.chat.symbol) { environment.showAssistantChat() }
+                if !showsPlaceSwitch {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Ask", systemImage: PrimaryTab.chat.symbol) { environment.showAssistantChat() }
+                    }
                 }
                 #endif
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
+                    #if os(iOS)
+                    // One tap to write, as in Apple Mail. Home makes files.
+                    Button("New email", systemImage: "square.and.pencil") {
+                        environment.navigation.sheet = .compose
+                    }
+                    #else
                     GlobalCreateMenu {
                         Label("Create", systemImage: "plus")
                     }
+                    #endif
                 }
             }
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    Section("Account") {
-                        scopeButton(title: "All Accounts", selected: accountScope.isEmpty) {
-                            accountScope.removeAll()
+            // The phone has room for one control here. "Done" takes the place
+            // of the options while the person selects.
+            if !(showsPlaceSwitch && editMode.isEditing) {
+                ToolbarItem(placement: Self.scopeMenuPlacement) {
+                    Menu {
+                        #if os(iOS)
+                        if mailboxScope != .snoozed {
+                            Button("Select emails") { setEditing(true) }
                         }
-                        ForEach(environment.store.accounts) { account in
-                            scopeButton(
-                                title: accountMenuTitle(account.id, fallback: account.displayName ?? account.email),
-                                selected: accountScope.contains(account.id)
-                            ) {
-                                if accountScope.contains(account.id) {
-                                    accountScope.remove(account.id)
-                                } else {
-                                    accountScope.insert(account.id)
+                        #endif
+                        Section("Account") {
+                            scopeButton(title: "All Accounts", selected: accountScope.isEmpty) {
+                                accountScope.removeAll()
+                            }
+                            ForEach(environment.store.accounts) { account in
+                                scopeButton(
+                                    title: accountMenuTitle(account.id, fallback: account.displayName ?? account.email),
+                                    selected: accountScope.contains(account.id)
+                                ) {
+                                    if accountScope.contains(account.id) {
+                                        accountScope.remove(account.id)
+                                    } else {
+                                        accountScope.insert(account.id)
+                                    }
                                 }
                             }
                         }
-                    }
-                    Section("Mailbox") {
-                        Picker("Mailbox", selection: $mailboxScope) {
-                            ForEach(MailboxScope.allCases) { mailbox in
-                                Label(mailbox.title, systemImage: mailbox.symbol).tag(mailbox)
+                        Section("Mailbox") {
+                            Picker("Mailbox", selection: $mailboxScope) {
+                                ForEach(MailboxScope.allCases) { mailbox in
+                                    Label(mailbox.title, systemImage: mailbox.symbol).tag(mailbox)
+                                }
                             }
                         }
+                        Section {
+                            Button("Scheduled") { showsScheduledSends = true }
+                            Button("Sender cleanup") { showsSenderCleanup = true }
+                        }
+                    } label: {
+                        #if os(iOS)
+                        // A wide screen has the menu of the app beside this one.
+                        Label(
+                            "Mail options",
+                            systemImage: showsPlaceSwitch ? "ellipsis" : "line.3.horizontal.decrease"
+                        )
+                        #else
+                        Label(scopeTitle, systemImage: "line.3.horizontal.decrease.circle")
+                        #endif
                     }
-                    Section {
-                        Button("Scheduled") { showsScheduledSends = true }
-                        Button("Sender cleanup") { showsSenderCleanup = true }
-                    }
-                } label: {
-                    Label(scopeTitle, systemImage: "line.3.horizontal.decrease.circle")
                 }
             }
-            if mailboxScope != .snoozed {
+            if mailboxScope != .snoozed, showsSelectButton {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(editMode.isEditing ? "Done" : "Select") {
-                        withAnimation {
-                            editMode = editMode.isEditing ? .inactive : .active
-                            if !editMode.isEditing { selectedThreadKeys.removeAll() }
-                        }
-                    }
+                    Button(editMode.isEditing ? "Done" : "Select") { setEditing(!editMode.isEditing) }
                 }
             }
             #if os(macOS)
@@ -347,11 +357,7 @@ struct MailView: View {
             NavigationStack {
                 List(triageVerdicts) { verdict in
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(verdict.action.capitalized).font(.headline)
-                            Spacer()
-                            Text("P\(verdict.priority)").font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text(verdict.action.capitalized).font(.headline)
                         Text(verdict.reason).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -410,6 +416,9 @@ struct MailView: View {
         .shellToolbar()
     }
 
+    /// Three lines and nine points above and below: 80 pt at the usual size.
+    static let rowInsets = EdgeInsets(top: 9, leading: 8, bottom: 9, trailing: 16)
+
     // Room under the list for the floating search field and create menu.
     static let bottomBarClearance: CGFloat = 88
 
@@ -435,6 +444,73 @@ struct MailView: View {
         )
     }
 
+    /// The phone has "Select emails" in the menu, and "Done" in the bar while
+    /// the person selects.
+    private var showsSelectButton: Bool {
+        #if os(iOS)
+        editMode.isEditing
+        #else
+        true
+        #endif
+    }
+
+    private static var scopeMenuPlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarTrailing
+        #else
+        .topBarLeading
+        #endif
+    }
+
+    private func setEditing(_ editing: Bool) {
+        withAnimation(reduceMotion ? nil : .default) {
+            editMode = editing ? .active : .inactive
+            if !editing { selectedThreadKeys.removeAll() }
+        }
+    }
+
+    private func perform(_ action: MailEmptyAction) {
+        switch action {
+        case .clearSearch:
+            searchText = ""
+            isSearchFocused = false
+        case .showInbox:
+            mailboxScope = .inbox
+        case .showMain:
+            selection = MailScopeSelection()
+        case .checkMail:
+            Task { await environment.store.refreshMail() }
+        }
+    }
+
+    /// A filter from the menu hides mail, so the list says so and has the way
+    /// back.
+    @ViewBuilder private var scopeNotice: some View {
+        #if os(iOS)
+        if !accountScope.isEmpty || mailboxScope != .inbox {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(scopeTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button(mailboxScope == .inbox ? "Show all accounts" : "Show the inbox") {
+                    accountScope.removeAll()
+                    mailboxScope = .inbox
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(environment.theme.accentColor)
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+            }
+            .padding(.horizontal, 16)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+        #endif
+    }
+
     private func loadingRow(_ label: String) -> some View {
         HStack {
             Spacer()
@@ -454,6 +530,7 @@ struct MailView: View {
         if editMode.isEditing {
             MailThreadRow(thread: thread, badges: badges)
                 .tag(threadKey(thread))
+                .listRowInsets(Self.rowInsets)
                 .listRowBackground(Color.clear)
         } else {
             Button {
@@ -462,49 +539,72 @@ struct MailView: View {
                 MailThreadRow(thread: thread, badges: badges)
             }
             .buttonStyle(.plain)
+            .listRowInsets(Self.rowInsets)
             .listRowBackground(rowBackground(for: thread, navigation: navigation))
+            // A swipe to the right does the best private action, on each list of
+            // the app. A swipe to the left puts the mail off, or deletes it.
+            // The shell's Undo takes each one back. No swipe sends.
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if thread.unread {
-                Button("Read", systemImage: "envelope.open") {
-                    Task { await environment.store.markRead(thread) }
+                Button(ItemWords.archive, systemImage: "archivebox") {
+                    Task { await environment.store.archive(thread) }
                 }
-                .tint(.blue)
-            } else {
-                Button("Unread", systemImage: "envelope.badge") {
-                    Task { await environment.store.markUnread(thread) }
+                .tint(environment.theme.accentColor)
+                Button(thread.unread ? "Read" : "Unread", systemImage: thread.unread ? "envelope.open" : "envelope.badge") {
+                    toggleRead(thread)
                 }
-                .tint(.blue)
+                .tint(environment.theme.accent3Color)
             }
-            Button(thread.starred ? "Unstar" : "Star", systemImage: thread.starred ? "star.slash" : "star") {
-                Task { await environment.store.setStarred(!thread.starred, thread: thread) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button("Tomorrow", systemImage: "clock") {
+                    let until = RemindTimes.tomorrow(now: .now, timezone: environment.needsYou.timezone)
+                    Task { await environment.store.snooze(thread, until: until) }
+                }
+                .tint(environment.theme.accent3Color)
+                .accessibilityLabel("Remind me tomorrow")
+                Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
+                    Task { await environment.store.trash(thread) }
+                }
             }
-            .tint(.yellow)
-            }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Trash", systemImage: "trash", role: .destructive) {
-                Task { await environment.store.trash(thread) }
-            }
-            Button("Archive", systemImage: "archivebox") {
+            .contextMenu { rowMenu(thread) }
+        }
+    }
+
+    private func toggleRead(_ thread: MailThreadSummary) {
+        Task {
+            if thread.unread { await environment.store.markRead(thread) }
+            else { await environment.store.markUnread(thread) }
+        }
+    }
+
+    // What to do with the mail comes first, in the order that each list uses.
+    // How the inbox files it comes after.
+    @ViewBuilder private func rowMenu(_ thread: MailThreadSummary) -> some View {
+        Section {
+            if thread.needsReply { replyButton(thread) }
+            Button(ItemWords.archive, systemImage: "archivebox") {
                 Task { await environment.store.archive(thread) }
             }
-            .tint(.orange)
-            Button("Snooze", systemImage: "clock") {
-                Task { await environment.store.snooze(thread, until: Self.tomorrowMorning) }
-            }
-            .tint(.indigo)
-            }
-            .contextMenu {
-            Button(thread.unread ? "Mark Read" : "Mark Unread", systemImage: thread.unread ? "envelope.open" : "envelope.badge") {
-                Task {
-                    if thread.unread { await environment.store.markRead(thread) }
-                    else { await environment.store.markUnread(thread) }
+            remindChoices(thread)
+            if !thread.needsReply { replyButton(thread) }
+            // A sign-in code never goes to Albatross.
+            if !MailCategoryScope.codes.includes(thread) {
+                Button(ItemWords.handOff) {
+                    environment.handOff(
+                        ItemRequest.mailRow,
+                        about: .mail(ThreadRoute(accountID: thread.accountID, threadID: thread.id), subject: thread.subject)
+                    )
                 }
             }
-            Button(thread.starred ? "Unstar" : "Star", systemImage: thread.starred ? "star.slash" : "star") {
+        }
+        Section {
+            Button(thread.unread ? "Mark as read" : "Mark as unread") { toggleRead(thread) }
+            Button(thread.starred ? ItemWords.removeStar : ItemWords.addStar) {
                 Task { await environment.store.setStarred(!thread.starred, thread: thread) }
             }
-            Button("Archive", systemImage: "archivebox") {
-                Task { await environment.store.archive(thread) }
+            Button("Watch for reply") {
+                watchTarget = ReplyWatchTarget(
+                    route: ThreadRoute(accountID: thread.accountID, threadID: thread.id), subject: thread.subject
+                )
             }
             Menu("Correct category") {
                 ForEach(MailCategoryCorrection.allCases) { correction in
@@ -513,19 +613,21 @@ struct MailView: View {
                     }
                 }
             }
-            Button("Why this category?", systemImage: "info.circle") {
-                categoryInfoThread = thread
-            }
-            Button("Watch for reply", systemImage: "bell") {
-                watchTarget = ReplyWatchTarget(
-                    route: ThreadRoute(accountID: thread.accountID, threadID: thread.id), subject: thread.subject
-                )
-            }
-            snoozeMenu(thread)
-            Button("Move to Trash", systemImage: "trash", role: .destructive) {
+            Button("Why this mail is here") { categoryInfoThread = thread }
+        }
+        Section {
+            Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
                 Task { await environment.store.trash(thread) }
             }
-            }
+        }
+    }
+
+    // The reader holds the message that a reply quotes, so the reply opens there.
+    private func replyButton(_ thread: MailThreadSummary) -> some View {
+        Button("Reply", systemImage: "arrowshape.turn.up.left") {
+            let route = ThreadRoute(accountID: thread.accountID, threadID: thread.id)
+            environment.navigation.pendingReply = route
+            environment.navigation.threadRoute = route
         }
     }
 
@@ -566,13 +668,15 @@ struct MailView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else {
-                ContentUnavailableView(
-                    "Nothing is snoozed",
-                    systemImage: "clock",
-                    description: Text(searchText.isEmpty
-                        ? "Snoozed mail comes back to the inbox at its time."
-                        : "Try a different search.")
+                let action = MailEmptyAction.resolve(
+                    searchText: searchText, mailbox: mailboxScope, selection: selection
                 )
+                MailEmptyStateView(copy: MailEmptyCopy(
+                    title: "Nothing is snoozed",
+                    detail: action == .clearSearch
+                        ? "Try a different search."
+                        : "Snoozed mail comes back to the inbox at its time."
+                ), action: action) { perform(action) }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -651,7 +755,7 @@ struct MailView: View {
                             .accessibilityHint("Opens an Area inbox across mailboxes")
                         }
                         Button { showsFollowUps = true } label: {
-                            pillLabel(title: "Follow-ups", count: nil, selected: false, trailingSymbol: "bell")
+                            pillLabel(title: "Follow-ups", count: nil, selected: false, trailingSymbol: nil)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("Shows waiting and answered follow-ups across mailboxes")
@@ -660,8 +764,10 @@ struct MailView: View {
                 moreViewsMenu
             }
             .padding(.horizontal, 16)
+            #if !os(iOS)
             .padding(.top, 2)
             .padding(.bottom, 6)
+            #endif
         }
         .background(environment.theme.paperColor.opacity(0.01))
     }
@@ -767,7 +873,7 @@ struct MailView: View {
             if let count {
                 Text(count)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(selected ? AnyShapeStyle(environment.theme.accentColor.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(selected ? AnyShapeStyle(environment.theme.accentColor) : AnyShapeStyle(.secondary))
             }
             if let trailingSymbol {
                 Image(systemName: trailingSymbol)
@@ -776,7 +882,7 @@ struct MailView: View {
         }
         .lineLimit(1)
         .fixedSize()
-        .foregroundStyle(selected ? environment.theme.accentColor : .secondary)
+        .foregroundStyle(selected ? environment.theme.accentColor : environment.theme.quietTextColor)
         .padding(.horizontal, 13)
         .padding(.vertical, 7)
         .background(
@@ -787,7 +893,11 @@ struct MailView: View {
                 Capsule().strokeBorder(environment.theme.hairlineColor, lineWidth: 1)
             }
         }
-        .contentShape(Capsule())
+        #if os(iOS)
+        // The pill keeps its look. The touch around it is 44 points high.
+        .frame(minHeight: 44)
+        #endif
+        .contentShape(.rect)
     }
 
     // The scope this view pages from the server.
@@ -981,15 +1091,8 @@ struct MailView: View {
             return fallback
         }
         switch account.sync.status {
-        case .ready:
-            if let date = account.sync.lastSyncedAt {
-                return "\(fallback), \(date.formatted(.relative(presentation: .named)))"
-            }
-            return "\(fallback), up to date"
-        case .backfilling: return "\(fallback), backfilling"
-        case .syncing: return "\(fallback), syncing"
         case .error: return "\(fallback), needs attention"
-        case .idle: return fallback
+        case .ready, .backfilling, .syncing, .idle: return fallback
         }
     }
 
@@ -1153,6 +1256,12 @@ enum MailCategoryCorrection: String, CaseIterable, Identifiable {
         }
     }
 
+    static func ruleTitle(sender: String) -> String {
+        "Always put mail from \(sender) in"
+    }
+
+    static let ruleNote = "This changes the mail that you have from this sender, and the mail that comes next."
+
     // The `apply_smart_correction` arguments for this choice.
     func arguments(accountID: String, threadID: String) -> [String: JSONValue] {
         var arguments: [String: JSONValue] = [
@@ -1262,21 +1371,21 @@ private struct CategoryExplanationSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Classification") {
-                    LabeledContent("Category", value: MailCategoryScope.storedTitle(thread.category))
-                    if let confidence = thread.categoryConfidence {
-                        LabeledContent("Confidence", value: confidence.formatted(.percent.precision(.fractionLength(0))))
-                    }
-                    Text(thread.categoryReason ?? "Albatross has not stored an explanation for this thread yet.")
-                        .foregroundStyle(.secondary)
+                if let reason = thread.categoryReason?.nilIfBlank {
+                    Section(MailCategoryScope.storedTitle(thread.category)) { Text(reason) }
                 }
-                Section("Correct category") {
+                Section {
                     ForEach(MailCategoryCorrection.allCases) { correction in
                         Button(correction.title) { onCorrect(correction) }
                     }
+                } header: {
+                    // The choice makes a rule for the sender, and not for one mail.
+                    Text(MailCategoryCorrection.ruleTitle(sender: thread.senderDisplayName))
+                } footer: {
+                    Text(MailCategoryCorrection.ruleNote)
                 }
             }
-            .navigationTitle("Why this category?")
+            .navigationTitle("Why this mail is here")
             .navigationBarTitleDisplayMode(.inline)
             #if os(macOS)
             // A Mac sheet has no swipe to close, and a list gives it no size.
@@ -1303,7 +1412,7 @@ private struct MailDateline: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(environment.theme.displayType.displayItalicFont(size: 15))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(environment.theme.quietTextColor)
             Divider()
         }
         .padding(.top, 2)
@@ -1313,11 +1422,12 @@ private struct MailDateline: View {
     }
 }
 
-// Desktop row grammar: [unread gutter][avatar][sender/subject/snippet][meta].
-// The unread dot lives in a stable gutter so scanning is one vertical
-// eye-track; the sender carries the display face. At accessibility text
-// sizes the time moves under the sender and the sender gets two lines, so
-// a name is never cut to eight letters (D3). Status is words, not glyphs.
+// Row grammar: [unread dot][avatar][sender, subject, one line of text][time].
+// The dot has its own column, so the eye goes down one line to find new mail.
+// The sender is semibold only while the mail is unread. The one status word
+// starts the text line, and the row stays three lines high. At accessibility
+// text sizes the time moves under the sender and the sender gets two lines,
+// so a name is never cut to eight letters (D3).
 private struct MailThreadRow: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1325,51 +1435,47 @@ private struct MailThreadRow: View {
     let thread: MailThreadSummary
     var badges: [String] = []
 
-    private var avatarSize: CGFloat { SenderAvatar.resolvedSize(scaled: avatarMetric, base: 40) }
+    private static let avatarBase: CGFloat = 36
+    private var avatarSize: CGFloat { SenderAvatar.resolvedSize(scaled: avatarMetric, base: Self.avatarBase) }
     private var stacksMeta: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
             Circle()
                 .fill(thread.unread ? environment.theme.accentColor : .clear)
-                .frame(width: 7, height: 7)
-                .padding(.top, 2 + avatarSize / 2 - 3.5)
+                .frame(width: 8, height: 8)
+                .padding(.top, 2 + avatarSize / 2 - 4)
                 .accessibilityHidden(true)
-            SenderAvatar(name: thread.sender, email: thread.senderEmail)
+            SenderAvatar(name: thread.sender, email: thread.senderEmail, baseSize: Self.avatarBase)
                 .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
+                .padding(.trailing, 4)
+            VStack(alignment: .leading, spacing: 1) {
                 headline
                 Text(thread.subject)
                     .font(.subheadline.weight(thread.unread ? .medium : .regular))
+                    .foregroundStyle(thread.unread ? Color.primary : Color.primary.opacity(0.85))
                     .lineLimit(stacksMeta ? 2 : 1)
-                Text(thread.snippet)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                if !badges.isEmpty {
-                    badgeLine
-                }
+                textLine
+                    .lineLimit(stacksMeta ? 2 : 1)
             }
         }
-        .padding(.vertical, 6)
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(MailRowSpeech.label(thread, badges: badges))
         .accessibilityValue(thread.unread ? "Unread" : "Read")
     }
 
     private var senderText: some View {
         Text(thread.senderDisplayName)
-            .font(environment.theme.displayType.displayFont(
-                size: 16,
-                weight: thread.unread ? .semibold : .regular
-            ))
-            .foregroundStyle(thread.unread ? .primary : Color.primary.opacity(0.85))
+            .font(.body.weight(thread.unread ? .semibold : .regular))
+            .foregroundStyle(thread.unread ? Color.primary : Color.primary.opacity(0.85))
     }
 
     private var timeText: some View {
-        Text(thread.date, format: thread.date.isToday ? .dateTime.hour().minute() : .dateTime.month().day())
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        Text(thread.date, format: MailRowTime.format(thread.date))
+            .font(.footnote)
+            .monospacedDigit()
+            .foregroundStyle(thread.unread ? environment.theme.accentColor : environment.theme.quietTextColor)
     }
 
     @ViewBuilder private var headline: some View {
@@ -1381,30 +1487,28 @@ private struct MailThreadRow: View {
         } else {
             HStack(alignment: .firstTextBaseline) {
                 senderText.lineLimit(1)
-                Spacer()
+                Spacer(minLength: 8)
                 timeText
             }
         }
     }
 
-    // The status voice: "Needs reply", "Starred", a label name.
-    private var badgeLine: some View {
-        HStack(spacing: 10) {
-            ForEach(badges, id: \.self) { badge in
-                Text(badge)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(environment.theme.accent3Color)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.top, 2)
+    /// The status word, then the start of the mail: "Needs reply  Can you…".
+    private var textLine: some View {
+        let snippet = Text(thread.snippet).foregroundStyle(environment.theme.quietTextColor)
+        let line = badges.first.map { badge in
+            let word = Text(badge).fontWeight(.medium).foregroundStyle(environment.theme.accent3Color)
+            return Text("\(word)  \(snippet)")
+        } ?? snippet
+        return line.font(.subheadline)
     }
 }
 
-// The empty state of a view: what this view is, and the next action.
 private struct MailEmptyStateView: View {
     @Environment(AppEnvironment.self) private var environment
     let copy: MailEmptyCopy
+    var action: MailEmptyAction = .checkMail
+    var onAction: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1414,12 +1518,17 @@ private struct MailEmptyStateView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Button(action.title, action: onAction)
+                .buttonStyle(.bordered)
+                .actionShape()
+                .tint(environment.theme.accentColor)
+                .padding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.top, 40)
         .padding(.bottom, 24)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -1436,7 +1545,7 @@ private struct MailSnoozedRow: View {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.senderDisplayName)
-                        .font(environment.theme.displayType.displayFont(size: 16, weight: .regular))
+                        .font(.body)
                         .lineLimit(1)
                     if showsAccount, let email = row.accountEmail {
                         Text(email)
@@ -1466,6 +1575,7 @@ private struct MailSnoozedRow: View {
                     .multilineTextAlignment(.trailing)
                 Button("Unsnooze", action: onUnsnooze)
                     .buttonStyle(.bordered)
+                    .actionShape()
                     .controlSize(.small)
             }
         }

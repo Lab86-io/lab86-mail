@@ -145,7 +145,21 @@ struct NeedsYouModelsTests {
         ]))
         #expect(ObligationAction.notMine.body == .object(["action": .string("not_mine")]))
         #expect(ObligationAction.undo.body == .object(["action": .string("undo")]))
+        #expect(
+            ObligationAction.rsvp(.yes, version: 12).body
+                == .object(["action": .string("rsvp"), "response": .string("yes"), "version": .number(12)])
+        )
         #expect(ObligationAction.rsvp(.maybe).body == .object(["action": .string("rsvp"), "response": .string("maybe")]))
+        // A close names the mail that the person saw. An Undo and an answer do not.
+        let seen = ObligationView(json: row(["messageId": .string("msg_9")]))
+        #expect(ObligationAction.done.body(seen: seen) == .object(["action": .string("done"), "messageId": .string("msg_9")]))
+        #expect(ObligationAction.later(until: 5).body(seen: seen) == .object([
+            "action": .string("later"), "until": .number(5), "messageId": .string("msg_9"),
+        ]))
+        #expect(ObligationAction.notMine.body(seen: seen)["messageId"]?.stringValue == "msg_9")
+        #expect(ObligationAction.undo.body(seen: seen) == ObligationAction.undo.body)
+        #expect(ObligationAction.rsvp(.yes).body(seen: seen) == ObligationAction.rsvp(.yes).body)
+        #expect(ObligationAction.done.body(seen: nil) == ObligationAction.done.body)
         #expect(ObligationAction.done.noticeWord == "Done")
         #expect(ObligationAction.notMine.noticeWord == "Not mine")
         #expect(ObligationAction.rsvp(.yes).noticeWord == "Answered yes")

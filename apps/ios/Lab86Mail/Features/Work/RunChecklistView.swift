@@ -24,7 +24,7 @@ struct RunChecklistView: View {
                 if let count = ChecklistSummary.count(items) {
                     Text(count)
                         .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

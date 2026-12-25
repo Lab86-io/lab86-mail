@@ -121,6 +121,32 @@ struct MailEmptyCopy: Equatable {
     }
 }
 
+/// The one thing to do from an empty list. Each empty list has a way out.
+enum MailEmptyAction: Equatable {
+    case clearSearch
+    case showInbox
+    case showMain
+    case checkMail
+
+    static func resolve(
+        searchText: String, mailbox: MailboxScope, selection: MailScopeSelection
+    ) -> MailEmptyAction {
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .clearSearch }
+        if mailbox != .inbox { return .showInbox }
+        if selection != MailScopeSelection() { return .showMain }
+        return .checkMail
+    }
+
+    var title: String {
+        switch self {
+        case .clearSearch: "Clear the search"
+        case .showInbox: "Show the inbox"
+        case .showMain: "Show Main"
+        case .checkMail: "Check for new mail"
+        }
+    }
+}
+
 // MARK: - Load more
 
 /// Whether an older-page load ended without a result. The cursor token
@@ -150,9 +176,7 @@ enum MailRowBadges {
         labels: [MailLabelSummary]
     ) -> [String] {
         var words: [String] = []
-        let needsReply = thread.category == MailCategoryScope.needsReply.rawValue
-            || (thread.secondaryCategories ?? []).contains(MailCategoryScope.needsReply.rawValue)
-        if needsReply, selection.labelID != nil || selection.category != .needsReply {
+        if thread.needsReply, selection.labelID != nil || selection.category != .needsReply {
             words.append(Self.needsReply)
         }
         if thread.starred { words.append(starred) }
@@ -166,6 +190,31 @@ enum MailRowBadges {
             if !words.contains(name) { words.append(name) }
         }
         return Array(words.prefix(limit))
+    }
+}
+
+extension MailThreadSummary {
+    /// The server says that the user owes an answer. The first category or a
+    /// second one can say it. Each list and each offer reads it from here.
+    var needsReply: Bool {
+        category == MailCategoryScope.needsReply.rawValue
+            || (secondaryCategories ?? []).contains(MailCategoryScope.needsReply.rawValue)
+    }
+}
+
+/// The time of a row: the clock today, else the day.
+enum MailRowTime {
+    static func format(_ date: Date) -> Date.FormatStyle {
+        Calendar.autoupdatingCurrent.isDateInToday(date) ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day()
+    }
+}
+
+/// What VoiceOver reads for a row: each status word, and not only the first.
+enum MailRowSpeech {
+    static func label(_ thread: MailThreadSummary, badges: [String]) -> String {
+        let parts = [thread.senderDisplayName, thread.subject] + badges
+            + [thread.snippet, thread.date.formatted(MailRowTime.format(thread.date))]
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -270,5 +319,32 @@ struct SenderAvatar: View {
             .dynamicTypeSize(.large)
             .minimumScaleFactor(0.6)
             .lineLimit(1)
+    }
+}
+
+/// The same rule as `lib/mail/sender-check.ts`: a sender name that shows one
+/// address while the mail comes from another is the oldest trick in mail. The
+/// reader then shows the real address without a tap.
+enum SenderCheck {
+    static func nameDisagrees(_ name: String?, address: String?) -> Bool {
+        let shown = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let real = (address ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let parts = real.split(separator: "@", omittingEmptySubsequences: false)
+        guard !shown.isEmpty, parts.count > 1, !parts[1].isEmpty, shown.lowercased() != real else { return false }
+        let inAddress = shown.firstMatch(of: /[a-z0-9._%+\-]+@([a-z0-9\-]+(?:\.[a-z0-9\-]+)+)/.ignoresCase())?.output.1
+        // Only endings that a person reads as a web address. "Ph.D" stays a name.
+        let inName = shown.firstMatch(
+            of: /\b((?:[a-z0-9\-]+\.)+(?:com|org|net|gov|edu|io|co\.uk|bank|app|dev))\b/.ignoresCase().wordBoundaryKind(.simple)
+        )?.output.1
+        guard let claimed = inAddress ?? inName else { return false }
+        return site(String(claimed)) != site(String(parts[1]))
+    }
+
+    /// The last two labels: enough to compare mail.shop.example.com with example.com.
+    private static func site(_ domain: String) -> String {
+        let labels = domain.lowercased().split(separator: ".").map(String.init)
+        let wide = labels.count > 1 && labels[labels.count - 1].count == 2
+            && ["co", "com", "org", "net", "gov", "ac", "edu"].contains(labels[labels.count - 2])
+        return labels.suffix(wide ? 3 : 2).joined(separator: ".")
     }
 }

@@ -260,12 +260,12 @@ struct MailUndoTests {
         #expect(rows[0].reason == "You chose Block sender.")
         #expect(rows[0].undoable)
         #expect(rows[0].accountID == "acct-1")
-        #expect(rows[0].metaLine(now: now).hasPrefix("You did this · Mail · "))
+        #expect(rows[0].metaLine(now: now).hasPrefix("You, "))
         #expect(rows[0].statusNote == nil)
         // Only an applied change can still be undone.
         #expect(!rows[1].undoable)
         #expect(rows[1].statusNote == "Undone")
-        #expect(rows[1].metaLine(now: now) == "Albatross did this · Tasks")
+        #expect(rows[1].metaLine(now: now) == "Albatross")
         #expect(rows[2].statusNote == "Could not be undone")
     }
 

@@ -62,16 +62,16 @@ struct AssistantShapeCardView: View {
             ForEach(items.prefix(8)) { row in AssistantShapeWorkView(row: row) }
         case .area(_, let name, let kind, let domain, let description):
             Text(name).font(.subheadline.weight(.medium))
-            detail([kind, domain].compactMap { $0 }.joined(separator: " · "))
+            detail([kind, domain].compactMap { $0 }.joined(separator: ", "))
             if let description { detail(description) }
         case .document(_, let kind, let status, let revision, let path, _):
-            detail([kind, status, revision.map { "Revision \($0)" }].compactMap { $0 }.joined(separator: " · "))
+            detail([kind, status, revision.map { "Revision \($0)" }].compactMap { $0 }.joined(separator: ", "))
             if let path { detail(path) }
         case .files(let items):
             ForEach(items.prefix(8)) { row in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(row.name).font(.subheadline.weight(.medium)).lineLimit(2)
-                    detail([row.kind, row.source].compactMap { $0 }.joined(separator: " · "))
+                    detail([row.kind, row.source].compactMap { $0 }.joined(separator: ", "))
                     if let size = row.sizeText { detail(size) }
                     AssistantShapeActions(actions: row.actions, fileName: row.name)
                 }
@@ -133,7 +133,7 @@ private struct AssistantShapeThreadView: View {
             if let snippet = row.snippet { Text(snippet).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
             if row.messageCount != nil || row.attachmentCount != nil {
                 Text([row.messageCount.map { "\($0) messages" }, row.attachmentCount.map { "\($0) attachments" }]
-                    .compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
+                    .compactMap { $0 }.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary)
             }
             AssistantShapeActions(actions: row.actions)
         }
@@ -161,7 +161,7 @@ private struct AssistantShapeTaskView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(row.title).font(.subheadline.weight(.medium)).strikethrough(row.completed == true).lineLimit(2)
             Text([row.column, row.priority, row.due.map { $0.formatted(date: .abbreviated, time: .omitted) }]
-                .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                .compactMap { $0 }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
             if expanded, let description = row.description { Text(description).font(.footnote).foregroundStyle(.secondary) }
             if expanded, let labels = row.labels, !labels.isEmpty {
                 Text(labels.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
@@ -176,7 +176,7 @@ private struct AssistantShapeWorkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(row.title).font(.subheadline.weight(.medium)).lineLimit(2)
-            Text([row.shape, row.horizon, row.status].compactMap { $0 }.joined(separator: " · "))
+            Text([row.shape, row.horizon, row.status].compactMap { $0 }.joined(separator: ", "))
                 .font(.caption).foregroundStyle(.secondary)
             if let step = row.currentStep { Text(step).font(.footnote).foregroundStyle(.secondary) }
             if let progress = row.progress, progress.total > 0 {
@@ -192,7 +192,7 @@ private struct AssistantShapeWorkView: View {
 enum AssistantShapeDate {
     static func span(start: Date?, end: Date?, allDay: Bool = false) -> String {
         guard let start else { return "Time unavailable" }
-        if allDay { return start.formatted(date: .abbreviated, time: .omitted) + " · All day" }
+        if allDay { return start.formatted(date: .abbreviated, time: .omitted) + ", all day" }
         let first = start.formatted(date: .abbreviated, time: .shortened)
         guard let end else { return first }
         return first + " – " + end.formatted(date: Calendar.current.isDate(start, inSameDayAs: end) ? .omitted : .abbreviated, time: .shortened)

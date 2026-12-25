@@ -267,6 +267,8 @@ final class NavigationModel {
     // Snoozed row while it is up.
     var mailbox: MailboxScope = .inbox
     var pendingCompose: ComposePrefill?
+    // The Inbox widget asked to answer this conversation (WidgetReplyLink.swift).
+    var widgetReply: WidgetReplyRequest?
     // macOS presents Albatross chat as a floating corner panel (with a
     // tear-out window), never as a tab. Unused on iOS.
     var chatPanelPresented = false
@@ -280,6 +282,36 @@ final class NavigationModel {
     // the right page. The page reads and clears `pendingObligation`.
     var needsYouEnabled = false
     var pendingObligation: ObligationTarget?
+
+    // The Ask bar of Home opens Ask with the keyboard up. A visit through the
+    // place switch or the sidebar leaves the offers in view.
+    private(set) var wantsComposerFocus = false
+    /// Words that wait for the Ask composer. The person reads and changes
+    /// them there. Nothing starts until Send.
+    private(set) var composerWords: String?
+    /// The thread whose reader opens its reply as soon as the mail is there.
+    var pendingReply: ThreadRoute?
+
+    func requestComposerFocus(words: String? = nil) {
+        wantsComposerFocus = true
+        composerWords = words
+    }
+
+    func consumeComposerFocus() -> Bool {
+        defer { wantsComposerFocus = false }
+        return wantsComposerFocus
+    }
+
+    func consumeComposerWords() -> String? {
+        defer { composerWords = nil }
+        return composerWords
+    }
+
+    func consumeReply(for route: ThreadRoute) -> Bool {
+        guard let pendingReply, pendingReply.id == route.id else { return false }
+        self.pendingReply = nil
+        return true
+    }
 
     func openNeedsYou(_ target: ObligationTarget? = nil) {
         selectPrimary(.needsYou)
@@ -321,6 +353,14 @@ final class NavigationModel {
         workRoute = nil
         projectRoute = nil
         documentRoute = nil
+    }
+
+    /// A page from the sidebar or the place switch. Inbox from a label goes
+    /// back to Main.
+    func openPlace(_ place: PrimaryTab) {
+        let leavesLabel = place == .mail && mailLabelID != nil
+        selectPrimary(place)
+        if leavesLabel { pendingMailCategory = MailCategoryScope.main.rawValue }
     }
 
     // Search is a destination-level request, not only a transient toolbar
@@ -622,6 +662,8 @@ final class NavigationModel {
         } else if let account = query["account"] ?? query["accountId"],
                   let thread = query["thread"] ?? query["threadId"] ?? routedID("thread") {
             openThread(accountID: account, threadID: thread, messageID: query["message"] ?? query["messageId"])
+            // "Reply" on the Inbox widget opens the reply over its conversation.
+            if query["reply"] == "1" { openReply(accountID: account, threadID: thread) }
         } else if let account = query["account"] ?? query["accountId"],
                   let event = query["event"] ?? query["eventId"] ?? routedID("event") {
             openEvent(

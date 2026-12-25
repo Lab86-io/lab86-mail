@@ -71,6 +71,7 @@ struct SecureDetailsSettingsView: View {
                 Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
             }
         }
+        .paperPage()
         .navigationTitle(SecureDetailsCopy.title)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.load(environment.backend, force: true) }

@@ -373,7 +373,7 @@ struct AreaDetailPage: View {
         let links = rows.compactMap(\.linkID)
         guard links.count == rows.count, links.count <= 12 else { return }
         let name = detail?.identity.name ?? route.name ?? "Area"
-        let label = links.isEmpty ? "\(name) inbox" : "\(name) · \(links.count) selected"
+        let label = links.isEmpty ? "\(name) inbox" : "\(name), \(links.count) selected"
         environment.startAssistantChat(scope: .init(
             kind: .area, contextID: route.areaID, label: label, inboxLinkIDs: links
         ))
@@ -746,7 +746,7 @@ struct AreaDetailPage: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(task.title)
                                 if let due = task.due {
-                                    Text("Overdue · \(due.formatted(date: .abbreviated, time: .omitted))")
+                                    Text("Overdue since \(due.formatted(date: .abbreviated, time: .omitted))")
                                         .font(.caption)
                                         .foregroundStyle(.red)
                                 }
@@ -952,7 +952,7 @@ struct AreaDetailPage: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             if let address = place.address {
-                Text(address).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                Text(address).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -1215,7 +1215,7 @@ private struct AreaBriefLead: View {
             detail.counts.projects > 0 ? "\(detail.counts.projects) projects" : nil,
             detail.counts.tasks > 0 ? "\(detail.counts.tasks) tasks" : nil,
         ].compactMap { $0 }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -1319,7 +1319,7 @@ private struct FactRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(fact.kind.capitalized)
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .frame(width: 68, alignment: .leading)
             Text(fact.value)
                 .font(.subheadline)

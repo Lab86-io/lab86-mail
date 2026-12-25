@@ -363,7 +363,7 @@ struct DayRibbonView: View {
                                 .overlay(
                                     Text(gap.label)
                                         .font(.caption2)
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(.secondary)
                                 )
                                 .offset(y: gap.top * full)
                         }
@@ -407,7 +407,7 @@ struct DayRibbonView: View {
 
             Text(DayRibbon.openAirLine(gaps))
                 .font(.caption)
-                .foregroundStyle(gaps.isEmpty ? .tertiary : .secondary)
+                .foregroundStyle(.secondary)
         }
     }
 

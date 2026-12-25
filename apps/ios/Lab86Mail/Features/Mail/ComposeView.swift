@@ -640,7 +640,7 @@ struct ComposeView: View {
                         attachments.removeAll { $0.id == attachment.id }
                     }
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 20)

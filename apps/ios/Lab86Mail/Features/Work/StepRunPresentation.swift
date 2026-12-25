@@ -272,7 +272,7 @@ struct StepRunLogView: View {
     private func timeText(_ line: StepRunView.LogLine) -> some View {
         Text(line.at.map { $0.formatted(date: .omitted, time: .shortened) } ?? "")
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
     }
 
     private func lineText(_ line: StepRunView.LogLine) -> some View {

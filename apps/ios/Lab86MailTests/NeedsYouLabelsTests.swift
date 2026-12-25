@@ -54,6 +54,13 @@ struct NeedsYouLabelsTests {
         #expect(NeedsYouLabels.closeReasonLabel(nil) == "Closed")
     }
 
+    @Test func anAnsweredInvitationSaysSo() {
+        // It closes at the answer, before its event starts.
+        #expect(NeedsYouLabels.closedLabel(item(kind: .rsvp, state: .done, closeReason: .eventPassed)) == "Answered")
+        #expect(NeedsYouLabels.closedLabel(item(kind: .rsvp, state: .expired, closeReason: .eventPassed)) == "Event started")
+        #expect(NeedsYouLabels.closedLabel(item(state: .done, closeReason: .userDone)) == "Done")
+    }
+
     @Test func eachKindHasItsWord() {
         #expect(NeedsYouLabels.kindLabel(kind: .reply, pushLevel: .normal) == "Reply")
         #expect(NeedsYouLabels.kindLabel(kind: .action, pushLevel: .normal) == "Action")

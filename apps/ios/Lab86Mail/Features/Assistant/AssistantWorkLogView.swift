@@ -125,7 +125,7 @@ struct AssistantWorkLogRowView: View {
         case .done:
             Image(systemName: "checkmark")
                 .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .accessibilityLabel("Done")
         case .failed:
             Image(systemName: "xmark")
@@ -206,7 +206,7 @@ struct AssistantSourcesLine: View {
         ChipFlowLayout(spacing: 10) {
             Text(Self.lead)
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             ForEach(sources) { source in
                 Button {
                     open(source)

@@ -551,14 +551,14 @@ struct CalendarView: View {
                 ContentUnavailableView {
                     Label("Calendar not loaded yet", systemImage: "calendar")
                 } description: {
-                    Text("Pull down to sync your connected calendars.")
+                    Text("Pull down to check for events.")
                 } actions: {
                     Button("Sync now") { Task { await store.resyncCalendar(reason: .manualHTTP) } }
                 }
             }
         } else if let error = store.calendarError {
             ContentUnavailableView {
-                Label("Calendar needs a sync", systemImage: "calendar.badge.exclamationmark")
+                Label("Your calendar is not up to date", systemImage: "calendar.badge.exclamationmark")
             } description: {
                 Text(error)
             } actions: {

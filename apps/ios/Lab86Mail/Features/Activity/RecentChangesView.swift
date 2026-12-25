@@ -79,8 +79,6 @@ struct RecentChangesSection: View {
             }
         } header: {
             Text("Recent changes")
-        } footer: {
-            Text("Everything Albatross and you have changed, and what can still be taken back.")
         }
     }
 
@@ -107,11 +105,7 @@ struct RecentChangesView: View {
         }
         .overlay {
             if model.rows.isEmpty, model.didLoad {
-                ContentUnavailableView(
-                    "Nothing has happened yet",
-                    systemImage: "clock",
-                    description: Text("When Albatross sends, books, or changes something for you, it is written down here first.")
-                )
+                ContentUnavailableView("No changes yet", systemImage: "clock")
             }
         }
         .navigationTitle("Changes")

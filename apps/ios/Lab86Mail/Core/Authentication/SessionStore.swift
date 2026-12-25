@@ -107,10 +107,16 @@ final class SessionStore {
     // True while the shell runs from the cache and the token read still
     // waits for the network (K5).
     private(set) var isValidationPending = false
+    /// True when this owner's last content is on the device.
+    private let hasStoredCopy: (String) -> Bool
     private var validationGeneration = 0
     private var revalidationTask: Task<Void, Never>?
     /// The waits between background token reads. The last one repeats.
     var revalidationDelays: [Duration] = [.seconds(5), .seconds(15), .seconds(60), .seconds(120)]
+
+    init(hasStoredCopy: @escaping (String) -> Bool = { _ in false }) {
+        self.hasStoredCopy = hasStoredCopy
+    }
 
     var ownerID: String? {
         guard case .ready(let ownerID) = state else { return nil }
@@ -132,14 +138,26 @@ final class SessionStore {
         revalidationTask = nil
         isValidationPending = false
         let boundaryState = snapshot.boundaryState
-        state = boundaryState
-
-        guard case .validating(let ownerID) = boundaryState else { return }
+        guard case .validating(let ownerID) = boundaryState else {
+            state = boundaryState
+            return
+        }
+        // The local session is active and this owner's last content is on the
+        // device: the shell opens on it now, and the token is read behind it.
+        // A refused token takes the shell down, the same as after a cold
+        // start without network (K5). A first sign-in still waits.
+        if hasStoredCopy(ownerID) {
+            state = .ready(ownerID: ownerID)
+            isValidationPending = true
+        } else {
+            state = boundaryState
+        }
         do {
             let token = try await tokenProvider()
             guard generation == validationGeneration, snapshot.boundaryState == boundaryState else { return }
             guard !token.isEmpty else { throw SessionAuthenticationError.tokenUnavailable }
             state = .ready(ownerID: ownerID)
+            isValidationPending = false
         } catch {
             if error.isCancellation { return }
             guard generation == validationGeneration else { return }
@@ -154,6 +172,7 @@ final class SessionStore {
                 isValidationPending = true
                 scheduleRevalidation(generation: generation, tokenProvider: tokenProvider)
             case .auth:
+                isValidationPending = false
                 state = .failed(message: error.localizedDescription)
             }
         }

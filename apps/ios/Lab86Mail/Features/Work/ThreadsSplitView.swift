@@ -39,7 +39,7 @@ struct ThreadsSplitView<ListColumn: View>: View {
                 .foregroundStyle(.secondary)
             Text(ThreadsSplitCopy.chooseLine)
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)

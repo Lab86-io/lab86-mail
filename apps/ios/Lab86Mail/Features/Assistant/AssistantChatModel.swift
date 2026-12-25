@@ -87,7 +87,7 @@ struct AssistantChatScope: Equatable, Sendable {
         }
         let links = values.compactMap(\.stringValue)
         guard links.count == values.count else { throw BackendError.invalidResponse }
-        let label = links.isEmpty ? "\(inboxName) inbox" : "\(inboxName) · \(links.count) selected"
+        let label = links.isEmpty ? "\(inboxName) inbox" : "\(inboxName), \(links.count) selected"
         return Self(kind: .area, contextID: id, label: label, inboxLinkIDs: links)
     }
 
@@ -109,6 +109,10 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
     var title: String
     var description: String?
     var metadata: [Metadata]
+    /// The words that go out, in full, when the call sends a mail.
+    var message: String? = nil
+    /// The call invites people that the card cannot name.
+    var hidesPeople = false
     var confirmLabel: String
     var denyLabel: String
     var destructive: Bool
@@ -140,6 +144,20 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
     ]
 
     static let declinedOutcome = "Declined. Albatross did not run this step."
+    static let hiddenWordsNote =
+        "The words of this mail do not show here, so you cannot schedule it yet. Cancel, and ask Albatross to show you the text first."
+
+    /// True when a yes sends a mail and the card has no words of it. A mail
+    /// that has no words says so in its own line.
+    var hidesOutgoingWords: Bool {
+        toolName == "schedule_send" && message == nil && !metadata.contains { $0.label == "Message" }
+    }
+
+    /// Why a yes must wait: something that goes out does not show on the card.
+    var hiddenNote: String? {
+        if hidesOutgoingWords { return Self.hiddenWordsNote }
+        return hidesPeople ? ApprovalFacts.hiddenPeopleNote : nil
+    }
 
     /// Reads a `data-tool-approval` chunk's data into the card.
     mutating func apply(summary data: JSONValue) {
@@ -150,9 +168,21 @@ struct AssistantInlineApproval: Identifiable, Equatable, Sendable {
             guard let label = row["label"]?.stringValue, let value = row["value"]?.stringValue else { return nil }
             return Metadata(label: label, value: value)
         }
+        if toolName == "schedule_send" { metadata += ApprovalFacts.outgoingParts(input: input, named: metadata) }
+        // The server read the people of the call, and its rows name them.
+        hidesPeople = false
+        message = data["message"]?.stringValue?.nilIfBlank ?? Self.plainMessage(toolName: toolName, input: input)
         if let confirm = data["confirmLabel"]?.stringValue?.nilIfBlank { confirmLabel = confirm }
         if let deny = data["denyLabel"]?.stringValue?.nilIfBlank { denyLabel = deny }
         destructive = data["intent"]?.stringValue == "destructive"
+    }
+
+    /// The words of the call itself, for the time before the server's text
+    /// arrives. The sender uses the HTML when there is any, so a mail with HTML
+    /// has no plain words here.
+    static func plainMessage(toolName: String, input: JSONValue) -> String? {
+        guard toolName == "schedule_send", (input["html"]?.stringValue ?? "").isEmpty else { return nil }
+        return input["body"]?.stringValue?.nilIfBlank
     }
 
     /// A short card title for a gated call, used until the server summary
@@ -302,6 +332,10 @@ struct AssistantChatMessage: Identifiable, Equatable, Sendable {
 @Observable
 final class AssistantChatModel {
     private(set) var sessionID: String
+    /// What waits in the bar of Ask. The conversation holds it, so a look at
+    /// Home or the Inbox does not lose a half-written request.
+    var composerText = ""
+    var composerFiles: [ComposeAttachment] = []
     private(set) var scope: AssistantChatScope
     private(set) var messages: [AssistantChatMessage] = []
     private(set) var isStreaming = false
@@ -424,6 +458,20 @@ final class AssistantChatModel {
     }
 
     var hasStarted: Bool { !messages.isEmpty }
+
+    /// A chat about one mail or one area that nobody wrote in yet.
+    var isUnusedScopedChat: Bool {
+        scope != .global && !hasStarted && composerFiles.isEmpty
+            && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The name of this conversation for a draft that waits. A conversation
+    /// that nobody started has no lasting id, so its subject names it.
+    var draftKey: String {
+        if hasStarted { return "chat:\(sessionID)" }
+        if let mail = scope.mailThread { return "ask:mail:\(mail.accountID):\(mail.threadID)" }
+        return "ask:\(scope.kind):\(scope.contextID ?? "")"
+    }
 
     func send(_ raw: String, attachments: [ComposeAttachment] = []) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1348,7 +1396,9 @@ final class AssistantChatModel {
         usesApprovalResponse: Bool
     ) -> AssistantInlineApproval {
         if AssistantInlineApproval.gatedTools.contains(toolName) {
-            // The input is the tool's own input, not card text.
+            // The input is the tool's own input, not card text. The server's
+            // text can be late or missing, so the card names what goes out.
+            let facts = ApprovalFacts(toolName: toolName, input: input)
             return AssistantInlineApproval(
                 id: id,
                 toolCallID: callID,
@@ -1356,8 +1406,10 @@ final class AssistantChatModel {
                 input: input,
                 usesApprovalResponse: usesApprovalResponse,
                 title: AssistantInlineApproval.gatedTitle(toolName: toolName, input: input),
-                description: nil,
-                metadata: [],
+                description: facts.description,
+                metadata: facts.rows,
+                message: facts.message,
+                hidesPeople: facts.hidesPeople,
                 confirmLabel: "Approve",
                 denyLabel: "Cancel",
                 destructive: AssistantInlineApproval.destructiveGatedTools.contains(toolName),
@@ -1580,9 +1632,11 @@ final class AssistantChatModel {
     }
 
     /// Keep the text as Work. No chat reply follows.
-    func hold(_ raw: String) async {
+    /// False when nothing was kept. The caller then puts the words back.
+    @discardableResult
+    func hold(_ raw: String) async -> Bool {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isHolding else { return }
+        guard !text.isEmpty, !isHolding else { return false }
         isHolding = true
         holdError = nil
         holdPhase = .collapse
@@ -1591,14 +1645,24 @@ final class AssistantChatModel {
             let cards = try await captureFromChat(text: text, replyText: nil, messageID: nil)
             guard !cards.isEmpty else {
                 holdError = "Could not hold that. Try again."
-                return
+                return false
             }
             let held = HeldBarText(workIDs: cards.map(\.id), text: text)
             for card in cards { undoableHolds[card.id] = held }
             await runLanding(cards)
+            return true
         } catch {
             if !error.isCancellation { holdError = "Could not hold that. Try again." }
+            return false
         }
+    }
+
+    /// Hold makes Work from words. It has no place for a file, and it says so
+    /// and does not send the request to the chat.
+    func clearHoldError() { holdError = nil }
+
+    func refuseHoldWithFiles() {
+        holdError = "Hold keeps words only. Remove the file, or choose Ask to send it."
     }
 
     /// Keep an assistant reply. The same landing runs from the message.
@@ -1738,6 +1802,10 @@ final class AssistantChatModel {
             guard !isStreaming, !isUploading, !Task.isCancelled else { return }
             scope = savedScope
             let restored = (session["messages"]?.arrayValue ?? []).compactMap(Self.message(from:))
+            if self.sessionID != sessionID {
+                composerText = ""
+                composerFiles = []
+            }
             self.sessionID = sessionID
             messages = restored
             errorMessage = nil

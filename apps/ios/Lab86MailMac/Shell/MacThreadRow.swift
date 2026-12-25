@@ -152,9 +152,9 @@ struct MacThreadRow: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(environment.theme.elevatedColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(environment.theme.elevatedColor, in: RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous)
                     .strokeBorder(environment.theme.hairlineColor, lineWidth: 1)
             }
             if let error = field.error {

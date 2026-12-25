@@ -103,7 +103,7 @@ struct CalendarSyncTests {
         #expect(CalendarFreshness.subtitle(state: state, now: now) == "Syncing…")
         state.phase = .failed
         state.failureMessage = CalendarSyncState.failureCopy
-        #expect(CalendarFreshness.subtitle(state: state, now: now) == "Could not sync. Pull to try again.")
+        #expect(CalendarFreshness.subtitle(state: state, now: now) == "Did not update. Pull to try again.")
         state.phase = .done
         #expect(CalendarFreshness.subtitle(state: state, now: now) == "Updated 4 min ago")
         state.lastSyncedAt = nil

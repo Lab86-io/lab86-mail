@@ -15,9 +15,9 @@ struct TodayPageTests {
         let rows = (0..<9).map { TodayRow(entry: .obligation(item("row_\($0)"))) }
         let actions = TodayPage.actions(rows: rows, decisions: [], steps: [])
         let undo = TodayLeavingRow(row: TodayRow(entry: .obligation(item("done"))), index: 2, word: "Done")
-        let collapsed = TodayPage.visibleActions(actions, expanded: false, replyID: "row_8", leaving: undo)
+        let collapsed = TodayPage.visibleActions(actions, expanded: false, replyID: "row_8", leaving: [undo])
         #expect(collapsed.map(\.id) == ["row_0", "row_1", "done", "row_2", "row_3", "row_4", "row_5", "row_8"])
-        let all = TodayPage.visibleActions(actions, expanded: true, replyID: "row_8", leaving: nil)
+        let all = TodayPage.visibleActions(actions, expanded: true, replyID: "row_8", leaving: [])
         #expect(all.map(\.id) == rows.map(\.id))
         let approval = NeedsYouEntry.albatross(NeedsYouExtra(id: "approval:a", kind: .approval))
         #expect(TodayPage.buttons(for: approval).first?.title == "Review")
@@ -380,7 +380,7 @@ struct TodayPageTests {
         #expect(titles(item("a")) == ["Reply", "Done"])
         #expect(titles(item("b", draftReady: true)) == ["Open draft", "Done"])
         #expect(titles(item("c", kind: .rsvp, source: .calendar)) == ["Accept", "Decline"])
-        #expect(titles(item("d", kind: .code)) == ["Copy", "Done"])
+        #expect(titles(item("d", kind: .code)) == ["Copy code", "Done"])
         #expect(titles(item("e", kind: .action, source: .github, title: "Review: Move the export")) == ["Review", "Done"])
         #expect(titles(item("f", kind: .change, title: "Flight moved.")) == ["Check impact", "Done"])
         #expect(titles(item("g", kind: .action, source: .slack, title: "Send the numbers.")) == ["Open", "Done"])
@@ -398,6 +398,95 @@ struct TodayPageTests {
         let extra = NeedsYouEntry.albatross(NeedsYouExtra(id: "question:1", kind: .question))
         #expect(!TodayPage.showsLater(extra))
         #expect(TodayPage.buttons(for: extra).map(\.title) == ["Answer"])
+    }
+
+    // An answer to an invitation goes to other people, so it asks first.
+    @Test func anInvitationAnswerNamesTheTimeAndWhoGetsIt() {
+        var invitation = item("rsvp", kind: .rsvp, source: .calendar, asker: "Dana Osei")
+        let row = TodayRow(entry: .obligation(invitation))
+        let yes = TodayInvitationAnswer(row: row, index: 0, response: .yes)
+        #expect(yes.verb == "Accept")
+        #expect(yes.message(timezone: Self.tz)
+            == "Dana gets your answer. You cannot undo it. If the event repeats, the answer is for every date.")
+        // The list can read again while the question is open.
+        #expect(yes.isCurrent(invitation))
+        #expect(!yes.isCurrent(nil))
+        var moved = invitation
+        moved.eventStart = Self.now + Self.hour
+        #expect(!yes.isCurrent(moved))
+        // The same name can hide another address.
+        var other = invitation
+        other.askerAddress = "dana@other.example"
+        #expect(!yes.isCurrent(other))
+        #expect(TodayInvitationAnswer(row: TodayRow(entry: .obligation(other)), index: 0, response: .yes)
+            .message(timezone: Self.tz).hasPrefix("Dana (dana@other.example) gets your answer."))
+        invitation.eventStart = Self.now
+        let timed = TodayInvitationAnswer(row: TodayRow(entry: .obligation(invitation)), index: 0, response: .no)
+        #expect(timed.verb == "Decline")
+        #expect(timed.word == "Declined")
+        #expect(timed.message(timezone: Self.tz).contains(" at \(TodayPage.clockLabel(Self.now, timezone: Self.tz)). Dana"))
+        #expect(TodayLeavingRow(row: row, index: 0, word: "Done").canUndo)
+    }
+
+    // The server answers the newest mail of an item, and not the mail that the
+    // person had open.
+    @Test func aReplyKeepsTheMailThatItAnswers() {
+        let first = item("reply", kind: .reply, source: .mail, asker: "Dana Osei")
+        var newer = first
+        newer.messageID = "m-2"
+        newer.asker = "Priya Patel"
+        #expect(TodayReplyTarget(first) == TodayReplyTarget(first))
+        #expect(TodayReplyTarget(first) != TodayReplyTarget(newer))
+        #expect(TodayReplyTarget.changedNote(asker: newer.asker).contains("The reply now goes to Priya."))
+    }
+
+    @Test func theReplyCardSaysTheRealDelay() {
+        #expect(TodayReplyTarget.sendNote(undoSeconds: nil) == "Sends in the thread.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 0) == "Sends in the thread at once. You cannot undo it.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 5) == "Sends in the thread. Undo for 5 seconds.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 60) == "Sends in the thread. Undo for 1 minute.")
+        #expect(TodayReplyTarget.sendNote(undoSeconds: 300) == "Sends in the thread. Undo for 5 minutes.")
+    }
+
+    // Two quick Dones: each row keeps its place and its own Undo.
+    @MainActor
+    @Test func twoClosedRowsKeepTwoUndos() async throws {
+        let rows = (0..<3).map { TodayRow(entry: .obligation(item("row_\($0)", kind: .action, source: .mail, asker: "Dana Osei"))) }
+        let gone = TodayLeavingRows()
+        gone.put(TodayLeavingRow(row: rows[1], index: 1, word: "Done", isClosing: true))
+        gone.put(TodayLeavingRow(row: rows[0], index: 0, word: "Done"))
+        #expect(gone.row(id: "row_0")?.canUndo == true)
+        #expect(gone.row(id: "row_1")?.isClosing == true)
+        let visible = TodayPage.visibleActions([.row(rows[2])], expanded: false, replyID: nil, leaving: gone.rows)
+        #expect(visible.map(\.id) == ["row_0", "row_1", "row_2"])
+        gone.put(TodayLeavingRow(row: rows[0], index: 0, word: "Done"), until: 0)
+        for _ in 0..<100 where gone.row(id: "row_0") != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(gone.rows.map(\.row.id) == ["row_1"])
+        gone.clear()
+        #expect(gone.rows.isEmpty)
+    }
+
+    @Test func anEmptyDayHasNoScheduleOnHome() {
+        #expect(!TodayPage.showsSchedule([], didLoad: true))
+        #expect(TodayPage.showsSchedule([], didLoad: false))
+        let event = TodayScheduleEvent(id: "e", title: "Standup", startAt: Self.now, endAt: Self.now + Self.hour)
+        #expect(TodayPage.showsSchedule([event], didLoad: true))
+        let gone = TodayScheduleEvent(id: "x", title: "Retro", startAt: Self.now, endAt: Self.now + Self.hour, status: "cancelled")
+        #expect(!TodayPage.showsSchedule([gone], didLoad: true))
+    }
+
+    @Test func aScheduleLineShowsItsCallOrItsPreparation() throws {
+        let call = try #require(URL(string: "https://meet.example/room"))
+        let plain = try #require(URL(string: "http://meet.example/room"))
+        let soon = 5 * NeedsYouClock.minuteMillis
+        let later = 2 * NeedsYouClock.hourMillis
+        #expect(TodayPage.scheduleAction(state: .now, callURL: call, startsIn: -soon) == .join)
+        #expect(TodayPage.scheduleAction(state: .now, callURL: nil, startsIn: -soon) == nil)
+        #expect(TodayPage.scheduleAction(state: .next, callURL: call, startsIn: soon) == .join)
+        #expect(TodayPage.scheduleAction(state: .next, callURL: call, startsIn: later) == .prepare)
+        #expect(TodayPage.scheduleAction(state: .next, callURL: plain, startsIn: soon) == .prepare)
+        #expect(TodayPage.scheduleAction(state: .later, callURL: call, startsIn: later) == nil)
+        #expect(TodayPage.scheduleAction(state: .past, callURL: call, startsIn: -later) == nil)
     }
 
     @Test func aDueWordReadsAsASentence() {
@@ -526,5 +615,59 @@ struct TodayPageTests {
         #expect(decoded.worthKnowing == edition.worthKnowing)
         let oldData = try JSONEncoder().encode(older)
         #expect(try JSONDecoder().decode(DailyReportModel.self, from: oldData).worthKnowing.isEmpty)
+    }
+
+    // MARK: - The replies on Home
+
+    @MainActor
+    @Test func aReplyOnHomeOutlivesALookAtTheMail() {
+        let replies = TodayReplyDrafts()
+        let mail = item("reply", asker: "Dana Osei")
+        #expect(replies.open(mail))
+        replies.prepared("Friday works.", for: "reply", target: TodayReplyTarget(mail))
+        replies.edit("reply", body: "Friday works. Call the desk.")
+        // Another row, and then this one again: the words are there.
+        #expect(replies.open(item("other")))
+        #expect(!replies.open(mail))
+        #expect(replies.card("reply")?.body == "Friday works. Call the desk.")
+        // The words of the server come late. They do not replace the person's words.
+        replies.prepared("Other words.", for: "reply", target: TodayReplyTarget(mail))
+        #expect(replies.card("reply")?.body == "Friday works. Call the desk.")
+        replies.remove("reply")
+        #expect(replies.card("reply") == nil && replies.openID == nil)
+        replies.clear()
+        #expect(replies.card("other") == nil)
+    }
+
+    @MainActor
+    @Test func preparedWordsBelongToTheMailThatTheyAnswer() {
+        let replies = TodayReplyDrafts()
+        let mail = item("reply", asker: "Dana Osei")
+        var newer = mail
+        newer.messageID = "m-2"
+        newer.asker = "Priya Patel"
+        #expect(replies.open(mail))
+        // A newer mail came before the words: the old ones do not fill its card.
+        #expect(replies.open(newer))
+        replies.prepared("Yes, Dana.", for: "reply", target: TodayReplyTarget(mail))
+        #expect(replies.card("reply")?.status == .loading)
+        replies.prepared("Yes, Priya.", for: "reply", target: TodayReplyTarget(newer))
+        #expect(replies.card("reply")?.body == "Yes, Priya.")
+        // Nobody changed these words, so the next mail gets its own.
+        #expect(replies.open(mail))
+        replies.prepared(nil, for: "reply", target: TodayReplyTarget(mail))
+        #expect(replies.card("reply")?.status == .failed)
+        replies.edit("reply", body: "I will call you.")
+        #expect(!replies.open(newer))
+        #expect(replies.card("reply")?.target == TodayReplyTarget(mail))
+        replies.retarget(newer)
+        #expect(replies.card("reply")?.target == TodayReplyTarget(newer))
+        #expect(replies.card("reply")?.body == "I will call you.")
+    }
+
+    @Test func aListThatDidNotRefreshSaysSo() {
+        #expect(TodayPage.listProblem(loaded: true, error: nil) == nil)
+        #expect(TodayPage.listProblem(loaded: true, error: "down") == "This list did not refresh. It can be out of date.")
+        #expect(TodayPage.listProblem(loaded: false, error: "down") == "Needs you did not load.")
     }
 }

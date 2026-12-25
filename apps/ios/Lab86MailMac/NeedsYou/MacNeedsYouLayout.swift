@@ -128,6 +128,33 @@ enum MacNeedsYouLayout {
         return [code.value]
     }
 
+    // MARK: - The words of a row
+
+    /// The place an item came from, after the asker: "#release", "Jira".
+    /// Mail is the usual place, so a mail row does not name it.
+    static func rowSource(_ obligation: ObligationView) -> String? {
+        guard obligation.source != .mail else { return nil }
+        return obligation.sourceLabel?.nilIfBlank ?? obligation.source.label
+    }
+
+    static func showsDraftReady(_ obligation: ObligationView) -> Bool {
+        obligation.draftReady && !obligation.isClosed && obligation.kind != .code
+    }
+
+    /// One reminder time as a whole label, so it reads alone in a menu.
+    static func remindLabel(_ option: NeedsYouLaterOption) -> String {
+        switch option.id {
+        case .laterToday: "Remind me later today"
+        case .tomorrowMorning: "Remind me tomorrow"
+        case .nextWeek: "Remind me next week"
+        }
+    }
+
+    /// "Open mail" for a mail thread, "Open in Slack" for a link.
+    static func openLabel(_ obligation: ObligationView) -> String? {
+        obligation.hasMailThread ? "Open mail" : NeedsYouPresentation.openInLabel(obligation)
+    }
+
     // MARK: - The hover slot
 
     /// The verb the due slot shows on hover (web design note, row states):
@@ -162,7 +189,7 @@ enum MacNeedsYouAction: Equatable, Sendable {
 enum MacNeedsYouCommandState {
     static let menu = "Needs You"
     static let markDone = "Mark Done"
-    static let later = "Later"
+    static let remind = "Remind Me"
     static let notMine = "Not Mine"
     static let copyCode = "Copy Code"
     static let startInAlbatross = "Start in Albatross"

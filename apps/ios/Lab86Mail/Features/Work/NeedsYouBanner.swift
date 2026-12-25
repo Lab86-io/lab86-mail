@@ -44,10 +44,10 @@ enum NeedsYouBannerCopy {
     static let open = "Open"
     static let show = "Show"
 
-    /// "Renew the car registration · Needs your answer", or "2 Albatrosses need you".
+    /// "Renew the car registration: Needs your answer", or "2 Albatrosses need you".
     static func line(_ rows: [ThreadRow]) -> String {
         if rows.count == 1, let row = rows.first {
-            return "\(row.title) · \(row.word ?? "Needs you")"
+            return "\(row.title): \(row.word ?? "Needs you")"
         }
         return "\(rows.count) Albatrosses need you"
     }

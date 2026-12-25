@@ -163,6 +163,35 @@ struct SurfaceLadderTests {
 // voice and paper seat, and the old "Background wash" becomes the paper tint.
 @MainActor
 struct ThemeStoreMigrationTests {
+    private func luminance(_ color: PlatformNativeColor) -> Double {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        #if canImport(UIKit)
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        #else
+        (color.usingColorSpace(.sRGB) ?? color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        #endif
+        func linear(_ value: CGFloat) -> Double {
+            let part = Double(value)
+            return part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    // White words on the light accent of dark mode had 2.3 to 1.
+    @Test
+    func theWordsOnASolidAccentReadAtEachStop() {
+        for stop in 0..<PaletteWheel.stopCount {
+            let hue = Double(stop) * PaletteWheel.stepDegrees
+            for isDark in [false, true] {
+                let accent = ThemeStore.oklch(
+                    l: isDark ? 0.73 : 0.45, c: PaletteWheel.maxChroma * (isDark ? 0.78 : 1), h: hue
+                )
+                let pair = [luminance(accent), luminance(ThemeStore.onAccent(isDark: isDark))].sorted()
+                #expect((pair[1] + 0.05) / (pair[0] + 0.05) >= 4.5, "stop \(stop), dark \(isDark)")
+            }
+        }
+    }
+
     private func defaults(_ name: String) -> UserDefaults {
         let suite = UserDefaults(suiteName: name)!
         suite.removePersistentDomain(forName: name)

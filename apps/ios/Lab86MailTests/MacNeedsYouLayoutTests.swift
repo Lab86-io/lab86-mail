@@ -163,6 +163,35 @@ struct MacNeedsYouLayoutTests {
         #expect(MacNeedsYouLayout.HoverVerb.done.label == "Done")
     }
 
+    @Test func aRowNamesItsSourceOnlyWhenItIsNotMail() {
+        #expect(MacNeedsYouLayout.rowSource(Self.reply) == nil)
+        #expect(MacNeedsYouLayout.rowSource(Self.action) != nil)
+        #expect(!MacNeedsYouLayout.showsDraftReady(Self.code))
+        #expect(!MacNeedsYouLayout.showsDraftReady(Self.done))
+    }
+
+    @Test func eachReminderTimeReadsAlone() {
+        let options = NeedsYouGrouping.laterOptions(now: Self.now, timezone: "America/New_York")
+        let labels = options.map(MacNeedsYouLayout.remindLabel)
+        #expect(!labels.isEmpty && labels.count <= 3)
+        #expect(labels.allSatisfy { $0.hasPrefix("Remind me ") })
+        #expect(Set(labels).count == labels.count)
+    }
+
+    // A reminder after the start of an invitation is of no use.
+    @Test func anInvitationThatStartsSoonHasNoLaterTime() {
+        var soon = Self.rsvp
+        soon.eventStart = Self.now + 30 * 60_000
+        #expect(ItemActions.laterOptions(for: soon, now: Self.now, timezone: Self.tz).isEmpty)
+        #expect(!ItemActions.laterOptions(for: Self.reply, now: Self.now, timezone: Self.tz).isEmpty)
+    }
+
+    @Test func theRowMenuOpensMailOrTheOtherApp() {
+        #expect(MacNeedsYouLayout.openLabel(Self.reply) == "Open mail")
+        #expect(MacNeedsYouLayout.openLabel(Self.action) == "Open in Slack")
+        #expect(MacNeedsYouLayout.openLabel(Self.rsvp) == nil)
+    }
+
     // MARK: - The menu
 
     @Test func theMenuItemsFollowThePageAndTheSelectedRow() {

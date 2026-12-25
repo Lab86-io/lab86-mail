@@ -134,6 +134,26 @@ struct MailPresentationTests {
         #expect(MailCategoryScope.from(raw: "") == .main)
     }
 
+    // MARK: - The sender check (the cases of tests/sender-check.test.ts)
+
+    @Test
+    func aNameThatShowsAnotherAddressIsCaught() {
+        #expect(SenderCheck.nameDisagrees("billing@northwind.example.com", address: "x7@pay-alerts.example.net"))
+        #expect(SenderCheck.nameDisagrees("northwind-bank.com support", address: "help@secure-login.example.net"))
+    }
+
+    @Test
+    func anHonestNameStaysQuiet() {
+        #expect(!SenderCheck.nameDisagrees("billing@example.com", address: "no-reply@mail.example.com"))
+        #expect(!SenderCheck.nameDisagrees("example.com", address: "orders@shop.example.com"))
+        #expect(!SenderCheck.nameDisagrees("orders@shop.example.co.uk", address: "no-reply@example.co.uk"))
+        #expect(!SenderCheck.nameDisagrees("Maya Chen", address: "maya@example.com"))
+        #expect(!SenderCheck.nameDisagrees("Rosa Lind, Ph.D.", address: "rosa@example.org"))
+        #expect(!SenderCheck.nameDisagrees("maya@example.com", address: "maya@example.com"))
+        #expect(!SenderCheck.nameDisagrees("", address: "maya@example.com"))
+        #expect(!SenderCheck.nameDisagrees("billing@example.com", address: nil))
+    }
+
     // MARK: - Global create ownership
 
     @Test
@@ -143,7 +163,9 @@ struct MailPresentationTests {
         #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .mail, hasNestedDestination: false))
         #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .chat, hasNestedDestination: false))
         #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .files, hasNestedDestination: false))
-        for tab: PrimaryTab in [.today, .tasks, .calendar, .work] {
+        // Calendar has its own plus in the bar.
+        #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: .calendar, hasNestedDestination: false))
+        for tab: PrimaryTab in [.today, .tasks, .work] {
             #expect(GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: tab, hasNestedDestination: false))
             #expect(!GlobalCreateMenuPolicy.showsFloatingButton(selectedTab: tab, hasNestedDestination: true))
         }

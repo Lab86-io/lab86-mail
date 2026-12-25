@@ -7,10 +7,10 @@ struct HoldCardModel: Identifiable, Equatable, Sendable {
     let shapeWord: String
     let horizonLine: String?
 
-    /// "Quick · By the trip", or just the shape word when there is no horizon.
+    /// "Quick. By the trip", or just the shape word when there is no horizon.
     var secondLine: String {
         guard let horizonLine, !horizonLine.isEmpty else { return shapeWord }
-        return "\(shapeWord) · \(horizonLine)"
+        return "\(shapeWord). \(horizonLine)"
     }
 }
 
@@ -71,6 +71,10 @@ struct HoldCard: View {
     var isWorking: Bool = false
 
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// With Reduce Motion the card only fades. It does not shrink or travel.
+    private var travels: Bool { phase == .travel && !reduceMotion }
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -92,9 +96,9 @@ struct HoldCard: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .insetPanel(cornerRadius: 12)
-        .scaleEffect(phase == .travel ? 0.6 : 1, anchor: .leading)
+        .scaleEffect(travels ? 0.6 : 1, anchor: .leading)
         .opacity(phase == .travel ? 0 : 1)
-        .offset(x: phase == .travel ? -60 : 0)
+        .offset(x: travels ? -60 : 0)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Held: \(model.title). \(model.secondLine)")
     }

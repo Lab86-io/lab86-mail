@@ -78,6 +78,33 @@ final class MailToolbarRenderingTests: XCTestCase {
         XCTAssertEqual(environment.navigation.selectedTab, .chat)
         environment.clearThreadState()
         XCTAssertNil(environment.assistantChat)
+        // The Ask widget can open the app at Ask, before any chat is there.
+        environment.openAskIfNeeded()
+        XCTAssertNotNil(environment.assistantChat)
+    }
+
+    // One account can follow another with no sign-out in Settings.
+    func testTheNextPersonStartsWithNoWordsOfTheLastOne() throws {
+        let suite = "SwitchTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let configuration = AppConfiguration(bundle: Bundle(for: Self.self), defaults: defaults)
+        let environment = AppEnvironment(configuration: configuration, inMemoryPersistence: true)
+        environment.sessionChanged(.ready(ownerID: "ada"))
+        environment.showAssistantChat()
+        environment.composerDrafts.set("My gate code", files: [], for: "ask")
+        environment.homeReplies.openID = "ob_1"
+        // The same person again: the words stay.
+        environment.sessionChanged(.ready(ownerID: "ada"))
+        XCTAssertNotNil(environment.assistantChat)
+        XCTAssertEqual(environment.composerDrafts.count, 1)
+        environment.sessionChanged(.ready(ownerID: "ben"))
+        XCTAssertNil(environment.assistantChat)
+        XCTAssertEqual(environment.composerDrafts.count, 0)
+        XCTAssertNil(environment.homeReplies.openID)
+        environment.homeReplies.openID = "ob_2"
+        environment.sessionChanged(.signedOut)
+        XCTAssertNil(environment.homeReplies.openID)
     }
 
     func testMailToolbarHasNoAllToolsButton() async throws {

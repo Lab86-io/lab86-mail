@@ -163,9 +163,11 @@ struct NeedsYouGroupingTests {
         )
         let summary = NeedsYouGrouping.summary(of: groups)
         #expect(summary == NeedsYouSummary(now: 3, open: 6, closedToday: 1))
-        #expect(summary.line == "3 now · 6 open · 1 closed today")
+        #expect(summary.line == "3 now, 6 open, 1 closed today")
         #expect(NeedsYouGrouping.summary(of: []) == NeedsYouSummary(now: 0, open: 0, closedToday: 0))
-        #expect(NeedsYouSummary(now: 0, open: 0, closedToday: 0).line == "0 open")
+        #expect(NeedsYouSummary(now: 0, open: 0, closedToday: 0).line.isEmpty)
+        #expect(NeedsYouSummary(now: 0, open: 7, closedToday: 0).line == "7 open")
+        #expect(NeedsYouSummary(now: 2, open: 2, closedToday: 0).line == "2 now")
     }
 
     @Test func theLaterMenuInTheMorning() {
@@ -176,6 +178,13 @@ struct NeedsYouGroupingTests {
         #expect(options[1].until == 1_793_289_600_000)
         // November 2 is the next Monday; PST starts November 1, so 9 AM is 17:00 UTC.
         #expect(options[2].until == 1_793_638_800_000)
+    }
+
+    // The clocks go back in the night before November 1, 2026.
+    @Test func nineIsNineAfterAClockChange() {
+        let saturday: ObligationMillis = 1_793_473_200_000 // October 31, noon
+        let options = NeedsYouGrouping.laterOptions(now: saturday, timezone: Self.tz)
+        #expect(options.first { $0.id == .tomorrowMorning }?.until == 1_793_552_400_000)
     }
 
     @Test func lateInTheEveningLaterTodayGoes() {

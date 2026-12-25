@@ -198,12 +198,14 @@ struct SecureAllowCard: View {
     }
 
     @ViewBuilder private var grantButtons: some View {
-        Button(sendingLabel(for: .once) ?? SecureAllowCopy.allowOnce) { onAllow(.once) }
-            .buttonStyle(.borderedProminent)
-            .tint(environment.theme.accentColor)
-            .disabled(busy || isSending)
-            .waitingActionShortcut(ownsWaitingShortcut)
-            .frame(minHeight: 44)
+        Button { onAllow(.once) } label: {
+            Text(sendingLabel(for: .once) ?? SecureAllowCopy.allowOnce).onSolidAccent()
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(environment.theme.accentColor)
+        .disabled(busy || isSending)
+        .waitingActionShortcut(ownsWaitingShortcut)
+        .frame(minHeight: 44)
         Button(sendingLabel(for: .always) ?? SecureAllowCopy.always(site: request.site)) { onAllow(.always) }
             .buttonStyle(.bordered)
             .disabled(busy || isSending)

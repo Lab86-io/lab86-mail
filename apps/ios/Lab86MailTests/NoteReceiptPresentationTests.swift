@@ -128,7 +128,7 @@ struct NoteReceiptPresentationTests {
         let locale = Locale(identifier: "en_US")
         #expect(NoteReceiptPresentation.line(.sent) == "Sent to the run")
         #expect(NoteReceiptPresentation.line(.read(nil)) == "Read by Albatross")
-        #expect(NoteReceiptPresentation.line(.read(Self.t0), locale: locale).hasPrefix("Read by Albatross · "))
+        #expect(NoteReceiptPresentation.line(.read(Self.t0), locale: locale).hasPrefix("Read by Albatross at "))
         #expect(NoteReceiptPresentation.line(.notRead) == "Not read: the run ended first")
         #expect(NoteReceiptPresentation.line(.notSent) == "Not sent. Check your connection.")
         #expect(NoteReceiptPresentation.line(.redirectSent) == "Sent. The run restarts with this note.")

@@ -49,8 +49,8 @@ struct MacNeedsYouSplitView: View {
         return nil
     }
 
-    private var laterOptions: [NeedsYouLaterOption] {
-        NeedsYouGrouping.laterOptions(now: NeedsYouClock.millis(clock), timezone: store.timezone)
+    private func laterOptions(for obligation: ObligationView) -> [NeedsYouLaterOption] {
+        ItemActions.laterOptions(for: obligation, now: NeedsYouClock.millis(clock), timezone: store.timezone)
     }
 
     var body: some View {
@@ -70,7 +70,6 @@ struct MacNeedsYouSplitView: View {
                 .frame(minWidth: MacNeedsYouLayout.detailMinWidth, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle("Needs you")
-        .navigationSubtitle(NeedsYouGrouping.summary(of: groups).line)
     }
 
     /// The reads, the clock, the pending target, the selection follow-up,
@@ -105,9 +104,9 @@ struct MacNeedsYouSplitView: View {
     // MARK: - The states of the list
 
     @ViewBuilder private var listPane: some View {
-        if !store.loaded, store.isLoading {
+        if !store.isReadable, store.isLoading {
             loadingState
-        } else if !store.loaded, let error = store.loadError {
+        } else if !store.isReadable, let error = store.loadError {
             errorState(error)
         } else {
             list
@@ -115,14 +114,7 @@ struct MacNeedsYouSplitView: View {
     }
 
     private var loadingState: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.small)
-            Text("Finding what needs you")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        RowsWaiting(label: "Finding what needs you")
     }
 
     private func errorState(_ message: String) -> some View {
@@ -150,6 +142,14 @@ struct MacNeedsYouSplitView: View {
     private var rows: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // The rows can be from the last visit, so a failed read shows.
+                if let error = store.loadError {
+                    TodayProblemLine(message: "Needs you did not refresh.", detail: error) {
+                        await store.load(environment.backend, force: true)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                }
                 if groups.allSatisfy({ $0.id == .closedToday }) {
                     emptyRow
                 }
@@ -178,16 +178,10 @@ struct MacNeedsYouSplitView: View {
     }
 
     private var emptyRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Nothing needs you right now.")
-                .font(environment.theme.displayType.displayFont(size: 19, weight: .regular))
-            Text("New items appear here when something needs an answer, a decision, or a code.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 18)
+        Text("Nothing needs you right now.")
+            .font(environment.theme.displayType.displayFont(size: 19, weight: .regular))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 18)
     }
 
     @ViewBuilder private func groupSection(_ group: NeedsYouGroup) -> some View {
@@ -200,7 +194,7 @@ struct MacNeedsYouSplitView: View {
                 }
             }
         } else {
-            RuledSectionHeader(title: group.label, hint: "\(group.entries.count)", accent: group.id == .now)
+            RuledSectionHeader(title: group.label, accent: group.id == .now)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 4)
@@ -268,7 +262,7 @@ struct MacNeedsYouSplitView: View {
         .disabled(store.busyID == obligation.id)
         .contextMenu { rowMenu(obligation) }
         .popover(isPresented: laterBinding(obligation.id), arrowEdge: .trailing) {
-            MacNeedsYouLaterPopover(options: laterOptions) { until in
+            MacNeedsYouLaterPopover(options: laterOptions(for: obligation)) { until in
                 laterRowID = nil
                 Task { await act(.later(until: until), on: obligation.id) }
             }
@@ -296,30 +290,39 @@ struct MacNeedsYouSplitView: View {
         )
     }
 
-    /// The same verbs as the detail, then the open link. Sentence case, as
-    /// the row menus of the source list are.
+    /// Every action of the row, in one order: close it, move it, open it, hand
+    /// it over, refuse it. The times are whole labels, so no menu opens inside
+    /// the menu. Sentence case, as the row menus of the source list are.
     @ViewBuilder private func rowMenu(_ obligation: ObligationView) -> some View {
-        if MacNeedsYouLayout.canCopy(obligation), let code = obligation.code {
-            Button("Copy code") { copy(code.value) }
-        }
-        if MacNeedsYouLayout.canMarkDone(obligation) {
-            Button("Done") { Task { await act(.done, on: obligation.id) } }
+        Section {
+            if MacNeedsYouLayout.canCopy(obligation), let code = obligation.code {
+                Button("Copy code") { copy(code.value) }
+            }
+            if MacNeedsYouLayout.canMarkDone(obligation) {
+                Button("Done") { Task { await act(.done, on: obligation.id) } }
+            }
         }
         if MacNeedsYouLayout.canSnooze(obligation) {
-            Menu("Later") {
-                ForEach(laterOptions) { option in
-                    Button(option.label) { Task { await act(.later(until: option.until), on: obligation.id) } }
+            Section {
+                ForEach(laterOptions(for: obligation)) { option in
+                    Button(MacNeedsYouLayout.remindLabel(option)) {
+                        Task { await act(.later(until: option.until), on: obligation.id) }
+                    }
                 }
             }
         }
+        Section {
+            if let label = MacNeedsYouLayout.openLabel(obligation) {
+                Button(label) { openSource(obligation) }
+            }
+            if MacNeedsYouLayout.canStartInAlbatross(obligation) {
+                Button("Start in Albatross") { Task { await startInAlbatross(obligation) } }
+            }
+        }
         if MacNeedsYouLayout.canDismiss(obligation) {
-            Button("Not mine") { Task { await act(.notMine, on: obligation.id) } }
-        }
-        if MacNeedsYouLayout.canStartInAlbatross(obligation) {
-            Button("Start in Albatross") { Task { await startInAlbatross(obligation) } }
-        }
-        if let label = NeedsYouPresentation.openInLabel(obligation) {
-            Button(label) { openSource(obligation) }
+            Section {
+                Button("Not mine") { Task { await act(.notMine, on: obligation.id) } }
+            }
         }
     }
 
@@ -342,14 +345,13 @@ struct MacNeedsYouSplitView: View {
         }
     }
 
-    private var emptyDetail: some View {
-        let caughtUp = visibleIDs.isEmpty
-        return ContentUnavailableView {
-            Text(caughtUp ? "You’re caught up." : "No item selected")
-        } description: {
-            Text(caughtUp
-                ? "New items appear here when something needs an answer, a decision, or a code."
-                : "Choose an item from the list to read it here.")
+    // The list already says when nothing waits, so the detail stays empty
+    // paper then.
+    @ViewBuilder private var emptyDetail: some View {
+        if visibleIDs.isEmpty {
+            environment.theme.paperColor
+        } else {
+            MacEmptyPane(text: "Choose an item to read it here.")
         }
     }
 
@@ -372,7 +374,7 @@ struct MacNeedsYouSplitView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(12)
-            .background(.regularMaterial, in: .rect(cornerRadius: 18))
+            .background(.regularMaterial, in: .rect(cornerRadius: MacCorner.field))
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -409,6 +411,8 @@ struct MacNeedsYouSplitView: View {
         case .done:
             Task { await act(.done, on: obligation.id) }
         case .later:
+            // No time is left before an event that starts soon.
+            guard !laterOptions(for: obligation).isEmpty else { return .ignored }
             laterRowID = obligation.id
         }
         return .handled
@@ -474,8 +478,8 @@ struct MacNeedsYouSplitView: View {
     private func openSource(_ obligation: ObligationView) {
         if let accountID = obligation.accountID, let threadID = obligation.threadID {
             environment.navigation.openThread(accountID: accountID, threadID: threadID)
-        } else if let url = obligation.url {
-            openURL(url)
+        } else {
+            Task { if let url = await store.link(of: obligation, transport: environment.backend) { openURL(url) } }
         }
     }
 

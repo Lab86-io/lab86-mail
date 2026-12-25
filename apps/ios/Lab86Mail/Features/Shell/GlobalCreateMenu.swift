@@ -8,16 +8,22 @@ import SwiftUI
 struct GlobalCreateMenu<MenuLabel: View>: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var errorMessage: String?
+    /// Home has its own Ask bar beside the menu, so the menu there only makes
+    /// things.
+    var includesAsk = true
     @ViewBuilder var label: () -> MenuLabel
 
     var body: some View {
         Menu {
             // One door. The bar decides whether the text is a question or
             // something to hold.
-            Button("Ask or hold") {
-                environment.startAssistantChat()
+            if includesAsk {
+                Button("Ask or hold") {
+                    environment.navigation.requestComposerFocus()
+                    environment.startAssistantChat()
+                }
             }
-            Button("Compose email") {
+            Button("New email") {
                 environment.navigation.sheet = .compose
             }
             Divider()
@@ -35,7 +41,7 @@ struct GlobalCreateMenu<MenuLabel: View>: View {
         } label: {
             label()
         }
-        .accessibilityLabel("Ask or hold, write an email, or make a file")
+        .accessibilityLabel(includesAsk ? "Ask or hold, write an email, or make a file" : "Write an email or make a file")
         .alert("Couldn’t create file", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -58,12 +64,12 @@ enum GlobalCreateMenuPolicy {
             // system search field; a floating copy would double the control
             // and overlap the search bar.
             return false
-        case .chat, .files, .needsYou, .agents:
-            // Chat's composer and Files' native toolbar own their create
-            // controls. Needs you is a list of things to answer, and its
+        case .chat, .files, .needsYou, .agents, .calendar:
+            // Chat's composer and the bars of Files and Calendar own their
+            // create controls. Needs you is a list of things to answer, and its
             // Undo notice sits at the foot of the page.
             return false
-        case .today, .tasks, .calendar, .work:
+        case .today, .tasks, .work:
             return true
         }
     }

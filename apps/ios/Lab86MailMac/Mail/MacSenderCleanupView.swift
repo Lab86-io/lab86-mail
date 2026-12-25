@@ -125,15 +125,15 @@ final class MacSenderCleanupModel {
         return (parts.joined(separator: " "), unarchived > 0 || !outcome.failed.isEmpty)
     }
 
-    /// "news@acme.com · 14 threads, 12 unread · last Sep 3".
+    /// "news@acme.com: 14 threads, 12 unread, last Sep 3".
     static func detailLine(_ row: SenderCleanupRow) -> String {
-        var parts = [row.sender]
+        var parts: [String] = []
         let threads = "\(row.threads) \(row.threads == 1 ? "thread" : "threads")"
         parts.append(row.unread > 0 ? "\(threads), \(row.unread) unread" : threads)
         if let lastDate = row.lastDate {
             parts.append("last \(lastDate.formatted(.dateTime.month(.abbreviated).day()))")
         }
-        return parts.joined(separator: " · ")
+        return "\(row.sender): \(parts.joined(separator: ", "))"
     }
 }
 
