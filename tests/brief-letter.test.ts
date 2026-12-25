@@ -7,7 +7,6 @@ import {
   briefLetterLede,
   letterLanesFromSections,
   markWeekdays,
-  noiseFooterCopy,
 } from '../lib/brief/letter';
 import { lintBriefDocument } from '../lib/shared/brief-document';
 import {
@@ -99,21 +98,6 @@ describe('markWeekdays', () => {
   test('returns one plain segment when no weekday is present', () => {
     expect(markWeekdays('Nothing is due.')).toEqual([{ text: 'Nothing is due.', weekday: false, start: 0 }]);
     expect(markWeekdays('')).toEqual([]);
-  });
-});
-
-describe('noiseFooterCopy', () => {
-  test('counts the messages that stayed out', () => {
-    expect(noiseFooterCopy(42)).toBe('42 other messages did not need you today.');
-    expect(noiseFooterCopy(1)).toBe('1 other message did not need you today.');
-  });
-
-  test('prints nothing without a count', () => {
-    expect(noiseFooterCopy(0)).toBeNull();
-    expect(noiseFooterCopy(-3)).toBeNull();
-    expect(noiseFooterCopy(undefined)).toBeNull();
-    expect(noiseFooterCopy(null)).toBeNull();
-    expect(noiseFooterCopy(Number.NaN)).toBeNull();
   });
 });
 

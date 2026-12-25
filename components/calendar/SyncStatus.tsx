@@ -1,9 +1,10 @@
 'use client';
 
-import { CircleAlert, Loader2, RefreshCw } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type CalendarSyncError, calendarProblemLine } from '@/lib/calendar/sync-copy';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import { cn } from '@/lib/utils';
 
 /**
@@ -30,7 +31,7 @@ export function SyncStatus({
   const active = syncing || busy;
   const problem = active ? null : calendarProblemLine({ lastSyncedAt, nowMs, error });
   const label = active ? 'Reading your calendars' : (problem ?? 'Check for new events');
-  const Icon = active ? Loader2 : problem ? CircleAlert : RefreshCw;
+  const Icon = active ? Loader2 : RefreshCw;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -57,12 +58,16 @@ export function SyncStatus({
           aria-label={label}
           title={label}
           className={cn(
-            problem ? 'text-[12px] text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]',
+            problem ? 'text-[12px]' : 'text-[var(--color-text-muted)]',
+            problem && DANGER_TEXT,
             className,
           )}
         >
-          <Icon aria-hidden className={cn('size-4', active && 'animate-spin motion-reduce:animate-none')} />
-          {problem ? <span>{problem}</span> : null}
+          {problem ? (
+            <span>{problem}</span>
+          ) : (
+            <Icon aria-hidden className={cn('size-4', active && 'animate-spin motion-reduce:animate-none')} />
+          )}
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>

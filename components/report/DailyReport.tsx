@@ -596,6 +596,7 @@ function EditionPicker({
   report,
   pendingReportId,
   latestLabel,
+  triggerLabel,
   triggerClassName,
 }: {
   selectedId: string | null;
@@ -603,6 +604,8 @@ function EditionPicker({
   report: DailyReportPayload | null;
   pendingReportId: string | null;
   latestLabel: string;
+  /** Names the menu itself, where the page is not an edition. */
+  triggerLabel?: string;
   triggerClassName: string;
 }) {
   const [opened, setOpened] = useState(false);
@@ -633,7 +636,7 @@ function EditionPicker({
         title="Browse past editions"
         className={triggerClassName}
       >
-        <SelectValue placeholder={latestLabel} />
+        <SelectValue placeholder={latestLabel}>{triggerLabel}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         <SelectItem value="latest">{latestLabel}</SelectItem>
@@ -837,7 +840,6 @@ export function DailyReport() {
   const showVortex = !report && busy;
   useSurfaceReady('today', reportQuery.isSuccess && !showVortex);
   const showsLetter = displayDocument || Boolean(fallbackLetter);
-  const noiseCount = typeof report?.stats?.noise === 'number' ? report.stats.noise : null;
   const showPicker = Boolean(report && (selectedId || !report.first));
 
   // The new edition takes the place of the old one in the same scroll. A short
@@ -854,6 +856,40 @@ export function DailyReport() {
     node.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
   }, [editionKey]);
 
+  // The page of today keeps these at its end. A past edition has them under its
+  // masthead, because the menu is the way back.
+  const editionControls = (
+    <div
+      data-brief-edition-controls
+      className={cn(
+        'flex flex-wrap items-center gap-x-4 text-[12.5px] text-[var(--color-text-muted)]',
+        livePage ? 'mt-6' : 'daily-brief-layout mb-2 justify-end',
+      )}
+    >
+      {showPicker ? (
+        <EditionPicker
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          report={report}
+          pendingReportId={pending?.reportId ?? null}
+          latestLabel={liveLayer?.replacesDocument ? 'Today' : 'Latest'}
+          triggerLabel={livePage ? 'Past briefs' : undefined}
+          triggerClassName="h-8 max-w-[220px] border-0 bg-transparent px-0 text-[12.5px] text-[var(--color-text-muted)] shadow-none hover:text-[var(--color-text)]"
+        />
+      ) : null}
+      <button
+        type="button"
+        data-brief-write
+        disabled={busy}
+        onClick={() => generate.mutate()}
+        className="flex h-8 items-center gap-2 rounded-ui hover:text-[var(--color-text)] disabled:opacity-60"
+      >
+        Write a new brief
+        {busy ? <Ring className="size-3" /> : null}
+      </button>
+    </div>
+  );
+
   return (
     <section className="report-paper relative flex h-full flex-col">
       {!selectedId && liveLayer && (displayArtifact || showVortex) && <AgentReviewLink />}
@@ -869,9 +905,8 @@ export function DailyReport() {
         </p>
       ) : null}
 
-      {/* The letter and the legacy artifact carry their own masthead, so the
-          app header is hidden for them and the controls move to a floating
-          toolbar. */}
+      {/* The letter and the older format carry their own masthead, so the app
+          header is hidden for them. */}
       {/* While the first read loads, the skeleton holds the shape of the letter,
           which has no app header. */}
       {!displayArtifact && !showsLetter && !(reportQuery.isLoading && !report) ? (
@@ -887,10 +922,10 @@ export function DailyReport() {
         </header>
       ) : null}
 
-      {/* Floating toolbar for the letter and the artifact view: it fades until
-          the pointer or the keyboard is on it. */}
-      {displayArtifact || showsLetter ? (
-        <div className="group absolute right-4 top-4 z-20 flex items-center gap-1 rounded-ui border border-[var(--color-border)] bg-[var(--color-bg)]/70 px-1.5 py-1 opacity-40 shadow-[var(--shadow-soft)] backdrop-blur transition-opacity hover:opacity-100 focus-within:opacity-100">
+      {/* An edition in the older format fills the page with its own frame, so
+          its controls float above it. The letter has them in the page. */}
+      {displayArtifact ? (
+        <div className="group absolute right-4 top-4 z-20 flex items-center gap-1 rounded-ui border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 shadow-[var(--shadow-soft)]">
           {showPicker ? (
             <EditionPicker
               selectedId={selectedId}
@@ -980,10 +1015,12 @@ export function DailyReport() {
                     composing={displayDocument && report.artifactStatus === 'composing'}
                     onChanged={invalidate}
                     masthead
-                    noiseCount={noiseCount}
                     belowMasthead={
-                      selectedId || livePage ? null : (
+                      livePage ? null : selectedId ? (
+                        editionControls
+                      ) : (
                         <>
+                          {editionControls}
                           <BriefSourceLine
                             reportId={report._id}
                             notes={briefEditionNotes(report)}
@@ -1000,6 +1037,7 @@ export function DailyReport() {
                       livePage ? (
                         <div className="daily-brief-layout mt-2">
                           <BriefSourceLine reportId={report._id} className="mt-8" />
+                          {editionControls}
                         </div>
                       ) : (
                         <>

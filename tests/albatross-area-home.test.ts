@@ -10,8 +10,6 @@ import {
   areaFreshness,
   areaHasNoLinks,
   areaHomeSections,
-  areaIndexStatusSummary,
-  areaIndexStatusTitle,
   areaInitials,
   areaNeedsYouRows,
   areaOverviewBadges,
@@ -283,51 +281,6 @@ describe('resolveAreaSelection', () => {
   });
 });
 
-describe('areaIndexStatusSummary', () => {
-  test('describes queued and running area filing runs', () => {
-    expect(areaIndexStatusSummary({ latestRun: { status: 'queued' }, mail: { total: 1 } })).toEqual({
-      label: 'Area check queued',
-      tone: 'active',
-    });
-    expect(
-      areaIndexStatusSummary({
-        latestRun: { status: 'running', scanned: 250 },
-        mail: { total: 1 },
-      }),
-    ).toEqual({ label: 'Checking areas · 250 scanned', tone: 'active' });
-  });
-
-  test('falls back to mailbox indexing when no area run is active', () => {
-    expect(
-      areaIndexStatusSummary({
-        latestRun: { status: 'done', scanned: 500, inserted: 20 },
-        mail: { total: 2, indexing: 1, messagesSynced: 1200 },
-      }),
-    ).toEqual({ label: '1 mailbox indexing · 1,200 messages', tone: 'active' });
-    expect(
-      areaIndexStatusSummary({ latestRun: { status: 'done', scanned: 10, matched: 4 }, mail: { total: 1 } }),
-    ).toEqual({
-      label: 'Areas checked · 10 scanned · 4 linked',
-      tone: 'done',
-    });
-  });
-
-  test('keeps the status tooltip precise, including its fallback reason', () => {
-    expect(
-      areaIndexStatusTitle({
-        latestRun: { status: 'done', scanned: 10, matched: 4 },
-        mail: { total: 1 },
-      }),
-    ).toBe('Area check · done · 10 scanned, 4 linked');
-    expect(
-      areaIndexStatusTitle({
-        latestRun: { status: 'done', scanned: 10, matched: 4 },
-        mail: { total: 2, indexing: 1, messagesSynced: 1200 },
-      }),
-    ).toBe('1 mailbox indexing · 1,200 messages');
-  });
-});
-
 test('every Area, including a legacy Personal row, is archivable', () => {
   expect(areaCanArchive({ externalId: LEGACY_PERSONAL_AREA_EXTERNAL_ID })).toBe(true);
   expect(areaCanArchive({ externalId: 'user:work' })).toBe(true);
@@ -448,7 +401,7 @@ describe('railAreaBadge', () => {
 describe('formatEventTime', () => {
   test('timed same-day event: day plus a time range', () => {
     const out = formatEventTime(at(2026, 6, 8, 14, 0), at(2026, 6, 8, 15, 30), false);
-    expect(out).toBe('Wed, Jul 8 · 2:00 PM – 3:30 PM');
+    expect(out).toBe('Wed, Jul 8, 2:00 PM – 3:30 PM');
   });
 
   test('timed event crossing midnight names both days', () => {
@@ -458,12 +411,12 @@ describe('formatEventTime', () => {
 
   test('single all-day event (midnight-to-midnight) reads as one day', () => {
     const out = formatEventTime(at(2026, 6, 8), at(2026, 6, 9), true);
-    expect(out).toBe('Wed, Jul 8 · all day');
+    expect(out).toBe('Wed, Jul 8, all day');
   });
 
   test('multi-day all-day event shows the inclusive date range', () => {
     const out = formatEventTime(at(2026, 6, 8), at(2026, 6, 11), true);
-    expect(out).toBe('Wed, Jul 8 – Fri, Jul 10 · all day');
+    expect(out).toBe('Wed, Jul 8 – Fri, Jul 10, all day');
   });
 });
 
@@ -485,7 +438,7 @@ describe('taskRowMeta', () => {
   test('past due date reads as overdue with the missed date', () => {
     const meta = taskRowMeta({ completedAt: null, dueAt: at(2026, 6, 1) }, now);
     expect(meta.state).toBe('overdue');
-    expect(meta.label).toBe('Overdue · Jul 1');
+    expect(meta.label).toBe('Overdue, Jul 1');
   });
 
   test('open task without a due date stays quiet', () => {
@@ -1030,7 +983,7 @@ describe('mergeNeedsYouRows', () => {
     id: `task:${cardId}`,
     kind: 'overdue_task',
     title: cardId,
-    detail: 'Overdue · Jul 1',
+    detail: 'Overdue, Jul 1',
   });
   const fact = (factId: string): NeedsYouRow => ({
     id: `fact:${factId}`,

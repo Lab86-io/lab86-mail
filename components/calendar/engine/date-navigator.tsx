@@ -8,14 +8,15 @@ import { Button } from '@/components/ui/button';
 export function DateNavigator({ view }: { view: TCalendarView }) {
   const { selectedDate, setSelectedDate } = useCalendar();
   const range = rangeText(view, selectedDate);
+  const heading = formatDate(
+    selectedDate,
+    view === 'day' ? 'MMMM d, yyyy' : view === 'year' ? 'yyyy' : 'MMMM yyyy',
+  );
   return (
     <div className="flex min-w-0 items-center gap-2">
       <div className="min-w-0">
-        <p
-          className="truncate font-display text-[15px] font-medium"
-          title={formatDate(selectedDate, 'MMMM yyyy')}
-        >
-          {formatDate(selectedDate, view === 'day' ? 'MMMM d, yyyy' : 'MMMM yyyy')}
+        <p className="truncate font-display text-[15px] font-medium" title={heading}>
+          {heading}
         </p>
         {view === 'week' ? (
           <p className="truncate text-[11px] text-[var(--color-text-muted)]" title={range}>

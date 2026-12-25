@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { convexTest } from 'convex-test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BriefSourceLineView, syncedAgo } from '../components/report/BriefSourceLine';
+import { BriefSourceLine, BriefSourceLineView, syncedAgo } from '../components/report/BriefSourceLine';
 import { api } from '../convex/_generated/api';
 import schema from '../convex/schema';
 import {
@@ -334,6 +335,66 @@ describe('the masthead source line', () => {
     );
     expect(html).toContain('me@gmail.com last updated 2 days ago.');
     expect(html).not.toContain('Calendar');
+  });
+
+  test('a healthy brief leaves no empty block on the page', () => {
+    const page = (source: object) => {
+      const client = new QueryClient();
+      client.setQueryData(['brief-sources', 'none'], {
+        sources: [source],
+        attention: 0,
+        line: '',
+        checkedAt: NOW,
+      });
+      return renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <BriefSourceLine className="mt-8" />
+        </QueryClientProvider>,
+      );
+    };
+    const source = { id: 's', kind: 'mail', label: 'Mail', detail: null, lastSyncedAt: NOW, status: 'ok' };
+    expect(page(source)).toBe('');
+    expect(page({ ...source, status: 'error', detail: 'Mail has stopped.' })).toContain('Mail has stopped.');
+  });
+
+  test('a check of the accounts that failed says so, with another try', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    await client
+      .fetchQuery({
+        queryKey: ['brief-sources', 'none'],
+        queryFn: () => Promise.reject(new Error('server text')),
+        retry: false,
+      })
+      .catch(() => {});
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <BriefSourceLine />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Albatross could not check your accounts.');
+    expect(html).toContain('Try again');
+    expect(html).not.toContain('server text');
+  });
+
+  test('a source that read only a part says so, and does not say that it is up to date', () => {
+    const source = briefSourceHealth(rows(), { now: NOW }).sources.find((item) => item.kind === 'connector');
+    const detail = 'Part of the last GitHub sync had a problem. Some items can be missing.';
+    const html = (lastSyncedAt: number) =>
+      renderToStaticMarkup(
+        <BriefSourceLineView
+          health={{
+            sources: [{ ...source!, status: 'stale', detail, lastSyncedAt }],
+            attention: 0,
+            line: '',
+            checkedAt: NOW,
+          }}
+          now={NOW}
+        />,
+      );
+    expect(html(NOW - 10_000)).toContain(detail);
+    expect(html(NOW - 10_000)).not.toContain('just now');
+    expect(html(NOW - BRIEF_SOURCE_STALE_MS)).toContain(detail);
+    expect(html(NOW - BRIEF_SOURCE_STALE_MS - 1)).toContain('last updated 6 hours ago.');
   });
 
   test('shows the empty line and the syncing state', () => {

@@ -19,6 +19,7 @@ import {
   type MailAgent,
   needsReview,
 } from '@/lib/mail/agents';
+import { formatDate } from '@/lib/shared/format';
 
 export { sendAgentCommand } from '@/lib/mail/agent-client';
 
@@ -302,7 +303,7 @@ export function Decision({
       </div>
       <h2>{item.subject || '(no subject)'}</h2>
       <p>
-        {item.sender}, {new Date(item.receivedAt).toLocaleString()}
+        {item.sender}, {formatDate(item.receivedAt)}
       </p>
       {item.summary && <div className={styles.summary}>{item.summary}</div>}
       {(item.values || item.previous) && (
@@ -363,7 +364,7 @@ export function Decision({
                 )
               }
             >
-              {research ? 'Approve & investigate' : reply ? 'Approve & send' : 'Approve & create task'}
+              {research ? 'Approve & investigate' : reply ? 'Send reply' : 'Create task'}
             </button>
             <button type="button" disabled={busy} onClick={() => void run({ op: 'dismiss', ...target })}>
               Dismiss
@@ -407,6 +408,10 @@ export function Decision({
       )}
     </article>
   );
+}
+/** A watch that failed or has a result says so. A watch that works says when it ends. */
+function wantsUser(status?: string) {
+  return status === 'Needs retry' || status === 'Ready for you' ? status : undefined;
 }
 function group(row: AgentItem) {
   if (needsReview(row.status)) return 'Needs review';
@@ -622,7 +627,8 @@ export function AgentWorkspace({
             <div key={m.workId} className={styles.watch}>
               <button type="button" onClick={() => openAgentWork(m.workId)}>
                 <small>
-                  Until {new Date(m.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                  {wantsUser(m.status) ??
+                    `Until ${new Date(m.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}
                 </small>
                 <span>{m.title}</span>
               </button>
@@ -716,6 +722,7 @@ export function AgentWorkspace({
                 ]
                   .filter(Boolean)
                   .join(', ')}
+                {`. ${actions[agent.action]}.`}
               </small>
               {agent.status === 'proposed' && (
                 <p>An outside service reads the matching mail. Nothing goes out until you approve it.</p>
@@ -783,6 +790,9 @@ export function AgentWorkspace({
                 <h2>
                   {search ? 'No results' : mode === 'Review' ? 'No decisions waiting' : 'No tracker rows yet'}
                 </h2>
+                {search && data.more ? (
+                  <p>Only the newest rows were searched.{agent ? '' : ' Select an agent to search more.'}</p>
+                ) : null}
                 {mode === 'Review' && visible.length > 0 && (
                   <button type="button" onClick={() => view('Table')}>
                     See the table

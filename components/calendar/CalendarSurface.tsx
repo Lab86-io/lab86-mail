@@ -416,6 +416,7 @@ function CalendarList({
 }) {
   const setCalendarColor = useConvexMutation(api.calendarData.setCalendarColor);
   const visible = calendars.filter((cal) => !cal.hidden);
+  if (!visible.length) return null;
   return (
     <Popover>
       <PopoverTrigger asChild>

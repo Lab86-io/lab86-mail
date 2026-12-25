@@ -4,7 +4,7 @@
   box-sizing: border-box;
   overflow: auto;
   padding: clamp(16px, 2vw, 28px) clamp(16px, 3vw, 40px);
-  background: var(--color-bg-elevated);
+  background: var(--color-content);
   color: var(--color-text);
   font-size: 13px;
   line-height: 1.5;

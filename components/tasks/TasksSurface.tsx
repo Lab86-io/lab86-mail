@@ -423,11 +423,7 @@ function EmptyState({ loading, error, onRetry }: { loading: boolean; error?: str
           <SquareKanban size={22} strokeWidth={1.75} />
         </span>
         <p className="font-display text-[16px] font-semibold text-[var(--color-text)]">
-          {loading
-            ? 'Loading your boards…'
-            : error
-              ? 'Tasks could not authenticate'
-              : 'Setting up your first board…'}
+          {loading ? 'Loading your boards…' : error ? 'Tasks did not load' : 'Setting up your first board…'}
         </p>
         {error ? (
           <>
@@ -559,7 +555,7 @@ function BoardView({
       <div className="grid flex-1 place-items-center px-6 text-center text-[13px] text-[var(--color-text-muted)]">
         {fallbackBoard.isError ? (
           <div className="max-w-sm space-y-3">
-            <p className="font-medium text-[var(--color-text)]">This board could not authenticate</p>
+            <p className="font-medium text-[var(--color-text)]">This board did not load</p>
             <p>
               {fallbackBoard.error instanceof Error
                 ? fallbackBoard.error.message

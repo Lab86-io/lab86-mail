@@ -90,7 +90,7 @@ test('review opens the source, uses edited text and version, table and board use
   await click('Open email');
   expect(opened).toEqual([item]);
   await act(async () => tree.root.findByType('textarea').props.onChange({ target: { value: 'Revised' } }));
-  await click('Approve & send');
+  await click('Send reply');
   expect(sent).toEqual([{ op: 'approve', itemId: 'row', version: 12, text: 'Revised' }]);
   await click('Table');
   expect(words(tree.root.findByType('table'))).toContain('$450');
@@ -104,7 +104,7 @@ test('review opens the source, uses edited text and version, table and board use
 test('a paused decision cannot run and a proposed agent must be started explicitly', async () => {
   const { sent, click, button } = await render({ ...data, agents: [{ ...agent, status: 'proposed' }] });
   await click('Offer');
-  expect(button('Approve & send').props.disabled).toBe(true);
+  expect(button('Send reply').props.disabled).toBe(true);
   expect(sent).toEqual([]);
   await click('Start agent');
   expect(sent).toEqual([{ op: 'activate', agentId: 'a' }]);
@@ -200,7 +200,7 @@ test('desk cards link to Agents even with no rows and retain all source actions'
 test('research requires its own approval with the reviewed version and edited instruction', async () => {
   const { sent, click, button } = await render({ ...data, agents: [{ ...agent, action: 'research' }] });
   await click('Offer');
-  expect(button('Approve & create task')).toBeUndefined();
+  expect(button('Create task')).toBeUndefined();
   expect(sent).toHaveLength(0);
   await act(async () =>
     tree.root.findByType('textarea').props.onChange({ target: { value: 'Compare dates' } }),
@@ -259,6 +259,36 @@ test('an active watch appears once and stops by work id even without a recurring
   expect(tree.root.findAllByType('form')).toHaveLength(0);
   await click('Stop watching');
   expect(sent).toEqual([{ op: 'stopMonitoring', workId: 'abc' }]);
+});
+
+test('a watch whose last check failed says so in place of its end date', async () => {
+  const watch = { workId: 'abc', title: 'Compare quotes', until: Date.now() + 86400000, remaining: 3 };
+  const show = (status: string) =>
+    render(
+      // The recent list holds four rows, so an older watch is not in it.
+      { ...data, agents: [], items: [], recentWork: [], monitors: [{ ...watch, status }] },
+      undefined,
+      '',
+    );
+  await show('Needs retry');
+  expect(words(tree.root)).toContain('Needs retry');
+  expect(words(tree.root)).not.toContain('Until ');
+  await show('No changes');
+  expect(words(tree.root)).toContain('Until ');
+});
+
+test('a search that finds nothing says when it read only the newest rows', async () => {
+  const find = async (more: boolean, filter: string) => {
+    await render({ ...data, more }, undefined, filter);
+    const field = tree.root.findAllByType('input').find((input) => input.props.type === 'search')!;
+    await act(async () => field.props.onChange({ target: { value: 'zebra' } }));
+    return words(tree.root);
+  };
+  expect(await find(true, '')).toContain(
+    'Only the newest rows were searched. Select an agent to search more.',
+  );
+  expect(await find(true, 'a')).not.toContain('Select an agent');
+  expect(await find(false, '')).not.toContain('Only the newest rows');
 });
 
 test('Ask identifies the selected tracker even if another tracker has the same name', async () => {

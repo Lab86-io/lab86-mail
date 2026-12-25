@@ -59,7 +59,9 @@ describe('SyncStatus', () => {
     );
     expect(html).toContain('data-state="stopped"');
     expect(html).toContain('<span>No update for 2 days. Try again.</span>');
-    expect(html).toContain('text-[var(--color-danger)]');
+    expect(html).toContain('--color-danger');
+    // The words say it: no icon goes before the text of a button.
+    expect(html).not.toContain('<svg');
   });
 
   test('syncing, failed, and limited states', () => {
@@ -81,7 +83,7 @@ describe('SyncStatus', () => {
     );
     expect(failed).toContain('data-state="failed"');
     expect(failed).toContain('Your calendars did not update. Try again.');
-    expect(failed).toContain('text-[var(--color-danger)]');
+    expect(failed).toContain('--color-danger');
     const limited = renderToStaticMarkup(
       <TooltipProvider>
         <SyncStatus

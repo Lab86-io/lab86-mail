@@ -1,4 +1,6 @@
+import { artFocus, suitsWideFrame } from './art-frame';
 import type { ArtStyle } from './art-style';
+import { WIDE_ART } from './art-wide';
 import { ART_POOL, type ArtPiece } from './daily-art-pool';
 import { LOCAL_ART_PALETTES } from './local-art-palettes';
 
@@ -12,6 +14,8 @@ export interface DailyArtCandidate {
   sourceUrl?: string;
   style?: ArtStyle;
   palette?: string[];
+  /** The vertical place of the crop in a wide frame, 0 to 100. */
+  focus?: number;
 }
 
 export interface DailyArt extends DailyArtCandidate {
@@ -39,8 +43,9 @@ function localFallbacks(): string[] {
 
 // One piece per calendar day, chosen deterministically from the date so every
 // user sees the same piece and it stays stable across the day's morning and
-// evening editions (and in history) — no shared storage needed. `pool` is the
-// catalog; tests pass an empty one to prove the bundled backstops still load.
+// evening editions (and in history) — no shared storage needed. The masthead is
+// wide, so a day whose piece is a pair, a panel, or a tall image takes the next
+// piece of the same museum that suits it. `pool` is the catalog; tests pass an empty one to prove the bundled backstops still load.
 export function getDailyArt(at: number = Date.now(), pool: readonly ArtPiece[] = ART_POOL): DailyArt {
   const day = new Date(at);
   const key = `${day.getUTCFullYear()}-${day.getUTCMonth() + 1}-${day.getUTCDate()}`;
@@ -57,7 +62,7 @@ export function getDailyArt(at: number = Date.now(), pool: readonly ArtPiece[] =
     palette: [...LOCAL_ART_PALETTES[index]],
   }));
 
-  if (pool.length === 0) {
+  if (!pool.some(suitsWideFrame)) {
     return {
       imageUrl: locals[0],
       fallbacks: locals.slice(1),
@@ -74,7 +79,9 @@ export function getDailyArt(at: number = Date.now(), pool: readonly ArtPiece[] =
   const sources = [...new Set(pool.map((piece) => piece.source))];
   const source = sources[hash % sources.length];
   const collection = pool.filter((piece) => piece.source === source);
-  const primary = collection[hashString(`art:${key}`) % collection.length];
+  const start = hashString(`art:${key}`) % collection.length;
+  const primary =
+    [...collection.slice(start), ...collection.slice(0, start)].find(suitsWideFrame) ?? collection[start];
   const alternates = pickAlternates(primary, hash).map(artCandidate);
   const fallbackArt = [...alternates, ...localArt];
   return {
@@ -95,6 +102,7 @@ export function artCandidate(piece: ArtPiece): DailyArtCandidate {
     sourceUrl: piece.sourceUrl,
     style: piece.style,
     palette: [...piece.palette],
+    focus: artFocus(WIDE_ART[piece.sourceUrl]),
   };
 }
 
@@ -132,7 +140,7 @@ function pickAlternates(primary: ArtPiece, hash: number): ArtPiece[] {
   const usedSources = new Set([primary.source]);
   for (let i = 1; i <= ART_POOL.length && out.length < 2; i += 1) {
     const candidate = ART_POOL[(hash + i) % ART_POOL.length];
-    if (usedSources.has(candidate.source)) continue;
+    if (usedSources.has(candidate.source) || !suitsWideFrame(candidate)) continue;
     usedSources.add(candidate.source);
     out.push(candidate);
   }

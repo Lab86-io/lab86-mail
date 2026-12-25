@@ -255,7 +255,8 @@ try {
   await page.getByText('Cabin weekend', { exact: true }).waitFor();
   await page.getByRole('textbox', { name: 'Search files', exact: true }).fill('');
   await page.getByText('North House proposal', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+  await page.locator('[data-files-view]').click();
+  await page.getByRole('menuitemradio', { name: 'Grid' }).click();
   await snapshot('files-location-picker');
   await page.getByText('North House proposal', { exact: true }).click();
   await page.getByRole('textbox', { name: 'File name', exact: true }).waitFor();

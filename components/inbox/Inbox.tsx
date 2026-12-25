@@ -233,6 +233,16 @@ export function Inbox() {
     setSmartCategory('main');
   };
 
+  /** Put the filter that ran in the search field, ready for a change. */
+  const editSearch = () => {
+    const editable = translatedQuery || query;
+    setQuery(editable);
+    setSearchInput(editable);
+    setSearchDraft(editable);
+    setTranslatedSearch(null, editable, 'typed');
+    searchInputRef.current?.focus();
+  };
+
   // Heuristic: a typed mail query has at least one operator. Natural language doesn't.
   const looksLikeTypedQuery = (s: string) =>
     /\b(from|to|cc|bcc|subject|is|in|has|label|larger|smaller|newer_than|older_than|after|before|filename|deliveredto|list)\s*:/i.test(
@@ -1006,6 +1016,10 @@ export function Inbox() {
           </p>
         ) : null}
 
+        {nlSearchIntent && translatedQuery && items.length > 0 ? (
+          <SearchFilterLine filter={translatedQuery} onEdit={editSearch} />
+        ) : null}
+
         <AnimatePresence>
           {selectedIds.length > 0 ? (
             <motion.div
@@ -1089,13 +1103,12 @@ export function Inbox() {
               nlSearchIntent ? (
                 <SearchEmptyState
                   onClear={clearSearch}
-                  onEdit={() => {
-                    const editable = translatedQuery || query;
-                    setQuery(editable);
-                    setSearchInput(editable);
-                    setSearchDraft(editable);
-                    setTranslatedSearch(null, editable, 'typed');
-                    searchInputRef.current?.focus();
+                  onEdit={editSearch}
+                  onExact={() => {
+                    setQuery(nlSearchIntent);
+                    setSearchInput(nlSearchIntent);
+                    setSearchDraft(nlSearchIntent);
+                    setTranslatedSearch(null, nlSearchIntent, 'typed');
                   }}
                 />
               ) : (
@@ -1400,7 +1413,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
       )}
       style={active ? { boxShadow: 'inset 3px 0 var(--color-accent)' } : undefined}
     >
-      {priorityClass ? (
+      {/* One mark for each row: Needs you, then the priority, then unread. */}
+      {priorityClass && !needsYou ? (
         <span
           role="img"
           aria-label={triage.priority === 1 ? 'High priority' : 'Medium priority'}
@@ -1456,14 +1470,27 @@ export const InboxThreadRow = memo(function InboxThreadRow({
         <div className="flex items-center gap-1.5">
           {/* The slot always renders so unread dots form a scannable column
               instead of trailing each name at a different x. Highlight voice
-              (accent-3): unread is a status pop, not an action. */}
-          <span
-            aria-hidden
-            className={cn(
-              'size-1.5 shrink-0 rounded-full',
-              item.unread ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
-            )}
-          />
+              (accent-3): unread is a status pop, not an action. Needs you takes
+              the slot when both are true, and a priority bar leaves it empty. The
+              bold words still say unread, and a screen reader hears it. */}
+          {item.unread ? <span className="sr-only">Unread</span> : null}
+          {needsYou ? (
+            <span
+              role="img"
+              aria-label={`Needs you: ${needsYou}`}
+              title={`Needs you: ${needsYou}`}
+              data-needs-you-mark
+              className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                item.unread && !priorityClass ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
+              )}
+            />
+          )}
           {item.starred ? (
             <Flag
               role="img"
@@ -1481,17 +1508,6 @@ export const InboxThreadRow = memo(function InboxThreadRow({
           </span>
         </div>
         <span className="relative truncate pl-3 text-[12.5px] leading-tight">
-          {/* Needs you: one accent dot in the indent, under the unread dot. Two
-              statuses share the column; the row keeps its height. */}
-          {needsYou ? (
-            <span
-              role="img"
-              aria-label={`Needs you: ${needsYou}`}
-              title={`Needs you: ${needsYou}`}
-              data-needs-you-mark
-              className="absolute left-0 top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-[var(--color-accent)]"
-            />
-          ) : null}
           <span className={item.unread ? 'font-medium text-[var(--color-text)]' : 'text-[var(--color-text)]'}>
             {decodeMailText(item.subject) || '(no subject)'}
           </span>
@@ -1720,13 +1736,42 @@ function SearchErrorState({ message, onRetry }: { message: string; onRetry: () =
   );
 }
 
-function SearchEmptyState({ onClear, onEdit }: { onClear: () => void; onEdit: () => void }) {
+/** The mail filter that Albatross made from the words, so a wrong one is easy to see. Exported for tests. */
+export function SearchFilterLine({ filter, onEdit }: { filter: string; onEdit: () => void }) {
+  return (
+    <p
+      data-search-filter
+      className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-3 py-1.5 text-[12px] text-[var(--color-text-muted)]"
+    >
+      <span className="min-w-0 break-words">
+        Results for <span className="font-mono text-[11.5px] text-[var(--color-text)]">{filter}</span>
+      </span>
+      <button type="button" onClick={onEdit} className="font-medium underline underline-offset-2">
+        Edit the search
+      </button>
+    </p>
+  );
+}
+
+/** Albatross turned the words into a mail search and found nothing. Exported for tests. */
+export function SearchEmptyState({
+  onClear,
+  onEdit,
+  onExact,
+}: {
+  onClear: () => void;
+  onEdit: () => void;
+  onExact: () => void;
+}) {
   return (
     <Empty className="grid flex-1 place-items-center px-6 py-12 text-center">
       <EmptyTitle className="font-display italic">No mail matched your search</EmptyTitle>
       <div className="flex flex-wrap justify-center gap-2">
         <Button size="sm" variant="outline" onClick={onEdit}>
           Edit the search
+        </Button>
+        <Button size="sm" variant="outline" onClick={onExact}>
+          Search these exact words
         </Button>
         <Button size="sm" onClick={onClear}>
           Clear the search

@@ -64,7 +64,6 @@ import {
   areaHasNoLinks,
   areaHomeSections,
   areaIndexStatusSummary,
-  areaIndexStatusTitle,
   areaInitials,
   areaNeedsYouRows,
   areaOverviewBadges,
@@ -979,7 +978,7 @@ function AreaInbox({
       kind: 'area',
       areaId: area._id,
       inboxLinkIds: rows.map((row) => row.linkId),
-      label: count ? `${area.name} · ${count} selected` : `${area.name} inbox`,
+      label: count ? `${area.name}, ${count} selected` : `${area.name} inbox`,
     });
     state.setAssistantInvitation(count ? 'Ask about your selection' : 'Ask about this inbox');
     state.setAssistantPresentation('split');
@@ -2237,7 +2236,7 @@ function WorkSections({ rows }: { rows: AreaWorkRow[] | undefined }) {
   if (rows === undefined) {
     return (
       <section>
-        <SectionHeader label="Work" count={0} />
+        <SectionHeader label="Work" />
         <p className="px-3 py-3 text-[12px] text-[var(--color-text-faint)]">Loading work…</p>
       </section>
     );
@@ -2256,7 +2255,7 @@ function WorkSections({ rows }: { rows: AreaWorkRow[] | undefined }) {
     if (!group.length) return null;
     return (
       <section>
-        <SectionHeader label={label} count={group.length} />
+        <SectionHeader label={label} />
         <div className="divide-y divide-[var(--color-border)]/55">
           {group.map((work) => (
             <button
@@ -2306,11 +2305,8 @@ function WorkSections({ rows }: { rows: AreaWorkRow[] | undefined }) {
   if (!active.length && !waiting.length && !done.length) {
     return (
       <section>
-        <SectionHeader label="Work" count={0} />
-        <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">
-          Nothing in motion here yet. Get something out of your head above and Albatross will start working it
-          through.
-        </p>
+        <SectionHeader label="Work" />
+        <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">No work here yet.</p>
       </section>
     );
   }
@@ -2335,7 +2331,7 @@ function ProjectsSection({ projects, count }: { projects: AreaProjectRow[]; coun
   if (count === 0) return null;
   return (
     <section>
-      <SectionHeader label="Projects & Epics" count={count} />
+      <SectionHeader label="Projects & Epics" />
       <div className="grid grid-cols-1 gap-2 px-3 py-1 min-[880px]:grid-cols-2">
         {rows.visible.map((project) => {
           const progress = projectProgress(project.completedTaskCount, project.taskCount);
@@ -2415,7 +2411,7 @@ function PlacesSection({ places, count }: { places: AreaPlaceRow[]; count: numbe
   if (count === 0) return null;
   return (
     <section>
-      <SectionHeader label="Places" count={count} />
+      <SectionHeader label="Places" />
       <div className="grid grid-cols-1 gap-2 px-3 py-2 sm:grid-cols-2">
         {rows.visible.map((place) => (
           <a
@@ -2452,11 +2448,7 @@ function MailSection({ mail, count }: { mail: AreaMailRow[]; count: number }) {
 
   return (
     <section>
-      <SectionHeader
-        label="Mail"
-        count={count}
-        action={count > 0 ? <ViewLink view="mail">Inbox</ViewLink> : undefined}
-      />
+      <SectionHeader label="Mail" action={count > 0 ? <ViewLink view="mail">Inbox</ViewLink> : undefined} />
       {mail.length === 0 ? (
         <SectionEmpty />
       ) : (
@@ -2532,7 +2524,6 @@ function EventsSection({ events, count }: { events: AreaEventRow[]; count: numbe
     <section>
       <SectionHeader
         label="Events"
-        count={count}
         action={count > 0 ? <ViewLink view="calendar">Calendar</ViewLink> : undefined}
       />
       {events.length === 0 ? (
@@ -2573,11 +2564,7 @@ function TasksSection({ tasks, count, now }: { tasks: AreaTaskRow[]; count: numb
   const rows = splitBriefRows(tasks, BRIEF_LIMITS.tasks);
   return (
     <section>
-      <SectionHeader
-        label="Tasks"
-        count={count}
-        action={count > 0 ? <ViewLink view="tasks">Board</ViewLink> : undefined}
-      />
+      <SectionHeader label="Tasks" action={count > 0 ? <ViewLink view="tasks">Board</ViewLink> : undefined} />
       {tasks.length === 0 ? (
         <SectionEmpty />
       ) : (
@@ -2664,7 +2651,6 @@ function ContextSection({ home, count }: { home: AreaHomeData; count: number }) 
     <section>
       <SectionHeader
         label="Context"
-        count={count}
         action={
           count > 0 ? (
             <a
@@ -2746,15 +2732,12 @@ function ContextSection({ home, count }: { home: AreaHomeData; count: number }) 
 
 // Editorial section rule matching the inbox's date group headers, so the area
 // home reads as the same publication as the rest of the app.
-function SectionHeader({ label, count, action }: { label: string; count: number; action?: ReactNode }) {
+function SectionHeader({ label, action }: { label: string; action?: ReactNode }) {
   return (
     <div className="flex items-baseline gap-2.5 px-3 pb-1 pt-5">
       <span className="font-display text-[12.5px] italic leading-none text-[var(--color-text-muted)]">
         {label}
       </span>
-      {count > 0 ? (
-        <span className="text-[11px] tabular-nums leading-none text-[var(--color-text-faint)]">{count}</span>
-      ) : null}
       <span className="h-px flex-1 self-center bg-[var(--color-border)]/70" />
       {action}
     </div>
@@ -2783,7 +2766,7 @@ function ViewLink({
 }
 
 function SectionEmpty() {
-  return <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">Nothing in this section yet.</p>;
+  return <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">Nothing here yet.</p>;
 }
 
 // The quiet per-row provenance tag for AI-suggested (unverified) links.
@@ -2905,15 +2888,10 @@ function AreaIndexStatusPill({ status }: { status?: AreaIndexStatusData }) {
   const toneClass =
     summary.tone === 'warning'
       ? 'border-[var(--color-danger)]/35 bg-[var(--color-danger)]/10 text-[var(--color-danger)]'
-      : summary.tone === 'active'
-        ? 'border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-        : summary.tone === 'done'
-          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-600'
-          : 'border-[var(--color-border)] text-[var(--color-text-muted)]';
-  const title = areaIndexStatusTitle(status) || summary.label;
+      : 'border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] text-[var(--color-accent)]';
   return (
     <span
-      title={title}
+      title={summary.label}
       className={cn(
         'hidden max-w-[230px] shrink truncate rounded-ui border px-2 py-0.5 text-[11px] leading-5 min-[900px]:inline-flex',
         toneClass,

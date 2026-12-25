@@ -39,16 +39,17 @@ export function DocumentSaveStatus({
             aria-label={text}
             className={`flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 ${error ? 'text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]'}`}
           >
-            <Icon
-              aria-hidden="true"
-              className={`size-3.5 ${applying || saving ? 'animate-spin motion-reduce:animate-none' : ''}`}
-            />
-            {/* A failed save says so without a hover. */}
-            {error ? (
+            {/* A failed save says so in words, without a hover. */}
+            {error && !applying && !saving ? (
               <span aria-hidden className="text-[12px] font-medium">
                 Not saved
               </span>
-            ) : null}
+            ) : (
+              <Icon
+                aria-hidden="true"
+                className={`size-3.5 ${applying || saving ? 'animate-spin motion-reduce:animate-none' : ''}`}
+              />
+            )}
             <span role="status" aria-live="polite" className="sr-only">
               {text}
             </span>
