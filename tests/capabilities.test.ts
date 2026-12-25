@@ -80,8 +80,8 @@ describe('the catalogue says only what is true', () => {
     expect(new Set(CAPABILITIES.map((entry) => entry.title)).size).toBe(CAPABILITIES.length);
     for (const entry of CAPABILITIES) {
       expect(entry.title.length).toBeLessThanOrEqual(44);
-      expect(entry.detail.length).toBeLessThanOrEqual(96);
-      expect(entry.button.length).toBeLessThanOrEqual(18);
+      expect(entry.detail.length).toBeLessThanOrEqual(56);
+      expect(entry.button.length).toBeLessThanOrEqual(10);
       expect(entry.base).toBeLessThanOrEqual(30);
       const copy = `${entry.title} ${entry.detail} ${entry.button}`;
       expect(copy).not.toMatch(/\bAI\b|·|[✨⭐★]/u);
@@ -236,6 +236,14 @@ describe('an example fits its entry', () => {
       signals({ items: [item({ id: 'x', ...(over as Partial<CapabilityItem>) })] }),
     );
     expect(example?.label).toBe(label);
+  });
+
+  test('a person who did not answer is watched, not searched', () => {
+    const rows = rankCapabilities(
+      signals({ connected: ['mailbox'], items: [item({ id: 'w', kind: 'waiting', asker: 'Studio North' })] }),
+    );
+    expect(rows.find((row) => row.id === 'watch-reply')?.label).toBe('Tell me when Studio North answers');
+    expect(rows.find((row) => row.id === 'find-mail')?.personal).toBe(false);
   });
 
   test('a form goes to the form filler, and a later goal becomes a plan', () => {

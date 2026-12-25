@@ -51,6 +51,7 @@ import {
   threadComposerMode,
   threadComposerPlaceholder,
 } from '@/components/albatross/thread/ThreadSteering';
+import { WhatAlbatrossCanDo } from '@/components/capabilities/WhatAlbatrossCanDo';
 import {
   ChatContainer,
   ChatContainerContent,
@@ -1605,6 +1606,7 @@ export function AssistantChat({
               </PromptSuggestion>
             ))}
           </div>
+          <WhatAlbatrossCanDo />
         </div>
       ) : (
         <ChatContainer className="relative flex-1">

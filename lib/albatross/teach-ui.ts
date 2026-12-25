@@ -9,6 +9,7 @@ import { truncateText } from '../shared/text';
 // ---------------------------------------------------------------------------
 
 export type SettingsTabId =
+  | 'abilities'
   | 'jev'
   | 'appearance'
   | 'mailboxes'
@@ -38,6 +39,7 @@ export const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> 
   { id: 'brief', label: 'Daily Brief' },
   { id: 'ai', label: 'Intelligence' },
   { id: 'narrative', label: 'Narrative' },
+  { id: 'abilities', label: 'What it can do' },
   { id: 'shortcuts', label: 'Shortcuts' },
   { id: 'advanced', label: 'Advanced' },
   { id: 'personal', label: 'Personal details' },

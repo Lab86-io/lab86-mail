@@ -35,6 +35,7 @@ export const SETTINGS_TAB_META: Record<SettingsTabId, SettingsTabMeta> = {
   ai: { group: 'behavior', description: 'Models, keys, and your plan.' },
   narrative: { group: 'behavior', description: 'How the brief reads.' },
   appearance: { group: 'you', description: 'Palette, type, and corners.' },
+  abilities: { group: 'you', description: 'Start something from what is open now.' },
   shortcuts: { group: 'you', description: 'Every key that moves you.' },
   advanced: { group: 'you', description: 'Optional surfaces, off by default.' },
   personal: { group: 'you', description: 'What Albatross types into forms for you.' },

@@ -25,6 +25,8 @@ import {
 import { toast } from 'sonner';
 import { useSecureDetails } from '@/components/ai-elements/use-secure-details';
 import { TeachAreas } from '@/components/albatross/TeachAreas';
+import { CapabilityList } from '@/components/capabilities/CapabilityList';
+import { CAPABILITIES_BLURB, CAPABILITIES_TITLE } from '@/components/capabilities/WhatAlbatrossCanDo';
 import { ConnectionLogo, ProviderLogo, providerDisplayName } from '@/components/icons/provider-logos';
 import { NarrativeSettings } from '@/components/narrative/Narrative';
 import { NeedsYouAlertsSettings } from '@/components/needs-you/NeedsYouAlertsSettings';
@@ -144,6 +146,12 @@ const TAB_SECTIONS: Record<SettingsTabId, () => ReactNode> = {
     />
   ),
   narrative: () => <NarrativeSettings />,
+  abilities: () => (
+    <section>
+      <SectionHeading title={CAPABILITIES_TITLE} blurb={CAPABILITIES_BLURB} />
+      <CapabilityList />
+    </section>
+  ),
   shortcuts: () => <ShortcutsSection />,
   advanced: () => <AdvancedSection />,
   personal: () => <PersonalDetailsTab />,

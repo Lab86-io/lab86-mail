@@ -11,6 +11,7 @@ import { ThemeProvider } from '../../components/shell/ThemeProvider';
 import { useClientStore } from '../../lib/client-state';
 import { AlbatrossStylesPreview } from './albatross-styles-preview';
 import {
+  previewCapabilities,
   previewFiles,
   previewNarrative,
   previewQueryResults,
@@ -146,6 +147,8 @@ globalThis.fetch = (async (input, init) => {
     return Response.json({ ok: true, result: { items } });
   if (url.pathname === '/api/tools/list_smart_labels')
     return Response.json({ ok: true, result: { custom: [] } });
+  if (url.pathname === '/api/capabilities')
+    return Response.json({ ok: true, capabilities: previewCapabilities() });
   if (url.pathname === '/api/nylas/status') return Response.json({ accounts: [account] });
   if (url.pathname === '/api/chats') {
     if (url.searchParams.get('id') === 'style-chat')
