@@ -280,7 +280,9 @@ describe('the empty Ask screen', () => {
   });
 
   test('fills up to the limit when the rows have fewer kinds than the limit', () => {
-    const ready = rankCapabilities(signals({ connected: ['mailbox'] })).filter((row) => row.state === 'ready');
+    const ready = rankCapabilities(signals({ connected: ['mailbox'] })).filter(
+      (row) => row.state === 'ready',
+    );
     const [lead] = ready;
     const same = ready.filter((row) => row.group === lead.group);
     const other = ready.find((row) => row.group !== lead.group);
