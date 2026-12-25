@@ -111,10 +111,11 @@ describe('What’s new', () => {
     expect(html).not.toContain('<iframe');
   });
 
-  test('previews and versions are optional, with singular counts and an empty state', () => {
+  test('previews and versions are optional, an entry shows its date only, and an empty state helps', () => {
     const html = renderToStaticMarkup(<UpdateEntry update={update(1)} />);
     expect(html).not.toContain('<iframe');
-    expect(html).toContain('1 change</span>');
+    expect(html).not.toContain('1 change');
+    expect(html).not.toContain('Latest');
     expect(renderToStaticMarkup(<UpdateFeed updates={[]} />)).toContain('New updates will appear here.');
   });
 
@@ -124,6 +125,5 @@ describe('What’s new', () => {
     expect(html).toContain('href="/"');
     expect(html).toContain('Back to Albatross');
     expect(html).toContain('A clearer view of what’s new');
-    expect(html).toContain('Latest');
   });
 });
