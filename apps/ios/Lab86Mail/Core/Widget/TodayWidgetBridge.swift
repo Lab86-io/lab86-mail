@@ -47,7 +47,7 @@ extension InboxWidgetSnapshot {
                   !thread.id.isEmpty, !thread.accountID.isEmpty,
                   !["noise", "codes"].contains(thread.category ?? ""),
                   thread.secondaryCategories?.contains("codes") != true,
-                  !OneTimeCodeText.mayShow(thread.subject, thread.snippet) else { continue }
+                  !OneTimeCodeText.hasCode(thread.senderDisplayName, thread.subject, thread.snippet) else { continue }
             let row = Row(
                 accountID: thread.accountID, threadID: thread.id,
                 sender: String(thread.senderDisplayName.prefix(80)),
@@ -86,6 +86,12 @@ enum InboxWidgetBridge {
             InboxWidgetSnapshot.remove(at: url)
         }
         reload()
+    }
+
+    /// Each way that a session ends: no row, no token, and no name stays.
+    static func signedOut() {
+        update(nil)
+        WidgetSignIn.shared.clear()
     }
 
     /// A push woke the app, also when no screen is open. The widget reads the

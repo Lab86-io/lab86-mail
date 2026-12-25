@@ -117,15 +117,32 @@ struct WidgetInboxPage: Codable, Equatable, Sendable {
 /// writes by itself pass only through this one. It is wide on purpose: a wrong
 /// yes hides one row, and a wrong no shows a code.
 enum OneTimeCodeText {
-    static func mayShow(_ parts: String?...) -> Bool {
+    static func hasCode(_ parts: String?...) -> Bool {
         let text = parts.compactMap(\.self).joined(separator: "\n")
-        return text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil
-            && text.range(of: shape, options: .regularExpression) != nil
+        let hasWords = text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil
+        if hasWords, text.range(of: digits, options: .regularExpression) != nil { return true }
+        return isNear(text, noun, digits) || isNear(text, noun, letters) || isNear(text, words, letters)
+    }
+
+    /// True when `shape` is within some words of a match of `word`.
+    private static func isNear(_ text: String, _ word: String, _ shape: String) -> Bool {
+        var rest = text.startIndex..<text.endIndex
+        while let match = text.range(of: word, options: [.regularExpression, .caseInsensitive], range: rest) {
+            let from = text.index(match.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
+            let to = text.index(match.upperBound, offsetBy: 40, limitedBy: text.endIndex) ?? text.endIndex
+            if String(text[from..<to]).range(of: shape, options: .regularExpression) != nil { return true }
+            rest = match.upperBound..<text.endIndex
+        }
+        return false
     }
 
     private static let words =
         #"\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b"#
-    private static let shape = #"(?<![\d$€£.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)"#
+    private static let noun = #"\bcodes?\b"#
+    private static let digits = #"(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)"#
+    /// "G7K2Q9" or "KTX-RWM". Capitals only, so ordinary words do not match.
+    private static let letters =
+        #"\b(?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b"#
 }
 
 /// A button press on the widget. The row leaves at once; this keeps what to
@@ -147,13 +164,16 @@ struct WidgetInboxClose: Codable, Equatable, Sendable {
 
     let row: WidgetInboxRow
     let startedAt: Date
+    /// The widget that has the button. Only a widget with this content shows the Undo.
+    let scope: String
     var state: State = .sending
     var undoUntil: Date
     var undoOperationID: String?
     var wantsUndo = false
 
-    init(row: WidgetInboxRow, startedAt: Date) {
+    init(row: WidgetInboxRow, scope: WidgetInboxScope, startedAt: Date) {
         self.row = row
+        self.scope = scope.key
         self.startedAt = startedAt
         undoUntil = startedAt.addingTimeInterval(Self.undoWindow)
     }

@@ -105,7 +105,9 @@ struct UndoInboxRowIntent: AppIntent {
     init(rowID: String) { self.rowID = rowID }
 
     func perform() async throws -> some IntentResult {
-        await WidgetInboxService.shared.undo(rowID)
+        await WidgetInboxService.shared.undo(rowID) {
+            WidgetCenter.shared.reloadTimelines(ofKind: InboxWidgetSnapshot.kind)
+        }
         return .result()
     }
 }

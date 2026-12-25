@@ -164,6 +164,7 @@ struct ThreadView: View {
             }
         }
         .task(id: route) { await load() }
+        .opensWidgetReply(for: route, isLoaded: detail != nil) { openComposer(mode: "reply") }
         .task(id: "live:\(route.accountID):\(route.threadID)") { await followLiveThread() }
         .sheet(item: $watchTarget) { target in ReplyWatchSheet(target: target) }
         .sheet(isPresented: $showsEventReview) {

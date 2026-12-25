@@ -43,7 +43,8 @@ struct WidgetInboxClient: Sendable {
         } else {
             body = ["action": "archive", "accountId": row.accountId, "threadId": row.threadId]
         }
-        let answer = try? JSONDecoder().decode(Answer.self, from: await act(body))
+        let data = try await act(body)
+        let answer = try? JSONDecoder().decode(Answer.self, from: data)
         return Closed(operationID: answer?.undo?.operationId, undoFor: answer?.undoForMs.map { $0 / 1000 })
     }
 

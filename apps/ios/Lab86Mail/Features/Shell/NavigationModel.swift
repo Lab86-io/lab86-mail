@@ -267,6 +267,8 @@ final class NavigationModel {
     // Snoozed row while it is up.
     var mailbox: MailboxScope = .inbox
     var pendingCompose: ComposePrefill?
+    // The Inbox widget asked to answer this conversation (WidgetReplyLink.swift).
+    var widgetReply: WidgetReplyRequest?
     // macOS presents Albatross chat as a floating corner panel (with a
     // tear-out window), never as a tab. Unused on iOS.
     var chatPanelPresented = false
@@ -623,7 +625,7 @@ final class NavigationModel {
                   let thread = query["thread"] ?? query["threadId"] ?? routedID("thread") {
             openThread(accountID: account, threadID: thread, messageID: query["message"] ?? query["messageId"])
             // "Reply" on the Inbox widget opens the reply over its conversation.
-            if query["reply"] == "1" { openReply(accountID: account, threadID: thread, messageID: query["message"]) }
+            if query["reply"] == "1" { openReply(accountID: account, threadID: thread) }
         } else if let account = query["account"] ?? query["accountId"],
                   let event = query["event"] ?? query["eventId"] ?? routedID("event") {
             openEvent(

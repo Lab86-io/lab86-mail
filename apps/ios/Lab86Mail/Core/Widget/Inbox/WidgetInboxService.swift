@@ -17,6 +17,9 @@ actor WidgetInboxService {
     private let client: @Sendable (WidgetCredential) -> WidgetInboxClient
     private let now: @Sendable () -> Date
     private let calendar: Calendar
+    private let patience: Duration
+    /// Older rows than this are not worth a place on the Home Screen.
+    private static let keepFor: TimeInterval = 3 * 24 * 60 * 60
     private var inFlight: Set<String> = []
 
     init(
@@ -25,7 +28,8 @@ actor WidgetInboxService {
         appSnapshot: URL? = InboxWidgetSnapshot.containerURL(),
         client: @escaping @Sendable (WidgetCredential) -> WidgetInboxClient = { WidgetInboxClient(credential: $0) },
         now: @escaping @Sendable () -> Date = { .now },
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        patience: Duration = .seconds(2)
     ) {
         self.files = files
         self.credentials = credentials
@@ -33,11 +37,14 @@ actor WidgetInboxService {
         self.client = client
         self.now = now
         self.calendar = calendar
+        self.patience = patience
     }
 
     // MARK: - Read
 
-    func plan(for scope: WidgetInboxScope) async -> Plan {
+    func plan(for scope: WidgetInboxScope) async -> Plan { await plan(for: scope, mayRenew: true) }
+
+    private func plan(for scope: WidgetInboxScope, mayRenew: Bool) async -> Plan {
         let start = now()
         guard let credential = credentials.read(), credential.isUsable(at: start) else { return withoutToken(scope, at: start) }
         // A press is on the screen now. Draw it from the file at once, and read
@@ -49,20 +56,39 @@ actor WidgetInboxService {
         for close in files.closes(at: start) { await settle(close.row.id, with: credential) }
         do {
             let page = try await client(credential).page(scope)
-            // Sign-out during the read wins: nothing goes back into the files.
-            guard credentials.read()?.token == credential.token else { return withoutToken(scope, at: now()) }
             files.save(page, for: scope)
+            // Sign-out during the read wins. The app removes the token first
+            // and the files second, so this check after the write is safe.
+            guard credentials.read()?.ownerID == credential.ownerID else {
+                files.removeMail()
+                return withoutToken(scope, at: now())
+            }
             return Plan(boards: boards(page, scope, at: now()), reloadAt: nextRead(after: now()))
         } catch .signIn {
+            // The app can renew the token during the read. Only the token that
+            // the server refused is removed.
+            if let current = credentials.read(), current.token != credential.token {
+                return mayRenew ? await plan(for: scope, mayRenew: false) : offline(scope)
+            }
             credentials.remove()
             files.removeMail()
             return withoutToken(scope, at: now())
         } catch {
-            let at = now()
-            let retry = at.addingTimeInterval(12 * 60)
-            if let page = files.page(for: scope) { return Plan(boards: boards(page, scope, at: at), reloadAt: retry) }
+            return offline(scope)
+        }
+    }
+
+    /// The last rows, with their time. After three days they say nothing useful.
+    private func offline(_ scope: WidgetInboxScope) -> Plan {
+        let at = now()
+        let page = files.page(for: scope).flatMap { at.timeIntervalSince($0.readAt) < Self.keepFor ? $0 : nil }
+        // One bad moment gets a quick second try. A long fault must not use up the reloads of the day.
+        let isRecent = page.map { at.timeIntervalSince($0.readAt) < 60 * 60 } ?? false
+        let retry = at.addingTimeInterval((isRecent ? 12 : 40) * 60)
+        guard let page else {
             return Plan(boards: [.message(.unreachable, scope: scope, names: files.choices, palette: files.palette, date: at)], reloadAt: retry)
         }
+        return Plan(boards: boards(page, scope, at: at), reloadAt: retry)
     }
 
     /// The last rows, with no network. The gallery and the first draw use it.
@@ -100,63 +126,92 @@ actor WidgetInboxService {
 
     /// Done or Archive. The row changes in the file first, so the widget can
     /// draw it before the server answers.
-    func close(_ rowID: String, in scope: WidgetInboxScope, drawNow: @Sendable () -> Void = {}) async {
+    func close(_ rowID: String, in scope: WidgetInboxScope, drawNow: @escaping @Sendable () -> Void = {}) async {
         guard let credential = credentials.read(),
               let row = files.page(for: scope)?.rows.first(where: { $0.id == rowID }), row.action != nil else { return }
         let start = now()
-        files.save(files.closes(at: start).filter { $0.row.id != rowID } + [WidgetInboxClose(row: row, startedAt: start)])
+        files.save(files.closes(at: start).filter { $0.row.id != rowID } + [WidgetInboxClose(row: row, scope: scope, startedAt: start)])
         drawNow()
-        await settle(rowID, with: credential)
+        await settleSoon(rowID, with: credential, drawNow: drawNow)
     }
 
-    func undo(_ rowID: String) async {
-        guard change(rowID, { $0.wantsUndo = true }) != nil, let credential = credentials.read() else { return }
-        await settle(rowID, with: credential)
+    func undo(_ rowID: String, drawNow: @escaping @Sendable () -> Void = {}) async {
+        guard let close = files.closes(at: now()).first(where: { $0.row.id == rowID }), let credential = credentials.read() else { return }
+        change(close) { $0.wantsUndo = true }
+        await settleSoon(rowID, with: credential, drawNow: drawNow)
     }
 
-    /// Sends what is not sent yet for one row: the change, then its Undo.
+    /// iOS draws the widget again when the button's work ends. A slow server
+    /// must not hold the press on the screen, so the wait is short. The request
+    /// goes on, and a late answer draws again. The next timeline sends again
+    /// what did not arrive.
+    private func settleSoon(_ rowID: String, with credential: WidgetCredential, drawNow: @escaping @Sendable () -> Void) async {
+        let (ended, end) = AsyncStream.makeStream(of: Void.self)
+        let patience = patience
+        let limit = ContinuousClock.now + patience
+        Task {
+            await settle(rowID, with: credential)
+            end.finish()
+            if ContinuousClock.now >= limit { drawNow() }
+        }
+        Task {
+            try? await Task.sleep(for: patience)
+            end.finish()
+        }
+        for await _ in ended {}
+    }
+
+    /// Sends what is not sent yet for one row: the change, then its Undo. A new
+    /// press can come during a request, so it reads the file again after each one.
     private func settle(_ rowID: String, with credential: WidgetCredential) async {
         guard inFlight.insert(rowID).inserted else { return }
         defer { inFlight.remove(rowID) }
-        guard var close = files.closes(at: now()).first(where: { $0.row.id == rowID }) else { return }
-        if close.state == .sending {
-            // Undo before the first send: there is nothing to reverse.
-            if close.wantsUndo { return forget(rowID) }
-            do {
-                let result = try await client(credential).close(close.row)
-                change(rowID) { $0.state = .sent; $0.undoOperationID = result.operationID }
-            } catch .unreachable {
-                return
-            } catch {
-                change(rowID) { $0.state = .refused }
+        while let close = files.closes(at: now()).first(where: { $0.row.id == rowID }) {
+            switch (close.state, close.wantsUndo) {
+            case (.sending, true):
+                // Undo before the first send: there is nothing to reverse.
+                forget(close)
+            case (.sending, false):
+                do {
+                    let result = try await client(credential).close(close.row)
+                    let at = now()
+                    change(close) {
+                        $0.state = .sent
+                        $0.undoOperationID = result.operationID
+                        // The server counts its ten seconds from the change, not from the press.
+                        if at.timeIntervalSince($0.startedAt) < 3 { $0.undoUntil = at.addingTimeInterval(WidgetInboxClose.undoWindow) }
+                    }
+                } catch .refused {
+                    change(close) { $0.state = .refused }
+                } catch {
+                    return
+                }
+            case (.sent, true):
+                do {
+                    try await client(credential).undo(close)
+                    forget(close)
+                } catch .refused {
+                    // The Undo came too late. The change stays.
+                    change(close) { $0.wantsUndo = false; $0.undoUntil = $0.startedAt }
+                } catch {
+                    return
+                }
+            case (.sent, false), (.refused, _):
                 return
             }
-            guard let fresh = files.closes(at: now()).first(where: { $0.row.id == rowID }) else { return }
-            close = fresh
-        }
-        guard close.wantsUndo, close.state == .sent else { return }
-        do {
-            try await client(credential).undo(close)
-            forget(rowID)
-        } catch .unreachable {
-            return
-        } catch {
-            // The Undo came too late. The change stays.
-            change(rowID) { $0.wantsUndo = false; $0.undoUntil = $0.startedAt }
         }
     }
 
-    @discardableResult
-    private func change(_ rowID: String, _ edit: (inout WidgetInboxClose) -> Void) -> WidgetInboxClose? {
+    /// Changes only this press. A newer press on the same row has its own start.
+    private func change(_ close: WidgetInboxClose, _ edit: (inout WidgetInboxClose) -> Void) {
         var closes = files.closes(at: now())
-        guard let index = closes.firstIndex(where: { $0.row.id == rowID }) else { return nil }
+        guard let index = closes.firstIndex(where: { $0.row.id == close.row.id && $0.startedAt == close.startedAt }) else { return }
         edit(&closes[index])
         files.save(closes)
-        return closes[index]
     }
 
-    private func forget(_ rowID: String) {
-        files.save(files.closes(at: now()).filter { $0.row.id != rowID })
+    private func forget(_ close: WidgetInboxClose) {
+        files.save(files.closes(at: now()).filter { $0.row.id != close.row.id || $0.startedAt != close.startedAt })
     }
 }
 

@@ -33,7 +33,7 @@ struct AddInboxWidgetView: View {
             HStack(spacing: 10) {
                 Button("Add the Inbox widget") { showsSteps = true }
                     .buttonStyle(.borderedProminent)
-                Button("Not now") { isClosed = true }
+                Button("Hide this") { isClosed = true }
                     .buttonStyle(.borderless)
             }
             .controlSize(.regular)

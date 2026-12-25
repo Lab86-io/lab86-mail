@@ -28,6 +28,8 @@ struct InboxWidgetView: View {
         default:
             home
                 .foregroundStyle(ink.ink)
+                // Above this size, two words fill a small widget. A tap opens the conversation.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .environment(\.widgetInk, ink)
                 .environment(\.widgetType, type)
                 .containerBackground(ink.paper, for: .widget)
@@ -51,7 +53,7 @@ struct InboxWidgetView: View {
             switch board.status {
             case .items: pile
             case .clear:
-                WidgetNotice(title: clearTitle, text: family == .systemSmall ? nil : clearText, bird: .done, single: rendering != .fullColor)
+                WidgetNotice(title: clearTitle, text: clearText, bird: board.isStale ? .rest : .done, single: rendering != .fullColor)
             case .signIn:
                 WidgetNotice(title: "Open Albatross", text: "Open the app once, and your inbox shows here.", bird: .rest, single: rendering != .fullColor)
             case .gone:
@@ -62,15 +64,16 @@ struct InboxWidgetView: View {
         }
     }
 
-    private var clearTitle: String {
-        switch board.scope {
-        case .main: "Main is read"
-        default: "Nothing needs a reply"
-        }
+    /// The time of the check goes away only where there is no room and the check is new.
+    private var clearText: String? {
+        family == .systemSmall && !board.isStale ? nil : board.checkedText.map { $0 + "." }
     }
 
-    private var clearText: String? {
-        board.readAt.map { "Checked at \(WidgetInboxRow.time($0))." }
+    private var clearTitle: String {
+        switch board.scope {
+        case .main: board.isStale ? "Main was read" : "Main is read"
+        default: board.isStale ? "Nothing needed a reply" : "Nothing needs a reply"
+        }
     }
 
     @ViewBuilder private var pile: some View {
@@ -79,18 +82,21 @@ struct InboxWidgetView: View {
                 ViewThatFits(in: .vertical) {
                     SmallLetter(item: lead, board: board, lines: 2)
                     SmallLetter(item: lead, board: board, lines: 1)
-                    SmallLetter(item: lead, board: board, lines: 1, showsReason: false)
+                    SmallLetter(item: lead, board: board, lines: 2, showsButton: false)
+                    SmallLetter(item: lead, board: board, lines: 1, showsButton: false)
                 }
             }
         } else {
-            VStack(alignment: .leading, spacing: 0) {
-                WidgetHeading(board: board)
-                // The number of letters follows the space and the text size.
-                ViewThatFits(in: .vertical) {
-                    ForEach(steps, id: \.self) { LetterPile(board: board, step: $0, isTall: family != .systemMedium) }
+            // The number of letters follows the space and the text size.
+            ViewThatFits(in: .vertical) {
+                ForEach(steps, id: \.self) { step in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if step.showsHeading { WidgetHeading(board: board) }
+                        LetterPile(board: board, step: step, isTall: family != .systemMedium)
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -101,7 +107,9 @@ struct InboxWidgetView: View {
             : [(7, 2), (6, 2), (5, 2), (4, 2), (3, 2), (3, 1), (2, 2), (2, 1), (1, 2), (1, 1), (0, 2), (0, 0)]
         // A step that asks for more letters than there are is the same as the next one.
         return all.map { PileStep(rows: min($0.0, max(0, board.items.count - 1)), detailLines: $0.1) }
-            .reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+            .reduce(into: [PileStep]()) { if !$0.contains($1) { $0.append($1) } }
+            // With very large text, the letter and its buttons matter more than the heading.
+            + [PileStep(rows: 0, detailLines: 0, showsHeading: false)]
     }
 
     // MARK: - Lock Screen
@@ -115,17 +123,19 @@ struct InboxWidgetView: View {
         ZStack {
             AccessoryWidgetBackground()
             if isHidden || board.status != .items || board.count == 0 {
-                WidgetBird(pose: board.status == .clear ? .done : .rest, ink: ink, single: true).padding(12).unredacted()
+                WidgetBird(pose: board.status == .clear && !board.isStale && !isHidden ? .done : .rest, ink: ink, single: true)
+                    .padding(12)
+                    .unredacted()
             } else {
                 VStack(spacing: -3) {
                     Text(board.countText).font(type.name(23, relativeTo: .title2)).minimumScaleFactor(0.6).widgetAccentable()
                     Text(board.countNoun).font(type.strong(11, relativeTo: .caption2))
                 }
                 .padding(6)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(board.lockLine)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isHidden ? "Albatross" : board.lockLine)
         .widgetURL(board.scope.link)
         .containerBackground(.clear, for: .widget)
     }
@@ -136,7 +146,15 @@ struct InboxWidgetView: View {
                 Text("Inbox").font(type.name(15)).unredacted()
                 Text("Unlock to see what needs you.").font(type.body(13)).unredacted()
             } else if board.status == .items, let lead = board.items.first(where: { $0.phase != .closed }) {
-                Text(lead.row.sender).font(type.name(15)).lineLimit(1).widgetAccentable()
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(lead.row.sender).font(type.name(15)).widgetAccentable()
+                        if let account = board.accountNames[lead.row.accountId] { Text(account).font(type.body(12)) }
+                    }
+                    Text(lead.row.sender).font(type.name(15)).widgetAccentable()
+                        .accessibilityLabel(board.spokenName(of: lead.row))
+                }
+                .lineLimit(1)
                 Group {
                     // The due date starts the line, so a long name stays whole.
                     if let due = lead.row.dueText(at: board.date) {
@@ -165,12 +183,30 @@ extension WidgetInboxBoard {
         case .signIn: return "Open Albatross"
         case .gone: return "Choose again"
         case .unreachable: return "No connection"
-        case .clear: return scope == .main ? "Main is read" : "Nothing needs a reply"
+        case .clear:
+            // An old "nothing" is not a promise.
+            if isStale, let checkedText { return checkedText }
+            return scope == .main ? "Main is read" : "Nothing needs a reply"
         case .items:
+            if !items.contains(where: { $0.phase != .closed }) { return scope == .main ? "Main is read" : "Nothing needs a reply" }
+            if isStale, count > 0, scope != .main, let whenRead { return "\(countText) needed a reply \(whenRead)" }
             if scope == .main { return "\(countText) unread in Main" }
             if count == 0 { return "New mail in \(newMailPlace)" }
             return count == 1 && !more ? "1 needs a reply" : "\(countText) need a reply"
         }
+    }
+
+    /// "at 8:05 AM" for a read of today, and "yesterday" for an older one.
+    private var whenRead: String? {
+        guard let readAt, let readText else { return nil }
+        return Calendar.current.isDate(readAt, inSameDayAs: date) ? "at \(readText)" : readText
+    }
+
+    var checkedText: String? { whenRead.map { "Checked \($0)" } }
+
+    /// VoiceOver says the account also when there is no room to show it.
+    func spokenName(of row: WidgetInboxRow) -> String {
+        accountNames[row.accountId].map { "\(row.sender), in \($0)" } ?? row.sender
     }
 
     var countNoun: String { scope == .main ? "unread" : count == 1 && !more ? "reply" : "replies" }
@@ -182,6 +218,7 @@ extension WidgetInboxBoard {
 private struct PileStep: Hashable {
     let rows: Int
     let detailLines: Int
+    var showsHeading = true
 }
 
 private struct WidgetHeading: View {
@@ -206,8 +243,8 @@ private struct WidgetHeading: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title).font(type.strong(13)).foregroundStyle(ink.accent).widgetAccentable()
-            if board.isStale, let readAt = board.readAt {
-                Text("as of \(WidgetInboxRow.time(readAt))").font(type.body(12, relativeTo: .caption)).foregroundStyle(ink.soft)
+            if board.isStale, let readText = board.readText {
+                Text("as of \(readText)").font(type.body(12, relativeTo: .caption)).foregroundStyle(ink.soft)
             } else if let number {
                 Text(number).font(type.body(13, relativeTo: .footnote)).foregroundStyle(ink.soft)
                     .contentTransition(.numericText())
@@ -229,7 +266,7 @@ private struct SmallLetter: View {
     let item: WidgetInboxBoard.Item
     let board: WidgetInboxBoard
     let lines: Int
-    var showsReason = true
+    var showsButton = true
     @Environment(\.widgetInk) private var ink
     @Environment(\.widgetType) private var type
 
@@ -237,20 +274,25 @@ private struct SmallLetter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showsReason {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) { reason; Spacer(minLength: 4); place }
-                    reason
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) { reason; Spacer(minLength: 4); place }
+                // The account says more than the second half of "New in Main".
+                if item.phase == .open, item.row.group == .new, item.row.dueText(at: board.date) == nil {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) { heading("New"); Spacer(minLength: 4); place }
                 }
-                .lineLimit(1)
+                reason
             }
-            Spacer(minLength: 2)
+            .lineLimit(1)
+            Spacer(minLength: 0)
             Text(item.row.sender).font(type.name(18)).lineLimit(1).privacySensitive()
+                .accessibilityLabel(board.spokenName(of: item.row))
             Text(item.row.title).font(type.body(14)).lineLimit(lines).padding(.top, 2).privacySensitive()
-            Group {
-                if isClosed { UndoButton(rowID: item.id, fills: true) } else { CloseButton(item: item, scope: board.scope, fills: true) }
+            if showsButton || isClosed {
+                Group {
+                    if isClosed { UndoButton(rowID: item.id, fills: true) } else { CloseButton(item: item, scope: board.scope, fills: true) }
+                }
+                .padding(.top, lines == 2 ? 7 : 5)
             }
-            .padding(.top, 7)
         }
         .foregroundStyle(isClosed ? ink.soft : ink.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,7 +301,7 @@ private struct SmallLetter: View {
     @ViewBuilder private var reason: some View {
         if isClosed {
             heading(item.row.action == .archive ? "Archived" : "Closed")
-        } else if item.phase == .refused || item.row.dueText(at: board.date) != nil {
+        } else if item.note != nil || item.row.dueText(at: board.date) != nil {
             WhenLine(item: item, board: board)
         } else if item.row.group == .new {
             heading("New in \(board.newMailPlace)")
@@ -275,8 +317,8 @@ private struct SmallLetter: View {
     /// The account when there are several, or the place in the pile.
     @ViewBuilder private var place: some View {
         Group {
-            if board.isStale, let readAt = board.readAt {
-                Text("as of \(WidgetInboxRow.time(readAt))")
+            if board.isStale, let readText = board.readText {
+                Text("as of \(readText)")
             } else if isClosed {
                 if board.count > 0 { Text("\(board.countText) left") }
             } else if let name = board.accountNames[item.row.accountId] {
@@ -303,7 +345,7 @@ private struct LetterPile: View {
         VStack(alignment: .leading, spacing: 0) {
             if let lead = board.lead {
                 TopLetter(item: lead, board: board, isTall: isTall, detailLines: step.detailLines)
-                    .padding(.top, isTall ? 10 : 4)
+                    .padding(.top, isTall ? 10 : 3)
                     .id(lead.id)
                     .transition(.push(from: .bottom))
             }
@@ -365,8 +407,8 @@ private struct TopLetter: View {
                 }
                 .privacySensitive()
                 HStack(alignment: .center, spacing: 7) {
-                    WhenLine(item: item, board: board)
-                    Spacer(minLength: 4)
+                    WhenLine(item: item, board: board).lineLimit(1).minimumScaleFactor(0.6)
+                    Spacer(minLength: 0)
                     if item.row.group == .reply, let reply = item.row.link(reply: true) {
                         Link(destination: reply) { WidgetButtonLabel("Reply", isMain: true) }
                             .accessibilityLabel("Reply to \(item.row.sender)")
@@ -416,7 +458,15 @@ private struct PileLetter: View {
                     Text(item.row.sender).font(type.name(14)).layoutPriority(1)
                     Text(item.row.title).font(type.body(14)).foregroundStyle(ink.soft)
                     Spacer(minLength: 4)
-                    WhenLine(item: item, board: board).layoutPriority(2)
+                    Group {
+                        // One word group fits here: the due date, or the account, or the age.
+                        if item.phase == .open, item.row.dueText(at: board.date) == nil, board.accountNames[item.row.accountId] != nil {
+                            AccountName(row: item.row, board: board)
+                        } else {
+                            WhenLine(item: item, board: board)
+                        }
+                    }
+                    .layoutPriority(2)
                 }
                 .lineLimit(1)
             }
@@ -427,6 +477,7 @@ private struct PileLetter: View {
     private func nameLine(withAccount: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(item.row.sender).font(type.name(15))
+                .accessibilityLabel(withAccount ? item.row.sender : board.spokenName(of: item.row))
             if withAccount { AccountName(row: item.row, board: board) }
             WhenLine(item: item, board: board, showsAge: false).layoutPriority(1)
         }
@@ -442,8 +493,8 @@ private struct WhenLine: View {
     @Environment(\.widgetType) private var type
 
     var body: some View {
-        if item.phase == .refused {
-            Text(item.row.action == .archive ? "Not archived" : "Not closed").font(type.strong(13)).foregroundStyle(ink.late)
+        if let note = item.note {
+            Text(note).font(type.strong(13)).foregroundStyle(ink.late)
         } else if let due = item.row.dueText(at: board.date) {
             Text(due).font(type.strong(13)).widgetAccentable()
                 .foregroundStyle(item.row.isLate(at: board.date) ? ink.late : ink.accent)
@@ -549,14 +600,27 @@ private struct WidgetNotice: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            WidgetBird(pose: bird, ink: ink, dark: scheme == .dark, single: single)
-                .frame(maxWidth: 74, maxHeight: 72)
-            Spacer(minLength: 0)
-            Text(title).font(type.name(18)).fixedSize(horizontal: false, vertical: true)
-            if let text { Text(text).font(type.body(13)).foregroundStyle(ink.soft).minimumScaleFactor(0.85) }
+        // With large text, the words stay and the bird goes.
+        ViewThatFits(in: .vertical) {
+            notice(withBird: true, withText: true)
+            notice(withBird: false, withText: true)
+            notice(withBird: false, withText: false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func notice(withBird: Bool, withText: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if withBird {
+                WidgetBird(pose: bird, ink: ink, dark: scheme == .dark, single: single)
+                    .frame(maxWidth: 74, minHeight: 36, maxHeight: 72, alignment: .leading)
+                Spacer(minLength: 0)
+            }
+            Text(title).font(type.name(18)).fixedSize(horizontal: false, vertical: true)
+            if withText, let text {
+                Text(text).font(type.body(13)).foregroundStyle(ink.soft).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

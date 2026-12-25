@@ -21,6 +21,8 @@ struct WidgetInboxBoard: Equatable, Sendable {
             case open
             /// The button was pressed. Undo shows until the window ends.
             case closed
+            /// The Undo ended and the server did not answer yet, so nothing is done.
+            case waiting
             /// The server refused the change, so the row is back.
             case refused
         }
@@ -28,6 +30,15 @@ struct WidgetInboxBoard: Equatable, Sendable {
         var row: WidgetInboxRow
         var phase: Phase = .open
         var id: String { row.id }
+
+        /// Why a row that the person closed is still here.
+        var note: String? {
+            switch phase {
+            case .open, .closed: nil
+            case .waiting: "Not sent yet"
+            case .refused: row.action == .archive ? "Not archived" : "Not closed"
+            }
+        }
     }
 
     var date: Date
@@ -46,6 +57,8 @@ struct WidgetInboxBoard: Equatable, Sendable {
     static let staleAfter: TimeInterval = 2 * 60 * 60
 
     var isStale: Bool { readAt.map { date.timeIntervalSince($0) >= Self.staleAfter } ?? false }
+    /// "8:05 AM" for a read of today, and "Monday" for an older one.
+    var readText: String? { readAt.map { WidgetInboxRow.moment($0, from: date) } }
     var lead: Item? { items.first }
     /// "New in Main" goes above the first new row that comes after a reply.
     var hasReplies: Bool { items.contains { $0.row.group == .reply } }
@@ -109,7 +122,7 @@ struct WidgetInboxBoard: Equatable, Sendable {
         var gone = 0
         for row in page.rows {
             // The server has the same guard. A saved page can be older than the rule.
-            if OneTimeCodeText.mayShow(row.title, row.detail) { continue }
+            if OneTimeCodeText.hasCode(row.sender, row.title, row.detail) { continue }
             let phase = closes.last { $0.covers(row) }.map { phase(of: $0, at: date) }
             let hidden = phase.map { $0 == nil } ?? hiddenByApp.contains(row.id)
             if hidden || phase == .some(.closed) {
@@ -118,7 +131,8 @@ struct WidgetInboxBoard: Equatable, Sendable {
             if !hidden { items.append(Item(row: row, phase: (phase ?? nil) ?? .open)) }
         }
         // A read during the Undo window can come back without the row. Undo stays.
-        for close in closes where phase(of: close, at: date) == .closed && !page.rows.contains(where: { $0.id == close.row.id }) {
+        for close in closes where close.scope == scope.key && phase(of: close, at: date) == .closed
+            && !page.rows.contains(where: { $0.id == close.row.id }) {
             items.insert(Item(row: close.row, phase: .closed), at: 0)
         }
         let single = if case .account = scope { true } else { page.accounts.count < 2 }
@@ -136,11 +150,12 @@ struct WidgetInboxBoard: Equatable, Sendable {
         )
     }
 
-    /// Nil when the row is gone for good.
+    /// Nil when the row is gone for good. Only an answer of the server makes it go.
     private static func phase(of close: WidgetInboxClose, at date: Date) -> Item.Phase? {
         if close.state == .refused { return .refused }
         if close.wantsUndo { return .open }
-        return date < close.undoUntil ? .closed : nil
+        if date < close.undoUntil { return .closed }
+        return close.state == .sending ? .waiting : nil
     }
 }
 
@@ -183,8 +198,12 @@ extension WidgetInboxRow {
 
     /// The age of the mail: a time today, then a day.
     func sentText(at date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
-        guard let day = Self.day(sentAt, from: date, calendar, locale) else { return Self.time(sentAt, calendar, locale) }
-        return day.prefix(1).uppercased() + day.dropFirst()
+        let text = Self.moment(sentAt, from: date, calendar, locale)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    static func moment(_ value: Date, from date: Date, _ calendar: Calendar = .current, _ locale: Locale = .current) -> String {
+        day(value, from: date, calendar, locale) ?? time(value, calendar, locale)
     }
 
     private static func isWholeDay(_ date: Date, _ calendar: Calendar) -> Bool {

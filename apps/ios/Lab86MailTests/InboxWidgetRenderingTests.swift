@@ -41,7 +41,7 @@ final class InboxWidgetRenderingTests: XCTestCase {
                     tile(board(refusing: ["nadia"]), .systemSmall)
                 }
                 tile(board(closing: ["nadia"]), .systemMedium)
-                tile(board(closing: ["priya"], refusing: ["nadia"]), .systemLarge)
+                tile(board(closing: ["priya"], refusing: ["nadia"], waiting: ["owen"]), .systemLarge)
             }
         }
     }
@@ -121,9 +121,10 @@ final class InboxWidgetRenderingTests: XCTestCase {
         let states: [(String, WidgetInboxBoard)] = [
             ("letters", board()), ("closed", board(closing: ["nadia"])), ("refused", board(refusing: ["nadia"])),
             ("clear", message(.clear)), ("sign in", message(.signIn)), ("gone", message(.gone)), ("offline", message(.unreachable)),
+            ("waiting", board(waiting: ["nadia"])), ("old", board(age: 30 * 3_600)),
         ]
         for (family, size) in Self.sizes {
-            for text in [DynamicTypeSize.large, .xxxLarge] {
+            for text in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
                 for (name, board) in states {
                     let room = CGSize(width: size.width - 32, height: size.height - 32)
                     let host = UIHostingController(rootView: InboxWidgetView(board: board, family: family).dynamicTypeSize(text))
@@ -140,7 +141,7 @@ final class InboxWidgetRenderingTests: XCTestCase {
     func testTheLockScreenSizes() async throws {
         let rows: [(String, WidgetInboxBoard, Bool)] = [
             ("Letters", board(), false), ("One reply", board(only: ["owen"]), false),
-            ("Only new mail", board(only: ["library"]), false), ("Nothing", message(.clear), false),
+            ("Only new mail", board(only: ["library"]), false), ("Old rows", board(age: 30 * 3_600), false), ("Nothing", message(.clear), false),
             ("No token", message(.signIn), false), ("Content hidden", board(), true),
         ]
         try await draw("inbox-widget-lock-screen", scheme: .dark, wall: Color(white: 0.2)) {
@@ -186,7 +187,7 @@ final class InboxWidgetRenderingTests: XCTestCase {
 
     private func board(
         only: Set<String>? = nil, scope: WidgetInboxScope = .needsReply, closing: Set<String> = [], refusing: Set<String> = [],
-        age: TimeInterval = 0, palette: WidgetPalette = WidgetPalette()
+        waiting: Set<String> = [], age: TimeInterval = 0, palette: WidgetPalette = WidgetPalette()
     ) -> WidgetInboxBoard {
         var rows = letters
         if let only { rows = rows.filter { only.contains($0.threadId) } }
@@ -202,8 +203,8 @@ final class InboxWidgetRenderingTests: XCTestCase {
             accounts: [.init(id: "work", name: "Studio"), .init(id: "home", name: "Personal")], areas: [.init(id: "kitchen", name: "Kitchen")]
         )
         let closes = rows.compactMap { row -> WidgetInboxClose? in
-            guard closing.contains(row.threadId) || refusing.contains(row.threadId) else { return nil }
-            var close = WidgetInboxClose(row: row, startedAt: now)
+            guard closing.union(refusing).union(waiting).contains(row.threadId) else { return nil }
+            var close = WidgetInboxClose(row: row, scope: scope, startedAt: waiting.contains(row.threadId) ? now.addingTimeInterval(-60) : now)
             if refusing.contains(row.threadId) { close.state = .refused }
             return close
         }
@@ -269,7 +270,7 @@ final class InboxWidgetRenderingTests: XCTestCase {
     private func makeTheme() throws -> ThemeStore {
         let suite = "InboxWidgetRenderingTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return ThemeStore(defaults: defaults)
     }
 

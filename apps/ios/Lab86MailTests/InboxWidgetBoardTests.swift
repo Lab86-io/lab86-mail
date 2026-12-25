@@ -44,6 +44,13 @@ private func boards(
     WidgetInboxBoard.boards(page: page, scope: scope, closes: closes, hiddenByApp: hidden, now: now, calendar: utc)
 }
 
+/// Done in the "Needs reply" widget, `after` seconds from the start.
+private func pressed(_ row: WidgetInboxRow, _ after: TimeInterval = 0, state: WidgetInboxClose.State = .sending) -> WidgetInboxClose {
+    var close = WidgetInboxClose(row: row, scope: .needsReply, startedAt: start.addingTimeInterval(after))
+    close.state = state
+    return close
+}
+
 struct InboxWidgetBoardTests {
     @Test
     func theServerAnswerDecodesAndUnknownKeysAreSafe() throws {
@@ -91,7 +98,7 @@ struct InboxWidgetBoardTests {
     @Test
     func aPressShowsUndoForTenSecondsAndThenTheNextLetter() throws {
         let rows = [letter("first"), letter("second")]
-        let timeline = boards(page(rows), closes: [WidgetInboxClose(row: rows[0], startedAt: start)])
+        let timeline = boards(page(rows), closes: [pressed(rows[0], state: .sent)])
         #expect(timeline[0].items.map(\.phase) == [.closed, .open])
         #expect(timeline[0].count == 1)
         let after = try #require(timeline.first { $0.date == start.addingTimeInterval(10) })
@@ -101,23 +108,30 @@ struct InboxWidgetBoardTests {
 
     @Test
     func undoStaysWhenAReadComesBackWithoutTheRow() {
-        let closed = WidgetInboxClose(row: letter("first"), startedAt: start)
+        let closed = pressed(letter("first"))
         let board = boards(page([letter("second")]), closes: [closed])[0]
         #expect(board.items.map(\.row.threadId) == ["first", "second"])
         #expect(board.items[0].phase == .closed)
+        // The person pressed Done in this widget, not in the one for an Area.
+        let area = WidgetInboxScope.area("area-1")
+        #expect(boards(page([letter("second")], scope: area), scope: area, closes: [closed])[0].items.map(\.row.threadId) == ["second"])
     }
 
     @Test
-    func aRefusedPressPutsTheRowBackWithANote() {
-        var close = WidgetInboxClose(row: letter("first"), startedAt: start.addingTimeInterval(-30))
-        #expect(boards(page([letter("first")]), closes: [close])[0].status == .clear)
-        close.state = .refused
-        #expect(boards(page([letter("first")]), closes: [close])[0].items.map(\.phase) == [.refused])
+    func aRowGoesOnlyWhenTheServerDidTheWork() {
+        func board(_ state: WidgetInboxClose.State, _ row: WidgetInboxRow = letter("first")) -> WidgetInboxBoard {
+            boards(page([row]), closes: [pressed(row, -30, state: state)])[0]
+        }
+        #expect(board(.sent).status == .clear)
+        #expect(board(.sending).items.map(\.note) == ["Not sent yet"])
+        #expect(board(.sending).count == 1)
+        #expect(board(.refused).items.map(\.note) == ["Not closed"])
+        #expect(board(.refused, letter("new", group: .new, action: .archive)).items.map(\.note) == ["Not archived"])
     }
 
     @Test
     func aNewMessageInAClosedConversationShows() {
-        let close = WidgetInboxClose(row: letter("first"), startedAt: start.addingTimeInterval(-5 * minute))
+        let close = pressed(letter("first"), -5 * minute, state: .sent)
         let board = boards(page([letter("first", age: minute)]), closes: [close])[0]
         #expect(board.items.map(\.phase) == [.open])
     }
@@ -136,6 +150,14 @@ struct InboxWidgetBoardTests {
             letter("order", group: .new, title: "Order 48291 has shipped"),
         ]
         #expect(boards(page(rows))[0].items.map(\.row.threadId) == ["order"])
+        for text in ["Your code is 482913", "Login code: G7K2Q9", "KTX-RWM is your confirmation code", "Use 4821 as your passcode"] {
+            #expect(OneTimeCodeText.hasCode("Harbor Bank", text, nil), "\(text)")
+        }
+        // Some senders put the code in the name.
+        #expect(OneTimeCodeText.hasCode("Harbor code 482913", "Sign in", nil))
+        for text in ["Invoice 2041 is ready", "Review the code for the kitchen page", "Gate #4821 opens at 9"] {
+            #expect(!OneTimeCodeText.hasCode("Owen Marsh", text, nil), "\(text)")
+        }
     }
 
     @Test
@@ -189,6 +211,19 @@ struct InboxWidgetBoardTests {
         #expect(boards(page([letter("a", group: .new)], scope: .main), scope: .main)[0].lockLine == "1 unread in Main")
         #expect(boards(page([]))[0].lockLine == "Nothing needs a reply")
         #expect(WidgetInboxBoard.message(.signIn, scope: .main, date: start).lockLine == "Open Albatross")
+        #expect(boards(page([letter("a")]), closes: [pressed(letter("a"))])[0].lockLine == "Nothing needs a reply")
+    }
+
+    @Test
+    func anOldReadSaysWhenItWas() {
+        // The words use the time zone of the phone, so only the start is the same everywhere.
+        let old = start.addingTimeInterval(-3 * 24 * hour)
+        let clear = boards(page([], readAt: old))[0]
+        #expect(clear.isStale)
+        #expect(clear.readText?.contains(":") == false)
+        #expect(clear.lockLine.hasPrefix("Checked "))
+        #expect(boards(page([letter("a")], readAt: old))[0].lockLine.hasPrefix("1 needed a reply "))
+        #expect(boards(page([letter("a", account: "home")]))[0].spokenName(of: letter("a", account: "home")) == "Nadia Fields, in Home")
     }
 }
 
@@ -207,11 +242,17 @@ private final class FakeServer: @unchecked Sendable {
     private let lock = NSLock()
     private var calls: [String] = []
     private var answers: [String: (Int, Data)] = [:]
+    private var hook: (@Sendable () -> Void)?
+    private var delay: Duration = .zero
     var log: [String] { lock.withLock { calls } }
 
     func answer(_ key: String, _ status: Int, _ body: Data = Data("{\"ok\":true}".utf8)) {
         lock.withLock { answers[key] = (status, body) }
     }
+
+    /// Something that happens in the app during the next request.
+    func during(_ work: @escaping @Sendable () -> Void) { lock.withLock { hook = work } }
+    func wait(_ value: Duration) { lock.withLock { delay = value } }
 
     /// Status 0 is a phone with no network.
     var send: @Sendable (URLRequest) async throws -> (Data, URLResponse) {
@@ -220,21 +261,24 @@ private final class FakeServer: @unchecked Sendable {
             if let body = request.httpBody, let fields = try? JSONDecoder().decode([String: String].self, from: body) {
                 key += " \(fields["action"] ?? "")"
             }
-            let (status, data) = lock.withLock {
+            let token = request.value(forHTTPHeaderField: "x-lab86-widget-token") ?? ""
+            let (answer, work, pause) = lock.withLock {
                 calls.append(key)
-                return answers[key] ?? (0, Data())
+                defer { hook = nil }
+                return (answers["\(token) \(key)"] ?? answers[key] ?? (0, Data()), hook, delay)
             }
-            guard status > 0, request.value(forHTTPHeaderField: "x-lab86-widget-token") == "token-1" else {
-                throw URLError(.notConnectedToInternet)
-            }
+            let (status, data) = answer
+            work?()
+            if pause > .zero { try await Task.sleep(for: pause) }
+            guard status > 0, token.hasPrefix("token-") else { throw URLError(.notConnectedToInternet) }
             return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
     }
 }
 
-private func credential(owner: String = "owner-1", issued: Date = start) -> WidgetCredential {
+private func credential(owner: String = "owner-1", issued: Date = start, token: String = "token-1") -> WidgetCredential {
     WidgetCredential(
-        token: "token-1", expiresAt: issued.addingTimeInterval(30 * 24 * hour), issuedAt: issued,
+        token: token, expiresAt: issued.addingTimeInterval(30 * 24 * hour), issuedAt: issued,
         baseURL: URL(string: "https://mail.example.test")!, ownerID: owner
     )
 }
@@ -254,13 +298,14 @@ private struct Bench {
     let snapshot = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let service: WidgetInboxService
 
-    init(signedIn: Bool = true) {
+    init(signedIn: Bool = true, patience: Duration = .seconds(2)) {
         keychain = FakeKeychain(signedIn ? credential() : nil)
         let send = server.send
         let clock = self.clock
         service = WidgetInboxService(
             files: files, credentials: keychain, appSnapshot: snapshot,
-            client: { WidgetInboxClient(credential: $0, send: send) }, now: { clock.now }, calendar: utc
+            client: { WidgetInboxClient(credential: $0, send: send) }, now: { clock.now }, calendar: utc,
+            patience: patience
         )
     }
 
@@ -282,7 +327,16 @@ struct InboxWidgetServiceTests {
         let offline = await bench.service.plan(for: .needsReply)
         #expect(offline.boards[0].items.map(\.row.threadId) == ["a"])
         #expect(offline.reloadAt == start.addingTimeInterval(12 * minute))
-        #expect(await bench.service.plan(for: .main).boards[0].status == .unreachable)
+        let never = await bench.service.plan(for: .main)
+        #expect(never.boards[0].status == .unreachable)
+        #expect(never.reloadAt == start.addingTimeInterval(40 * minute))
+        // A long fault asks less often. After three days the rows say nothing useful.
+        bench.clock.move(5 * hour)
+        let old = await bench.service.plan(for: .needsReply)
+        #expect(old.boards[0].isStale)
+        #expect(old.reloadAt == start.addingTimeInterval(5 * hour + 40 * minute))
+        bench.clock.move(3 * 24 * hour)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].status == .unreachable)
     }
 
     @Test
@@ -313,7 +367,13 @@ struct InboxWidgetServiceTests {
         await bench.service.close("work:a", in: .needsReply)
         #expect(bench.files.closes(at: start).map(\.state) == [.sending])
 
-        bench.clock.move(20 * minute)
+        // The Undo ended and the phone is still offline: the row is back, and it says why.
+        bench.server.answer("GET inbox", 0)
+        bench.clock.move(minute)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].items.map(\.note) == ["Not sent yet"])
+
+        bench.clock.move(19 * minute)
+        try bench.serve([mail])
         bench.server.answer("POST action archive", 200, Data("{\"ok\":true,\"undo\":{\"operationId\":\"op-1\"}}".utf8))
         let later = await bench.service.plan(for: .needsReply)
         #expect(later.boards[0].status == .clear)
@@ -346,6 +406,46 @@ struct InboxWidgetServiceTests {
         #expect(await bench.service.plan(for: .needsReply).boards[0].status == .signIn)
         #expect(bench.keychain.read() == nil)
         #expect(bench.files.page(for: .needsReply) == nil)
+    }
+
+    @Test
+    func aTokenThatTheAppRenewedDuringAReadStays() async throws {
+        let bench = Bench()
+        try bench.serve([letter("a")])
+        bench.server.answer("token-1 GET inbox", 401)
+        let keychain = bench.keychain
+        bench.server.during { _ = keychain.save(credential(token: "token-2")) }
+        let plan = await bench.service.plan(for: .needsReply)
+        #expect(plan.boards[0].items.map(\.row.threadId) == ["a"])
+        #expect(bench.keychain.read()?.token == "token-2")
+        #expect(bench.server.log == ["GET inbox", "GET inbox"])
+    }
+
+    @Test
+    func signOutDuringAReadLeavesNoMail() async throws {
+        let bench = Bench()
+        try bench.serve([letter("a")])
+        let keychain = bench.keychain
+        bench.server.during { keychain.remove() }
+        #expect(await bench.service.plan(for: .needsReply).boards[0].status == .signIn)
+        #expect(bench.files.page(for: .needsReply) == nil)
+    }
+
+    @Test
+    func aSlowServerDoesNotHoldThePress() async throws {
+        let bench = Bench(patience: .milliseconds(20))
+        try bench.serve([letter("a")])
+        _ = await bench.service.plan(for: .needsReply)
+        bench.server.answer("POST action done", 200, Data("{\"ok\":true,\"undo\":{\"obligationId\":\"ob-a\"}}".utf8))
+        bench.server.wait(.milliseconds(400))
+        let drawings = AsyncStream.makeStream(of: Void.self)
+        await bench.service.close("work:a", in: .needsReply) { drawings.continuation.yield() }
+        #expect(bench.files.closes(at: start).map(\.state) == [.sending])
+        // The press draws at once, and the late answer draws again.
+        var drawn = drawings.stream.makeAsyncIterator()
+        await drawn.next()
+        await drawn.next()
+        #expect(bench.files.closes(at: start).map(\.state) == [.sent])
     }
 
     @Test
@@ -384,7 +484,7 @@ struct InboxWidgetServiceTests {
             _ = try await client.close(letter("a", group: .new, action: .archive))
         }
         await #expect(throws: WidgetInboxClient.Failure.refused) {
-            try await client.undo(WidgetInboxClose(row: letter("a", group: .new, action: .archive), startedAt: start))
+            try await client.undo(pressed(letter("a", group: .new, action: .archive)))
         }
         #expect(bodies.log == ["POST action archive"])
     }
@@ -397,14 +497,14 @@ private func answer(_ token: String = "token-1") -> JSONValue {
 @MainActor
 struct WidgetSignInTests {
     private let base = URL(string: "https://mail.example.test")!
-    private func files() -> WidgetInboxFiles {
+    private func makeFiles() -> WidgetInboxFiles {
         WidgetInboxFiles(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
     }
 
     @Test
     func theAppAsksOnceAndRenewsAnOldToken() async {
         let keychain = FakeKeychain()
-        let signIn = WidgetSignIn(credentials: keychain, files: files())
+        let signIn = WidgetSignIn(credentials: keychain, files: makeFiles())
         let first = signIn.keep(owner: "owner-1", baseURL: base, deviceID: "phone-001", now: start) { _, _ in answer() }
         await first?.value
         #expect(keychain.read()?.token == "token-1")
@@ -418,7 +518,7 @@ struct WidgetSignInTests {
     @Test
     func signOutRemovesTheTokenAndTheMailAndTellsTheServer() async {
         let keychain = FakeKeychain(credential())
-        let files = files()
+        let files = makeFiles()
         files.save(page([letter("a")]), for: .needsReply)
         _ = files.save(WidgetPalette(accentHue: 12))
         let server = FakeServer()
@@ -440,7 +540,7 @@ struct WidgetSignInTests {
         let server = FakeServer()
         server.answer("DELETE inbox", 200)
         let send = server.send
-        let signIn = WidgetSignIn(credentials: keychain, files: files()) { WidgetInboxClient(credential: $0, send: send) }
+        let signIn = WidgetSignIn(credentials: keychain, files: makeFiles()) { WidgetInboxClient(credential: $0, send: send) }
         let asking = signIn.keep(owner: "owner-1", baseURL: base, deviceID: "phone-001", now: start) { _, _ in answer() }
         signIn.clear()
         await asking?.value
@@ -451,7 +551,7 @@ struct WidgetSignInTests {
     @Test
     func aDifferentPersonDoesNotSeeTheOldMail() async {
         let keychain = FakeKeychain(credential(owner: "owner-1"))
-        let files = files()
+        let files = makeFiles()
         files.save(page([letter("a")]), for: .needsReply)
         let server = FakeServer()
         let send = server.send
@@ -494,18 +594,23 @@ struct WidgetSignInTests {
         let row = letter("t 1&2")
         navigation.open(try #require(row.link()))
         #expect(navigation.threadRoute == ThreadRoute(accountID: "work", threadID: "t 1&2"))
-        #expect(navigation.pendingCompose == nil)
+        let route = ThreadRoute(accountID: "work", threadID: "t 1&2")
+        #expect(!navigation.takeWidgetReply(for: route))
         navigation.open(try #require(row.link(reply: true)))
-        #expect(navigation.threadRoute == ThreadRoute(accountID: "work", threadID: "t 1&2"))
-        #expect(navigation.pendingCompose?.mode == "reply")
-        #expect(navigation.pendingCompose?.threadID == "t 1&2")
-        #expect(navigation.pendingCompose?.body == "")
+        #expect(navigation.threadRoute == route)
+        // Another conversation does not take the reply, and the right one takes it once.
+        #expect(!navigation.takeWidgetReply(for: ThreadRoute(accountID: "home", threadID: "t 1&2")))
+        #expect(navigation.takeWidgetReply(for: route))
+        #expect(!navigation.takeWidgetReply(for: route))
+        navigation.openReply(accountID: "work", threadID: "t 1&2", now: start)
+        #expect(!navigation.takeWidgetReply(for: route, now: start.addingTimeInterval(121)))
         navigation.open(try #require(WidgetInboxScope.area("area-1").link))
         #expect(navigation.areaRoute != nil)
     }
 }
 
 #if os(iOS)
+@MainActor
 struct InboxWidgetSettingsTests {
     private let choices = WidgetInboxFiles.Choices(
         accounts: [.init(id: "work", name: "Studio"), .init(id: "home", name: "Home")], areas: [.init(id: "area-1", name: "Kitchen")]

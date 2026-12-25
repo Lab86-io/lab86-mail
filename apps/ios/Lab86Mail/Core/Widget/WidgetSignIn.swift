@@ -75,6 +75,7 @@ final class WidgetSignIn {
         credentials.remove()
         files.removeMail()
         guard let old else { return nil }
+        InboxWidgetBridge.reload()
         let client = client(old)
         return Task { try? await client.end() }
     }
