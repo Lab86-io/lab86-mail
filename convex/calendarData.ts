@@ -5,7 +5,12 @@ import type { Doc } from './_generated/dataModel';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import { mutation, query } from './_generated/server';
 import { now, requireInternalSecret } from './lib';
-import { closeCalendarEventObligations, needsYouEnabled, syncCalendarObligations } from './obligations';
+import {
+  closeCalendarEventObligations,
+  dropAgendaEvents,
+  needsYouEnabled,
+  syncCalendarObligations,
+} from './obligations';
 
 /**
  * Needs you (phase 4): the `rsvp` and `prepare` rows follow each changed
@@ -20,6 +25,7 @@ async function syncEventObligations(ctx: MutationCtx, userId: string, rows: Arra
 async function closeEventObligations(ctx: MutationCtx, rows: Array<Doc<'calendarEvents'>>) {
   if (!rows.length || !(await needsYouEnabled(ctx, rows[0].userId))) return;
   for (const row of rows) await closeCalendarEventObligations(ctx, row);
+  await dropAgendaEvents(ctx, rows[0].userId, rows);
 }
 
 // Calendar corpus storage. Writers

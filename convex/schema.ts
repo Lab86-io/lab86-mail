@@ -3439,6 +3439,24 @@ export default defineSchema({
     excerpt: v.optional(v.string()),
     due: v.union(v.literal('today'), v.literal('soon'), v.literal('later'), v.literal('none')),
     dueAt: v.optional(v.number()),
+    // What the source says about time and consequence, word for word
+    // (lib/obligations/rules.ts RowEvidence). The recommendation cites it.
+    evidence: v.optional(
+      v.object({
+        dueText: v.optional(v.string()),
+        dueWholeDay: v.optional(v.boolean()),
+        eventLimit: v.optional(v.string()),
+        reason: v.optional(v.string()),
+        reasonAt: v.optional(v.number()),
+        reasonMessageId: v.optional(v.string()),
+        asks: v.optional(v.number()),
+        promise: v.optional(v.boolean()),
+        named: v.optional(v.boolean()),
+        problem: v.optional(v.string()),
+        state: v.optional(v.union(v.literal('review_requested'), v.literal('checks_failed'))),
+        refs: v.optional(v.array(v.string())),
+      }),
+    ),
     workId: v.optional(v.string()),
     probability: v.number(),
     pushLevel: v.union(v.literal('none'), v.literal('normal'), v.literal('time_sensitive')),

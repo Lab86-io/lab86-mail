@@ -68,9 +68,16 @@ function bytes(value: unknown) {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 
-/** The stored form of one item: no code, no draft state, short text. */
+/** The stored form of one item: no code, no draft state, no recommendation, short text. */
 export function slimForBrief(view: ObligationView): ObligationView {
-  const { code: _code, draftReady: _draftReady, closedAt: _closedAt, closeReason: _reason, ...rest } = view;
+  const {
+    code: _code,
+    draftReady: _draftReady,
+    closedAt: _closedAt,
+    closeReason: _reason,
+    recommendation: _recommendation,
+    ...rest
+  } = view;
   return {
     ...rest,
     title: truncateText(rest.title, 300),
@@ -103,9 +110,13 @@ export function buildBriefNeedsYouRegion(input: {
   const summary = needsYouSummary(groups);
   const entries = (id: string) => groups.find((group) => group.id === id)?.entries ?? [];
   const today = entries('today');
-  const lane = [...entries('now'), ...today]
-    .flatMap((entry) => (entry.type === 'obligation' ? [entry.obligation] : []))
-    .slice(0, BRIEF_NEEDS_YOU_LIMIT);
+  // The picks of Home, in their order. An item without a recommendation stays.
+  const picks = (id: string) =>
+    entries(id)
+      .flatMap((entry) => (entry.type === 'obligation' ? [entry.obligation] : []))
+      .filter((item) => item.recommendation?.place !== 'list')
+      .sort((a, b) => (a.recommendation?.rank ?? 0) - (b.recommendation?.rank ?? 0));
+  const lane = [...picks('now'), ...picks('today')].slice(0, BRIEF_NEEDS_YOU_LIMIT);
   const region: BriefNeedsYouRegion = {
     id: NEEDS_YOU_LANE_ID,
     open: summary.open,

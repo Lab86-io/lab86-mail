@@ -148,7 +148,7 @@ export type RecommendedStepKind = (typeof RECOMMENDED_STEP_KINDS)[number];
 
 export interface RecommendedStep {
   kind: RecommendedStepKind;
-  /** The words of the button, from a fixed list: "Reply", "Review", "Fix payment", "Answer". */
+  /** The words of the button, from a fixed list (lib/obligations/recommend.ts): "Reply", "Review", "Answer". */
   label: string;
   /** True when the work is ready and the user only has to approve it. */
   prepared: boolean;
@@ -252,9 +252,10 @@ export interface ObligationView {
   /** True when POST /api/obligations/[id]/draft has a prepared reply for the current source message. */
   draftReady?: boolean;
   /**
-   * The recommendation for an open item. Left out for a closed or snoozed item,
-   * for an item that another item answers for (`related`), and by an older
-   * server. A client without it uses `title`, `why`, and the kind.
+   * The recommendation for an open item (docs/recommendations.md). Left out for
+   * a closed or snoozed item, and by an older server. An item in the `related`
+   * list of another item has the place `list`. A client that does not read it
+   * uses `title`, `why`, and the kind.
    */
   recommendation?: Recommendation;
   createdAt: number;
