@@ -31,7 +31,7 @@ const has = (name: string) => process.argv.includes(name);
 const live = has('--live');
 const key = live ? process.env.OPENROUTER_API_KEY : undefined;
 if (live && !key) throw new Error('OPENROUTER_API_KEY is required for --live.');
-const answers = new URL('../tests/evals/brief/answers.json', import.meta.url).pathname;
+const answers = new URL('../tests/evals/brief/answers.jsonl', import.meta.url).pathname;
 const book = new AnswerBook(flag('--answers') ?? answers, key);
 const onlySet = flag('--set');
 const onlyWorld = flag('--world');

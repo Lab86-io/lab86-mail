@@ -309,6 +309,16 @@ describe('one recommendation', () => {
     expect(find('before the budget review')).toBeUndefined();
   });
 
+  test('a repeated question says how often and since when, in the words of a person', () => {
+    const why = (asks: number, sourceAt: number) => {
+      const only = item({}, { asks }, sourceAt);
+      return run([only]).get(only.view.id)?.why;
+    };
+    expect(why(2, NOW - HOUR)).toBe('Ada Example asked twice today.');
+    expect(why(2, NOW - DAY)).toBe('Ada Example asked twice since yesterday.');
+    expect(why(3, NOW - 4 * DAY)).toBe('Ada Example asked 3 times since Friday.');
+    expect(why(3, NOW - 12 * DAY)).toBe('Ada Example asked 3 times since October 29.');
+  });
   test('a promise, a wait, a review, and a failed check each say what they are', () => {
     const promise = item({ kind: 'action', title: 'I will send the quote.' }, { promise: true }, NOW - DAY);
     const late = item(
@@ -441,7 +451,7 @@ describe('the picks', () => {
     );
     const picks = run([first, second, issue, chat]);
     expect(picks.get('n2')).toMatchObject({ place: 'home', related: ['n1'] });
-    expect(picks.get('n2')?.why).toBe('2 notices since November 8.');
+    expect(picks.get('n2')?.why).toBe('2 notices since Sunday.');
     expect(picks.get('n1')?.place).toBe('list');
     expect(picks.get('slack')).toMatchObject({ rank: 1, related: ['jira'] });
     // The same invoice number at two companies is two matters.

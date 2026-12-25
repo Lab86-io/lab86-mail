@@ -196,6 +196,14 @@ function ago(at: number, days: Days): string {
   return distance === 1 ? 'yesterday' : `${distance} days ago`;
 }
 
+/** "today", "since yesterday", "since Monday", "since October 30". */
+function since(at: number, days: Days): string {
+  const distance = -days.distance(at);
+  if (distance <= 0) return 'today';
+  if (distance === 1) return 'since yesterday';
+  return `since ${distance < 7 ? words(at, days.zone, { weekday: 'long' }) : longDay(at, days.zone)}`;
+}
+
 /** "today at 2 PM", "tomorrow at 2 PM", "on Thursday at 2 PM". */
 function moment(at: number, days: Days): string {
   const distance = days.distance(at);
@@ -711,10 +719,7 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
   const threads = new Set(notices.map((entry) => entry.view.sourceKey));
   if (threads.size > 1) {
     const first = Math.min(...notices.map((entry) => entry.sourceAt));
-    add(
-      `${threads.size} notices since ${longDay(first, days.zone)}.`,
-      stateFact(view, `${threads.size} notices`, first),
-    );
+    add(`${threads.size} notices ${since(first, days)}.`, stateFact(view, `${threads.size} notices`, first));
   }
   quote();
   if (lead.limitEvent)
@@ -722,10 +727,11 @@ function reasonsFor(lead: Judged, group: Judged[], days: Days): Reason[] {
       `Before “${clip(lead.limitEvent.title, 60)}”, ${moment(lead.limitEvent.startAt, days)}.`,
       eventFact(view, lead.limitEvent),
     );
-  if ((evidence.asks ?? 1) > 1)
+  const asks = evidence.asks ?? 1;
+  if (asks > 1)
     add(
-      `${view.asker} asked ${evidence.asks} times since ${longDay(sourceAt, days.zone)}.`,
-      stateFact(view, `Asked ${evidence.asks} times`, sourceAt),
+      `${view.asker} asked ${asks === 2 ? 'twice' : `${asks} times`} ${since(sourceAt, days)}.`,
+      stateFact(view, `Asked ${asks} times`, sourceAt),
     );
   if (lead.meeting)
     add(`You meet ${view.asker} ${moment(lead.meeting.startAt, days)}.`, eventFact(view, lead.meeting));
