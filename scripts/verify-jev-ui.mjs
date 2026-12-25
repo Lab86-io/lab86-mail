@@ -16,31 +16,31 @@ try {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(origin);
-    await page.getByRole('heading', { name: 'Classification', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Mail sorting', exact: true }).waitFor();
     assert.equal(await page.getByRole('switch').count(), 6);
-    const picker = page.getByRole('combobox', { name: /Classifier model/ });
+    const picker = page.getByRole('combobox', { name: /Sorting model/ });
     assert.equal(await picker.inputValue(), 'jev-1.13');
     await picker.selectOption('tev1-4b');
-    await page.getByText('Classifier changed. Recent mail is queued for a recheck.').waitFor();
+    await page.getByText('Model changed. Albatross sorts recent mail again.').waitFor();
     await page.waitForFunction(() => document.querySelector('#classifier-model')?.value === 'tev1-4b');
     const selectCall = (await (await fetch(`${origin}/__preview/state`)).json()).calls.at(-1);
     assert.deepEqual(selectCall, { action: 'selectClassifier', classifierId: 'tev1-4b', revision: 0 });
     assert.equal(
       await page
-        .getByRole('switch', { name: 'Promotions in the Brief', exact: true })
+        .getByRole('switch', { name: 'Offers and event invitations in the Brief', exact: true })
         .getAttribute('aria-checked'),
       'false',
     );
-    const promo = page.getByRole('switch', { name: 'Promotions in the Brief', exact: true });
+    const promo = page.getByRole('switch', { name: 'Offers and event invitations in the Brief', exact: true });
     await promo.focus();
     await page.keyboard.press('Space');
     await page.waitForFunction(
       () => document.querySelector('#jev-briefPromotions')?.getAttribute('aria-checked') === 'true',
     );
-    await page.getByRole('combobox', { name: 'Surface waiting conversations after' }).selectOption('7');
+    await page.getByRole('combobox', { name: 'Remind me about unanswered mail after' }).selectOption('7');
     await page.waitForFunction(() => document.querySelector('#jev-follow-up')?.value === '7');
     await page.getByRole('textbox', { name: 'Correction value' }).fill('athletics@university.test');
-    await page.getByRole('button', { name: 'Add correction' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('button', { name: 'Remove correction for athletics@university.test' }).waitFor();
     assert.equal(await page.getByRole('textbox', { name: 'Correction value' }).inputValue(), '');
     let state = await (await fetch(`${origin}/__preview/state`)).json();
@@ -48,7 +48,7 @@ try {
     assert.equal(state.state.preferences.briefPromotions, true);
     assert.equal(state.state.corrections[0].scope, 'sender');
     await page.getByRole('textbox', { name: 'Correction value' }).fill('athletics@university.test');
-    await page.getByRole('button', { name: 'Add correction' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('#jev-correction-value')?.value === '');
     state = await (await fetch(`${origin}/__preview/state`)).json();
     assert.equal(state.state.corrections.length, 1);
@@ -56,13 +56,12 @@ try {
     await page.getByRole('button', { name: 'Remove correction for athletics@university.test' }).waitFor();
     assert.equal(
       await page
-        .getByRole('switch', { name: 'Promotions in the Brief', exact: true })
+        .getByRole('switch', { name: 'Offers and event invitations in the Brief', exact: true })
         .getAttribute('aria-checked'),
       'true',
     );
-    await page.getByRole('button', { name: 'Recheck existing mail' }).click();
-    await page.getByText('Existing mail is queued for a background recheck.').waitFor();
-    await page.locator('summary').filter({ hasText: 'An unresolved request needs your reply.' }).click();
+    await page.getByRole('button', { name: 'Sort recent mail again' }).click();
+    await page.getByText('Albatross sorts your recent mail again. This can take some minutes.').waitFor();
     await page.getByText('Please confirm the budget by Friday.', { exact: true }).waitFor();
     await page.locator('summary').filter({ hasText: '1 more conversation' }).click();
     await page.getByRole('button', { name: /Older request still needs a reply/ }).click();
@@ -83,18 +82,16 @@ try {
     await page.waitForFunction(
       () => document.querySelector('#jev-showExplanations')?.getAttribute('aria-checked') === 'false',
     );
-    assert.equal(
-      await page.locator('summary').filter({ hasText: 'An unresolved request needs your reply.' }).count(),
-      0,
-    );
     await page.getByRole('button', { name: 'Remove correction for athletics@university.test' }).click();
-    await page.getByText('No corrections yet.').waitFor();
+    await page
+      .getByRole('button', { name: 'Remove correction for athletics@university.test' })
+      .waitFor({ state: 'detached' });
     state = await (await fetch(`${origin}/__preview/state`)).json();
     assert(state.calls.some((c) => c.action === 'reprocess'));
     assert.equal(state.state.corrections.length, 0);
     await page.goto(`${origin}/?setup=true`);
-    await page.getByText('Setup needed', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: 'Recheck existing mail' }).isDisabled(), true);
+    await page.getByText('Connect your OpenRouter key to start classifying.').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Sort recent mail again' }).isDisabled(), true);
     assert.deepEqual(errors, []);
     evidence.push({
       width,

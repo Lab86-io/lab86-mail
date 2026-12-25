@@ -19,6 +19,7 @@ import {
   type MailAgent,
   needsReview,
 } from '@/lib/mail/agents';
+import { formatDate } from '@/lib/shared/format';
 
 export { sendAgentCommand } from '@/lib/mail/agent-client';
 
@@ -302,7 +303,7 @@ export function Decision({
       </div>
       <h2>{item.subject || '(no subject)'}</h2>
       <p>
-        {item.sender}, {new Date(item.receivedAt).toLocaleString()}
+        {item.sender}, {formatDate(item.receivedAt)}
       </p>
       {item.summary && <div className={styles.summary}>{item.summary}</div>}
       {(item.values || item.previous) && (
@@ -363,7 +364,7 @@ export function Decision({
                 )
               }
             >
-              {research ? 'Approve & investigate' : reply ? 'Approve & send' : 'Approve & create task'}
+              {research ? 'Approve & investigate' : reply ? 'Send reply' : 'Create task'}
             </button>
             <button type="button" disabled={busy} onClick={() => void run({ op: 'dismiss', ...target })}>
               Dismiss

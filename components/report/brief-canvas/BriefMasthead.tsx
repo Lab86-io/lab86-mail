@@ -53,13 +53,6 @@ export function BriefMasthead({
   );
 }
 
-/** The opening is wide and most works are not. The head of a person sits near the top. */
-export function paintingCrop(title: string | undefined): string {
-  return /\b(portraits?|lady|woman|women|girl|man|men|boy)\b/i.test(title ?? '')
-    ? 'object-[50%_20%]'
-    : 'object-[50%_35%]';
-}
-
 /** "Tuesday, November 3": the day, in the zone of the edition. */
 function plainDate(at: number, timezone?: string) {
   return new Intl.DateTimeFormat('en-US', {
@@ -133,9 +126,9 @@ function MastheadArtwork({
                 src={src}
                 alt=""
                 onError={() => setSourceIndex((index) => (index === sourceIndex ? index + 1 : index))}
+                style={{ objectPosition: `50% ${displayed?.focus ?? 50}%` }}
                 className={cn(
                   'absolute inset-0 h-full w-full object-cover',
-                  paintingCrop(displayed?.title),
                   // A scan often ends in a bright edge. The frame opening hides it.
                   plain && 'scale-[1.03]',
                 )}

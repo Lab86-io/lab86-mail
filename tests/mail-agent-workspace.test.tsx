@@ -90,7 +90,7 @@ test('review opens the source, uses edited text and version, table and board use
   await click('Open email');
   expect(opened).toEqual([item]);
   await act(async () => tree.root.findByType('textarea').props.onChange({ target: { value: 'Revised' } }));
-  await click('Approve & send');
+  await click('Send reply');
   expect(sent).toEqual([{ op: 'approve', itemId: 'row', version: 12, text: 'Revised' }]);
   await click('Table');
   expect(words(tree.root.findByType('table'))).toContain('$450');
@@ -104,7 +104,7 @@ test('review opens the source, uses edited text and version, table and board use
 test('a paused decision cannot run and a proposed agent must be started explicitly', async () => {
   const { sent, click, button } = await render({ ...data, agents: [{ ...agent, status: 'proposed' }] });
   await click('Offer');
-  expect(button('Approve & send').props.disabled).toBe(true);
+  expect(button('Send reply').props.disabled).toBe(true);
   expect(sent).toEqual([]);
   await click('Start agent');
   expect(sent).toEqual([{ op: 'activate', agentId: 'a' }]);
@@ -200,7 +200,7 @@ test('desk cards link to Agents even with no rows and retain all source actions'
 test('research requires its own approval with the reviewed version and edited instruction', async () => {
   const { sent, click, button } = await render({ ...data, agents: [{ ...agent, action: 'research' }] });
   await click('Offer');
-  expect(button('Approve & create task')).toBeUndefined();
+  expect(button('Create task')).toBeUndefined();
   expect(sent).toHaveLength(0);
   await act(async () =>
     tree.root.findByType('textarea').props.onChange({ target: { value: 'Compare dates' } }),

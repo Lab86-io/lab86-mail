@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { FilesViewMenu, filesViewLabel } from '../components/files/FilesViewMenu';
 import { InboxThreadRow, SearchEmptyState } from '../components/inbox/Inbox';
 import * as data from '../components/needs-you/data';
-import { paintingCrop } from '../components/report/brief-canvas/BriefMasthead';
 import { PreparedWorkProblem } from '../components/report/PreparedWork';
 import { WithoutNeedsYou } from '../components/settings/WithoutNeedsYou';
 import { SummaryCard } from '../components/thread/ThreadView';
@@ -130,15 +129,6 @@ describe('the files list', () => {
     expect(page.querySelectorAll('button')).toHaveLength(1);
     expect(page.textContent).toBe('Images');
     expect(readFileSync('components/files/FilesSurface.tsx', 'utf8')).not.toContain('<select');
-  });
-});
-
-describe('the painting', () => {
-  test('keeps the head of a person in the wide frame', () => {
-    expect(paintingCrop('Portrait of a Sailor')).toContain('20%');
-    expect(paintingCrop('Young Woman with a Jug')).toContain('20%');
-    expect(paintingCrop('Rustic Interior')).toContain('35%');
-    expect(paintingCrop(undefined)).toContain('35%');
   });
 });
 
