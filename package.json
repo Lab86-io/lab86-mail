@@ -14,6 +14,7 @@
     "mobile:openapi": "bun scripts/generate-mobile-openapi.ts && biome format --write docs/mobile/openapi/mobile-v1.json",
     "ios:configure": "bun scripts/configure-ios.ts",
     "ios:verify-auth": "bun scripts/verify-ios-auth.ts",
+    "eval:brief": "bun scripts/eval-brief.ts",
     "eval:albatross-work": "bun --bun scripts/eval-albatross-work.ts",
     "test": "bun test",
     "updates:check": "bun scripts/check-product-updates.ts",
