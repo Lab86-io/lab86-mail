@@ -244,6 +244,18 @@ describe('useCalendarResync', () => {
     expect(latest?.error).toEqual({ kind: 'failed' });
   });
 
+  test('a started kick that ends in an account error is a failure, until a later sync works', async () => {
+    const host = fakeHost();
+    host.responses.push({ status: 200, body: { ok: true, started: true, lastSyncedAt: T0 - 10 * MIN } });
+    const { update } = await mount(host, [ready('a', T0 - 10 * MIN)]);
+    expect(latest?.active).toBe(true);
+    await update([{ ...ready('a', T0 - 10 * MIN), status: 'error', updatedAt: T0 + 2_000 }], T0 + 3_000);
+    expect(latest?.active).toBe(false);
+    expect(latest?.error).toEqual({ kind: 'failed' });
+    await update([ready('a', T0 + 60_000)], T0 + 61_000);
+    expect(latest?.error).toBeNull();
+  });
+
   test('the hold is capped: after 20 s the kick is a failure', async () => {
     const host = fakeHost();
     host.responses.push({ status: 200, body: { ok: true, started: true, lastSyncedAt: T0 - 10 * MIN } });

@@ -479,7 +479,7 @@ export function OfficeEditor({
                   <time dateTime={new Date(version.createdAt).toISOString()}>
                     {new Date(version.createdAt).toLocaleString([], {
                       dateStyle: 'medium',
-                      timeStyle: 'short',
+                      timeStyle: 'medium',
                     })}
                   </time>
                   <span className="text-[var(--color-text-muted)]">

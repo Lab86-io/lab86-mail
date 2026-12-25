@@ -14,9 +14,7 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
-  Grid2X2,
   HardDrive,
-  List,
   Search,
   Upload,
 } from 'lucide-react';
@@ -37,6 +35,7 @@ import {
 } from '@/components/files/DocumentEditor';
 import { DocumentsWaiting } from '@/components/files/DocumentsWaiting';
 import { FileLocationPicker } from '@/components/files/FileLocationPicker';
+import { type FilesLayout, FilesViewMenu } from '@/components/files/FilesViewMenu';
 import { OfficeEditor } from '@/components/files/OfficeEditor';
 import { AppleLogo, GoogleLogo, MicrosoftLogo } from '@/components/icons/provider-logos';
 import { Ring } from '@/components/loading-ui/ring';
@@ -55,6 +54,7 @@ import { ODOO_SPREADSHEET_ENGINE } from '@/lib/documents/sheet-workbook';
 import { type DriveCapability, driveReconnectMessage } from '@/lib/files/drive-capabilities';
 import { fileMatchesType, mergeFilePages, readFilePage } from '@/lib/files/library-client';
 import type { CloudFileItem, CloudFileProvider } from '@/lib/files/providers';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import { cn } from '@/lib/utils';
 import { SavedFilePane } from './SavedFilePane';
 
@@ -194,7 +194,7 @@ export function FilesSurface() {
   const pendingFolderRef = useRef<CloudFileItem | null>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [locationId, setLocationId] = useState('all');
-  const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const [layout, setLayout] = useState<FilesLayout>('list');
   const [sort, setSort] = useState('name');
   const [fileType, setFileType] = useState('all');
   const [search, setSearch] = useState('');
@@ -861,7 +861,7 @@ export function FilesSurface() {
 
       <header className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-content)] p-3 @min-[680px]/files:px-4">
         <h1 className="mr-1 font-display text-[22px] font-normal leading-none tracking-[-0.01em] @max-[479px]/files:sr-only">
-          Documents
+          Files
         </h1>
         <label className="relative block min-w-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-text-faint)]" />
@@ -1018,57 +1018,14 @@ export function FilesSurface() {
               </span>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-1.5">
-            <select
-              aria-label="File type"
-              value={fileType}
-              onChange={(event) => setFileType(event.target.value)}
-              className="control-field h-8 px-2 text-base sm:text-[12px]"
-            >
-              <option value="all">All types</option>
-              <option value="documents">Documents</option>
-              <option value="pdf">PDFs</option>
-              <option value="images">Images</option>
-              <option value="folders">Folders</option>
-            </select>
-            <select
-              aria-label="Sort files"
-              value={sort}
-              onChange={(event) => setSort(event.target.value)}
-              className="control-field h-8 px-2 text-base sm:text-[12px]"
-            >
-              <option value="name">By name</option>
-              <option value="modified">Recently modified</option>
-            </select>
-          </div>
-          <div className="flex items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] p-0.5">
-            <button
-              type="button"
-              aria-label="List view"
-              aria-pressed={layout === 'list'}
-              onClick={() => setLayout('list')}
-              className={cn(
-                'grid size-9 place-items-center rounded text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:size-7',
-                layout === 'list' &&
-                  'bg-[var(--color-bg-elevated)] text-[var(--color-text)] shadow-[var(--shadow-control)]',
-              )}
-            >
-              <List className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Grid view"
-              aria-pressed={layout === 'grid'}
-              onClick={() => setLayout('grid')}
-              className={cn(
-                'grid size-9 place-items-center rounded text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:size-7',
-                layout === 'grid' &&
-                  'bg-[var(--color-bg-elevated)] text-[var(--color-text)] shadow-[var(--shadow-control)]',
-              )}
-            >
-              <Grid2X2 className="size-3.5" />
-            </button>
-          </div>
+          <FilesViewMenu
+            type={fileType}
+            onType={setFileType}
+            order={sort}
+            onOrder={setSort}
+            layout={layout}
+            onLayout={setLayout}
+          />
         </div>
 
         {location.kind === 'all' && cloudFailures.length ? (
@@ -1082,7 +1039,7 @@ export function FilesSurface() {
                 {cloudFailures.length} {cloudFailures.length === 1 ? 'drive needs' : 'drives need'} attention.
                 Your other files are still available.
               </summary>
-              <ul className="mt-2 space-y-1 break-words text-[var(--color-text-muted)]">
+              <ul className={cn('mt-2 space-y-1 break-words', DANGER_TEXT)}>
                 {cloudFailures.map((failure) => (
                   <li key={failure.connection}>
                     {failure.connection}: {failure.message}
@@ -1479,7 +1436,7 @@ function DriveConnectionsDialog({
   );
 }
 
-function ProviderConnectionRow({
+export function ProviderConnectionRow({
   provider,
   connections,
   onDisconnect,
@@ -1518,9 +1475,9 @@ function ProviderConnectionRow({
               >
                 Disconnect
               </Button>
-              {connection.status === 'error' && connection.error ? (
-                <p className="basis-full text-[11px] leading-relaxed text-[var(--color-danger)]">
-                  {connection.error}
+              {connection.status === 'error' ? (
+                <p className={cn('basis-full text-[11px] leading-relaxed', DANGER_TEXT)}>
+                  {connection.error || 'Albatross cannot read this drive. Connect it again.'}
                 </p>
               ) : connection.missingCapabilities?.length ? (
                 <p className="basis-full text-[10.5px] leading-relaxed text-[var(--color-text-muted)]">

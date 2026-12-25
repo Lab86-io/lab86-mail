@@ -47,7 +47,7 @@ describe('the Needs you rows', () => {
     });
     expect(html).toContain('Needs you');
     expect(html).toContain('Push me when something needs me');
-    expect(html).toContain('One push for each thing, at most 4 an hour. Never one for each new mail.');
+    expect(html).toContain('At most 4 an hour, plus codes. Never one for each new mail.');
     expect(html).toContain('Codes and time-sensitive changes do not wait.');
     expect(html).toContain('When they need something from you, the push goes in quiet hours too.');
     expect(html).toContain('dana@northwindlegal.example.com');

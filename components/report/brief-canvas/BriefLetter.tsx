@@ -579,7 +579,7 @@ function focusSiblingRow(row: HTMLElement, step: 1 | -1) {
 }
 
 function eventHour(startAt: number | undefined): string {
-  if (typeof startAt !== 'number') return '·';
+  if (typeof startAt !== 'number') return '';
   const hour = new Date(startAt).getHours();
   const twelve = hour % 12 || 12;
   return String(twelve);
@@ -587,7 +587,7 @@ function eventHour(startAt: number | undefined): string {
 
 /* The due weekday of a task, short, in the data voice. */
 function dueDay(dueAt: number | undefined): string {
-  if (typeof dueAt !== 'number' || !Number.isFinite(dueAt)) return '·';
+  if (typeof dueAt !== 'number' || !Number.isFinite(dueAt)) return '';
   return new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(new Date(dueAt)).slice(0, 2);
 }
 

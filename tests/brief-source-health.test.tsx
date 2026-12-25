@@ -336,6 +336,27 @@ describe('the masthead source line', () => {
     expect(html).not.toContain('Calendar');
   });
 
+  test('a source that read only a part says so, and does not say that it is up to date', () => {
+    const source = briefSourceHealth(rows(), { now: NOW }).sources.find((item) => item.kind === 'connector');
+    const detail = 'Part of the last GitHub sync had a problem. Some items can be missing.';
+    const html = (lastSyncedAt: number) =>
+      renderToStaticMarkup(
+        <BriefSourceLineView
+          health={{
+            sources: [{ ...source!, status: 'stale', detail, lastSyncedAt }],
+            attention: 0,
+            line: '',
+            checkedAt: NOW,
+          }}
+          now={NOW}
+        />,
+      );
+    expect(html(NOW - 10_000)).toContain(detail);
+    expect(html(NOW - 10_000)).not.toContain('just now');
+    expect(html(NOW - BRIEF_SOURCE_STALE_MS)).toContain(detail);
+    expect(html(NOW - BRIEF_SOURCE_STALE_MS - 1)).toContain('last updated 6 hours ago.');
+  });
+
   test('shows the empty line and the syncing state', () => {
     expect(
       renderToStaticMarkup(

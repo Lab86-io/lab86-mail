@@ -37,6 +37,7 @@ import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
 import type { JevAssessment } from '@/lib/jev/contract';
 import { senderNameDisagrees } from '@/lib/mail/sender-check';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import { emailNeedsIsolatedFrame, sanitizeEmailFrameHtml, sanitizeEmailHtml } from '@/lib/sanitize';
 import { emailFromHeader, formatDate, shortFrom } from '@/lib/shared/format';
 import type { Attachment } from '@/lib/shared/types';
@@ -788,7 +789,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
 
 // Flat interior: the summary is a section with a rule, not a box — the
 // surface already did the depth work.
-function SummaryCard({
+export function SummaryCard({
   data,
   loading,
   failed,
@@ -814,14 +815,7 @@ function SummaryCard({
           <div className="h-3 w-4/5 rounded shimmer" />
           <div className="h-3 w-2/3 rounded shimmer" />
         </div>
-      ) : failed && !data ? (
-        <div className="flex items-center gap-3 text-[12.5px] text-[var(--color-danger)]">
-          Albatross could not write a summary of this thread.
-          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
-            Try again
-          </Button>
-        </div>
-      ) : (
+      ) : data ? (
         <motion.div
           layout="size"
           initial={{ opacity: 0, y: -4 }}
@@ -833,7 +827,18 @@ function SummaryCard({
             {data}
           </MessageResponse>
         </motion.div>
-      )}
+      ) : null}
+      {failed && !loading ? (
+        // An older summary stays readable, and the failure stays visible with it.
+        <div className={cn('flex items-center gap-3 text-[12.5px]', data && 'mt-2', DANGER_TEXT)}>
+          {data
+            ? 'Albatross could not update this summary.'
+            : 'Albatross could not write a summary of this thread.'}
+          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
     </motion.section>
   );
 }

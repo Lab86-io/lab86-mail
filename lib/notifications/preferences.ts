@@ -38,8 +38,3 @@ export function initialNotificationForm(
   const form = { ...remote, timezone: deviceTimezone || remote.timezone };
   return { form, seed: notificationPreferenceInput(form) };
 }
-
-/** "America/New York" for "America/New_York". */
-export function timeZoneLabel(zone: string) {
-  return zone.replaceAll('_', ' ');
-}

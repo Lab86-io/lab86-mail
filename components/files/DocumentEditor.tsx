@@ -47,6 +47,7 @@ import {
   exportXlsxBlob,
   type SpreadsheetSession,
 } from '@/lib/documents/odoo-spreadsheet-engine';
+import { revisionLine } from '@/lib/documents/revision-line';
 import { newestDocumentAnswer } from '@/lib/documents/revision-order';
 import { cn } from '@/lib/utils';
 
@@ -1680,14 +1681,17 @@ function DocumentHistory({
           <article key={revision.revision} className="border-b border-[var(--color-border)] py-3">
             <div className="flex items-center justify-between gap-2 text-xs font-medium">
               <time dateTime={new Date(revision.createdAt).toISOString()}>
-                {new Date(revision.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                {new Date(revision.createdAt).toLocaleString([], {
+                  dateStyle: 'medium',
+                  timeStyle: 'medium',
+                })}
               </time>
               {revision.revision === currentRevision ? (
                 <span className="text-[var(--color-text-muted)]">Current</span>
               ) : null}
             </div>
             <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-              {revision.actor === 'user' ? 'You' : 'Albatross'}: {revision.reason}
+              {revisionLine(revision.actor, revision.reason)}
             </p>
             {revision.revision !== currentRevision ? (
               <Button

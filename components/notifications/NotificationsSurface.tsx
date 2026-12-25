@@ -195,7 +195,7 @@ export function NotificationsView({
 
   // Reading an update may remove it from an unread filter. Keep the selected
   // detail visible until the user goes back, without retaining stale contents.
-  const filters = notificationFilters({ attention: attentionItems, updates: projection.updates });
+  const filters = notificationFilters({ attention: [...attentionItems], updates: projection.updates });
   // A filter whose last item is gone must not leave an empty list with no way out.
   const activeFilter = filters.some((filter) => filter.value === view.filter) ? view.filter : 'all';
   const attention = filterNotificationItems([...attentionItems], activeFilter);

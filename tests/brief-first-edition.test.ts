@@ -222,10 +222,9 @@ describe('the deterministic first edition', () => {
     }
   });
 
-  test('Today names the first and the light edition', () => {
+  test('Today explains the first edition, and no other', () => {
     expect(briefEditionNotes(null)).toEqual([]);
     expect(briefEditionNotes({ first: true })[0]).toContain('Your first brief');
-    expect(briefEditionNotes({ light: true, kind: 'morning' })).toEqual(['A light weekend edition.']);
-    expect(briefEditionNotes({ light: true, kind: 'weekly' })).toEqual([]);
+    expect(briefEditionNotes({ first: false })).toEqual([]);
   });
 });

@@ -249,7 +249,7 @@ test('a click on Write follows the same rule and stays busy until the page knows
     page
       .root()
       .findAllByType('button')
-      .find((button) => button.props['aria-label'] === 'Write a new brief')!;
+      .find((button) => button.props['data-brief-write'])!;
   await act(async () => {
     writer().props.onClick();
     await flush();

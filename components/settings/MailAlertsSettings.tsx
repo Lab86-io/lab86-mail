@@ -142,7 +142,7 @@ export function MailAlertsSettings({
           <MailSettingsRow
             id="needs-you-push"
             label="Push me when something needs me"
-            description="One push for each thing, at most 4 an hour. Never one for each new mail."
+            description="At most 4 an hour, plus codes. Never one for each new mail."
             control={
               <Switch
                 id="needs-you-push"

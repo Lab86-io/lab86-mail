@@ -27,7 +27,8 @@ export function ContentSettings() {
     refetchInterval: 15_000,
   });
   const change = useMutation({
-    mutationFn: (body: unknown) => contentRequest('settings', body),
+    mutationFn: (body: { operation: 'preferences' | 'sync'; [key: string]: unknown }) =>
+      contentRequest('settings', body),
     onSuccess: () => client.invalidateQueries({ queryKey: ['content-settings'] }),
   });
   return (
@@ -93,7 +94,7 @@ export function ContentSettings() {
       </Button>
       {change.isSuccess ? (
         <p role="status" className="text-xs text-[var(--color-text-muted)]">
-          Saved.
+          {change.variables?.operation === 'sync' ? 'Albatross reads your connected tools now.' : 'Saved.'}
         </p>
       ) : null}
     </section>

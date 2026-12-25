@@ -1037,6 +1037,12 @@ export function Inbox() {
                     setTranslatedSearch(null, editable, 'typed');
                     searchInputRef.current?.focus();
                   }}
+                  onExact={() => {
+                    setQuery(nlSearchIntent);
+                    setSearchInput(nlSearchIntent);
+                    setSearchDraft(nlSearchIntent);
+                    setTranslatedSearch(null, nlSearchIntent, 'typed');
+                  }}
                 />
               ) : (
                 <EmptyState searching={!smartCategory && query !== DEFAULT_QUERY} />
@@ -1319,7 +1325,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
       )}
       style={active ? { boxShadow: 'inset 3px 0 var(--color-accent)' } : undefined}
     >
-      {priorityClass ? (
+      {/* One mark for each row: a row that needs the user has the dot of Needs you. */}
+      {priorityClass && !needsYou ? (
         <span
           role="img"
           aria-label={triage.priority === 1 ? 'High priority' : 'Medium priority'}
@@ -1375,14 +1382,25 @@ export const InboxThreadRow = memo(function InboxThreadRow({
         <div className="flex items-center gap-1.5">
           {/* The slot always renders so unread dots form a scannable column
               instead of trailing each name at a different x. Highlight voice
-              (accent-3): unread is a status pop, not an action. */}
-          <span
-            aria-hidden
-            className={cn(
-              'size-1.5 shrink-0 rounded-full',
-              item.unread ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
-            )}
-          />
+              (accent-3): unread is a status pop, not an action. Needs you takes
+              the slot when both are true; the bold words still say unread. */}
+          {needsYou ? (
+            <span
+              role="img"
+              aria-label={`Needs you: ${needsYou}`}
+              title={`Needs you: ${needsYou}`}
+              data-needs-you-mark
+              className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                item.unread ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
+              )}
+            />
+          )}
           {item.starred ? (
             <Flag
               role="img"
@@ -1400,17 +1418,6 @@ export const InboxThreadRow = memo(function InboxThreadRow({
           </span>
         </div>
         <span className="relative truncate pl-3 text-[12.5px] leading-tight">
-          {/* Needs you: one accent dot in the indent, under the unread dot. Two
-              statuses share the column; the row keeps its height. */}
-          {needsYou ? (
-            <span
-              role="img"
-              aria-label={`Needs you: ${needsYou}`}
-              title={`Needs you: ${needsYou}`}
-              data-needs-you-mark
-              className="absolute left-0 top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-[var(--color-accent)]"
-            />
-          ) : null}
           <span className={item.unread ? 'font-medium text-[var(--color-text)]' : 'text-[var(--color-text)]'}>
             {decodeMailText(item.subject) || '(no subject)'}
           </span>
@@ -1664,13 +1671,25 @@ function SearchErrorState({ message, onRetry }: { message: string; onRetry: () =
   );
 }
 
-function SearchEmptyState({ onClear, onEdit }: { onClear: () => void; onEdit: () => void }) {
+/** Albatross turned the words into a mail search and found nothing. Exported for tests. */
+export function SearchEmptyState({
+  onClear,
+  onEdit,
+  onExact,
+}: {
+  onClear: () => void;
+  onEdit: () => void;
+  onExact: () => void;
+}) {
   return (
     <Empty className="grid flex-1 place-items-center px-6 py-12 text-center">
       <EmptyTitle className="font-display italic">No mail matched your search</EmptyTitle>
       <div className="flex flex-wrap justify-center gap-2">
         <Button size="sm" variant="outline" onClick={onEdit}>
           Edit the search
+        </Button>
+        <Button size="sm" variant="outline" onClick={onExact}>
+          Search these exact words
         </Button>
         <Button size="sm" onClick={onClear}>
           Clear the search

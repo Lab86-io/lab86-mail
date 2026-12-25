@@ -3,7 +3,7 @@
  * the oldest trick in mail. The reader shows the real address in that case,
  * without a tap. Every other sender keeps its address one tap away.
  */
-const ADDRESS = /[a-z0-9._%+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)/i;
+const ADDRESS = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;
 // Only endings that a person reads as a web address. "Ph.D" and "Inc.co" stay names.
 const DOMAIN = /\b((?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co\.uk|bank|app|dev))\b/i;
 
@@ -17,14 +17,17 @@ function site(domain: string): string {
 
 export function senderNameDisagrees(
   name: string | null | undefined,
-  address: string | null | undefined,
+  sender: string | null | undefined,
 ): boolean {
   const shown = String(name || '').trim();
-  const real = String(address || '')
+  const real = String(sender || '')
     .trim()
     .toLowerCase();
   const realDomain = real.split('@')[1];
   if (!shown || !realDomain || shown.toLowerCase() === real) return false;
-  const claimed = shown.match(ADDRESS)?.[1] ?? shown.match(DOMAIN)?.[1];
+  // Two people can share one mail service, so a full address must match in full.
+  const address = shown.match(ADDRESS)?.[0];
+  if (address) return address.toLowerCase() !== real;
+  const claimed = shown.match(DOMAIN)?.[1];
   return Boolean(claimed) && site(claimed as string) !== site(realDomain);
 }

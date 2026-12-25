@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { callTool } from '@/lib/api-client';
 import type { BriefSourceHealth, BriefSourceHealthSummary } from '@/lib/brief/source-health';
+import { DANGER_TEXT, WARNING_TEXT } from '@/lib/problem-text';
 import { cn } from '@/lib/utils';
 
 /* The source line under the masthead (FEATURES item 18). A source that works
@@ -25,6 +26,16 @@ export function syncedAgo(at: number, now = Date.now()): string {
 
 function sourceName(source: BriefSourceHealth) {
   return source.kind === 'calendar' ? `Calendar (${source.label})` : source.label;
+}
+
+/** The limit of `lib/brief/source-health.ts`. That file reads the server, so the browser cannot import it. */
+const OLD_MS = 6 * 3600_000;
+
+/** Old data says since when. Fresh data that is not complete says what is wrong. */
+function behindLine(source: BriefSourceHealth, now: number) {
+  if (!source.lastSyncedAt) return `${sourceName(source)} is not ready yet.`;
+  if (source.status === 'stale' && source.detail && now - source.lastSyncedAt <= OLD_MS) return source.detail;
+  return `${sourceName(source)} last updated ${syncedAgo(source.lastSyncedAt, now)}.`;
 }
 
 export function BriefSourceLineView({
@@ -51,12 +62,7 @@ export function BriefSourceLineView({
   return (
     <div data-brief-source-line className={cn('flex flex-col gap-1 text-[12px]', className)}>
       {problems.map((source) => (
-        <p
-          key={source.id}
-          role="status"
-          data-brief-source-problem={source.status}
-          className="text-[var(--color-danger)]"
-        >
+        <p key={source.id} role="status" data-brief-source-problem={source.status} className={DANGER_TEXT}>
           {source.detail}
           {source.reconnectPath ? (
             <>
@@ -73,11 +79,9 @@ export function BriefSourceLineView({
           key={source.id}
           data-brief-source={source.id}
           data-brief-source-status={source.status}
-          className="text-[var(--color-warning)]"
+          className={WARNING_TEXT}
         >
-          {source.lastSyncedAt
-            ? `${sourceName(source)} last updated ${syncedAgo(source.lastSyncedAt, now)}.`
-            : `${sourceName(source)} is not ready yet.`}
+          {behindLine(source, now)}
         </p>
       ))}
     </div>
@@ -85,13 +89,10 @@ export function BriefSourceLineView({
 }
 
 /** One-line notes about the edition itself, shown with the source line. Exported for tests. */
-export function briefEditionNotes(report: { first?: boolean; light?: boolean; kind?: string } | null) {
-  if (!report) return [];
-  const notes: string[] = [];
-  if (report.first)
-    notes.push('Your first brief reads only the last two days of mail. The next one reads more.');
-  if (report.light && report.kind !== 'weekly') notes.push('A light weekend edition.');
-  return notes;
+export function briefEditionNotes(report: { first?: boolean } | null) {
+  return report?.first
+    ? ['Your first brief reads only the last two days of mail. The next one reads more.']
+    : [];
 }
 
 export function BriefSourceLine({
@@ -126,7 +127,7 @@ export function BriefSourceLine({
     <div className={cn('flex flex-col gap-1', className)}>
       {lead}
       {staleNote ? (
-        <p data-brief-stale-note className="text-[12px] font-medium text-[var(--color-warning)]">
+        <p data-brief-stale-note className={cn('text-[12px] font-medium', WARNING_TEXT)}>
           {staleNote}
         </p>
       ) : null}

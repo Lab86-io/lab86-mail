@@ -53,9 +53,11 @@ try {
     await page.locator('button[title="Inside the project.pdf"]').waitFor();
     await page.getByRole('button', { name: 'Back one folder' }).click();
     await page.locator('button[title="Project material"]').waitFor();
-    await page.getByRole('combobox', { name: 'File type' }).selectOption('images');
+    await page.locator('[data-files-view]').click();
+    await page.getByRole('menuitemradio', { name: 'Images' }).click();
     assert.equal(await page.locator('[data-file-list] > .group').count(), 1);
-    await page.getByRole('combobox', { name: 'File type' }).selectOption('all');
+    await page.locator('[data-files-view]').click();
+    await page.getByRole('menuitemradio', { name: 'All types' }).click();
     await page.getByRole('textbox', { name: 'Search files' }).filter({ visible: true }).fill('context');
     await page.locator('button[title="Matching research.pdf"]').waitFor();
     // A provider content match must survive even when its name does not match the query.
@@ -68,7 +70,8 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await open();
-  await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+  await page.locator('[data-files-view]').click();
+  await page.getByRole('menuitemradio', { name: 'Grid' }).click();
   await page.locator('button[title="Reference image.png"] svg').first().waitFor();
   await page.waitForFunction(() => !document.querySelector('img[src="/missing.png"]'));
   await page.screenshot({ path: join(artifacts, 'files-grid-phone.png') });

@@ -49,6 +49,7 @@ import { SignatureSettings } from '@/components/settings/SignatureSettings';
 import { StandingOrdersSection } from '@/components/settings/StandingOrdersSection';
 import { useFilesSurface, useSetFilesSurface } from '@/components/settings/surfaces';
 import { VoiceProfileSettings } from '@/components/settings/VoiceProfileSettings';
+import { WithoutNeedsYou } from '@/components/settings/WithoutNeedsYou';
 import { SHORTCUTS } from '@/components/shell/ShortcutsSheet';
 import { ThemePanel, useApplyThemeExtras } from '@/components/shell/ThemePanel';
 import {
@@ -689,21 +690,23 @@ function NotificationsSection() {
             />
           }
         />
-        <SettingsRow
-          label="Alerts in this browser"
-          hint={pushMessage}
-          control={
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={pushBusy}
-              onClick={() => void enablePush()}
-            >
-              {pushBusy ? 'Enabling…' : 'Enable'}
-            </Button>
-          }
-        />
+        <WithoutNeedsYou>
+          <SettingsRow
+            label="Alerts in this browser"
+            hint={pushMessage}
+            control={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={pushBusy}
+                onClick={() => void enablePush()}
+              >
+                {pushBusy ? 'Enabling…' : 'Enable'}
+              </Button>
+            }
+          />
+        </WithoutNeedsYou>
         <SettingsRow
           id="fallback-enabled"
           label="Email me if I do not answer the check-in"

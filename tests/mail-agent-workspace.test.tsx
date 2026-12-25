@@ -261,6 +261,21 @@ test('an active watch appears once and stops by work id even without a recurring
   expect(sent).toEqual([{ op: 'stopMonitoring', workId: 'abc' }]);
 });
 
+test('a watch whose last check failed says so in place of its end date', async () => {
+  const watch = { workId: 'abc', title: 'Compare quotes', until: Date.now() + 86400000, remaining: 3 };
+  const show = (status: string) =>
+    render(
+      { ...data, agents: [], items: [], recentWork: [{ ...watch, status }], monitors: [watch] },
+      undefined,
+      '',
+    );
+  await show('Needs retry');
+  expect(words(tree.root)).toContain('Needs retry');
+  expect(words(tree.root)).not.toContain('Until ');
+  await show('No changes');
+  expect(words(tree.root)).toContain('Until ');
+});
+
 test('Ask identifies the selected tracker even if another tracker has the same name', async () => {
   const before = useClientStore.getState();
   try {

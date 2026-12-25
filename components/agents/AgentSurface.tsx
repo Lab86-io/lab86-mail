@@ -408,6 +408,10 @@ export function Decision({
     </article>
   );
 }
+/** A watch that failed or has a result says so. A watch that works says when it ends. */
+function wantsUser(status?: string) {
+  return status === 'Needs retry' || status === 'Ready for you' ? status : undefined;
+}
 function group(row: AgentItem) {
   if (needsReview(row.status)) return 'Needs review';
   if (['queued', 'reading', 'executing', 'tracked'].includes(row.status)) return 'In progress';
@@ -622,7 +626,8 @@ export function AgentWorkspace({
             <div key={m.workId} className={styles.watch}>
               <button type="button" onClick={() => openAgentWork(m.workId)}>
                 <small>
-                  Until {new Date(m.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                  {wantsUser(all.recentWork?.find((w) => w.workId === m.workId)?.status) ??
+                    `Until ${new Date(m.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}
                 </small>
                 <span>{m.title}</span>
               </button>

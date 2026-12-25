@@ -222,7 +222,7 @@ export function VoiceProfileSettings() {
         </MailSettingsCard>
       )}
       <MailSettingsNote>
-        Albatross reads up to 50 of your recent sent emails for this, and keeps only this card.
+        Albatross reads up to 50 of your recent sent emails, at most once a week, and keeps only this card.
       </MailSettingsNote>
     </section>
   );

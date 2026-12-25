@@ -98,12 +98,16 @@ export function takeSyncBaseline(
   return { syncedAt, errorMarks };
 }
 
+/** True when an account reported an error after the request started. */
+export function syncFailed(states: readonly CalendarSyncStateView[], baseline: SyncBaseline): boolean {
+  return states.some(
+    (state) =>
+      state.status === 'error' && (Number(state.updatedAt) || 0) !== baseline.errorMarks[state.accountId],
+  );
+}
+
 export function syncSettled(states: readonly CalendarSyncStateView[], baseline: SyncBaseline): boolean {
-  for (const state of states) {
-    if (state.status !== 'error') continue;
-    const mark = baseline.errorMarks[state.accountId];
-    if (mark === undefined || (Number(state.updatedAt) || 0) !== mark) return true;
-  }
+  if (syncFailed(states, baseline)) return true;
   const oldest = oldestSyncedAt(states);
   if (oldest === null) return false;
   return baseline.syncedAt === null || oldest > baseline.syncedAt;
@@ -178,8 +182,8 @@ export function useCalendarResync({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CalendarSyncError | null>(null);
   const [responseSyncedAt, setResponseSyncedAt] = useState<number | null>(null);
-  // The baseline of a kick that hit the hold cap. A slow sync can still end
-  // well after the cap; the failure sentence then goes away (CAL-9).
+  // The baseline of a kick that hit the hold cap or ended in an error. A sync
+  // can still end well later; the failure sentence then goes away (CAL-9).
   const [timedOut, setTimedOut] = useState<SyncBaseline | null>(null);
 
   const statesRef = useRef(syncStates);
@@ -244,8 +248,14 @@ export function useCalendarResync({
   // Settle the kick from the live query.
   const settled = kick !== null && syncSettled(syncStates, kick.baseline);
   useEffect(() => {
-    if (settled) setKick(null);
-  }, [settled]);
+    if (!settled || !kick) return;
+    // A started request that ends in an account error is a failure, not a success.
+    if (syncFailed(statesRef.current, kick.baseline)) {
+      setTimedOut(kick.baseline);
+      setError({ kind: 'failed' });
+    }
+    setKick(null);
+  }, [settled, kick]);
 
   // Cap the hold.
   useEffect(() => {

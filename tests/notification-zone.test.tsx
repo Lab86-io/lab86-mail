@@ -9,11 +9,7 @@ import {
   saveMailPushSettings,
 } from '../components/settings/MailAlertsSettings';
 import type { MailPushSettings } from '../lib/notifications/mail-push';
-import {
-  initialNotificationForm,
-  type NotificationPreferences,
-  timeZoneLabel,
-} from '../lib/notifications/preferences';
+import { initialNotificationForm, type NotificationPreferences } from '../lib/notifications/preferences';
 
 /*
  * Settings, Notifications shows one time zone: the saved notification zone.
@@ -54,10 +50,6 @@ describe('the first load', () => {
 
   test('with no device zone, the default zone is saved so the page is still true', () => {
     expect(initialNotificationForm(DEFAULTS, '').seed?.timezone).toBe('UTC');
-  });
-
-  test('zones read with spaces', () => {
-    expect(timeZoneLabel('America/New_York')).toBe('America/New York');
   });
 });
 

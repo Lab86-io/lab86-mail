@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { contentRequest } from '@/components/settings/ContentSettings';
 import { Button } from '@/components/ui/button';
 import type { PreparedDraft } from '@/lib/content/contract';
+import { DANGER_TEXT } from '@/lib/problem-text';
+import { cn } from '@/lib/utils';
 
 export interface PreparationView {
   _id: string;
@@ -216,6 +218,19 @@ export function PreparedWorkCard({
     </article>
   );
 }
+/** The server text is for a log. A person needs the fact and a way on. */
+export function PreparedWorkProblem({ saving, onRetry }: { saving: boolean; onRetry: () => void }) {
+  return (
+    <div role="alert" className={cn('mb-3 flex flex-wrap items-center gap-3 text-sm', DANGER_TEXT)}>
+      {saving ? 'Albatross could not save that change. Try it again.' : 'Prepared work did not load.'}
+      {saving ? null : (
+        <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
 export function PreparedWork({ compact = false }: { compact?: boolean } = {}) {
   const client = useQueryClient();
   const state = useQuery({
@@ -227,6 +242,8 @@ export function PreparedWork({ compact = false }: { compact?: boolean } = {}) {
     mutationFn: (body: unknown) => contentRequest('brief', body),
     // The section shows its own error line.
     meta: { errorToast: false },
+    // A draft that changed in another window comes back with its new version.
+    onError: () => client.invalidateQueries({ queryKey: ['brief-preparations'] }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ['brief-preparations'] });
       await client.invalidateQueries({ queryKey: ['albatross'] });
@@ -236,9 +253,7 @@ export function PreparedWork({ compact = false }: { compact?: boolean } = {}) {
   const content = (
     <>
       {state.error || change.error ? (
-        <p role="alert" className="mb-3 text-sm text-[var(--color-danger)]">
-          {(state.error || change.error)?.message}
-        </p>
+        <PreparedWorkProblem saving={Boolean(change.error)} onRetry={() => void state.refetch()} />
       ) : null}
       {(state.data?.items || []).map((item: PreparationView) => (
         <PreparedWorkCard
