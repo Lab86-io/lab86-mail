@@ -109,11 +109,13 @@ nonisolated enum CompanionBird {
         static let glanceHold: Double = 1.1
         /// It lifts its bill by this turn. The head never mirrors.
         static let glanceTurn: Double = 11
-        /// Two beats of the wings, then a glide. `flyDown` and `flyHold` are
-        /// heights of the wings, where 1 is fully raised.
+        /// Two beats of the wings, then a glide. A wing has a height: 1 is
+        /// raised, 0 is down. It turns by `flySweep` on the way down and gets
+        /// smaller by `flyFold`, so it never goes thin.
         static let fly: Double = 2.4
-        static let flyDown: CGFloat = -0.55
-        static let flyHold: CGFloat = 0.62
+        static let flySweep: Double = 85
+        static let flyFold: CGFloat = 0.4
+        static let flyHold: CGFloat = 0.8
         static let flyRise: CGFloat = 2.4
         static let flyTurn: Double = 5
         static let land: Double = 0.62
