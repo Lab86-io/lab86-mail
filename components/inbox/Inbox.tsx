@@ -516,7 +516,7 @@ export function Inbox() {
     smartCategory || query === DEFAULT_QUERY
       ? `mail-list:${account}:${smartCategory || 'inbox'}:${accountFilter.join(',')}`
       : null;
-  const listToDisk = smartCategory === 'codes' ? undefined : mailRowsForDisk;
+  const listToDisk = smartCategory === 'codes' ? undefined : mailRowsForDisk<ThreadRow>;
   // Rows that stand in for another list are not this list's last content.
   const ownRows = isPlaceholderData && !liveItems ? undefined : loadedRows;
   const listRows = useLastSeen(listKey, ownRows, listToDisk) ?? loadedRows;
