@@ -190,7 +190,7 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
           onCompose={() => {}}
           onSettings={() => {
             opened.push(`settings:${document.querySelector('[role="menu"]') ? 'menu open' : 'menu closed'}`);
-            setOpen('Category settings');
+            setOpen('Labels');
           }}
           onList={(id) => {
             opened.push(`${id}:${document.querySelector('[role="menu"]') ? 'menu open' : 'menu closed'}`);
@@ -223,10 +223,10 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
       expect(menu.className).toContain('max-h-(--radix-dropdown-menu-content-available-height)');
       expect(menu.className).toContain('overflow-y-auto');
       expect(menu.className).not.toMatch(/max-h-\[\d+vh\]/);
-      expect(menu.textContent).toContain('Category settings');
+      expect(menu.textContent).toContain('Labels');
     });
 
-    for (const label of ['Scheduled', 'Snoozed', 'Sender cleanup', 'Category settings']) {
+    for (const label of ['Scheduled', 'Snoozed', 'Sender cleanup', 'Labels']) {
       test(`${label} opens after the menu closes, and the page takes clicks after the dialog closes`, async () => {
         const opened: string[] = [];
         await mount(<MailNavHarness opened={opened} />);

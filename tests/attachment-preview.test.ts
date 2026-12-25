@@ -32,8 +32,8 @@ describe('attachment preview classification', () => {
       previewHref: '/preview',
     });
     expect(item.previewKind).toBe('calendar');
-    expect(item.meta).toContain('Calendar');
-    expect(item.meta).toContain('2.0 KB');
+    expect(item.previewLabel).toContain('Calendar');
+    expect(item.meta).toBe('2.0 KB');
     expect(canEmbedAttachmentPreview(item.previewKind)).toBe(true);
     expect(canEmbedAttachmentPreview('office')).toBe(false);
   });

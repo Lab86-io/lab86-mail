@@ -25,8 +25,9 @@ describe('one mail surface', () => {
   test('the date carries no interaction, so hover actions may cover it', () => {
     // The date renders as a plain span; a button here would swallow the
     // hover action strip that overlays this slot.
-    expect(inbox).toMatch(/<span[^>]*tabular-nums[^>]*>\s*\{formatDate\(date\)\}/);
-    expect(inbox).toContain('Mailbox this thread arrived in');
+    expect(inbox).toMatch(
+      /<span[^>]*tabular-nums[^>]*>\s*\{dated \? inboxRowTime\(date\) : formatDate\(date\)\}/,
+    );
   });
 });
 
