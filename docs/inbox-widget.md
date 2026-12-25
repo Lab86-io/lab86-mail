@@ -34,7 +34,7 @@ The person chooses the content in Edit Widget: Needs reply (the default), Main, 
 The widget extension reads the server itself, so the app can stay closed.
 
 1. The timeline reads `GET /api/mobile/widget/inbox` each 25 minutes, and each 75 minutes between midnight and 06:00. This is about 45 reads each day. iOS allows about 40 to 70.
-2. A mail push that wakes the app also asks for a new timeline, at most once in 4 minutes.
+2. A mail push that wakes the app also asks for a new timeline, at most once in 4 minutes. A push for a sign-in code or for the calendar does not.
 3. One timeline has an entry for each time that the words change: the end of an Undo, a due time, and midnight.
 4. After a failed read, the last rows stay and the next try is in 12 minutes. When the last good read is more than an hour old, the next try is in 40 minutes, so a long fault does not use the reloads of the day.
 5. Rows older than two hours say "as of" and the time or the day. After three days, the widget says "No connection" and shows no rows.
@@ -50,7 +50,7 @@ The other two ways were not good enough alone:
 - The token can do four things: read the rows, close one reply item, archive one conversation, and undo one of the two. It cannot read a message body, send, or delete.
 - The token is in the shared Keychain (`AfterFirstUnlockThisDeviceOnly`). It is never in the App Group files, a URL, or a log. The Keychain group is the App Group, so no new entitlement is necessary.
 - The token ends after 30 days. The app renews it after 3 days of use. A phone has one token.
-- When the server refuses a token, the widget removes only that token. A token that the app renewed during the read stays.
+- When the server refuses a token, the widget removes only that token, and the rows on the phone. A token that the app renewed during the read stays.
 - Sign-out removes the token and each file with mail, and ends the token on the server. This is also true when the session ends outside Settings. A different person on the same phone starts with an empty widget.
 - A one-time code never shows. The server leaves out code mail, and then each row whose sender, title, or detail looks like a code: digits, and letter codes such as "G7K2Q9". The phone has the same guard for old files. The guard is wide on purpose, so it can hide an ordinary row.
 - When iOS hides widget content on the Lock Screen, each size says "Unlock to see what needs you." and the Lock Screen line shows no count.

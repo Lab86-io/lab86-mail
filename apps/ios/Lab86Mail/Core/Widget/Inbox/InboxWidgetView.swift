@@ -115,8 +115,10 @@ struct InboxWidgetView: View {
     // MARK: - Lock Screen
 
     private var inline: some View {
-        Text(isHidden ? "Albatross" : board.lockLine)
-            .widgetURL(board.scope.link)
+        Group {
+            if isHidden { Text("Albatross").unredacted() } else { Text(board.lockLine) }
+        }
+        .widgetURL(board.scope.link)
     }
 
     private var circular: some View {
@@ -129,7 +131,7 @@ struct InboxWidgetView: View {
             } else {
                 VStack(spacing: -3) {
                     Text(board.countText).font(type.name(23, relativeTo: .title2)).minimumScaleFactor(0.6).widgetAccentable()
-                    Text(board.countNoun).font(type.strong(11, relativeTo: .caption2))
+                    Text(board.countNoun).font(type.strong(11, relativeTo: .caption2)).lineLimit(1).minimumScaleFactor(0.6)
                 }
                 .padding(6)
             }
@@ -253,6 +255,8 @@ private struct WidgetHeading: View {
             if let ask = InboxWidgetSnapshot.askLink {
                 Link(destination: ask) { Text("Ask Albatross").font(type.strong(13)).foregroundStyle(ink.accent).padding(.vertical, 6) }
                     .padding(.vertical, -6)
+                    // A long account name gets shorter first.
+                    .layoutPriority(1)
             }
         }
         .lineLimit(1)

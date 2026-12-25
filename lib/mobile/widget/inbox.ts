@@ -134,7 +134,7 @@ function threadRow(item: any, at: number): ThreadRow {
 }
 
 const CODE_WORDS =
-  /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b/gi;
+  /\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor|otp|pass\s?code|pin)\b/gi;
 const CODE_NOUN = /\bcodes?\b/gi;
 const DIGITS = /(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)/;
 // "Enter 482910 to confirm your identity" has no word for a code.
@@ -142,9 +142,13 @@ const CODE_ASK =
   /\b(?:confirm|verify|validate)\s+(?:that\s+)?(?:your\s+(?:identity|account|e-?mail|address|device|phone|number)|you\b|it['’]?s\s+you|this\s+is\s+you)/gi;
 const TYPED_CODE = /\b(?:enter|type|use)\s+(?:\d{4,8}|\d{3}[-\s]\d{3})\b/i;
 const ONLY_DIGITS = /^\W*(?:\d{4,8}|\d{3}[-\s]\d{3})\W*$/m;
-// "G7K2Q9" or "KTX-RWM". Capitals only, so ordinary words do not match.
+// "G7K2Q9", "KTX-RWM", or "G-482913". Capitals only, so ordinary words do not match.
 const LETTER_CODE =
-  /\b(?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b/;
+  /\b(?:[A-Z]{1,3}-\d{4,8}|(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b/;
+
+// "Booking confirmation for 14 March 2026" has a year, and not a code.
+const YEAR =
+  /\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?|(?:in|for|since|of|by|the)\s+)(?:19|20)\d{2}\b/gi;
 
 /** True when `shape` is within some words of a match of `words`. */
 function isNear(text: string, words: RegExp, shape: RegExp): boolean {
@@ -160,7 +164,7 @@ function isNear(text: string, words: RegExp, shape: RegExp): boolean {
  * saved rows (OneTimeCodeText in WidgetInboxModel.swift).
  */
 export function mayShowOneTimeCode(text: { title: string; detail?: string; from?: string }): boolean {
-  const visible = `${text.from || ''}\n${text.title}\n${text.detail || ''}`;
+  const visible = `${text.from || ''}\n${text.title}\n${text.detail || ''}`.replace(YEAR, ' ');
   if (DIGITS.test(visible) && visible.match(CODE_WORDS)) return true;
   if (TYPED_CODE.test(visible) || ONLY_DIGITS.test(visible)) return true;
   if (isNear(visible, CODE_NOUN, DIGITS) || isNear(visible, CODE_ASK, DIGITS)) return true;
@@ -361,6 +365,13 @@ export async function loadWidgetInbox(
   const mail = read.mail.filter(visible);
   const byKey = new Map(mail.map((row) => [mailSourceKey(row.accountId, row.threadId), row]));
 
+  // A sign-in mail can also become an item in Needs you.
+  const codes = new Set(
+    read.mail
+      .filter((row) => row.categories.includes('codes'))
+      .map((row) => mailSourceKey(row.accountId, row.threadId)),
+  );
+
   // An item can stay for a moment after its account was disconnected.
   const connected = new Set(context.accounts.map((account) => account.id));
   const ledgerItems = (snapshot?.items ?? []).filter(
@@ -368,7 +379,8 @@ export async function loadWidgetInbox(
       item.source === 'mail' &&
       item.kind === 'reply' &&
       connected.has(item.accountId || '') &&
-      Boolean(item.threadId),
+      Boolean(item.threadId) &&
+      !codes.has(mailSourceKey(item.accountId as string, item.threadId as string)),
   );
   const inScope = (item: ObligationView) =>
     scope.kind === 'account'

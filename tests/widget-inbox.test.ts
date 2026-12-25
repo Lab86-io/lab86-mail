@@ -3,7 +3,12 @@ import { createWidgetActionPost } from '../app/api/mobile/widget/inbox/action/ro
 import { createWidgetInboxDelete, createWidgetInboxGet } from '../app/api/mobile/widget/inbox/route';
 import { createWidgetSessionHandlers } from '../app/api/mobile/widget/session/route';
 import { AuthRequiredError } from '../lib/auth/current-user';
-import { madeByWidget, runWidgetAction, type WidgetActionDependencies } from '../lib/mobile/widget/actions';
+import {
+  madeByWidget,
+  runWidgetAction,
+  type WidgetActionDependencies,
+  widgetActionDefaults,
+} from '../lib/mobile/widget/actions';
 import {
   loadWidgetInbox,
   mayShowOneTimeCode,
@@ -313,6 +318,8 @@ describe('one-time codes never show', () => {
       'Enter this login code: G7K2Q9',
       'Here is your code KTX-RWM',
       'Enter 482910 to confirm your identity',
+      'G-482913 is your verification code',
+      'MFA 482913',
       '482 910 to verify it’s you',
       '482910',
     ])
@@ -321,6 +328,8 @@ describe('one-time codes never show', () => {
       'Order 48291 has shipped',
       'Confirm order 48213 for Friday',
       'Use the 2026 plan',
+      'Booking confirmation for 14 March 2026',
+      'Access to the garden in 2027',
       'Can you confirm the 2026 plan?',
       'Security review notes',
       'Code review for the garden plan (#4821)',
@@ -346,6 +355,8 @@ describe('one-time codes never show', () => {
         items: [
           item('typed', { kind: 'code', code: { value: '482913' } }),
           item('asked', { title: 'Send the login code 482913' }),
+          // The words say nothing, but the mail itself is a sign-in mail.
+          item('quiet', { threadId: 'filed', title: 'Finish the step from this morning' }),
         ],
       })),
       category: byCategory(
@@ -438,6 +449,8 @@ describe('widget actions', () => {
       null,
     ])
       expect(madeByWidget(row)).toBe(false);
+    // A text that cannot be an operation id is refused with no read.
+    expect(await widgetActionDefaults.isWidgetArchive('user-1', 'not an id')).toBe(false);
   });
 
   test('it cannot recall a sent reply, close other work, or do an unknown action', async () => {

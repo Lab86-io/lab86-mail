@@ -119,6 +119,7 @@ struct WidgetInboxPage: Codable, Equatable, Sendable {
 enum OneTimeCodeText {
     static func hasCode(_ parts: String?...) -> Bool {
         let text = parts.compactMap(\.self).joined(separator: "\n")
+            .replacingOccurrences(of: year, with: " ", options: [.regularExpression, .caseInsensitive])
         let hasWords = text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil
         if hasWords, text.range(of: digits, options: .regularExpression) != nil { return true }
         if text.range(of: typed, options: [.regularExpression, .caseInsensitive]) != nil { return true }
@@ -139,7 +140,7 @@ enum OneTimeCodeText {
     }
 
     private static let words =
-        #"\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|two[-\s]?factor|otp|pass\s?code|pin)\b"#
+        #"\b(?:one[-\s]?time|verification|security|confirmation|authentication|access|log[-\s]?in|sign[-\s]?in|2fa|mfa|two[-\s]?factor|otp|pass\s?code|pin)\b"#
     private static let noun = #"\bcodes?\b"#
     private static let digits = #"(?<![\d$€£#.,/-])(?:\d{4,8}|\d{3}[-\s]\d{3})(?![\d/]|[.,]\d)"#
     /// "Enter 482910 to confirm your identity" has no word for a code.
@@ -147,9 +148,12 @@ enum OneTimeCodeText {
         #"\b(?:confirm|verify|validate)\s+(?:that\s+)?(?:your\s+(?:identity|account|e-?mail|address|device|phone|number)|you\b|it['’]?s\s+you|this\s+is\s+you)"#
     private static let typed = #"\b(?:enter|type|use)\s+(?:\d{4,8}|\d{3}[-\s]\d{3})\b"#
     private static let onlyDigits = #"^\W*(?:\d{4,8}|\d{3}[-\s]\d{3})\W*$"#
-    /// "G7K2Q9" or "KTX-RWM". Capitals only, so ordinary words do not match.
+    /// "Booking confirmation for 14 March 2026" has a year, and not a code.
+    private static let year =
+        #"\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?|(?:in|for|since|of|by|the)\s+)(?:19|20)\d{2}\b"#
+    /// "G7K2Q9", "KTX-RWM", or "G-482913". Capitals only, so ordinary words do not match.
     private static let letters =
-        #"\b(?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b"#
+        #"\b(?:[A-Z]{1,3}-\d{4,8}|(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,8}|(?=[A-Z0-9-]{7,9}\b)[A-Z0-9]{3,4}-[A-Z0-9]{3,4})\b"#
 }
 
 /// A button press on the widget. The row leaves at once; this keeps what to
@@ -175,6 +179,8 @@ struct WidgetInboxClose: Codable, Equatable, Sendable {
     let scope: String
     var state: State = .sending
     var undoUntil: Date
+    /// When the server answered. A press can wait hours for a connection.
+    var answeredAt: Date?
     var undoOperationID: String?
     var wantsUndo = false
 
@@ -186,7 +192,9 @@ struct WidgetInboxClose: Codable, Equatable, Sendable {
     }
 
     func isLive(at now: Date) -> Bool {
-        now.timeIntervalSince(startedAt) < (state == .sending ? Self.retryTime : Self.settleTime)
+        state == .sending
+            ? now.timeIntervalSince(startedAt) < Self.retryTime
+            : now.timeIntervalSince(answeredAt ?? startedAt) < Self.settleTime
     }
 
     /// A new message in the same conversation is a new reason to show it.

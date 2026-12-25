@@ -151,13 +151,13 @@ struct InboxWidgetBoardTests {
         ]
         #expect(boards(page(rows))[0].items.map(\.row.threadId) == ["order"])
         for text in ["Your code is 482913", "Login code: G7K2Q9", "KTX-RWM is your confirmation code", "Use 4821 as your passcode",
-                     "Enter 482910 to confirm your identity", "482 910 to verify it's you", "482910"] {
+                     "G-482913 is your verification code", "MFA 482913", "Enter 482910 to confirm your identity", "482 910 to verify it's you", "482910"] {
             #expect(OneTimeCodeText.hasCode("Harbor Bank", text, nil), "\(text)")
         }
         // Some senders put the code in the name.
         #expect(OneTimeCodeText.hasCode("Harbor code 482913", "Sign in", nil))
         for text in ["Invoice 2041 is ready", "Review the code for the kitchen page", "Gate #4821 opens at 9",
-                     "Confirm order 48213 for Friday", "Use the 2026 plan"] {
+                     "Confirm order 48213 for Friday", "Use the 2026 plan", "Booking confirmation for 14 March 2026"] {
             #expect(!OneTimeCodeText.hasCode("Owen Marsh", text, nil), "\(text)")
         }
     }
@@ -380,7 +380,12 @@ struct InboxWidgetServiceTests {
         let later = await bench.service.plan(for: .needsReply)
         #expect(later.boards[0].status == .clear)
         #expect(bench.server.log.suffix(2) == ["POST action archive", "GET inbox"])
-        #expect(bench.files.closes(at: start).first?.undoOperationID == "op-1")
+        #expect(bench.files.closes(at: bench.clock.now).first?.undoOperationID == "op-1")
+        // The mail index follows some minutes later. Until then the row stays away.
+        bench.clock.move(5 * minute)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].status == .clear)
+        bench.clock.move(6 * minute)
+        #expect(bench.files.closes(at: bench.clock.now).isEmpty)
     }
 
     @Test
@@ -404,6 +409,8 @@ struct InboxWidgetServiceTests {
         let bench = Bench()
         try bench.serve([letter("a")])
         _ = await bench.service.plan(for: .needsReply)
+        let row = InboxWidgetSnapshot.Row(accountID: "work", threadID: "a", sender: "Owen Marsh", subject: "Plans", date: start)
+        try InboxWidgetSnapshot(rows: [row], fetchedAt: start, hidden: nil).write(to: bench.snapshot)
         bench.server.answer("GET inbox", 401)
         #expect(await bench.service.plan(for: .needsReply).boards[0].status == .signIn)
         #expect(bench.keychain.read() == nil)
@@ -434,6 +441,25 @@ struct InboxWidgetServiceTests {
     }
 
     @Test
+    func mailThatWasArchivedBeforeHasNoUndo() async throws {
+        let bench = Bench()
+        try bench.serve([letter("a", group: .new, action: .archive), letter("b")])
+        _ = await bench.service.plan(for: .needsReply)
+        bench.server.answer("POST action archive", 200)
+        await bench.service.close("work:a", in: .needsReply)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].items.map(\.row.threadId) == ["b"])
+    }
+
+    @Test
+    func editWidgetListsTheAccountsBeforeTheFirstRead() async throws {
+        let bench = Bench()
+        try bench.serve([])
+        #expect(await bench.service.choices().accounts.map(\.name) == ["Studio", "Home"])
+        _ = await bench.service.choices()
+        #expect(bench.server.log == ["GET inbox"])
+    }
+
+    @Test
     func aSlowServerDoesNotHoldThePress() async throws {
         let bench = Bench(patience: .milliseconds(20))
         try bench.serve([letter("a")])
@@ -455,6 +481,10 @@ struct InboxWidgetServiceTests {
         let bench = Bench(signedIn: false)
         #expect(await bench.service.plan(for: .needsReply).boards[0].status == .signIn)
         let row = InboxWidgetSnapshot.Row(accountID: "work", threadID: "a", sender: "Owen Marsh", subject: "Plans", date: start)
+        try InboxWidgetSnapshot(rows: [row], fetchedAt: start, hidden: nil).write(to: bench.snapshot)
+        // No unread row in the app does not mean that nothing needs a reply.
+        try InboxWidgetSnapshot(rows: [], fetchedAt: start, hidden: nil).write(to: bench.snapshot)
+        #expect(await bench.service.plan(for: .needsReply).boards[0].status == .signIn)
         try InboxWidgetSnapshot(rows: [row], fetchedAt: start, hidden: nil).write(to: bench.snapshot)
         // The snapshot reads its age from the clock of the service.
         let board = await bench.service.plan(for: .needsReply).boards[0]
@@ -551,6 +581,21 @@ struct WidgetSignInTests {
     }
 
     @Test
+    func theNextPersonDoesNotWaitForTheLastRequest() async {
+        let keychain = FakeKeychain()
+        let server = FakeServer()
+        server.answer("DELETE inbox", 200)
+        let send = server.send
+        let signIn = WidgetSignIn(credentials: keychain, files: makeFiles()) { WidgetInboxClient(credential: $0, send: send) }
+        let first = signIn.keep(owner: "owner-1", baseURL: base, deviceID: "phone-001", now: start) { _, _ in answer() }
+        let second = signIn.keep(owner: "owner-2", baseURL: base, deviceID: "phone-001", now: start) { _, _ in answer("token-2") }
+        await first?.value
+        await second?.value
+        #expect(keychain.read()?.ownerID == "owner-2")
+        #expect(server.log == ["DELETE inbox"])
+    }
+
+    @Test
     func aDifferentPersonDoesNotSeeTheOldMail() async {
         let keychain = FakeKeychain(credential(owner: "owner-1"))
         let files = makeFiles()
@@ -566,9 +611,13 @@ struct WidgetSignInTests {
     @Test
     func aPushReloadsTheWidgetAtMostOnceInFourMinutes() {
         let first = Date.now.addingTimeInterval(1_000_000)
-        #expect(InboxWidgetBridge.mailArrived(at: first))
-        #expect(!InboxWidgetBridge.mailArrived(at: first.addingTimeInterval(60)))
-        #expect(InboxWidgetBridge.mailArrived(at: first.addingTimeInterval(241)))
+        let mail = RemoteWakePayload(category: "LAB86_MAIL")
+        // A sign-in code or a calendar change leaves the turn for the next mail.
+        #expect(!InboxWidgetBridge.woke(by: RemoteWakePayload(category: "LAB86_MAIL", codeAvailable: true), at: first))
+        #expect(!InboxWidgetBridge.woke(by: RemoteWakePayload(route: "/calendar"), at: first))
+        #expect(InboxWidgetBridge.woke(by: mail, at: first))
+        #expect(!InboxWidgetBridge.woke(by: mail, at: first.addingTimeInterval(60)))
+        #expect(InboxWidgetBridge.woke(by: mail, at: first.addingTimeInterval(241)))
     }
 
     @Test

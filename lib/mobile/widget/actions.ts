@@ -64,6 +64,8 @@ export const widgetActionDefaults: WidgetActionDependencies = {
     });
   },
   isWidgetArchive: async (userId, operationId) =>
+    // Convex answers a text that is not an id with an error, and not with nothing.
+    /^[a-z0-9]{16,64}$/.test(operationId) &&
     madeByWidget(await convexQuery(api.operations.get, { userId, operationId })),
 };
 

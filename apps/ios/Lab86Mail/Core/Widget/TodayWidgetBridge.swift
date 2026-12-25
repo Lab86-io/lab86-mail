@@ -95,10 +95,13 @@ enum InboxWidgetBridge {
     }
 
     /// A push woke the app, also when no screen is open. The widget reads the
-    /// server itself, so it needs only the signal. True when it was sent.
+    /// server itself, so it needs only the signal. True when it was sent. A
+    /// push for a sign-in code or for another part of the app does not count.
     @discardableResult
-    static func mailArrived(at now: Date = .now) -> Bool {
-        guard now.timeIntervalSince(lastPushReload) >= pushInterval else { return false }
+    static func woke(by payload: RemoteWakePayload, at now: Date = .now) -> Bool {
+        let plan = RemoteRefreshPlan.make(payload)
+        guard !payload.codeAvailable, plan.isUnspecific || plan.domains.contains(.mail),
+              now.timeIntervalSince(lastPushReload) >= pushInterval else { return false }
         lastPushReload = now
         reload()
         return true

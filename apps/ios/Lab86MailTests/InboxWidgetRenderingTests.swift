@@ -171,15 +171,15 @@ final class InboxWidgetRenderingTests: XCTestCase {
 
     func testTheAddStepShowsTheRealWidget() async throws {
         let theme = try makeTheme()
-        try await draw("inbox-widget-add-home", wall: nil) { AddInboxWidgetSteps(place: .home).environment(theme) }
-        try await draw("inbox-widget-add-lock", wall: nil) { AddInboxWidgetSteps(place: .lock).environment(theme) }
-        try await draw("inbox-widget-add-dark", scheme: .dark, wall: nil) { AddInboxWidgetSteps(place: .home).environment(theme) }
+        try await draw("inbox-widget-add-home", wall: nil) { AddInboxWidgetSteps(theme: theme, place: .home) }
+        try await draw("inbox-widget-add-lock", wall: nil) { AddInboxWidgetSteps(theme: theme, place: .lock) }
+        try await draw("inbox-widget-add-dark", scheme: .dark, wall: nil) { AddInboxWidgetSteps(theme: theme, place: .home) }
         let key = "inboxWidgetStepClosed"
         let saved = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.removeObject(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
         try await draw("inbox-widget-add-invitation", wall: nil) {
-            List { AddInboxWidgetView() }.environment(theme)
+            List { AddInboxWidgetView(theme: theme) }
         }
     }
 

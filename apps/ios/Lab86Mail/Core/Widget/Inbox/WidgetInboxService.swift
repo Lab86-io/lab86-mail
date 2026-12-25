@@ -70,8 +70,10 @@ actor WidgetInboxService {
             if let current = credentials.read(), current.token != credential.token {
                 return mayRenew ? await plan(for: scope, mayRenew: false) : offline(scope)
             }
+            // The rows of the app belong to the same sign-in, so they go too.
             credentials.remove()
             files.removeMail()
+            InboxWidgetSnapshot.remove(at: appSnapshot)
             return withoutToken(scope, at: now())
         } catch {
             return offline(scope)
@@ -91,6 +93,12 @@ actor WidgetInboxService {
         return Plan(boards: boards(page, scope, at: at), reloadAt: retry)
     }
 
+    /// The accounts and Areas for Edit Widget. A new widget can have no read yet.
+    func choices() async -> WidgetInboxFiles.Choices {
+        if files.choices.accounts.isEmpty { _ = await plan(for: .needsReply) }
+        return files.choices
+    }
+
     /// The last rows, with no network. The gallery and the first draw use it.
     func snapshot(for scope: WidgetInboxScope) -> WidgetInboxBoard? {
         guard credentials.read() != nil, let page = files.page(for: scope) else { return nil }
@@ -101,7 +109,8 @@ actor WidgetInboxService {
     /// or the first minutes after an update). They have no buttons.
     private func withoutToken(_ scope: WidgetInboxScope, at date: Date) -> Plan {
         let later = date.addingTimeInterval(60 * 60)
-        if let snapshot = InboxWidgetSnapshot.read(from: appSnapshot, at: date), let page = snapshot.page(for: scope) {
+        // The app knows only its unread rows. No rows there does not mean that nothing needs a reply.
+        if let snapshot = InboxWidgetSnapshot.read(from: appSnapshot, at: date), let page = snapshot.page(for: scope), !page.rows.isEmpty {
             return Plan(boards: boards(page, scope, at: date), reloadAt: min(later, snapshot.expiresAt))
         }
         return Plan(boards: [.message(.signIn, scope: scope, names: files.choices, palette: files.palette, date: date)], reloadAt: later)
@@ -177,12 +186,19 @@ actor WidgetInboxService {
                     let at = now()
                     change(close) {
                         $0.state = .sent
+                        $0.answeredAt = at
                         $0.undoOperationID = result.operationID
-                        // The server counts its ten seconds from the change, not from the press.
-                        if at.timeIntervalSince($0.startedAt) < 3 { $0.undoUntil = at.addingTimeInterval(WidgetInboxClose.undoWindow) }
+                        if $0.row.action == .archive, result.operationID == nil {
+                            // It was archived before, so there is nothing to undo.
+                            $0.undoUntil = $0.startedAt
+                        } else if at.timeIntervalSince($0.startedAt) < 3 {
+                            // The server counts its ten seconds from the change, not from the press.
+                            $0.undoUntil = at.addingTimeInterval(result.undoFor ?? WidgetInboxClose.undoWindow)
+                        }
                     }
                 } catch .refused {
-                    change(close) { $0.state = .refused }
+                    let at = now()
+                    change(close) { $0.state = .refused; $0.answeredAt = at }
                 } catch {
                     return
                 }
