@@ -1393,7 +1393,7 @@ function AreaInbox({
                       senderEmail={emailFromHeader(row.fromAddress) || ''}
                       providerPhotoUrl={null}
                       showAccount={mailboxCount > 1}
-                      activeCategory={null}
+                      dated
                       selected={selectedKeys.includes(key)}
                       active={selectedThreadId === row.providerThreadId && threadAccount === row.accountId}
                       selecting={selectedVisibleKeys.length > 0}

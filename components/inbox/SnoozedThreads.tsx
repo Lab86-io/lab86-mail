@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useConvexAuth, useQuery_experimental as useConvexQuery } from 'convex/react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { api } from '@/convex/_generated/api';
 import { callTool } from '@/lib/api-client';
 import { type SnoozedThreadRow, snoozeReturnLabel, unsnoozeSnoozedThread } from '@/lib/mail/snoozed';
@@ -34,11 +34,8 @@ export function SnoozedThreads({
   });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent aria-describedby={undefined} className="max-h-[80vh] overflow-y-auto sm:max-w-lg">
         <DialogTitle>Snoozed</DialogTitle>
-        <DialogDescription>
-          Mail that comes back to the inbox later. Unsnooze a thread to bring it back now.
-        </DialogDescription>
         <SnoozedThreadsList
           loading={snoozed.status !== 'success' && snoozed.status !== 'error'}
           error={snoozed.status === 'error'}
@@ -88,7 +85,7 @@ export function SnoozedThreadsList({
           <>
             <p className="truncate text-[13px] font-medium">{row.subject}</p>
             <p className="truncate text-[11.5px] text-[var(--color-text-muted)]">
-              {row.accountEmail ? `${sender} · ${row.accountEmail}` : sender}
+              {row.accountEmail ? `${sender} to ${row.accountEmail}` : sender}
             </p>
             {snippet ? (
               <p className="truncate text-[11.5px] text-[var(--color-text-faint)]">{snippet}</p>

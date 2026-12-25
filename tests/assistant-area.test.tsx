@@ -150,7 +150,9 @@ describe('a chat with no message', () => {
     let view!: ReactTestRenderer;
     await act(async () => {
       view = create(
-        <AssistantEmptyBelow show suggestions={GENERAL} onStart={(row) => started.push(row.id)} />,
+        <QueryClientProvider client={new QueryClient()}>
+          <AssistantEmptyBelow show suggestions={GENERAL} onStart={(row) => started.push(row.id)} />
+        </QueryClientProvider>,
       );
     });
     const rows = view.root.findAllByType('button');

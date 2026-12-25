@@ -151,7 +151,24 @@ test('a failed scoped read offers a way back instead of a false empty state', as
 test('a scoped result restores reviews missing from the global page', async () => {
   await render({ ...data, more: true, items: [] }, { status: 'success', data });
   expect(words(tree.root)).toContain('Offer');
-  expect(words(tree.root)).toContain('1 to review');
+  expect(words(tree.root)).not.toContain('No decisions waiting');
+});
+
+test('a decision row says each fact once', async () => {
+  await render();
+  // The Review tab and the selected agent already say these.
+  expect(words(tree.root)).not.toContain('Needs review');
+  expect(words(tree.root)).not.toContain('to review');
+  const card = tree.root.findAll((node) => node.type === 'button' && words(node).includes('Offer'))[0];
+  expect(words(card)).not.toContain(agent.name);
+});
+
+test('setup keeps the consent sentence and shows no invented row', async () => {
+  await render({ ...data, agents: [], items: [] });
+  const text = words(tree.root);
+  expect(text).toContain('An outside service reads the matching mail.');
+  expect(text).toContain('Nothing goes out until you approve it.');
+  expect(text).not.toContain('Example row');
 });
 
 test('the agent desk scrolls inside the shell’s fixed-height block', async () => {
@@ -238,7 +255,7 @@ test('an active watch appears once and stops by work id even without a recurring
     '',
   );
   expect(words(tree.root).match(/Compare quotes/g)).toHaveLength(1);
-  expect(words(tree.root)).toContain('3 left');
+  expect(words(tree.root)).toContain('Until ');
   expect(tree.root.findAllByType('form')).toHaveLength(0);
   await click('Stop watching');
   expect(sent).toEqual([{ op: 'stopMonitoring', workId: 'abc' }]);

@@ -198,7 +198,7 @@ describe('the surfaces carry it', () => {
     expect(thread).toContain('ProofOffer');
     const offer = readFileSync('components/thread/ProofOffer.tsx', 'utf8');
     // It asks; it never asserts, and it is always dismissible.
-    expect(offer).toContain('Does this settle something you are carrying?');
+    expect(offer).toContain('Is this the proof for');
     expect(offer).toContain('Not related');
   });
 

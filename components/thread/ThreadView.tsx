@@ -38,6 +38,7 @@ import { useLastSeen } from '@/hooks/use-last-seen';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
 import type { JevAssessment } from '@/lib/jev/contract';
+import { senderNameDisagrees } from '@/lib/mail/sender-check';
 import { emailNeedsIsolatedFrame, sanitizeEmailFrameHtml, sanitizeEmailHtml } from '@/lib/sanitize';
 import { emailFromHeader, formatDate, shortFrom } from '@/lib/shared/format';
 import type { Attachment } from '@/lib/shared/types';
@@ -51,7 +52,7 @@ import {
   canEmbedAttachmentPreview,
 } from './attachment-preview';
 import { InlineComposer } from './InlineComposer';
-import { JevMailDetails } from './JevMailDetails';
+import { MailReasonDialog, useMailReason } from './JevMailDetails';
 import { blockSenderWithUndo, UnsubscribeDialog } from './UnsubscribeDialog';
 import { useAllowSend } from './use-allow-send';
 
@@ -138,7 +139,6 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
         messages: any[];
         summary?: string | null;
         summaryAt?: number | null;
-        summaryModel?: string | null;
         jev?: JevAssessment | null;
       }>('get_thread', {
         account,
@@ -333,6 +333,8 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   const cachedSummary = data?.summary || '';
   const cachedSummaryFresh = Boolean(data?.summaryAt && Date.now() - data.summaryAt < 6 * 60 * 60_000);
   const [summaryEnabled, setSummaryEnabled] = useState(false);
+  const [reasonOpen, setReasonOpen] = useState(false);
+  const showReason = useMailReason(data?.jev);
   const canSummarizeThread = messages.length > 1;
   useEffect(() => {
     setSummaryEnabled(false);
@@ -462,14 +464,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   if (!threadId) {
     return (
       <div className="grid h-full place-items-center text-center text-[12px] text-[var(--color-text-muted)]">
-        <div className="flex flex-col items-center gap-2">
-          <div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--color-bg-subtle)]">
-            <Mail className="h-5 w-5 text-[var(--color-text-faint)]" />
-          </div>
-          <p className="max-w-[280px]">
-            Select a thread to read. <kbd>j</kbd>/<kbd>k</kbd> to navigate.
-          </p>
-        </div>
+        <p>Select a thread to read.</p>
       </div>
     );
   }
@@ -479,7 +474,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
       fallbackThreadError instanceof Error
         ? fallbackThreadError.message
         : liveThread.status === 'error'
-          ? 'Live mail stopped responding.'
+          ? 'Albatross could not read this thread.'
           : 'The thread did not finish loading.';
     return (
       <div className="grid h-full place-items-center px-6 text-center">
@@ -600,6 +595,11 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
                 >
                   Always push this sender
                 </DropdownMenuItem>
+                {showReason ? (
+                  <DropdownMenuItem className="text-[12.5px]" onSelectAfterClose={() => setReasonOpen(true)}>
+                    Why this mail is here
+                  </DropdownMenuItem>
+                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -608,6 +608,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
             open={unsubscribeOpen}
             onOpenChange={setUnsubscribeOpen}
           />
+          <MailReasonDialog assessment={data.jev} open={reasonOpen} onOpenChange={setReasonOpen} />
           <div className={SEGMENT_GROUP}>
             <IconBtn
               title={threadFullscreen ? 'Exit full screen' : 'Full screen'}
@@ -642,19 +643,6 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
               providerThreadId as `threadId`); use the canonical thread id from
               the store so chips match the cards' sourceThreadId, not ''. */}
           <LinkedTaskChips threadId={threadId || ''} />
-          <JevMailDetails assessment={data.jev} />
-          {/* A single message shows its sender and time in the header right
-              below; repeating them here says nothing twice. */}
-          {messages.length > 1 ? (
-            <div className="mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11.5px] text-[var(--color-text-muted)]">
-              <span className="shrink-0">{messages.length} messages</span>
-              <span className="shrink-0">·</span>
-              <span className="truncate">{shortFrom(lastMessage?.from)}</span>
-              <span className="shrink-0">·</span>
-              <span className="shrink-0">{formatDate(lastMessage?.date)}</span>
-            </div>
-          ) : null}
-
           {/* Most proof that a real-life thing happened arrives by email. The
               offer sits directly under the thread that might be it. */}
           <ProofOffer
@@ -666,13 +654,8 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
           {canSummarizeThread ? (
             <SummaryCard
               data={summary.data?.summary || cachedSummary}
-              model={
-                summary.data?.model ||
-                (data && 'summaryModel' in data ? data.summaryModel : null) ||
-                (cachedSummary ? 'cached' : '')
-              }
               loading={!cachedSummary && summaryEnabled && summary.isLoading}
-              error={summary.error ? (summary.error as Error).message : null}
+              failed={summary.isError}
               onRetry={() => {
                 setSummaryEnabled(true);
                 summary.refetch();
@@ -816,50 +799,37 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
 function SummaryCard({
   data,
   loading,
-  model,
-  error,
+  failed,
   onRetry,
 }: {
   data: string;
   loading: boolean;
-  model: string;
-  error: string | null;
+  failed: boolean;
   onRetry: () => void;
 }) {
+  if (!loading && !failed && !data) return null;
   return (
     <motion.section
+      aria-label="Summary"
       layout
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
-      className="relative mt-4 border-b border-[var(--color-border)]/70 pb-3"
+      className="relative border-b border-[var(--color-border)]/70 pb-3"
     >
-      <header className="mb-1.5 flex items-center justify-between">
-        <span className="font-display text-[11.5px] italic text-[var(--color-text-muted)]">Summary</span>
-        <div className="flex items-center gap-2">
-          <span
-            className="text-[10px] text-[var(--color-text-faint)]"
-            title="Model that generated this summary"
-          >
-            {model || 'Model'}
-          </span>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="text-[10px] text-[var(--color-text-faint)] underline-offset-2 hover:text-[var(--color-text)] hover:underline"
-          >
-            retry
-          </button>
-        </div>
-      </header>
       {loading ? (
         <div className="space-y-1.5">
           <div className="h-3 w-3/4 rounded shimmer" />
           <div className="h-3 w-4/5 rounded shimmer" />
           <div className="h-3 w-2/3 rounded shimmer" />
         </div>
-      ) : error ? (
-        <div className="text-[12px] text-[var(--color-danger)]">Couldn't summarize: {error}</div>
-      ) : data ? (
+      ) : failed && !data ? (
+        <div className="flex items-center gap-3 text-[12.5px] text-[var(--color-danger)]">
+          Albatross could not write a summary of this thread.
+          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : (
         <motion.div
           layout="size"
           initial={{ opacity: 0, y: -4 }}
@@ -871,8 +841,6 @@ function SummaryCard({
             {data}
           </MessageResponse>
         </motion.div>
-      ) : (
-        <div className="text-[12px] text-[var(--color-text-muted)]">No summary yet.</div>
       )}
     </motion.section>
   );
@@ -911,6 +879,11 @@ function MessageCard({
                 {sender.name}
               </span>
             </ContactButton>
+            {senderNameDisagrees(sender.name, sender.email) ? (
+              <span data-real-address className="shrink-0 text-[11.5px] font-medium text-[var(--color-text)]">
+                {sender.email}
+              </span>
+            ) : null}
             {/* "to" is the mail convention; an arrow reads as a forward. */}
             <span className="shrink-0 text-[11.5px] italic text-[var(--color-text-faint)]">to</span>
             <ContactButton contact={recipient} onShowEmails={onShowContactEmails}>
@@ -1280,7 +1253,7 @@ function Attachments({
             <>
               <DialogHeader className="border-b border-[var(--color-border)] px-4 py-3 pr-11">
                 <DialogTitle className="truncate text-[14px]">{preview.filename}</DialogTitle>
-                <DialogDescription className="text-[11px]">{preview.meta || preview.mime}</DialogDescription>
+                <DialogDescription className="text-[11px]">{preview.meta || preview.previewLabel}</DialogDescription>
               </DialogHeader>
               <div className="min-h-0 bg-[var(--color-bg)] px-4 pb-4 pt-1">
                 <AttachmentPreview item={preview} />

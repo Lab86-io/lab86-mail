@@ -22,18 +22,17 @@ describe('mail proof offer', () => {
   test('renders the exact matched proof as a tentative question', () => {
     const html = renderToStaticMarkup(createElement(ProofOfferMatchSummary, { match: candidate }));
 
-    expect(html).toContain('Does this settle something you are carrying?');
+    expect(html).toContain('Is this the proof for');
     expect(html).toContain('The application confirmation arrived');
     expect(html).toContain('Renew passport');
+    expect(html).not.toContain('did not check');
   });
 
   test('an unchecked candidate renders as an unverified suggestion, never a claim', () => {
     const html = renderToStaticMarkup(
       createElement(ProofOfferMatchSummary, { match: { ...candidate, gate: 'unchecked' } }),
     );
-    expect(html).toContain('Unverified match');
-    expect(html).toContain('shares words with');
-    expect(html).not.toContain('Albatross matched it to');
+    expect(html).toContain('Albatross did not check it.');
   });
 
   test('asks the server for candidates with the thread identity for class filtering', async () => {
