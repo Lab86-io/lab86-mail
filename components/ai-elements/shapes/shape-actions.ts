@@ -8,6 +8,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { showPageBesideChat } from '@/components/shell/page-beside';
 import type { ShapeAction } from '@/lib/ai/tool-shapes';
 import { callTool } from '@/lib/api-client';
 import {
@@ -32,7 +33,11 @@ export function buildShapeActionDeps(qc: Pick<QueryClient, 'invalidateQueries'>)
   return {
     callTool: (name, args) => callTool(name, args),
     store: {
-      setPrimaryView: (view) => state().setPrimaryView(view),
+      // An item opens beside the chat, so the page half shows before the page changes.
+      setPrimaryView: (view) => {
+        showPageBesideChat();
+        state().setPrimaryView(view);
+      },
       setSelectedThread: (id) => state().setSelectedThread(id),
       setThreadAccount: (account) => state().setThreadAccount(account),
       setPendingReplyBody: (body) => state().setPendingReplyBody(body),
@@ -53,6 +58,7 @@ export function buildShapeActionDeps(qc: Pick<QueryClient, 'invalidateQueries'>)
         '',
         target,
       );
+      showPageBesideChat();
       state().setPrimaryView('files');
       window.dispatchEvent(new Event('lab86-mail:files-navigate'));
     },

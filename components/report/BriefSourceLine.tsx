@@ -4,16 +4,16 @@ import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { callTool } from '@/lib/api-client';
 import type { BriefSourceHealth, BriefSourceHealthSummary } from '@/lib/brief/source-health';
+import { DANGER_TEXT, WARNING_TEXT } from '@/lib/problem-text';
 import { cn } from '@/lib/utils';
 
-/* The source line under the masthead (FEATURES item 18). It names every
- * source behind the edition with its last sync, and it puts a source that
- * needs the user first, with the way to reconnect. A broken source must not
- * read as a quiet day. */
+/* The source line under the masthead (FEATURES item 18). A source that works
+ * says nothing. A source that needs the user comes first, with the way to
+ * reconnect, and a source that is behind says since when. A broken source must
+ * not read as a quiet day. */
 
 /** "just now", "4 min ago", "3 hours ago", "2 days ago". Exported for tests. */
-export function syncedAgo(at: number | null, now = Date.now()): string {
-  if (!at) return 'not synced yet';
+export function syncedAgo(at: number, now = Date.now()): string {
   const diff = Math.max(0, now - at);
   if (diff < 60_000) return 'just now';
   const minutes = Math.round(diff / 60_000);
@@ -26,6 +26,26 @@ export function syncedAgo(at: number | null, now = Date.now()): string {
 
 function sourceName(source: BriefSourceHealth) {
   return source.kind === 'calendar' ? `Calendar (${source.label})` : source.label;
+}
+
+/** The limit of `lib/brief/source-health.ts`. That file reads the server, so the browser cannot import it. */
+const OLD_MS = 6 * 3600_000;
+
+/** Old data says since when. Fresh data that is not complete says what is wrong. */
+function behindLine(source: BriefSourceHealth, now: number) {
+  if (!source.lastSyncedAt) return `${sourceName(source)} is not ready yet.`;
+  if (source.status === 'stale' && source.detail && now - source.lastSyncedAt <= OLD_MS) return source.detail;
+  return `${sourceName(source)} last updated ${syncedAgo(source.lastSyncedAt, now)}.`;
+}
+
+const PROBLEM: ReadonlySet<string> = new Set(['reconnect', 'error']);
+const BEHIND: ReadonlySet<string> = new Set(['stale', 'syncing']);
+
+function hasSourceLine(health: BriefSourceHealthSummary) {
+  return (
+    !health.sources.length ||
+    health.sources.some((source) => PROBLEM.has(source.status) || BEHIND.has(source.status))
+  );
 }
 
 export function BriefSourceLineView({
@@ -44,19 +64,13 @@ export function BriefSourceLineView({
       </p>
     );
   }
-  const problems = health.sources.filter(
-    (source) => source.status === 'reconnect' || source.status === 'error',
-  );
-  const others = health.sources.filter((source) => !problems.includes(source));
+  if (!hasSourceLine(health)) return null;
+  const problems = health.sources.filter((source) => PROBLEM.has(source.status));
+  const behind = health.sources.filter((source) => BEHIND.has(source.status));
   return (
     <div data-brief-source-line className={cn('flex flex-col gap-1 text-[12px]', className)}>
       {problems.map((source) => (
-        <p
-          key={source.id}
-          role="status"
-          data-brief-source-problem={source.status}
-          className="text-[var(--color-danger)]"
-        >
+        <p key={source.id} role="status" data-brief-source-problem={source.status} className={DANGER_TEXT}>
           {source.detail}
           {source.reconnectPath ? (
             <>
@@ -68,45 +82,25 @@ export function BriefSourceLineView({
           ) : null}
         </p>
       ))}
-      {others.length ? (
-        <p className="text-[var(--color-text-muted)]">
-          <span className="text-[var(--color-text-faint)]">Sources: </span>
-          {others.map((source, index) => (
-            <span key={source.id} data-brief-source={source.id} data-brief-source-status={source.status}>
-              {index ? <span className="text-[var(--color-text-faint)]"> · </span> : null}
-              <span className={source.inEdition ? 'text-[var(--color-text)]' : undefined}>
-                {sourceName(source)}
-              </span>{' '}
-              <span
-                className={
-                  source.status === 'stale' || source.status === 'syncing'
-                    ? 'text-[var(--color-warning)]'
-                    : 'text-[var(--color-text-faint)]'
-                }
-              >
-                {source.status === 'syncing' && !source.lastSyncedAt
-                  ? 'still syncing'
-                  : `synced ${syncedAgo(source.lastSyncedAt, now)}`}
-              </span>
-            </span>
-          ))}
+      {behind.map((source) => (
+        <p
+          key={source.id}
+          data-brief-source={source.id}
+          data-brief-source-status={source.status}
+          className={WARNING_TEXT}
+        >
+          {behindLine(source, now)}
         </p>
-      ) : null}
+      ))}
     </div>
   );
 }
 
 /** One-line notes about the edition itself, shown with the source line. Exported for tests. */
-export function briefEditionNotes(report: { first?: boolean; light?: boolean; kind?: string } | null) {
-  if (!report) return [];
-  const notes: string[] = [];
-  if (report.first)
-    notes.push(
-      'Your first brief, from the last two days of mail and the week ahead. It fills in as your mailbox finishes syncing.',
-    );
-  if (report.light && report.kind !== 'weekly')
-    notes.push('A light weekend edition: replies owed, today, and your calendar.');
-  return notes;
+export function briefEditionNotes(report: { first?: boolean } | null) {
+  return report?.first
+    ? ['Your first brief reads only the last two days of mail. The next one reads more.']
+    : [];
 }
 
 export function BriefSourceLine({
@@ -136,12 +130,16 @@ export function BriefSourceLine({
     staleTime: 60_000,
     refetchInterval: 120_000,
   });
-  if (!health.data && !notes.length && !staleNote && !lead) return null;
+  // A healthy brief has no line, and no empty space for one.
+  const line =
+    health.data && hasSourceLine(health.data) ? <BriefSourceLineView health={health.data} /> : null;
+  const unknown = health.isError && !health.data;
+  if (!line && !unknown && !notes.length && !staleNote && !lead) return null;
   return (
     <div className={cn('flex flex-col gap-1', className)}>
       {lead}
       {staleNote ? (
-        <p data-brief-stale-note className="text-[12px] font-medium text-[var(--color-warning)]">
+        <p data-brief-stale-note className={cn('text-[12px] font-medium', WARNING_TEXT)}>
           {staleNote}
         </p>
       ) : null}
@@ -150,7 +148,19 @@ export function BriefSourceLine({
           {note}
         </p>
       ))}
-      {health.data ? <BriefSourceLineView health={health.data} /> : null}
+      {line}
+      {unknown ? (
+        <p role="status" data-brief-source-unknown className={cn('text-[12px]', WARNING_TEXT)}>
+          Albatross could not check your accounts.{' '}
+          <button
+            type="button"
+            onClick={() => void health.refetch()}
+            className="font-medium underline underline-offset-2"
+          >
+            Try again
+          </button>
+        </p>
+      ) : null}
     </div>
   );
 }

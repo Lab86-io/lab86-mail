@@ -1,12 +1,16 @@
 'use client';
 
-import { Check, CircleAlert, Loader2 } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { type CalendarSyncError, syncStatusLine } from '@/lib/calendar/sync-copy';
+import { type CalendarSyncError, calendarProblemLine } from '@/lib/calendar/sync-copy';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import { cn } from '@/lib/utils';
 
-/** Quiet inline status; the same control can request a fresh sync. */
+/**
+ * A healthy calendar needs no status: the control only offers a refresh. A
+ * problem says so in words: a failure, a limit, or a calendar that stopped.
+ */
 export function SyncStatus({
   lastSyncedAt,
   syncing,
@@ -25,21 +29,28 @@ export function SyncStatus({
   className?: string;
 }) {
   const active = syncing || busy;
-  const line =
-    !active && !error && lastSyncedAt === null
-      ? 'Waiting for the first calendar sync'
-      : syncStatusLine({ lastSyncedAt, nowMs, syncing: active, error });
-  const label = active ? line : `${line} · Sync now`;
-  const Icon = active ? Loader2 : error ? CircleAlert : Check;
+  const problem = active ? null : calendarProblemLine({ lastSyncedAt, nowMs, error });
+  const label = active ? 'Reading your calendars' : (problem ?? 'Check for new events');
+  const Icon = active ? Loader2 : RefreshCw;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size={problem ? 'sm' : 'icon-sm'}
           data-sync-status
-          data-state={active ? 'syncing' : error?.kind === 'failed' ? 'failed' : error ? 'limited' : 'idle'}
+          data-state={
+            active
+              ? 'syncing'
+              : !problem
+                ? 'idle'
+                : error?.kind === 'failed'
+                  ? 'failed'
+                  : error
+                    ? 'limited'
+                    : 'stopped'
+          }
           onClick={() => {
             if (!active) onResync();
           }}
@@ -47,15 +58,16 @@ export function SyncStatus({
           aria-label={label}
           title={label}
           className={cn(
-            error
-              ? 'text-[var(--color-danger)]'
-              : lastSyncedAt
-                ? 'text-[var(--color-accent)]'
-                : 'text-[var(--color-text-faint)]',
+            problem ? 'text-[12px]' : 'text-[var(--color-text-muted)]',
+            problem && DANGER_TEXT,
             className,
           )}
         >
-          <Icon aria-hidden className={cn('size-4', active && 'animate-spin motion-reduce:animate-none')} />
+          {problem ? (
+            <span>{problem}</span>
+          ) : (
+            <Icon aria-hidden className={cn('size-4', active && 'animate-spin motion-reduce:animate-none')} />
+          )}
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>

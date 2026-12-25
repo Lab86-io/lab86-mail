@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { callTool } from '@/lib/api-client';
 import { loadScheduledSends, type ScheduledSendRow } from '@/lib/shell/scheduled-sends';
 
@@ -41,9 +41,8 @@ export function ScheduledSends({
   });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent aria-describedby={undefined} className="max-h-[80vh] overflow-y-auto sm:max-w-lg">
         <DialogTitle>Scheduled</DialogTitle>
-        <DialogDescription>Mail that waits to send. Cancel a send to stop it.</DialogDescription>
         <ScheduledSendsList
           loading={scheduled.isLoading}
           error={scheduled.isError}
@@ -101,7 +100,7 @@ export function ScheduledSendsList({
         <p className="text-[13px] text-[var(--color-text-muted)]">Nothing is scheduled.</p>
       )}
       {failedAccounts.length ? (
-        <p className="text-[12px] text-[var(--color-text-muted)]">
+        <p className="text-[12px] text-[var(--color-danger)]">
           Could not read scheduled sends for {failedAccounts.join(', ')}.
         </p>
       ) : null}

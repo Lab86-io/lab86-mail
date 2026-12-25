@@ -1,6 +1,9 @@
 /** Actual AppShell + AIBar; all transport is deterministic and synthetic. */
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
+import ThreadsPreview from '../../app/dev/threads-preview/page';
+import WelcomePage from '../../app/welcome/page';
 import { CalendarProvider } from '../../components/calendar/engine/calendar-context';
 import { CalendarHeader } from '../../components/calendar/engine/calendar-header';
 import { NativeFilesWorkspace } from '../../components/files/NativeFilesWorkspace';
@@ -11,6 +14,7 @@ import { ThemeProvider } from '../../components/shell/ThemeProvider';
 import { useClientStore } from '../../lib/client-state';
 import { AlbatrossStylesPreview } from './albatross-styles-preview';
 import {
+  previewCapabilities,
   previewFiles,
   previewNarrative,
   previewQueryResults,
@@ -19,9 +23,12 @@ import {
   previewWorkspace,
 } from './app-preview-data';
 import { chatStyleDocuments, chatStyleMessages } from './chat-style-data';
+import { CompanionPreview } from './companion-preview';
 import { previewBriefResponseEvents } from './preview-brief-response';
+import { actOnPreviewItem, previewDraft, previewLive } from './preview-live';
 
 (globalThis as any).__appPreviewQueryResults = previewQueryResults;
+(globalThis as any).__appPreviewLive = previewLive;
 
 const calls: string[] = (window as any).workspacePreview?.calls ?? [];
 const requests: Array<{ path: string; body: unknown }> = (window as any).workspacePreview?.requests ?? [];
@@ -38,9 +45,12 @@ const account = {
 const items = Array.from({ length: 40 }, (_, index) => ({
   _id: `thread-${index}`,
   account: 'fixture',
-  from: index % 2 ? 'Alex Morgan' : 'Studio North',
-  subject: index % 2 ? 'Coffee tomorrow?' : 'A clearer place to work',
-  snippet: 'Notes, decisions, and the next useful step.',
+  from: index === 1 ? 'Maya Chen' : index % 2 ? 'Alex Morgan' : 'Studio North',
+  subject: index === 1 ? 'Photography dates' : index % 2 ? 'Coffee tomorrow?' : 'A clearer place to work',
+  snippet:
+    index === 1
+      ? 'Could you look at the photography dates before our planning conversation?'
+      : 'Notes, decisions, and the next useful step.',
   unread: index < 4,
   date: Date.now() - index * 3_600_000,
   messageCount: 1,
@@ -51,8 +61,13 @@ const items = Array.from({ length: 40 }, (_, index) => ({
   manualAgent: (window as any).workspacePreview?.manualAgent ?? false,
   state: () => useClientStore.getState(),
   emitAgent: (event: unknown) => agentStream?.enqueue(encodeEvent(event)),
+  failAgent: (message: string) => {
+    agentStream?.error(new Error(message));
+    agentStream = null;
+  },
   finishAgent: () => {
-    agentStream?.enqueue(encodeEvent({ type: 'text-end', id: 'synthetic-text' }));
+    if ((window as any).workspacePreview.manualAgent !== 'silent')
+      agentStream?.enqueue(encodeEvent({ type: 'text-end', id: 'synthetic-text' }));
     agentStream?.enqueue(encodeEvent({ type: 'finish', finishReason: 'stop' }));
     agentStream?.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
     agentStream?.close();
@@ -73,7 +88,9 @@ globalThis.fetch = (async (input, init) => {
       new ReadableStream<Uint8Array>({
         start(controller) {
           agentStream = controller;
-          controller.enqueue(encodeEvent({ type: 'start', messageId: 'synthetic-assistant' }));
+          controller.enqueue(encodeEvent({ type: 'start', messageId: `synthetic-${requests.length}` }));
+          // 'silent': the script that drives the preview sends every event itself.
+          if ((window as any).workspacePreview.manualAgent === 'silent') return;
           controller.enqueue(encodeEvent({ type: 'text-start', id: 'synthetic-text' }));
           controller.enqueue(
             encodeEvent({
@@ -123,11 +140,12 @@ globalThis.fetch = (async (input, init) => {
         subject: row.subject,
         messages: [
           {
-            id: 'message-1',
-            from: [{ name: row.from, email: 'maya@example.test' }],
-            to: [{ email: account.email }],
+            _id: 'message-1',
+            from: `${row.from} <maya@example.test>`,
+            to: account.email,
             subject: row.subject,
-            body: '<p>Hi Alex,</p><p>The revised studio schedule is ready. Could you look at the photography dates before our planning conversation?</p><p>Thanks,<br>Maya</p><p><small>Fictional message for local review.</small></p>',
+            htmlBody:
+              '<p>Hi Alex,</p><p>The revised studio schedule is ready. Could you look at the photography dates before our planning conversation?</p><p>Thanks,<br>Maya</p><p><small>Fictional message for local review.</small></p>',
             date: row.date,
             unread: false,
           },
@@ -146,10 +164,21 @@ globalThis.fetch = (async (input, init) => {
     return Response.json({ ok: true, result: { items } });
   if (url.pathname === '/api/tools/list_smart_labels')
     return Response.json({ ok: true, result: { custom: [] } });
+  if (url.pathname === '/api/content') return Response.json({ ok: true, preparations: [], items: [] });
+  if (url.pathname === '/api/capabilities')
+    return Response.json({ ok: true, capabilities: previewCapabilities() });
+  const itemPath = url.pathname.match(/^\/api\/obligations\/([^/]+)(\/\w+)?$/);
+  if (itemPath) {
+    if (itemPath[2] === '/draft') return Response.json(previewDraft);
+    const result = itemPath[2]
+      ? undefined
+      : actOnPreviewItem(decodeURIComponent(itemPath[1]), JSON.parse(String(init?.body || '{}')));
+    if (result) return Response.json(result);
+  }
   if (url.pathname === '/api/nylas/status') return Response.json({ accounts: [account] });
   if (url.pathname === '/api/chats') {
     if (url.searchParams.get('id') === 'style-chat')
-      return Response.json({ ok: true, session: { messages: chatStyleMessages } });
+      return Response.json({ ok: true, session: { _id: 'style-chat', messages: chatStyleMessages } });
     if (init?.method === 'POST')
       requests.push({ path: url.pathname, body: JSON.parse(String(init.body || '{}')) });
     return Response.json({ sessions: [] });
@@ -267,6 +296,12 @@ previewRoot.render(
         <NativeFilesWorkspace clerkEnabled={false} />
       ) : new URLSearchParams(location.search).get('review') === 'styles' ? (
         <AlbatrossStylesPreview />
+      ) : new URLSearchParams(location.search).get('review') === 'companion' ? (
+        <CompanionPreview />
+      ) : new URLSearchParams(location.search).get('review') === 'welcome' ? (
+        <WelcomePage />
+      ) : new URLSearchParams(location.search).get('review') === 'thread' ? (
+        <ThreadsPreview />
       ) : new URLSearchParams(location.search).get('review') === 'frames' ? (
         <FrameGallery />
       ) : new URLSearchParams(location.search).get('review') === 'controls' ? (

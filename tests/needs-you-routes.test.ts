@@ -6,7 +6,12 @@ import { createObligationActionPost } from '../app/api/obligations/[id]/route';
 import { obligationServiceDefaults } from '../app/api/obligations/shared';
 import { AuthRequiredError } from '../lib/auth/current-user';
 import { briefThreadCorrectionId } from '../lib/brief/steering';
-import { needsYouFlagFor, type ObligationView } from '../lib/obligations/contract';
+import {
+  NEWER_MAIL,
+  NEWER_MAIL_TO_CLOSE,
+  needsYouFlagFor,
+  type ObligationView,
+} from '../lib/obligations/contract';
 import type { ObligationRecord, ObligationServiceDependencies } from '../lib/obligations/service';
 import { RateLimitError } from '../lib/rate-limit';
 
@@ -191,6 +196,26 @@ describe('POST /api/obligations/[id]: actions', () => {
     expect(json.obligation.closeReason).toBe('user_done_no_reply');
   });
 
+  test('Done, Later, and Not mine close nothing when a newer mail came', async () => {
+    for (const action of [
+      { action: 'done' },
+      { action: 'later', until: NOW + 3_600_000 },
+      { action: 'not_mine' },
+    ]) {
+      const { deps, calls } = harness();
+      const old = await call(createObligationActionPost(deps), { ...action, messageId: 'm0' });
+      expect([old.status, old.json.error]).toEqual([409, NEWER_MAIL_TO_CLOSE]);
+      expect(calls.act).toBeUndefined();
+      expect((await call(createObligationActionPost(deps), { ...action, messageId: 'm1' })).status).toBe(200);
+      expect(calls.act).toHaveLength(1);
+      // The ledger gets the name too: a mail can come after the first check.
+      expect(calls.act[0].messageId).toBe('m1');
+      const late = harness({ act: { ok: false, error: 'newer_mail' } });
+      const refused = await call(createObligationActionPost(late.deps), { ...action, messageId: 'm1' });
+      expect([refused.status, refused.json.error]).toEqual([409, NEWER_MAIL_TO_CLOSE]);
+    }
+  });
+
   test('later passes the wake time; a refused time is 400', async () => {
     const { deps, calls } = harness();
     await call(createObligationActionPost(deps), { action: 'later', until: NOW + 3_600_000 });
@@ -284,7 +309,7 @@ describe('POST /api/obligations/[id]/draft', () => {
     expect(status).toBe(200);
     expect(json.draft.body).toBe('Confirmed for November 3.');
     expect(calls.generateDraft[0].target).toEqual({ accountId: 'acct', threadId: 'thread', messageId: 'm1' });
-    expect(calls.saveDraft[0]).toMatchObject({ userId: 'u1', id: 'ob1' });
+    expect(calls.saveDraft[0]).toMatchObject({ userId: 'u1', id: 'ob1', messageId: 'm1' });
   });
 
   test('only an open reply has a draft', async () => {
@@ -315,8 +340,16 @@ describe('POST /api/obligations/[id]/reply', () => {
       body: 'Confirmed for November 3.',
     });
     expect(calls.recordReply).toEqual([
-      { userId: 'u1', id: 'ob1', pendingId: 'outbox:1', fireAt: NOW + 10_000 },
+      { userId: 'u1', id: 'ob1', pendingId: 'outbox:1', fireAt: NOW + 10_000, messageId: 'm1' },
     ]);
+  });
+
+  test('a mail that comes while the reply leaves keeps its own question', async () => {
+    const { deps } = harness({ recordReply: { ok: false, error: 'newer_mail' } });
+    const { status, json } = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' });
+    expect([status, json.obligation.state]).toEqual([200, 'done']);
+    // An app keeps the newest of two rows, so this one must not look newer than the question.
+    expect(json.obligation.updatedAt).toBe(view().updatedAt);
   });
 
   test('after the mail leaves, a failed record still reads as sent, so a retry cannot send twice', async () => {
@@ -328,6 +361,17 @@ describe('POST /api/obligations/[id]/reply', () => {
       expect(json.obligation).toMatchObject({ id: 'ob1', state: 'done', closeReason: 'sent_reply' });
       expect(json.undoUntil).toBeUndefined();
     }
+  });
+
+  test('a reply to a mail that is no longer the newest does not go out', async () => {
+    const { deps, calls } = harness();
+    const old = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm0' });
+    expect(old.status).toBe(409);
+    expect(old.json.error).toBe(NEWER_MAIL);
+    expect(calls.sendReply).toBeUndefined();
+    const now = await call(createObligationReplyPost(deps), { body: 'Hi', messageId: 'm1' });
+    expect(now.status).toBe(200);
+    expect(calls.sendReply).toHaveLength(1);
   });
 
   test('an empty reply is 400; a closed item is 409; another kind is 400', async () => {

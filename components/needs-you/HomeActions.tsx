@@ -2,13 +2,18 @@
 
 import { useConvexAuth, useQuery_experimental as useQuery } from 'convex/react';
 import { ArrowRightCircle, Mail } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { HomeDecisions, openAgents } from '@/components/agents/AgentReviewLink';
+import { ItemActions } from '@/components/item-actions/ItemActions';
+import type { ItemActionHandlers } from '@/components/item-actions/useItemActions';
 import type { NotificationItem } from '@/components/notifications/model';
 import { PreparedWork } from '@/components/report/PreparedWork';
 import { readyForYouRowsWithSecure, useHandoffRowActions } from '@/components/report/ReadyForYou';
 import { api } from '@/convex/_generated/api';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { nextBehaviour, type ReadyForYouRow, type StepRunHandoffItem } from '@/lib/albatross/step-run-client';
+import type { ItemSubject } from '@/lib/item-actions/contract';
+import { sendAgentCommand } from '@/lib/mail/agent-client';
 import { type AgentDesk, needsReview } from '@/lib/mail/agents';
 
 export interface HomeAction {
@@ -21,6 +26,23 @@ export interface HomeAction {
   disabled?: boolean;
   open: () => void;
   act: () => void;
+  /** The Albatross that did the work. */
+  workId?: string;
+  /** Takes the result off the list. The result stays in Agents. */
+  dismiss?: () => Promise<void>;
+}
+
+/** A result of Albatross as an item: the user reviews it, asks for a change, or puts it away. */
+export function homeActionSubject(action: HomeAction): ItemSubject {
+  const { workId, replyTo } = action;
+  return {
+    kind: 'agent_result',
+    id: action.id,
+    title: action.title,
+    ...(workId ? { workId } : {}),
+    ...replyTo,
+    facts: { outcome: 'ready' },
+  };
 }
 
 export function decisionActions(desk: AgentDesk, review: (id: string) => void, busy: boolean): HomeAction[] {
@@ -50,6 +72,9 @@ export function decisionActions(desk: AgentDesk, review: (id: string) => void, b
         disabled: busy,
         open,
         act: open,
+        dismiss: async () => {
+          await sendAgentCommand({ op: 'dismiss', itemId: item._id, version: item.updatedAt });
+        },
       };
     });
 }
@@ -69,7 +94,25 @@ export function homeHandoffs(items: readonly StepRunHandoffItem[], extras: reado
   );
 }
 
-export function HomeActionRow({ action }: { action: HomeAction }) {
+export function HomeActionRow({ action, now = Date.now() }: { action: HomeAction; now?: number }) {
+  const item = useMemo(() => homeActionSubject(action), [action]);
+  const handlers = useMemo((): ItemActionHandlers => {
+    const { dismiss } = action;
+    return {
+      review: () => {
+        action.act();
+        return undefined;
+      },
+      ...(dismiss
+        ? {
+            dismiss: async () => {
+              await dismiss();
+              return { word: 'Dismissed' };
+            },
+          }
+        : {}),
+    };
+  }, [action]);
   const Icon = action.kind === 'decision' ? Mail : ArrowRightCircle;
   return (
     <div
@@ -94,17 +137,16 @@ export function HomeActionRow({ action }: { action: HomeAction }) {
           </span>
         </span>
       </button>
-      <div className="pl-[44px] @[560px]:w-[168px] @[560px]:shrink-0 @[560px]:pl-0">
-        <button
-          type="button"
-          disabled={action.disabled}
-          onClick={action.act}
-          aria-label={`${action.verb} · ${action.title}`}
-          className="min-h-11 min-w-[120px] max-w-full [overflow-wrap:anywhere] rounded-[var(--radius-control)] bg-[var(--color-accent-soft)] px-2 text-[13px] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-foreground)] @[560px]:min-h-8"
-        >
-          {action.verb}
-        </button>
-      </div>
+      <ItemActions
+        item={item}
+        now={now}
+        handlers={handlers}
+        bestLabel={action.verb}
+        busy={action.disabled}
+        size="row"
+        tone="soft"
+        className="pl-[44px] @[560px]:w-[180px] @[560px]:shrink-0 @[560px]:pl-0"
+      />
     </div>
   );
 }
@@ -121,13 +163,19 @@ export function HomeActions({
   children: (actions: HomeAction[], footer: ReactNode, more: boolean) => ReactNode;
 }) {
   const { isAuthenticated } = useConvexAuth();
+  // A return to Home keeps these rows in place while the reads start again.
   const attention = useQuery({ query: api.mailAgents.attention, args: isAuthenticated ? {} : 'skip' });
   const runs = useQuery({
     query: api.albatrossStepRuns.openHandoffs,
     args: isAuthenticated ? { limit: 20 } : 'skip',
   });
-  const desk = attention.status === 'success' ? attention.data : empty;
-  const rows = homeHandoffs(runs.status === 'success' ? (runs.data as StepRunHandoffItem[]) : [], extras);
+  const desk =
+    useLastSeen('home-decisions', attention.status === 'success' ? attention.data : undefined) ?? empty;
+  const handed = useLastSeen(
+    'home-handoffs',
+    runs.status === 'success' ? (runs.data as StepRunHandoffItem[]) : undefined,
+  );
+  const rows = homeHandoffs(handed ?? [], extras);
   const { openWork, act } = useHandoffRowActions();
   const working = rows.filter((row) => row.working);
   const handoffs = rows
@@ -141,13 +189,14 @@ export function HomeActions({
         verb: row.action?.label || 'Open',
         open: () => openWork(row.workId),
         act: () => act(row),
+        workId: row.workId,
       }),
     );
   const footer = (
     <div className="text-[13px] text-[var(--color-text-muted)] empty:hidden">
       {attention.status === 'error' ? (
         <button type="button" className="block py-3" onClick={openAgents}>
-          Decisions unavailable · Open Agents
+          Decisions could not load. Open Agents
         </button>
       ) : null}
       {runs.status === 'error' ? (
@@ -159,7 +208,7 @@ export function HomeActions({
       {working.length > 0 ? (
         <details>
           <summary className="cursor-pointer truncate py-3">
-            {working.length} in progress · {working[0].workTitle}
+            {working.length} in progress: {working[0].workTitle}
           </summary>
           {working.map((row) => (
             <button

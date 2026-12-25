@@ -1,54 +1,67 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import Link from 'next/link';
 import { settingsRequest } from '@/components/settings/JevSection';
-import { classifierForServedModel } from '@/lib/classifier/catalog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { type JevAssessment, jevReason } from '@/lib/jev/contract';
-import { mailSortingLine } from '@/lib/shell/mail-sorting-labels';
 
-export function JevMailDetails({ assessment }: { assessment?: JevAssessment | null }) {
+const EVIDENCE_LABELS: Record<string, string> = {
+  reply: 'The request',
+  action: 'What you must do',
+  waiting: 'What you wait for',
+  change: 'What changed',
+};
+
+/** The Mail sorting setting decides if the reason is available at all. */
+export function useMailReason(assessment?: JevAssessment | null): boolean {
   const settings = useQuery({
     queryKey: ['jev-settings'],
     queryFn: () => settingsRequest(),
     staleTime: 60_000,
     enabled: Boolean(assessment),
   });
-  if (!assessment || settings.data?.preferences.showExplanations === false) return null;
+  return Boolean(assessment) && settings.data?.preferences.showExplanations !== false;
+}
+
+/** Why this mail needs attention, with the words from the mail that say so. */
+export function MailReason({ assessment }: { assessment: JevAssessment }) {
   const evidence = [
-    ...assessment.obligations.map((item) => ({ kind: item.kind, ...item.evidence })),
+    ...assessment.obligations.map((item) => ({ kind: item.kind as string, ...item.evidence })),
     ...(assessment.changeEvidence ? [{ kind: 'change', ...assessment.changeEvidence }] : []),
   ];
   return (
-    <details className="mb-4 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-3 py-2 text-xs">
-      <summary className="cursor-pointer leading-relaxed text-[var(--color-text-muted)]">
-        {jevReason(assessment)}
-      </summary>
-      <div className="mt-3 space-y-3">
-        <p className="text-[var(--color-text-muted)]">
-          {mailSortingLine(assessment, classifierForServedModel(assessment.model)?.label || 'Classification')}
-        </p>
-        {evidence.map((item) => (
-          <blockquote
-            key={`${item.kind}:${item.messageId}`}
-            className="border-l-2 border-[var(--color-border)] pl-3"
-          >
-            <p className="mb-1 font-medium">
-              {item.kind === 'reply'
-                ? 'Reply request'
-                : item.kind === 'action'
-                  ? 'Required action'
-                  : item.kind === 'waiting'
-                    ? 'Expected response or work'
-                    : 'Meaningful change'}
-            </p>
-            <p className="whitespace-pre-wrap text-[var(--color-text-muted)]">{item.text}</p>
+    <div className="space-y-3 text-[13px] leading-relaxed">
+      <p>{jevReason(assessment)}</p>
+      {evidence.map((item) => (
+        <figure key={`${item.kind}:${item.messageId}`}>
+          <figcaption className="text-[12px] text-[var(--color-text-muted)]">
+            {EVIDENCE_LABELS[item.kind] ?? 'From the mail'}
+          </figcaption>
+          <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-[var(--color-border)] pl-3">
+            {item.text}
           </blockquote>
-        ))}
-        <Link href="/settings?tab=jev" className="inline-block underline">
-          Classification settings and Brief corrections
-        </Link>
-      </div>
-    </details>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+export function MailReasonDialog({
+  assessment,
+  open,
+  onOpenChange,
+}: {
+  assessment?: JevAssessment | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  if (!assessment) return null;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} className="max-h-[80vh] overflow-y-auto sm:max-w-md">
+        <DialogTitle>Why this mail is here</DialogTitle>
+        <MailReason assessment={assessment} />
+      </DialogContent>
+    </Dialog>
   );
 }

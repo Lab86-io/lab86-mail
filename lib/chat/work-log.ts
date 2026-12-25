@@ -8,6 +8,7 @@ import type { ToolShape } from '../ai/tool-shapes';
 import {
   isHitlToolName,
   type ToolActivityState,
+  toolActivityLine,
   toolActivityState,
   toolPartName,
 } from '../albatross/teach-ui';
@@ -29,7 +30,7 @@ export type MessageSegment =
 /**
  * Tools whose result is a block of its own in the thread: the run block of
  * `albatross_handle_step` renders in place, never inside a collapsed
- * "Did N things" (docs/albatross-thread.md, "The timeline").
+ * work log (docs/albatross-thread.md, "The timeline").
  */
 export const STANDALONE_TOOL_NAMES: ReadonlySet<string> = new Set(['albatross_handle_step']);
 
@@ -144,21 +145,45 @@ export function formatDuration(ms: number): string {
 }
 
 /** The header text for a block, per the state table in the contract. */
-export function workLogHeader(rows: WorkLogRow[], finished: boolean, durationMs?: number): WorkLogHeader {
+export function workLogHeader(rows: WorkLogRow[]): WorkLogHeader {
   const failed = rows.filter((row) => row.state === 'failed').length;
   const running = rows.some((row) => row.state === 'running');
   if (failed) return { text: plural(failed, 'step failed', 'steps failed'), running: false, failed };
   if (running) return { text: 'Working', running: true, failed: 0 };
-  const did = `Did ${plural(rows.length, 'thing', 'things')}`;
-  if (finished && durationMs != null && durationMs > 0) {
-    return { text: `${did} · ${formatDuration(durationMs)}`, running: false, failed: 0 };
-  }
-  return { text: did, running: false, failed: 0 };
+  return { text: workSentence(rows.map(rowSentence)), running: false, failed: 0 };
 }
+
+/** What one row says about itself. */
+export function rowSentence(row: WorkLogRow): string {
+  const { part } = row;
+  return (
+    row.shape?.activity?.[row.state] ??
+    toolActivityLine(row.toolName, part.input, part.state || 'input-available', part.output, part.errorText)
+      .text
+  );
+}
+
+/**
+ * One sentence for what Albatross did, in the order of the work: "Searched your
+ * mail, read the thread, and 2 more steps". The native app composes the same
+ * sentence (AssistantWorkLine.swift). A repeated sentence counts one time, and
+ * the detail after a dash stays in the row.
+ */
+export function workSentence(sentences: readonly string[]): string {
+  const [first = '', ...rest] = [...new Set(sentences.map((sentence) => sentence.split(' — ')[0]))];
+  const next = rest.map((sentence) => sentence.charAt(0).toLowerCase() + sentence.slice(1));
+  if (!next.length) return first;
+  if (next.length === 1) return `${first} and ${next[0]}`;
+  if (next.length === 2) return `${first}, ${next[0]}, and ${next[1]}`;
+  return `${first}, ${next[0]}, and ${next.length - 1} more steps`;
+}
+
+/** Fewer rows than this need no line of their own to fold them. */
+export const WORK_LOG_FOLD_MIN = 3;
 
 /** Collapse to the header: turn finished, three or more rows, none failed. */
 export function shouldCollapseWorkLog(rows: WorkLogRow[], finished: boolean): boolean {
-  if (!finished || rows.length < 3) return false;
+  if (!finished || rows.length < WORK_LOG_FOLD_MIN) return false;
   return rows.every((row) => row.state === 'done');
 }
 

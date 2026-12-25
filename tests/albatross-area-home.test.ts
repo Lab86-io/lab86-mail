@@ -10,18 +10,16 @@ import {
   areaFreshness,
   areaHasNoLinks,
   areaHomeSections,
-  areaIndexStatusSummary,
-  areaIndexStatusTitle,
   areaInitials,
   areaNeedsYouRows,
   areaOverviewBadges,
   areaOverviewPriority,
   areaOverviewStatus,
   areaPulse,
-  evidenceRollup,
   extractAreaPlaces,
   faviconUrlForDomain,
   formatEventTime,
+  hasAreaEvidence,
   intentDisplayTitle,
   isAutomaticAreaLink,
   isDeterministicAutomaticAreaLink,
@@ -283,51 +281,6 @@ describe('resolveAreaSelection', () => {
   });
 });
 
-describe('areaIndexStatusSummary', () => {
-  test('describes queued and running area filing runs', () => {
-    expect(areaIndexStatusSummary({ latestRun: { status: 'queued' }, mail: { total: 1 } })).toEqual({
-      label: 'Area check queued',
-      tone: 'active',
-    });
-    expect(
-      areaIndexStatusSummary({
-        latestRun: { status: 'running', scanned: 250 },
-        mail: { total: 1 },
-      }),
-    ).toEqual({ label: 'Checking areas · 250 scanned', tone: 'active' });
-  });
-
-  test('falls back to mailbox indexing when no area run is active', () => {
-    expect(
-      areaIndexStatusSummary({
-        latestRun: { status: 'done', scanned: 500, inserted: 20 },
-        mail: { total: 2, indexing: 1, messagesSynced: 1200 },
-      }),
-    ).toEqual({ label: '1 mailbox indexing · 1,200 messages', tone: 'active' });
-    expect(
-      areaIndexStatusSummary({ latestRun: { status: 'done', scanned: 10, matched: 4 }, mail: { total: 1 } }),
-    ).toEqual({
-      label: 'Areas checked · 10 scanned · 4 linked',
-      tone: 'done',
-    });
-  });
-
-  test('keeps the status tooltip precise, including its fallback reason', () => {
-    expect(
-      areaIndexStatusTitle({
-        latestRun: { status: 'done', scanned: 10, matched: 4 },
-        mail: { total: 1 },
-      }),
-    ).toBe('Area check · done · 10 scanned, 4 linked');
-    expect(
-      areaIndexStatusTitle({
-        latestRun: { status: 'done', scanned: 10, matched: 4 },
-        mail: { total: 2, indexing: 1, messagesSynced: 1200 },
-      }),
-    ).toBe('1 mailbox indexing · 1,200 messages');
-  });
-});
-
 test('every Area, including a legacy Personal row, is archivable', () => {
   expect(areaCanArchive({ externalId: LEGACY_PERSONAL_AREA_EXTERNAL_ID })).toBe(true);
   expect(areaCanArchive({ externalId: 'user:work' })).toBe(true);
@@ -448,7 +401,7 @@ describe('railAreaBadge', () => {
 describe('formatEventTime', () => {
   test('timed same-day event: day plus a time range', () => {
     const out = formatEventTime(at(2026, 6, 8, 14, 0), at(2026, 6, 8, 15, 30), false);
-    expect(out).toBe('Wed, Jul 8 · 2:00 PM – 3:30 PM');
+    expect(out).toBe('Wed, Jul 8, 2:00 PM – 3:30 PM');
   });
 
   test('timed event crossing midnight names both days', () => {
@@ -458,12 +411,12 @@ describe('formatEventTime', () => {
 
   test('single all-day event (midnight-to-midnight) reads as one day', () => {
     const out = formatEventTime(at(2026, 6, 8), at(2026, 6, 9), true);
-    expect(out).toBe('Wed, Jul 8 · all day');
+    expect(out).toBe('Wed, Jul 8, all day');
   });
 
   test('multi-day all-day event shows the inclusive date range', () => {
     const out = formatEventTime(at(2026, 6, 8), at(2026, 6, 11), true);
-    expect(out).toBe('Wed, Jul 8 – Fri, Jul 10 · all day');
+    expect(out).toBe('Wed, Jul 8 – Fri, Jul 10, all day');
   });
 });
 
@@ -485,7 +438,7 @@ describe('taskRowMeta', () => {
   test('past due date reads as overdue with the missed date', () => {
     const meta = taskRowMeta({ completedAt: null, dueAt: at(2026, 6, 1) }, now);
     expect(meta.state).toBe('overdue');
-    expect(meta.label).toBe('Overdue · Jul 1');
+    expect(meta.label).toBe('Overdue, Jul 1');
   });
 
   test('open task without a due date stays quiet', () => {
@@ -1030,7 +983,7 @@ describe('mergeNeedsYouRows', () => {
     id: `task:${cardId}`,
     kind: 'overdue_task',
     title: cardId,
-    detail: 'Overdue · Jul 1',
+    detail: 'Overdue, Jul 1',
   });
   const fact = (factId: string): NeedsYouRow => ({
     id: `fact:${factId}`,
@@ -1094,66 +1047,31 @@ describe('projectStateMeta', () => {
     expect(projectStateMeta('active')).toEqual({ label: 'Active', tone: 'active' });
     expect(projectStateMeta('paused')).toEqual({ label: 'Paused', tone: 'paused' });
     expect(projectStateMeta('done').tone).toBe('neutral');
+    expect(projectStateMeta('archived')).toEqual({ label: 'Archived', tone: 'neutral' });
     expect(projectStateMeta('on_hold')).toEqual({ label: 'on hold', tone: 'neutral' });
     expect(projectStateMeta(null)).toEqual({ label: 'Project', tone: 'neutral' });
   });
 });
 
-describe('evidenceRollup', () => {
-  const preview = (shown: number, hasMore = false) => ({ shown, hasMore });
+describe('hasAreaEvidence', () => {
+  const none = {
+    mail: { shown: 0, hasMore: false },
+    events: { shown: 0, hasMore: false },
+    tasks: { shown: 0, hasMore: false },
+    facts: { verified: 0, candidate: 0 },
+  };
 
-  test('only non-zero facets in a fixed order, with singular/plural', () => {
-    const segments = evidenceRollup({
-      mail: preview(17),
-      events: preview(0),
-      tasks: preview(1),
-      facts: { verified: 2, candidate: 1 },
-    });
-    expect(segments.map((s) => s.id)).toEqual(['mail', 'tasks', 'verified', 'candidate']);
-    expect(segments.map((s) => s.label)).toEqual([
-      '17 threads',
-      '1 task',
-      '2 verified facts',
-      '1 context ask',
-    ]);
-  });
-
-  test('a bounded preview reads "N+" and never claims a false exact total', () => {
-    const segments = evidenceRollup({
-      mail: preview(30, true),
-      events: preview(3, false),
-      tasks: preview(1, true),
-      facts: { verified: 0, candidate: 0 },
-    });
-    expect(segments.map((s) => s.label)).toEqual(['30+ threads', '3 events', '1+ tasks']);
-  });
-
-  test('a single shown row that is not bounded stays singular', () => {
-    const segments = evidenceRollup({
-      mail: preview(1, false),
-      events: preview(0),
-      tasks: preview(0),
-      facts: { verified: 0, candidate: 0 },
-    });
-    expect(segments.map((s) => s.label)).toEqual(['1 thread']);
-  });
-
-  test('a quiet area yields no rollup (band hides)', () => {
-    expect(
-      evidenceRollup({
-        mail: preview(0),
-        events: preview(0),
-        tasks: preview(0),
-        facts: { verified: 0, candidate: 0 },
-      }),
-    ).toEqual([]);
+  test('one row or one fact is enough, and a quiet area has none', () => {
+    expect(hasAreaEvidence(none)).toBe(false);
+    expect(hasAreaEvidence({ ...none, events: { shown: 1, hasMore: false } })).toBe(true);
+    expect(hasAreaEvidence({ ...none, facts: { verified: 0, candidate: 1 } })).toBe(true);
   });
 });
 
 describe('shouldShowEvidenceBand', () => {
   test('keeps a places-only Area visible in the supporting evidence band', () => {
-    expect(shouldShowEvidenceBand(0, 2)).toBe(true);
-    expect(shouldShowEvidenceBand(0, 0)).toBe(false);
-    expect(shouldShowEvidenceBand(1, 0)).toBe(true);
+    expect(shouldShowEvidenceBand(false, 2)).toBe(true);
+    expect(shouldShowEvidenceBand(false, 0)).toBe(false);
+    expect(shouldShowEvidenceBand(true, 0)).toBe(true);
   });
 });

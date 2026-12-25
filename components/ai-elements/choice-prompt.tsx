@@ -1,7 +1,7 @@
 'use client';
 
 import { Check } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { OptionList } from '@/components/tool-ui/option-list';
 import { Button } from '@/components/ui/button';
 import { canonicalQuestionPrompt } from '@/lib/albatross/question-dedupe';
@@ -44,6 +44,7 @@ export function AskUserForm({
 }) {
   // Per-question state keyed by index, so it stays correct even if `questions`
   // changes after mount (missing entries just default to empty).
+  const cardId = useId();
   const [picked, setPicked] = useState<Record<number, string[]>>({});
   const [typed, setTyped] = useState<Record<number, string>>({});
   // Shift-click range selection: a live shift flag plus a per-question anchor
@@ -93,7 +94,7 @@ export function AskUserForm({
 
   if (answered) {
     return (
-      <div className="space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-3 py-2.5 text-[12px]">
+      <div className="space-y-2 rounded-field border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-4 py-3 text-[13px]">
         {(answers.length
           ? answers
           : visibleQuestions.map((q) => ({ question: q.question, response: '—' }))
@@ -152,12 +153,20 @@ export function AskUserForm({
   };
 
   return (
-    <div className="space-y-3 rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] p-3 shadow-[var(--shadow-soft)]">
+    <div
+      data-slot="question-card"
+      className="space-y-4 rounded-field border border-[var(--color-border)] bg-[var(--color-bg-elevated)] pt-3.5 shadow-xs"
+    >
       {visibleQuestions.map((q, qi) => {
         const model = optionModel[qi];
         return (
-          <div key={qi} className="space-y-2">
-            <div className="text-[12.5px] font-medium text-[var(--color-text)]">{q.question}</div>
+          <div key={qi} role="group" aria-labelledby={`${cardId}-q${qi}`} className="space-y-2 px-4">
+            <div
+              id={`${cardId}-q${qi}`}
+              className="text-[15px] font-semibold leading-snug text-[var(--color-text)]"
+            >
+              {q.question}
+            </div>
             {model.options.length ? (
               <OptionList
                 id={`ask-user-q${qi}`}
@@ -169,30 +178,31 @@ export function AskUserForm({
                 onChange={(next) => handleChange(qi, q, next)}
                 density="compact"
                 hideActions
-                className="!min-w-0 !max-w-none"
+                className="question-options !min-w-0 !max-w-none"
               />
             ) : null}
             <input
               type="text"
               value={typed[qi] ?? ''}
               onChange={(event) => setTyped((prev) => ({ ...prev, [qi]: event.target.value }))}
+              aria-labelledby={`${cardId}-q${qi}`}
               placeholder={model.options.length ? 'Or type your own answer…' : 'Type your answer…'}
-              className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-[12.5px] text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-faint)] focus:border-[var(--color-accent)]"
+              className="h-9 w-full rounded-ui border border-[var(--color-control-border)] bg-[var(--color-bg)] px-3 text-[13px] text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]"
             />
           </div>
         );
       })}
-      <Button
-        type="button"
-        size="sm"
-        className="h-8 w-full rounded-lg px-3 text-[12px]"
-        disabled={!allAnswered}
-        onClick={() =>
-          onSubmit(visibleQuestions.map((q, i) => ({ question: q.question, response: responseFor(i) })))
-        }
-      >
-        Confirm
-      </Button>
+      <div className="flex justify-end px-2.5 pb-2.5">
+        <Button
+          type="button"
+          disabled={!allAnswered}
+          onClick={() =>
+            onSubmit(visibleQuestions.map((q, i) => ({ question: q.question, response: responseFor(i) })))
+          }
+        >
+          {visibleQuestions.length > 1 ? 'Send answers' : 'Send answer'}
+        </Button>
+      </div>
     </div>
   );
 }

@@ -40,7 +40,7 @@ function MarkdownComponent({ children, id, className, components, streaming = fa
         isAnimating: true,
       } as const)
     : ({ mode: 'static' } as const);
-  // `.chat-reveal` draws the leading dot after the last revealed word.
+  // `.chat-reveal` marks the container whose words still arrive.
   const revealClass = live && !reduceMotion ? 'chat-reveal' : undefined;
   if (id) {
     return (

@@ -11,10 +11,10 @@ import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { useClientStore } from '@/lib/client-state';
 import type { ObligationAction, ObligationView } from '@/lib/obligations/contract';
 import {
-  postObligationAction,
-  postObligationAlbatross,
   postObligationDraft,
   postObligationReply,
+  postSeenObligationAction,
+  postSeenObligationAlbatross,
   useNeedsYouOpenRequest,
 } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
@@ -50,12 +50,13 @@ function ConnectedNeedsYou({
   }, [openRequest, clearOpenRequest]);
 
   const onObligationAction = useCallback(
-    (obligation: ObligationView, action: ObligationAction) => postObligationAction(obligation.id, action),
+    (obligation: ObligationView, action: ObligationAction) => postSeenObligationAction(obligation, action),
     [],
   );
   const onLoadDraft = useCallback((obligation: ObligationView) => postObligationDraft(obligation.id), []);
   const onSendReply = useCallback(
-    (obligation: ObligationView, body: string) => postObligationReply(obligation.id, body),
+    (obligation: ObligationView, body: string) =>
+      postObligationReply(obligation.id, body, fetch, obligation.messageId),
     [],
   );
   const onOpenSource = useCallback(
@@ -69,7 +70,8 @@ function ConnectedNeedsYou({
     [setThreadAccount, setSelectedThread, setPrimaryView],
   );
   const onStartAlbatross = useCallback(
-    (obligation: ObligationView) => postObligationAlbatross(obligation.id),
+    (obligation: ObligationView, instruction?: string) =>
+      postSeenObligationAlbatross(obligation, instruction),
     [],
   );
   // The same landing as a capture: the thread itself, not the list.

@@ -195,7 +195,7 @@ export function ThreadRail({
           {areaName ? (
             <span className="font-sans text-[12px] font-normal text-[var(--color-text-muted)]">
               {' '}
-              · {areaName}
+              in {areaName}
             </span>
           ) : null}
         </h2>
@@ -290,12 +290,12 @@ export function ThreadRail({
         <div className="flex shrink-0 gap-4 px-4 pb-3 pt-1.5 text-[12px] text-[var(--color-text-faint)]">
           {counts.finished ? (
             <button type="button" onClick={onShowFinished} className="hover:text-[var(--color-text)]">
-              {THREAD_ROW_COPY.finishedFoot} · {counts.finished}
+              {THREAD_ROW_COPY.finishedFoot}
             </button>
           ) : null}
           {laterCount ? (
             <button type="button" onClick={onShowLater} className="hover:text-[var(--color-text)]">
-              {THREAD_ROW_COPY.laterFoot} · {laterCount}
+              {THREAD_ROW_COPY.laterFoot}
             </button>
           ) : null}
         </div>

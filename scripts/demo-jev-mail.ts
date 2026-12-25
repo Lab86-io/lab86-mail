@@ -1,4 +1,4 @@
-/** Live provider calls on synthetic messages, using the same questions and policy as the Settings demo. */
+/** Live provider calls on synthetic messages, with the production questions and policy. */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { evaluateClassifier } from '../lib/classifier/client';
 import { DEFAULT_JEV_PREFERENCES } from '../lib/jev/contract';

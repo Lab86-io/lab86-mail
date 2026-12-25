@@ -62,6 +62,11 @@ export type ObligationCloseReason =
   /** A change with nothing to do, closed by itself after CHANGE_AUTO_CLOSE_MS. */
   | 'aged_out';
 
+/** Why a reply did not go out: the conversation has a mail that the user did not read. */
+export const NEWER_MAIL = 'A newer mail came in this conversation. Read it, and then send your reply.';
+/** Why Done, Remind me, or Not mine did not close an item: the same reason. */
+export const NEWER_MAIL_TO_CLOSE = 'A newer mail came in this conversation. Read it, and then choose again.';
+
 export const OBLIGATION_KINDS = ['reply', 'action', 'waiting', 'change', 'code', 'rsvp', 'prepare'] as const;
 export const OBLIGATION_STATES = ['open', 'snoozed', 'done', 'resolved', 'dismissed', 'expired'] as const;
 export const OBLIGATION_DUES = ['today', 'soon', 'later', 'none'] as const;
@@ -114,6 +119,99 @@ export const NEEDS_YOU_GROUP_LABELS: Record<NeedsYouGroupId, string> = {
   closed_today: 'Closed today',
 };
 
+// ---------------------------------------------------------------------------
+// Recommendations. `recommend` (lib/obligations/recommend.ts) reads the open
+// items, the calendar of the day, and what the user did with earlier items. It
+// gives each item it can stand behind one Recommendation. The snapshot carries
+// it on the item (`ObligationView.recommendation`), so every client shows the
+// same pick, order, reason, and next step. No model writes these words: each
+// line is fixed copy or words from the source.
+// ---------------------------------------------------------------------------
+
+/**
+ * What the button does. Each kind is something that the app can do today:
+ * - `reply`: write in the mail thread (POST .../draft, then POST .../reply).
+ *   `prepared` says that the draft is ready.
+ * - `rsvp`: answer the invitation (ObligationAction `rsvp`).
+ * - `copy_code`: copy `ObligationView.code`.
+ * - `open_link`: open `url` in its own app (a pull request, an issue, a file).
+ * - `open_thread`: open the mail thread at `messageId`.
+ * - `open_event`: open the calendar event.
+ * - `delegate`: give the item to Albatross (POST .../albatross). With a
+ *   `workId`, the item goes to that Albatross.
+ */
+export const RECOMMENDED_STEP_KINDS = [
+  'reply',
+  'rsvp',
+  'copy_code',
+  'open_link',
+  'open_thread',
+  'open_event',
+  'delegate',
+] as const;
+export type RecommendedStepKind = (typeof RECOMMENDED_STEP_KINDS)[number];
+
+export interface RecommendedStep {
+  kind: RecommendedStepKind;
+  /** The words of the button, from a fixed list (lib/obligations/recommend.ts): "Reply", "Review", "Answer". */
+  label: string;
+  /** True when the work is ready and the user only has to approve it. */
+  prepared: boolean;
+  accountId?: string;
+  threadId?: string;
+  messageId?: string;
+  eventId?: string;
+  workId?: string;
+  /** Always https. */
+  url?: string;
+}
+
+/** The source fact behind a line. A client can show it as a citation. */
+export interface RecommendationFact {
+  /**
+   * `quote`: `text` holds the exact words of the source.
+   * `event`: `text` holds the event title, and `at` its start.
+   * `state`: `text` holds a state that the source reports ("Checks failed").
+   */
+  kind: 'quote' | 'event' | 'state';
+  text: string;
+  source: ObligationSource;
+  sourceKey: string;
+  messageId?: string;
+  eventId?: string;
+  /** The time of the source message, or the start of the event. */
+  at?: number;
+}
+
+export interface Recommendation {
+  /** One line: what it is. */
+  what: string;
+  /** One line: why it matters now. Left out when no source fact gives a reason. */
+  why?: string;
+  /** The fact that `why` comes from. Set each time `why` is set. */
+  fact?: RecommendationFact;
+  /** The due time, and the words or the event that give it. */
+  due?: {
+    at: number;
+    /** True when the source names a day and no time. `at` is then the end of that day. */
+    wholeDay: boolean;
+    fact: RecommendationFact;
+  };
+  /** 0 to 1: how sure the rules are that this needs the user. */
+  confidence: number;
+  /**
+   * `home`: strong enough for the short list. `list`: only on the full page.
+   * An item without enough evidence is `list`, never a guess on Home.
+   */
+  place: 'home' | 'list';
+  /** The order in the snapshot: 1 is first. Unique in one snapshot. */
+  rank: number;
+  /** The one next step. */
+  step: RecommendedStep;
+  /** The ids of the other open items about the same matter. They have no row of their own. */
+  related: string[];
+}
+
 /** One open, snoozed, or recently closed obligation, as the page reads it. */
 export interface ObligationView {
   id: string;
@@ -158,20 +256,31 @@ export interface ObligationView {
   snoozedUntil?: number;
   /** True when POST /api/obligations/[id]/draft has a prepared reply for the current source message. */
   draftReady?: boolean;
+  /**
+   * The recommendation for an open item (docs/recommendations.md). Left out for
+   * a closed or snoozed item, and by an older server. An item in the `related`
+   * list of another item has the place `list`. A client that does not read it
+   * uses `title`, `why`, and the kind.
+   */
+  recommendation?: Recommendation;
   createdAt: number;
   updatedAt: number;
   closedAt?: number;
   closeReason?: ObligationCloseReason;
 }
 
-/** The user's actions on one obligation. `undo` reverses the last close inside UNDO_WINDOW_MS. */
+/**
+ * The user's actions on one obligation. `undo` reverses the last close inside UNDO_WINDOW_MS.
+ * `messageId` is the mail that the user saw. The server closes nothing when a newer one came.
+ */
 export type ObligationAction =
-  | { action: 'done' }
-  | { action: 'later'; until: number }
-  | { action: 'not_mine' }
+  | { action: 'done'; messageId?: string }
+  | { action: 'later'; until: number; messageId?: string }
+  | { action: 'not_mine'; messageId?: string }
   | { action: 'undo' }
   /** Calendar `rsvp` items only. Closes the item as `event_passed` after the answer is sent. */
-  | { action: 'rsvp'; response: 'yes' | 'no' | 'maybe' };
+  /** `version`: the `updatedAt` that the user saw. The server refuses the answer when the event changed since. */
+  | { action: 'rsvp'; response: 'yes' | 'no' | 'maybe'; version?: number };
 
 /** `api.obligations.needsYou` (Convex query, signed-in user). */
 export interface NeedsYouSnapshot {

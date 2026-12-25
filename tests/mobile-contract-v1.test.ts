@@ -226,6 +226,7 @@ describe('MobileContractV1 OpenAPI and receipts', () => {
       '/api/mobile/v1/accounts/{accountID}/send-as',
       '/api/mobile/v1/assistant/route',
       '/api/mobile/v1/bootstrap',
+      '/api/mobile/v1/capabilities',
       '/api/mobile/v1/commands',
       '/api/mobile/v1/contacts/recipients',
       '/api/mobile/v1/contacts/resync',

@@ -107,12 +107,6 @@ function Preview() {
             projection={loading ? { attention: [], updates: [], unreadUpdates: 0, count: 0 } : projection}
             isLoading={loading}
             storageKey="notifications-synthetic-view"
-            currentMove={{
-              workId: 'w1',
-              workTitle: 'Launch Albatross',
-              stepTitle: 'Review the first draft',
-              phase: 'active',
-            }}
             onRead={async (item) => {
               if (window.notificationPreview.failNextRead) {
                 window.notificationPreview.failNextRead = false;

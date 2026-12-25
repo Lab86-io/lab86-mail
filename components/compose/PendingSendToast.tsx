@@ -1,7 +1,24 @@
 'use client';
 
-import { Send, Undo2 } from 'lucide-react';
+import { Ellipsis, Send, Undo2 } from 'lucide-react';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
+import { useClientStore } from '@/lib/client-state';
+import { failedSendSubject } from '@/lib/item-actions/subjects';
+import { QUICK_SEARCH_QUERIES } from '@/lib/mail/search/constants';
 import type { DurablePendingSend } from './PendingSendProvider';
+
+/** "Restore draft" opens the message again, and the user sends it from there. */
+const TOAST_BUTTONS = ['send_again', 'discard', 'open_mail'] as const;
+
+/** The only place that says if the message went out. */
+function openSent() {
+  const store = useClientStore.getState();
+  // The list can show other accounts than the one that sent this message.
+  store.setAccountFilter([]);
+  store.setQuery(QUICK_SEARCH_QUERIES.sent);
+  store.setSelectedThread(null);
+  store.setPrimaryView('mail');
+}
 
 export function PendingSendToast({
   record,
@@ -19,10 +36,13 @@ export function PendingSendToast({
   const remaining = Math.max(0, record.fireAt - now);
   const seconds = Math.ceil(remaining / 1_000);
   const preparing = record.status === 'preparing';
+  // The time is over and nobody confirmed it. It can be out, so the next step is to look, and not to send again.
+  const uncertain = record.status === 'unknown' && seconds === 0;
   const canUndo =
-    preparing ||
-    ((record.status === 'pending' || record.status === 'unknown') &&
-      (seconds > 0 || record.id.startsWith('outbox:')));
+    !uncertain &&
+    (preparing ||
+      ((record.status === 'pending' || record.status === 'unknown') &&
+        (seconds > 0 || record.id.startsWith('outbox:'))));
   const recoverable = record.status === 'failed' || record.status === 'cancelled';
   const progress = Math.min(1, remaining / Math.max(1, record.undoSeconds * 1_000));
   const label = cancelling
@@ -35,7 +55,9 @@ export function PendingSendToast({
           ? record.status === 'failed'
             ? 'Send failed'
             : 'Send cancelled'
-          : 'Confirming send…';
+          : uncertain
+            ? 'Not confirmed. It can be sent already.'
+            : 'Confirming send…';
 
   return (
     <section
@@ -101,14 +123,37 @@ export function PendingSendToast({
         >
           {cancelling ? 'Undoing…' : 'Undo send'}
         </button>
-      ) : recoverable ? (
-        <button
-          type="button"
-          onClick={onRestore}
-          className="h-9 shrink-0 rounded-lg border border-[var(--color-control-border)] px-3 text-[12px] font-medium text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
-        >
-          Restore draft
-        </button>
+      ) : recoverable || uncertain ? (
+        <>
+          <button
+            type="button"
+            onClick={uncertain ? openSent : onRestore}
+            className="h-9 shrink-0 rounded-lg border border-[var(--color-control-border)] px-3 text-[12px] font-medium text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+          >
+            {uncertain ? 'Check Sent' : 'Restore draft'}
+          </button>
+          {record.status !== 'cancelled' ? (
+            <ItemMenu
+              item={failedSendSubject({
+                id: record.id,
+                subject: record.draft.subject,
+                to: record.draft.to,
+                account: record.draft.account,
+                uncertain,
+              })}
+              exclude={TOAST_BUTTONS}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="More actions for this message"
+                  className="grid size-9 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-muted)] hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+                >
+                  <Ellipsis className="size-4" aria-hidden />
+                </button>
+              }
+            />
+          ) : null}
+        </>
       ) : null}
     </section>
   );

@@ -3,11 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import {
-  MailSettingsCard,
-  MailSettingsGroupTitle,
-  MailSettingsNote,
-} from '@/components/settings/mail-settings-ui';
+import { MailSettingsCard, MailSettingsGroupTitle } from '@/components/settings/mail-settings-ui';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -39,9 +35,7 @@ export function SavedRepliesSettings() {
   const rows = replies.data || [];
   return (
     <section>
-      <MailSettingsGroupTitle aside={rows.length ? `${rows.length} saved` : undefined}>
-        Saved replies
-      </MailSettingsGroupTitle>
+      <MailSettingsGroupTitle>Saved replies</MailSettingsGroupTitle>
       <MailSettingsCard>
         {replies.isLoading ? (
           <p className="px-4 py-3 text-[12.5px] text-[var(--color-text-muted)]">Loading saved replies…</p>
@@ -64,18 +58,9 @@ export function SavedRepliesSettings() {
             <Button type="button" size="sm" variant="outline" onClick={() => setEditing('new')}>
               New saved reply
             </Button>
-            {!rows.length && !replies.isLoading ? (
-              <span className="ml-3 text-[12px] text-[var(--color-text-muted)]">
-                Write an answer you give often, once.
-              </span>
-            ) : null}
           </div>
         )}
       </MailSettingsCard>
-      <MailSettingsNote>
-        Insert a saved reply from the composer. When you ask Albatross to draft a reply, it can use your saved
-        replies and change the details to fit the thread.
-      </MailSettingsNote>
     </section>
   );
 }
@@ -183,7 +168,9 @@ function SavedReplyForm({ reply, onDone }: { reply?: SavedReplyRow; onDone: () =
         className="min-h-24 resize-y text-[13px]"
       />
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[11px] tabular-nums text-[var(--color-text-faint)]">{body.length}/5000</span>
+        <span className="text-[11px] tabular-nums text-[var(--color-text-muted)]">
+          {body.length > 4500 ? `${5000 - body.length} characters left` : null}
+        </span>
         <div className="flex items-center gap-1.5">
           <Button type="button" size="sm" variant="ghost" onClick={onDone}>
             Cancel

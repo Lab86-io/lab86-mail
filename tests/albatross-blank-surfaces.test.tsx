@@ -13,7 +13,6 @@ import { documentHandoffRunsFixture, HOURS_DOCUMENT_ID } from '../lib/albatross/
 import { documentsWaitingRows, type StepRunHandoffItem } from '../lib/albatross/step-run-client';
 import { handoffFixtures } from '../lib/albatross/step-run-fixtures';
 import { threadDetailsFixture } from '../lib/albatross/thread-fixtures';
-import { listCountSentence } from '../lib/albatross/thread-list-view';
 import { useClientStore } from '../lib/client-state';
 
 const NOW = Date.UTC(2026, 9, 9, 17, 15, 0);
@@ -115,15 +114,6 @@ describe('document mode', () => {
     expect(blanksIn(bar(HOURS_BLANKS))).toEqual(HOURS_BLANKS);
     expect(doc(bar([])).body.textContent).toContain('Read the summary.');
     expect(doc(bar([])).body.textContent).not.toContain('Your part');
-  });
-});
-
-describe('the list count sentence', () => {
-  test('counts what waits for you and what Albatross works on', () => {
-    expect(listCountSentence(0, 0)).toBe('Nothing waits for you.');
-    expect(listCountSentence(1, 0)).toBe('1 waits for you.');
-    expect(listCountSentence(3, 2)).toBe('3 wait for you. Albatross works on 2.');
-    expect(listCountSentence(0, 1)).toBe('Nothing waits for you. Albatross works on 1.');
   });
 });
 

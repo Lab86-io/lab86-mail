@@ -15,12 +15,13 @@ export function BriefMailBacklog({
   return (
     <details className="mx-auto mt-5 w-full max-w-[620px] rounded-[var(--radius-control)] border border-[var(--color-border)] text-sm">
       <summary className="cursor-pointer px-4 py-3">
-        {count} more {count === 1 ? 'conversation' : 'conversations'} worth your attention
+        {count} more {count === 1 ? 'conversation' : 'conversations'}
       </summary>
-      <p className="px-4 pb-3 text-xs text-[var(--color-text-muted)]">
-        These met your Brief criteria and are beyond this edition’s highlight limit.
-        {count > items.length ? ` This list shows the first ${items.length}.` : ''}
-      </p>
+      {count > items.length ? (
+        <p className="px-4 pb-3 text-xs text-[var(--color-text-muted)]">
+          The first {items.length} are here. The others are in your inbox.
+        </p>
+      ) : null}
       <ul className="max-h-80 divide-y divide-[var(--color-border)] overflow-y-auto border-t border-[var(--color-border)]">
         {items.map((item) => (
           <li key={`${item.account}:${item.threadId}`}>

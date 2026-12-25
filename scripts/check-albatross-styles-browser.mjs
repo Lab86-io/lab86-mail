@@ -49,27 +49,25 @@ try {
     await header.evaluate((element) => getComputedStyle(element).backgroundColor),
     'rgba(0, 0, 0, 0)',
   );
-  assert.equal(await header.locator('button[data-variant="outline"]').count(), 5);
-  const controls = header.getByRole('group', { name: 'Chat controls' });
-  const controlBounds = await controls.locator('button').evaluateAll((buttons) =>
-    buttons.map((button) => ({
-      left: button.getBoundingClientRect().left,
-      right: button.getBoundingClientRect().right,
-    })),
+  // The title opens the past chats. The controls stand at the right, with no boxes, apart and in view.
+  assert.equal(await header.locator('button[data-variant="outline"]').count(), 0);
+  const headerBounds = await header.boundingBox();
+  const controlBounds = await header.locator('button').evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { left, right, height } = button.getBoundingClientRect();
+      return { left, right, height };
+    }),
   );
-  for (let index = 1; index < controlBounds.length; index += 1) {
-    assert.equal(controlBounds[index].left, controlBounds[index - 1].right);
+  assert.ok(controlBounds.length >= 3, 'The header has the title, a size control, and Close');
+  assert.ok(controlBounds.at(-1).right <= headerBounds.x + headerBounds.width);
+  for (const [index, control] of controlBounds.entries()) {
+    assert.ok(control.height >= 24);
+    if (index) assert.ok(control.left >= controlBounds[index - 1].right);
   }
-  assert.equal(
-    await header.locator('.siri-orb').evaluate((element) => getComputedStyle(element).overflow),
-    'visible',
-  );
-  assert.equal(
-    await page
-      .locator('.assistant-workspace__halo')
-      .evaluate((element) => getComputedStyle(element).backdropFilter),
-    'none',
-  );
+  // One companion waits in the empty chat, and its wings may leave its box.
+  const companion = page.locator('[data-assistant-chat] .companion');
+  assert.equal(await companion.count(), 1);
+  assert.equal(await companion.evaluate((element) => getComputedStyle(element).overflow), 'visible');
   await page.screenshot({ path: '/tmp/albatross-style-mail-chat-light.png' });
   await page.evaluate(() => {
     document.documentElement.classList.replace('light', 'dark');
@@ -127,36 +125,25 @@ try {
 
   await page.getByRole('button', { name: 'Work preview', exact: true }).click();
   await page.getByRole('button', { name: 'Open check-in', exact: true }).waitFor();
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const widths = new Set();
-  for (let index = 0; index < 18; index += 1) {
-    await page.waitForTimeout(180);
-    const launcher = await page.locator('[data-assistant-launcher]').evaluate((element) => {
-      const shortcut = element.querySelector('kbd').getBoundingClientRect();
-      const copy = element.querySelector('.assistant-launcher__copy').getBoundingClientRect();
-      const phrase = element.querySelector('.assistant-launcher__phrases');
-      const lastLetter = element.querySelector(
-        '.assistant-launcher__phrase[data-active="true"] [data-letter]:last-child',
-      );
-      return {
-        width: Math.round(element.getBoundingClientRect().width),
-        shortcutRight: shortcut.right,
-        copyLeft: copy.left,
-        overflow: phrase.scrollWidth - phrase.clientWidth,
-        lastLetterOverflow: lastLetter
-          ? lastLetter.getBoundingClientRect().right - phrase.getBoundingClientRect().right
-          : 0,
-      };
-    });
-    widths.add(launcher.width);
-    assert.ok(launcher.shortcutRight <= launcher.copyLeft);
-    assert.ok(launcher.overflow <= 1, `Launcher clips ${launcher.overflow}px`);
-    assert.ok(
-      launcher.lastLetterOverflow <= 1,
-      `Launcher clips its last letter by ${launcher.lastLetterOverflow}px`,
-    );
-  }
-  assert.ok(widths.size > 1, 'Launcher must morph with the current phrase');
+  const door = page.locator('[data-assistant-launcher]');
+  const launcher = await door.evaluate((element) => {
+    const copy = element.querySelector('.assistant-launcher__copy');
+    return {
+      right: element.getBoundingClientRect().right,
+      shortcutLeft: element.querySelector('kbd').getBoundingClientRect().left,
+      shortcutRight: element.querySelector('kbd').getBoundingClientRect().right,
+      copyRight: copy.getBoundingClientRect().right,
+      overflow: copy.scrollWidth - copy.clientWidth,
+    };
+  });
+  assert.ok(launcher.copyRight <= launcher.shortcutLeft);
+  assert.ok(launcher.shortcutRight <= launcher.right);
+  assert.ok(launcher.overflow <= 1, `Launcher clips ${launcher.overflow}px`);
+  const pose = () => door.locator('.companion').getAttribute('data-pose');
+  assert.equal(await pose(), 'rest');
+  await door.hover();
+  assert.equal(await pose(), 'listen');
+  await page.mouse.move(0, 0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const mode of ['light', 'dark']) {
     for (const depth of [0.4, 1, 1.6]) {
@@ -214,7 +201,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    'Passed: surface hierarchy, straight dividers, custom corners, toolbar spacing, launcher morph, notification filters, check-in states, and narrow layouts.',
+    'Passed: surface hierarchy, straight dividers, custom corners, toolbar spacing, launcher and companion, notification filters, check-in states, and narrow layouts.',
   );
 } finally {
   await browser.close();

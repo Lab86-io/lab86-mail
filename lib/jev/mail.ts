@@ -60,6 +60,12 @@ export interface JevFactsView {
 
 /** Messages that the body stage reads: the newest ones, plus open evidence. */
 export const JEV_BODY_MESSAGES = 3;
+/**
+ * The messages that the first pass of a thread reads. A long thread that
+ * arrives in one sync can hold a question under later small talk, and no
+ * earlier verdict knows about it. Later passes read JEV_BODY_MESSAGES.
+ */
+export const JEV_FIRST_MESSAGES = 10;
 /** Characters of each message body that Jev reads. */
 export const JEV_BODY_CHARS = 2_400;
 
@@ -256,6 +262,23 @@ function selected(answer: ClassifierAnswer | undefined) {
   if (answer?.type !== 'choice') throw new Error('Missing choice answer.');
   return answer;
 }
+/**
+ * The message that the evidence answer selects, or undefined. Two messages can
+ * establish one fact (a question, and the promise that answers it). The answer
+ * then splits between them, and no one message reaches the bar. When the
+ * messages together reach it, the likeliest message is the evidence.
+ */
+/** The least share of the evidence answer that names the only message of a thread. */
+const SINGLE_MESSAGE_SHARE = 0.25;
+
+function evidenceChoice(answer: Extract<ClassifierAnswer, { type: 'choice' }>, bar: number) {
+  if (answer.choice !== 'none' && answer.confidence >= bar) return answer.choice;
+  const messages = Object.entries(answer.probabilities ?? {}).filter(([key]) => /^m\d+$/.test(key));
+  const total = messages.reduce((sum, [, probability]) => sum + probability, 0);
+  if (messages.length < 2 || total < bar) return undefined;
+  return messages.reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
+}
+
 export function assessmentFromResponse(
   input: JevMailInput,
   response: ClassifierResponse,
@@ -274,11 +297,20 @@ export function assessmentFromResponse(
     purpose.confidence < limits.purposeConfidence || purpose.choice === 'unknown' || !input.contextComplete;
   const evidenceFor = (key: string) => {
     const answer = selected(response.answers[`${key}_evidence`]);
-    if (answer.choice === 'none' || answer.confidence < limits.evidenceConfidence) return undefined;
-    const index = /^m(\d+)$/.exec(answer.choice)?.[1];
+    // A clear yes about a thread of one message can only mean that message,
+    // so a fair share for it is enough. A firm "none" still gives none.
+    const only = input.messages.length === 1 && input.contextComplete;
+    const choice =
+      evidenceChoice(answer, limits.evidenceConfidence) ??
+      (only && (answer.probabilities?.m0 ?? 0) >= SINGLE_MESSAGE_SHARE ? 'm0' : undefined);
+    if (!choice) return undefined;
+    const index = /^m(\d+)$/.exec(choice)?.[1];
     const message = index === undefined ? undefined : input.messages[Number(index)];
     if (!message) return undefined;
-    return { messageId: message.id, text: truncateText(message.body || message.subject, 2400) };
+    return {
+      evidence: { messageId: message.id, text: truncateText(message.body || message.subject, 2400) },
+      weak: answer.choice === 'none' || answer.confidence < limits.evidenceConfidence,
+    };
   };
   const obligations: JevAssessment['obligations'] = [];
   let changeEvidence: JevAssessment['changeEvidence'];
@@ -286,15 +318,23 @@ export function assessmentFromResponse(
     const answer = response.answers[key];
     if (answer?.type !== 'noul') throw new Error('Missing probability answer.');
     probabilities[key] = answer.noul;
-    const evidence = evidenceFor(key);
+    const found = evidenceFor(key);
+    const evidence = found?.evidence;
     if (
       (answer.noul > limits.noulLow && answer.noul < limits.noulHigh) ||
       (answer.noul >= limits.noulHigh && !evidence)
     )
       uncertain = true;
     if (answer.noul < limits.noulHigh || !evidence) continue;
-    if (key === 'change') changeEvidence = evidence;
-    else obligations.push({ kind: key, evidence, probability: answer.noul });
+    if (key !== 'change')
+      obligations.push({
+        kind: key,
+        evidence,
+        probability: answer.noul,
+        ...(found.weak ? { weakEvidence: true } : {}),
+      });
+    // A change can push at the highest level, so it keeps the bar.
+    else if (!found.weak) changeEvidence = evidence;
   }
   // `routine_notice` is optional: a response without it stores no value.
   const routine = response.answers[ROUTINE_NOTICE_QUESTION];

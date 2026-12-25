@@ -1,11 +1,18 @@
 'use client';
 
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import dynamic from 'next/dynamic';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { AlbatrossCompanion } from '@/components/albatross/AlbatrossCompanion';
 import { RecordMailboxesConnected } from '@/components/hosted/HostedOnboarding';
+import { AssistantOpening } from '@/components/loading-ui/assistant-opening';
+import {
+  CalendarWaiting,
+  MailWaiting,
+  MessageLinesWaiting,
+  PageWaiting,
+} from '@/components/loading-ui/waiting';
 import { NeedsYouArrivals } from '@/components/needs-you/NeedsYouArrivals';
 import { NeedsYouPushLinks } from '@/components/needs-you/NeedsYouPushLinks';
 import { CommandPalette } from '@/components/palette/CommandPalette';
@@ -25,9 +32,13 @@ import {
   resolveInitialPrimaryView,
   workIdFromSearch,
 } from '@/lib/shared/types';
+import { onFrameOpen } from '@/lib/shell/frame-rows';
 import { cn } from '@/lib/utils';
 import { AssistantWorkspace } from './AssistantWorkspace';
+import { codeSurface } from './code-surface';
+import { KeepFrameLook } from './KeepFrameLook';
 import { MobileNavigation } from './MobileNavigation';
+import { showsReader } from './page-beside';
 import { Rail } from './Rail';
 import { ShortcutsBinding } from './ShortcutsBinding';
 import { ShortcutsSheet } from './ShortcutsSheet';
@@ -37,6 +48,7 @@ import {
   loadAgentSurface,
   loadAlbatrossesSurface,
   loadAreaHome,
+  loadAssistantAfterSurface,
   loadCalendarSurface,
   loadFilesSurface,
   loadInbox,
@@ -50,57 +62,73 @@ import {
 import { WakeNudgeHost } from './WakeNudge';
 import { WebSpeedReporter } from './WebSpeedReporter';
 
-// A surface that has not loaded holds its place with the same paper, so the
-// shell does not move when the code lands. Today paints the shape of the letter.
-function SurfacePaper() {
-  return <div data-surface-loading className="h-full w-full bg-[var(--color-content)]" />;
+// A surface that has not loaded holds its place with the same paper and its own
+// shape, so the shell does not move when the code lands.
+function SurfacePaper({ children = <PageWaiting /> }: { children?: ReactNode }) {
+  return (
+    <div data-surface-loading className="h-full w-full bg-[var(--color-content)]">
+      {children}
+    </div>
+  );
 }
 // The assistant is the largest part of the shell, and it floats over the page.
-// It loads beside the surface and does not hold up the first paint.
-const AIBarTrigger = dynamic(() => import('./AIBar').then((mod) => mod.AIBarTrigger), { ssr: false });
-const AssistantChat = dynamic(() => import('./AIBar').then((mod) => mod.AssistantChat), { ssr: false });
-const Today = dynamic(() => loadToday().then((mod) => mod.Today), {
-  loading: () => <BriefSkeleton masthead />,
+// It loads after the code of the surface and does not hold up the first paint.
+const AIBarTrigger = dynamic(() => loadAssistantAfterSurface().then((mod) => mod.AIBarTrigger), {
   ssr: false,
 });
-const Inbox = dynamic(() => loadInbox().then((mod) => mod.Inbox), { loading: SurfacePaper, ssr: false });
-const ThreadView = dynamic(() => loadThreadView().then((mod) => mod.ThreadView), {
-  loading: SurfacePaper,
+const AssistantChat = dynamic(() => loadAssistantAfterSurface().then((mod) => mod.AssistantChat), {
   ssr: false,
+  loading: AssistantArrives,
 });
-const ActivitySurface = dynamic(() => loadActivitySurface().then((mod) => mod.ActivitySurface), {
-  loading: SurfacePaper,
-  ssr: false,
-});
-const AgentSurface = dynamic(() => loadAgentSurface().then((mod) => mod.AgentSurface), { ssr: false });
-const AlbatrossesSurface = dynamic(() => loadAlbatrossesSurface().then((mod) => mod.AlbatrossesSurface), {
-  loading: SurfacePaper,
-  ssr: false,
-});
-const AreaHome = dynamic(() => loadAreaHome().then((mod) => mod.AreaHome), {
-  loading: SurfacePaper,
-  ssr: false,
-});
-const WorkThread = dynamic(() => loadWorkThread().then((mod) => mod.WorkThread), {
-  loading: SurfacePaper,
-  ssr: false,
-});
-const CalendarSurface = dynamic(() => loadCalendarSurface().then((mod) => mod.CalendarSurface), {
-  loading: SurfacePaper,
-  ssr: false,
-});
-const FilesSurface = dynamic(() => loadFilesSurface().then((mod) => mod.FilesSurface), {
-  loading: SurfacePaper,
-  ssr: false,
-});
-const NeedsYouSurface = dynamic(() => loadNeedsYouSurface().then((mod) => mod.NeedsYouSurface), {
-  loading: SurfacePaper,
-  ssr: false,
-});
-const TasksSurface = dynamic(() => loadTasksSurface().then((mod) => mod.TasksSurface), {
-  loading: SurfacePaper,
-  ssr: false,
-});
+// A full panel covers the page, so an open chat shows its shape and a way back.
+function AssistantArrives() {
+  const open = useClientStore((s) => s.aiBarOpen);
+  const setOpen = useClientStore((s) => s.setAiBarOpen);
+  return <AssistantOpening open={open} onClose={() => setOpen(false)} />;
+}
+const paper = () => <SurfacePaper />;
+const Today = codeSurface(
+  loadToday,
+  (mod) => mod.Today,
+  () => <BriefSkeleton masthead />,
+);
+const Inbox = codeSurface(
+  loadInbox,
+  (mod) => mod.Inbox,
+  () => (
+    <SurfacePaper>
+      <MailWaiting />
+    </SurfacePaper>
+  ),
+);
+const ThreadView = codeSurface(
+  loadThreadView,
+  (mod) => mod.ThreadView,
+  () => (
+    <SurfacePaper>
+      <div className="px-5 pt-28">
+        <MessageLinesWaiting />
+      </div>
+    </SurfacePaper>
+  ),
+);
+const ActivitySurface = codeSurface(loadActivitySurface, (mod) => mod.ActivitySurface, paper);
+const AgentSurface = codeSurface(loadAgentSurface, (mod) => mod.AgentSurface, paper);
+const AlbatrossesSurface = codeSurface(loadAlbatrossesSurface, (mod) => mod.AlbatrossesSurface, paper);
+const AreaHome = codeSurface(loadAreaHome, (mod) => mod.AreaHome, paper);
+const WorkThread = codeSurface(loadWorkThread, (mod) => mod.WorkThread, paper);
+const CalendarSurface = codeSurface(
+  loadCalendarSurface,
+  (mod) => mod.CalendarSurface,
+  () => (
+    <SurfacePaper>
+      <CalendarWaiting />
+    </SurfacePaper>
+  ),
+);
+const FilesSurface = codeSurface(loadFilesSurface, (mod) => mod.FilesSurface, paper);
+const NeedsYouSurface = codeSurface(loadNeedsYouSurface, (mod) => mod.NeedsYouSurface, paper);
+const TasksSurface = codeSurface(loadTasksSurface, (mod) => mod.TasksSurface, paper);
 
 // Each visible-pane permutation gets its own persisted layout so the inbox
 // doesn't snap to weird sizes when the reader or AI sidebar mounts/unmounts.
@@ -130,6 +158,12 @@ export function AppShell({
   const [panelResizing, setPanelResizing] = useState(false);
   const mobileHistoryThreadRef = useRef<string | null>(null);
   const initialViewAppliedRef = useRef(false);
+  // A tap on a row of the last visit, before this code was here.
+  useEffect(
+    () =>
+      onFrameOpen((threadAccount, id) => useClientStore.setState({ threadAccount, selectedThreadId: id })),
+    [],
+  );
   const [hasSavedPrimaryView] = useState(() => hasPersistedPrimaryView());
   const normalizedPrimaryView = normalizePrimaryView(primaryView);
   const initialPrimaryView = resolveInitialPrimaryView(primaryView, initialView, hasSavedPrimaryView);
@@ -252,11 +286,7 @@ export function AppShell({
   // tasks keep their pane to themselves. Compose stays available everywhere.
   // Areas count as mail-ish: opening a thread from an area home slides the
   // reader in beside it instead of yanking the user back to the inbox.
-  const mailish =
-    visiblePrimaryView === 'mail' ||
-    visiblePrimaryView === 'today' ||
-    visiblePrimaryView === 'areas' ||
-    visiblePrimaryView === 'agents';
+  const mailish = showsReader(visiblePrimaryView);
   const readerVisible = !!(composeMode || (selectedThreadId && mailish));
   // A new thread clears a failure of the last one. A draft has no thread, and a
   // change of the selection must not mount its composer again.
@@ -265,6 +295,11 @@ export function AppShell({
   // so opening a source does not reflow the document being read.
   const readerSplit = !isMobile && readerVisible && visiblePrimaryView === 'mail';
   const readerSheet = !isMobile && readerVisible && !readerSplit;
+  // Beside the chat the page half is too narrow for a list and a mail. The
+  // open mail takes all of it, and the list returns when the mail closes.
+  const chatBeside = useClientStore((s) => s.aiBarOpen && s.assistantPresentation === 'split');
+  const readerSolo = readerSplit && chatBeside;
+  const pageCovered = readerVisible && (isMobile || chatBeside);
   // The assistant has its own stable frame around these page/reader panes.
   const permutation = `i${readerSplit ? 't' : ''}`;
   const panelIds = ['inbox', ...(readerSplit ? ['reader'] : [])];
@@ -333,126 +368,134 @@ export function AppShell({
   // One mounted tree across phone/desktop and every chat presentation. Changing
   // window width must not discard a conversation, file draft, or page scroll.
   return (
-    <TooltipProvider delayDuration={isMobile ? 0 : 350}>
-      <SidebarProvider
-        open={sidebarOpen}
-        onOpenChange={onSidebarOpenChange}
-        style={{ '--sidebar-width': `${railWidth}px` } as CSSProperties}
-        className="app-paper relative h-dvh overflow-hidden"
-      >
-        <Rail clerkEnabled={clerkEnabled} activeViewOverride={bootView ?? undefined} />
-        {/* Drag handle to resize the expanded rail; hidden when collapsed to icons. */}
-        {sidebarOpen && !isMobile ? <RailResizeHandle /> : null}
-        <main className="relative flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
-          <div data-workspace-panel className="workspace-panel">
-            <ChatWorkspace mobile={isMobile} clerkEnabled={clerkEnabled} userName={userName}>
-              {isMobile ? (
-                <MobileNavigation onSearch={() => useClientStore.getState().setPaletteOpen(true)} />
-              ) : null}
-              {/* SidebarProvider nests a 0ms TooltipProvider; restore the app's
+    // A reader that slides in only fades for a person who asked for less motion.
+    <MotionConfig reducedMotion="user">
+      <TooltipProvider delayDuration={isMobile ? 0 : 350}>
+        <SidebarProvider
+          open={sidebarOpen}
+          onOpenChange={onSidebarOpenChange}
+          style={{ '--sidebar-width': `${railWidth}px` } as CSSProperties}
+          className="app-paper relative h-dvh overflow-hidden"
+        >
+          <Rail clerkEnabled={clerkEnabled} activeViewOverride={bootView ?? undefined} />
+          {/* Drag handle to resize the expanded rail; hidden when collapsed to icons. */}
+          {sidebarOpen && !isMobile ? <RailResizeHandle /> : null}
+          <main className="relative flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
+            <div data-workspace-panel className="workspace-panel">
+              <ChatWorkspace mobile={isMobile} clerkEnabled={clerkEnabled} userName={userName}>
+                {isMobile ? (
+                  <MobileNavigation onSearch={() => useClientStore.getState().setPaletteOpen(true)} />
+                ) : null}
+                {/* SidebarProvider nests a 0ms TooltipProvider; restore the app's
               default delay for the reader/inbox content it wraps. */}
-              <TooltipProvider delayDuration={350}>
-                <Group
-                  orientation="horizontal"
-                  defaultLayout={defaultLayout}
-                  onLayoutChanged={onLayoutChanged}
-                  data-panel-resizing={panelResizing || undefined}
-                  className="min-h-0 w-full flex-1"
-                >
-                  <Panel
-                    id="inbox"
-                    defaultSize={panelIds.length === 1 ? '100%' : '40%'}
-                    minSize={isMobile ? '0%' : '280px'}
+                <TooltipProvider delayDuration={350}>
+                  <Group
+                    orientation="horizontal"
+                    defaultLayout={defaultLayout}
+                    onLayoutChanged={onLayoutChanged}
+                    data-panel-resizing={panelResizing || undefined}
+                    data-reader-solo={readerSolo || undefined}
+                    className="min-h-0 w-full flex-1"
                   >
-                    <ReflowPanel>
-                      <motion.div
-                        animate={{
-                          x: isMobile && readerVisible ? '-22%' : '0%',
-                          opacity: isMobile && readerVisible ? 0.72 : 1,
-                        }}
-                        transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-                        className="h-full w-full"
-                        aria-hidden={(isMobile && readerVisible) || undefined}
-                        inert={isMobile && readerVisible}
-                      >
-                        <PrimarySurface view={visiblePrimaryView} selectedWorkId={selectedWorkId} />
-                      </motion.div>
-                    </ReflowPanel>
-                  </Panel>
-
-                  {readerSplit ? <ResizeSeparator onResizeStateChange={setPanelResizing} /> : null}
-                  {readerSplit ? (
-                    <Panel id="reader" defaultSize="40%" minSize="360px">
+                    <Panel
+                      id="inbox"
+                      defaultSize={panelIds.length === 1 ? '100%' : '40%'}
+                      minSize={isMobile ? '0%' : '280px'}
+                    >
                       <ReflowPanel>
-                        {/* Slide-in masks the thread's hydration moment. */}
                         <motion.div
-                          key={selectedThreadId || 'compose'}
-                          initial={{ x: 28, opacity: 0 }}
-                          animate={{ x: 0, opacity: 1 }}
-                          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                          className="h-full min-w-0"
+                          animate={{
+                            x: isMobile && readerVisible ? '-22%' : '0%',
+                            opacity: isMobile && readerVisible ? 0.72 : 1,
+                          }}
+                          transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+                          className="h-full w-full"
+                          aria-hidden={pageCovered || undefined}
+                          inert={pageCovered}
                         >
-                          <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
-                            <ThreadView />
-                          </SurfaceErrorBoundary>
+                          <PrimarySurface view={visiblePrimaryView} selectedWorkId={selectedWorkId} />
                         </motion.div>
                       </ReflowPanel>
                     </Panel>
-                  ) : null}
-                </Group>
 
-                {/* Off Mail there is no card to halve, so the thread visits as a
+                    {readerSplit ? <ResizeSeparator onResizeStateChange={setPanelResizing} /> : null}
+                    {readerSplit ? (
+                      <Panel id="reader" defaultSize="40%" minSize="360px">
+                        <ReflowPanel>
+                          {/* Slide-in masks the thread's hydration moment. */}
+                          <motion.div
+                            key={selectedThreadId || 'compose'}
+                            initial={{ x: 28, opacity: 0 }}
+                            animate={{ x: 0, opacity: 1 }}
+                            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                            className="h-full min-w-0"
+                          >
+                            <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
+                              <ThreadView />
+                            </SurfaceErrorBoundary>
+                          </motion.div>
+                        </ReflowPanel>
+                      </Panel>
+                    ) : null}
+                  </Group>
+
+                  {/* Off Mail there is no card to halve, so the thread visits as a
                 sheet over the page. The surface underneath keeps its own
                 width and stays usable — this is not a modal. */}
-                <AnimatePresence initial={false}>
-                  {isMobile && readerVisible ? (
-                    <motion.div
-                      key="mobile-reader"
-                      initial={{ x: '100%' }}
-                      animate={{ x: 0 }}
-                      exit={{ x: '100%' }}
-                      transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 z-20 h-full w-full bg-[var(--color-bg)] shadow-[var(--shadow-pop)]"
-                    >
-                      <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
-                        <ThreadView />
-                      </SurfaceErrorBoundary>
-                    </motion.div>
-                  ) : null}
-                  {readerSheet ? (
-                    <motion.div
-                      key="reader-sheet"
-                      initial={{ x: 32, opacity: 0 }}
-                      animate={{ x: 0, opacity: 1 }}
-                      exit={{ x: 32, opacity: 0 }}
-                      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-y-0 right-0 z-30 w-[min(560px,calc(100%-96px))]"
-                    >
-                      <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
-                        <ThreadView variant="sheet" />
-                      </SurfaceErrorBoundary>
-                    </motion.div>
-                  ) : null}
-                </AnimatePresence>
-              </TooltipProvider>
-            </ChatWorkspace>
-          </div>
-          <SurfaceErrorBoundary surface="The assistant" quiet>
-            <AIBarTrigger />
-          </SurfaceErrorBoundary>
-          <AlbatrossCompanion />
-          <WakeNudgeHost />
-          <NeedsYouArrivals />
-          <NeedsYouPushLinks />
-        </main>
-      </SidebarProvider>
+                  <AnimatePresence initial={false}>
+                    {isMobile && readerVisible ? (
+                      <motion.div
+                        key="mobile-reader"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 z-20 h-full w-full bg-[var(--color-bg)] shadow-[var(--shadow-pop)]"
+                      >
+                        <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
+                          <ThreadView />
+                        </SurfaceErrorBoundary>
+                      </motion.div>
+                    ) : null}
+                    {readerSheet ? (
+                      <motion.div
+                        key="reader-sheet"
+                        initial={{ x: 32, opacity: 0 }}
+                        animate={{ x: 0, opacity: 1 }}
+                        exit={{ x: 32, opacity: 0 }}
+                        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                        className={cn(
+                          'absolute inset-y-0 right-0 z-30',
+                          chatBeside ? 'w-full' : 'w-[min(560px,calc(100%-96px))]',
+                        )}
+                      >
+                        <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
+                          <ThreadView variant="sheet" />
+                        </SurfaceErrorBoundary>
+                      </motion.div>
+                    ) : null}
+                  </AnimatePresence>
+                </TooltipProvider>
+              </ChatWorkspace>
+            </div>
+            <SurfaceErrorBoundary surface="The assistant" quiet>
+              <AIBarTrigger />
+            </SurfaceErrorBoundary>
+            <AlbatrossCompanion />
+            <WakeNudgeHost />
+            <NeedsYouArrivals />
+            <NeedsYouPushLinks />
+          </main>
+        </SidebarProvider>
 
-      <CommandPalette />
-      <ShortcutsSheet />
-      <ShortcutsBinding />
-      <RecordMailboxesConnected />
-      <WebSpeedReporter />
-    </TooltipProvider>
+        <CommandPalette />
+        <ShortcutsSheet />
+        <ShortcutsBinding />
+        <RecordMailboxesConnected />
+        <WebSpeedReporter />
+        <KeepFrameLook />
+      </TooltipProvider>
+    </MotionConfig>
   );
 }
 
@@ -493,7 +536,7 @@ function PrimarySurface({ view, selectedWorkId }: { view: PrimaryView; selectedW
   switch (view) {
     case 'today':
       return (
-        <SurfaceErrorBoundary surface="Today">
+        <SurfaceErrorBoundary surface="Home">
           <Today />
         </SurfaceErrorBoundary>
       );
@@ -556,7 +599,7 @@ function PrimarySurface({ view, selectedWorkId }: { view: PrimaryView; selectedW
       );
     default:
       return (
-        <SurfaceErrorBoundary surface="Mail">
+        <SurfaceErrorBoundary surface="Inbox">
           <Inbox />
         </SurfaceErrorBoundary>
       );
@@ -646,7 +689,7 @@ function RailResizeHandle() {
       data-dragging={dragging || undefined}
       onPointerDown={onPointerDown}
       onDoubleClick={() => setRailWidth(RAIL_DEFAULT)}
-      title="Drag to resize · double-click to reset"
+      title="Drag to resize. Double-click to reset."
       className="group absolute inset-y-0 left-[var(--sidebar-width)] z-20 hidden w-[6px] -translate-x-1/2 cursor-col-resize rounded-none bg-[var(--color-transparent)] p-0 outline-none md:block"
     >
       <span className="rail-resize-outline" aria-hidden />

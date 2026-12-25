@@ -6,7 +6,6 @@ import { toast } from 'sonner';
 import {
   MailSettingsCard,
   MailSettingsGroupTitle,
-  MailSettingsNote,
   MailSettingsRow,
 } from '@/components/settings/mail-settings-ui';
 import { Button } from '@/components/ui/button';
@@ -39,12 +38,9 @@ export function useSignatures(enabled = true) {
 export function SignatureSettings() {
   const signatures = useSignatures();
   const rows = signatures.data || [];
-  const on = rows.filter((row) => row.enabled && row.text.trim()).length;
   return (
     <section>
-      <MailSettingsGroupTitle aside={rows.length ? `${on} of ${rows.length} on` : undefined}>
-        Signatures
-      </MailSettingsGroupTitle>
+      <MailSettingsGroupTitle>Signatures</MailSettingsGroupTitle>
       {signatures.isLoading ? (
         <p className="text-[12.5px] text-[var(--color-text-muted)]">Loading signatures…</p>
       ) : signatures.error ? (
@@ -62,10 +58,6 @@ export function SignatureSettings() {
           Connect a mailbox to give it a signature.
         </p>
       )}
-      <MailSettingsNote>
-        Albatross adds the signature below new mail, replies, and forwards from that mailbox, on the web, on
-        iPhone, on Mac, and in drafts it sends for you. You can leave it off for one message in the composer.
-      </MailSettingsNote>
     </section>
   );
 }
@@ -109,11 +101,6 @@ function SignatureEditor({ row }: { row: SignatureRow }) {
     <MailSettingsRow
       id={`${id}-on`}
       label={mailbox}
-      description={
-        enabled && text.trim()
-          ? 'Added below mail you send from this mailbox.'
-          : 'Off. Mail from this mailbox goes out without a signature.'
-      }
       control={
         <Switch
           id={`${id}-on`}
@@ -140,8 +127,7 @@ function SignatureEditor({ row }: { row: SignatureRow }) {
       {showHtml ? (
         <div className="mt-2">
           <p className="mb-1 text-[11.5px] text-[var(--color-text-muted)]">
-            Formatted version (simple HTML: bold, italics, and links). Mail programs that show plain text use
-            the version above.
+            Formatted version in HTML. Some mail programs show the plain version above.
           </p>
           <Textarea
             value={html}

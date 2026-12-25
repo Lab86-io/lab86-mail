@@ -8,7 +8,7 @@ import {
   lastAssistantMessageIsCompleteWithApprovalResponses,
   type UIMessage,
 } from 'ai';
-import { Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, Paperclip, X } from 'lucide-react';
+import { ChevronDown, Maximize2, Minimize2, Paperclip, Plus, X } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import {
   createContext,
@@ -29,9 +29,14 @@ import {
   type FormReceipt,
   undoPersonalDetails,
 } from '@/components/ai-elements/form-question-card';
-import { HitlPart, isToolApprovalPart, ToolApprovalPart } from '@/components/ai-elements/hitl-parts';
-import { RevealDot } from '@/components/ai-elements/reveal-dot';
+import {
+  HitlPart,
+  isToolApprovalPart,
+  PassedRequest,
+  ToolApprovalPart,
+} from '@/components/ai-elements/hitl-parts';
 import { SecureRequestCard, type SecureRequestState } from '@/components/ai-elements/secure-request-card';
+import { buildShapeActionDeps } from '@/components/ai-elements/shapes/shape-actions';
 import { ShapeCard } from '@/components/ai-elements/shapes/shape-card';
 import { ToolActivityRow } from '@/components/ai-elements/tool-activity';
 import { TOOL_UI_RENDERED_TOOLS, ToolUiDisplayPart } from '@/components/ai-elements/tool-ui-part';
@@ -51,6 +56,8 @@ import {
   threadComposerMode,
   threadComposerPlaceholder,
 } from '@/components/albatross/thread/ThreadSteering';
+import { useStartCapability } from '@/components/capabilities/use-capabilities';
+import { WhatAlbatrossCanDo } from '@/components/capabilities/WhatAlbatrossCanDo';
 import {
   ChatContainer,
   ChatContainerContent,
@@ -69,14 +76,34 @@ import {
   AskHoldComposer,
   type AskHoldComposerProps,
   type DoorRequest,
+  RUN_WORDS_ONLY,
 } from '@/components/shell/AskHoldComposer';
-import { AssistantGreeting } from '@/components/shell/AssistantGreeting';
+import { AssistantEmptyAbove, AssistantEmptyBelow } from '@/components/shell/AssistantEmpty';
+import { AssistantTail } from '@/components/shell/AssistantTail';
+import { type ChatFrame, frameMoves, useFrameState } from '@/components/shell/assistant-frame';
+import {
+  assistantStatus,
+  assistantWorks,
+  launcherLine,
+  runningToolCallId,
+  useAssistantActivity,
+} from '@/components/shell/assistant-status';
 import { HoldThisControl } from '@/components/shell/HoldThisControl';
+import {
+  conversationSubject,
+  showPageBesideChat,
+  showReaderBesideChat,
+  showsReader,
+} from '@/components/shell/page-beside';
 import { ALL_ACCOUNTS } from '@/components/shell/Rail';
 import { SecretNotice } from '@/components/shell/SecretNotice';
-import SiriOrb from '@/components/smoothui/siri-orb';
+import {
+  type AssistantSuggestion,
+  contextSuggestions,
+  useCapabilitySuggestions,
+  useOpenMailSubject,
+} from '@/components/shell/use-assistant-suggestions';
 import { Button } from '@/components/ui/button';
-import { ButtonGroup } from '@/components/ui/button-group';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
@@ -86,11 +113,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { HistoryIcon } from '@/components/ui/history';
 import { Markdown } from '@/components/ui/markdown';
-import { PlusIcon } from '@/components/ui/plus';
-import { PromptSuggestion } from '@/components/ui/prompt-suggestion';
-import { RowIcon } from '@/components/ui/row-icon';
 import { createApprovalAutoContinueGuard } from '@/lib/ai/approval';
 import {
   CHAT_FILE_ACCEPT,
@@ -136,6 +159,7 @@ import {
   messageCreatedAt,
   startedRunIds,
 } from '@/lib/albatross/thread-view';
+import { executeShapeAction } from '@/lib/chat/shape-actions';
 import { groupMessageParts, reasoningLabel, toolPartSignature } from '@/lib/chat/work-log';
 import {
   assistantLauncherPlacement,
@@ -144,14 +168,17 @@ import {
   isWorkThreadOpen,
   useClientStore,
 } from '@/lib/client-state';
+import { attachedItemContext } from '@/lib/item-actions/attach';
 import { mailSearchShortcutLabel } from '@/lib/mail/search/focus-contract';
 import type { SecureItemView, SecureRequestAnswer, SecureRequestInput } from '@/lib/secure/contract';
 import { detectSecretShapes, redactSecretShapes } from '@/lib/secure/redact';
 import { formatDate } from '@/lib/shared/format';
 import { assistantPageContext, assistantPhrases } from '@/lib/shell/assistant-context';
+import { CHAT_RESTORE_WINDOW_MS, readChat } from '@/lib/shell/chat-preload';
 import type { ChatSessionSummary } from '@/lib/store/chat-sessions';
 import { cn } from '@/lib/utils';
 import { AssistantLauncher } from './ShellActions';
+import './assistant-chat.css';
 
 interface StagedChatUpload {
   uploadId: string;
@@ -182,25 +209,21 @@ function newChatId() {
   );
 }
 
-// Orb colors derive from the live accent (relative OKLCH) so any theme keeps
-// the assistant presence coherent — same recipe as the New Intent launcher.
-const ORB_COLORS = {
-  bg: 'transparent',
-  c1: 'oklch(from var(--color-accent) calc(l + 0.25) calc(c * 0.6) h)',
-  c2: 'var(--color-accent-2)',
-  c3: 'var(--color-accent-3)',
-};
-
-// ---------- Trigger: the "Ask Assistant" launcher, bottom-right of the shell ----------
-// A quiet, raised control; shortcut handling stays mounted while the panel is open.
+// ---------- Trigger: the launcher, bottom-right of the shell ----------
+// The companion waits here while the chat is closed, and shows the work that
+// still runs. Shortcut handling stays mounted while the panel is open.
 export function AIBarTrigger() {
   const setAiBarOpen = useClientStore((s) => s.setAiBarOpen);
   const aiBarOpen = useClientStore((s) => s.aiBarOpen);
   const threadFullscreen = useClientStore((s) => s.threadFullscreen);
-  const readerOpen = useClientStore((s) => !!(s.selectedThreadId || s.compose.mode));
+  const readerOpen = useClientStore(
+    (s) => !!((s.selectedThreadId && showsReader(s.primaryView)) || s.compose.mode),
+  );
   const primaryView = useClientStore((s) => s.primaryView);
   const assistantDocument = useClientStore((s) => s.assistantDocument);
   const workThreadOpen = useClientStore((s) => isWorkThreadOpen(s));
+  const status = useAssistantActivity((s) => s.status);
+  const unread = useAssistantActivity((s) => s.unread);
   const [shortcut, setShortcut] = useState('⌘K');
   useEffect(() => {
     setShortcut(mailSearchShortcutLabel(navigator.platform).replace('F', 'K'));
@@ -220,13 +243,11 @@ export function AIBarTrigger() {
         if (!aiBarOpen) {
           const launcher = document.querySelector<HTMLButtonElement>('[data-assistant-launcher]');
           if (launcher) {
-            // The shortcut opens the exact invitation currently on the button,
-            // including its document context and chosen presentation.
+            // The shortcut opens the chat the way the button does, with the
+            // same presentation.
             launcher.click();
             return;
           }
-          const state = useClientStore.getState();
-          state.setAssistantInvitation(assistantPhrases(state.primaryView, state.assistantDocument)[0]);
         }
         setAiBarOpen(!aiBarOpen);
       }
@@ -253,10 +274,12 @@ export function AIBarTrigger() {
     <AssistantLauncher
       placement={placement}
       shortcut={shortcut}
-      phrases={assistantPhrases(primaryView, assistantDocument)}
-      onOpen={(phrase) => {
-        useClientStore.getState().setAssistantInvitation(phrase);
-        if (primaryView === 'files' && assistantDocument)
+      line={launcherLine(status, unread)}
+      working={assistantWorks(status)}
+      failed={status.phase === 'error'}
+      onOpen={() => {
+        // A chat that starts on an open document or mail stands beside it.
+        if ((primaryView === 'files' && assistantDocument) || readerOpen)
           useClientStore.getState().setAssistantPresentation('split');
         else setAiBarOpen(true);
       }}
@@ -346,11 +369,12 @@ export function AssistantChat({
   const aiBarOpen = useClientStore((s) => s.aiBarOpen);
   const setAiBarOpen = useClientStore((s) => s.setAiBarOpen);
   const presentation = useClientStore((s) => s.assistantPresentation);
+  const { shrink, grow } = frameMoves(useFrameState(presentation));
   const setPresentation = useClientStore((s) => s.setAssistantPresentation);
   const account = useClientStore((s) => s.account);
   const threadAccount = useClientStore((s) => s.threadAccount);
+  const inboxAccount = useClientStore((s) => s.account);
   const selectedThreadId = useClientStore((s) => s.selectedThreadId);
-  const invitation = useClientStore((s) => s.assistantInvitation);
   const pendingBriefResponse = useClientStore((s) => s.assistantBriefRequest);
   const assistantPrompt = useClientStore((s) => s.assistantPrompt);
   const briefContext = useClientStore((s) => s.assistantBriefContext);
@@ -528,6 +552,7 @@ export function AssistantChat({
     addToolResult,
     addToolApprovalResponse,
     regenerate,
+    clearError,
   } = useChat({
     // useChat retains its original transport until its id changes. Scope
     // changes must replace it for manual sends and approval continuations.
@@ -571,15 +596,20 @@ export function AssistantChat({
   // assistant turn ("loads, then nothing"). Transparently retry an empty turn a
   // couple times so the chat recovers instead of silently dropping.
   const emptyRetryCount = useRef(0);
+  /** The user stopped the last reply. Then nothing starts again and no page opens. */
+  const stoppedRef = useRef(false);
   useEffect(() => {
-    if (status !== 'ready') return;
+    if (status === 'submitted') stoppedRef.current = false;
+  }, [status]);
+  useEffect(() => {
+    if (status !== 'ready' || stoppedRef.current) return;
     const last = messages[messages.length - 1] as any;
     if (!last || last.role !== 'assistant') return;
     if (hasVisibleContent(last)) {
       emptyRetryCount.current = 0;
       return;
     }
-    if (emptyRetryCount.current >= 2) return; // cap retries; Continue button remains
+    if (emptyRetryCount.current >= EMPTY_REPLY_RETRIES) return; // The tail then offers Try again.
     emptyRetryCount.current += 1;
     void regenerate();
   }, [status, messages, regenerate]);
@@ -620,7 +650,8 @@ export function AssistantChat({
       sessionIdRef.current = null;
       setMessages([]);
     }
-  }, [scopeKey, setMessages]);
+    clearError();
+  }, [scopeKey, setMessages, clearError]);
 
   const loadSession = useCallback(
     async (id: string, mode: 'history' | 'automatic' | 'reattach' = 'history') => {
@@ -628,8 +659,8 @@ export function AssistantChat({
       const generation = ++sessionLoadGenerationRef.current;
       const loadScopeKey = activeScopeKeyRef.current;
       try {
-        const res = await fetch(`/api/chats?id=${encodeURIComponent(id)}&validateInbox=1`);
-        const data = await res.json();
+        // Ask starts this read on hover and when the page is idle.
+        const data = await readChat(id);
         if (generation !== sessionLoadGenerationRef.current || loadScopeKey !== activeScopeKeyRef.current) {
           return false;
         }
@@ -651,7 +682,7 @@ export function AssistantChat({
                 ...chat.scope,
                 label: links
                   ? links.length
-                    ? `${data.inboxName} · ${links.length} selected`
+                    ? `${data.inboxName}, ${links.length} selected`
                     : `${data.inboxName} inbox`
                   : 'Area',
               });
@@ -666,6 +697,8 @@ export function AssistantChat({
           if (chatScopeKind === 'global') setLastChatId(id);
           seedHandledToolCalls(handled.current, chat.messages);
           setMessages(chat.messages);
+          // An error belongs to the chat where it occurred.
+          clearError();
           return true;
         }
       } catch {
@@ -673,13 +706,12 @@ export function AssistantChat({
       }
       return false;
     },
-    [busy, chatScopeKind, setChatScope, setLastChatId, setMessages],
+    [busy, chatScopeKind, setChatScope, setLastChatId, setMessages, clearError],
   );
 
   // First open: pick up where the user left off — but only if that
   // conversation is RECENT. Restoring an hours-old thread on cmd+k reads as
   // a bug, not a continuation; stale sessions stay in history instead.
-  const CHAT_RESTORE_WINDOW_MS = 30 * 60_000;
   useEffect(() => {
     if (preview || thread || !aiBarOpen || restoredRef.current) return;
     restoredRef.current = true;
@@ -804,7 +836,8 @@ export function AssistantChat({
   }, [steerRunId]);
   const composerMode: ThreadComposerMode = threadComposerMode({
     run: steerRun,
-    askInstead: !runRouteOn,
+    // A run takes words only, so a file goes to the chat.
+    askInstead: !runRouteOn || pendingFiles.length > 0,
     redirectRunId,
   });
   const markNote = useCallback(
@@ -848,6 +881,7 @@ export function AssistantChat({
   }, [steer, steerRun]);
   // The chat Stop also stops the reply on the server (T11).
   const stopReply = useCallback(() => {
+    stoppedRef.current = true;
     stop();
     if (threadSessionId && !preview)
       void fetch('/api/agent/stop', {
@@ -874,6 +908,19 @@ export function AssistantChat({
       .catch(() => undefined);
   }, [replyInProgress, threadWorkId, preview, setMessages]);
 
+  // A control that leaves the page gives the focus to the field. On a touch
+  // screen that would open the keyboard, so there the focus stays.
+  const focusComposer = useCallback(() => {
+    if (typeof window === 'undefined' || window.matchMedia?.('(pointer: coarse)').matches) return;
+    requestAnimationFrame(() => inputWrapRef.current?.querySelector('textarea')?.focus());
+  }, []);
+
+  // The button that changes the size can leave the page with it.
+  const moveTo = (frame: ChatFrame) => {
+    setPresentation(frame);
+    focusComposer();
+  };
+
   const startNewChat = useCallback(() => {
     if (busy) return;
     sessionLoadGenerationRef.current += 1;
@@ -881,7 +928,9 @@ export function AssistantChat({
     useClientStore.getState().clearBriefResponse();
     if (chatScopeKind === 'global') setLastChatId(null);
     setMessages([]);
-  }, [busy, chatScopeKind, setLastChatId, setMessages]);
+    clearError();
+    focusComposer();
+  }, [busy, chatScopeKind, setLastChatId, setMessages, clearError, focusComposer]);
 
   const { data: sessionsData } = useQuery({
     queryKey: ['chat-sessions', scopeKey],
@@ -926,6 +975,7 @@ export function AssistantChat({
     const result = await holdText({ text, conversationId: sessionIdRef.current || newChatId() });
     return result.cards;
   }, []);
+  const [keptReplies, setKeptReplies] = useState<ReadonlySet<string>>(() => new Set());
   const afterHeld = useCallback((cards: HoldCard[]) => {
     void kickAdvance(cards.map((card) => card.id));
   }, []);
@@ -940,8 +990,14 @@ export function AssistantChat({
     () => ({
       answer: answerHitl,
       respondApproval,
-      openDraft: (draft) => openComposeNew(draft),
-      openThread: (target) => routeEmailPreviewThread(target, { setThreadAccount, setSelectedThread }),
+      openDraft: (draft) => {
+        showPageBesideChat();
+        openComposeNew(draft);
+      },
+      openThread: (target) => {
+        showReaderBesideChat();
+        routeEmailPreviewThread(target, { setThreadAccount, setSelectedThread });
+      },
       personalDetails: personalDetails.data?.details,
       secure: {
         items: secureDetails.data?.items ?? NO_SECURE_ITEMS,
@@ -1014,11 +1070,13 @@ export function AssistantChat({
         const args = (part as any).input || {};
         try {
           if (name === 'ui_focus_thread' && args.threadId) {
+            showReaderBesideChat();
             if (args.account) setThreadAccount(args.account);
             setSelectedThread(args.threadId);
           } else if (name === 'ui_set_query' && args.query) {
             setQuery(args.query);
           } else if (name === 'ui_open_compose') {
+            showPageBesideChat();
             openComposeNew({
               to: args.to,
               cc: args.cc,
@@ -1027,6 +1085,7 @@ export function AssistantChat({
               body: args.body,
             });
           } else if (name === 'ui_open_reply') {
+            showReaderBesideChat();
             if (args.account) setThreadAccount(args.account);
             if (args.threadId) setSelectedThread(args.threadId);
             setPendingReplyBody(args.body || '');
@@ -1064,6 +1123,24 @@ export function AssistantChat({
     setAiBarOpen,
   ]);
 
+  // A finished reply about one mail, event, or file opens it beside a full
+  // chat, where no page shows yet. In the corner and in a split the page is
+  // the user's own, so the card in the reply waits for a tap.
+  const wasStreamingRef = useRef(false);
+  useEffect(() => {
+    const ended = wasStreamingRef.current && !streaming;
+    wasStreamingRef.current = streaming;
+    if (!ended || thread || useClientStore.getState().assistantPresentation !== 'full') return;
+    if (!useClientStore.getState().aiBarOpen) return;
+    // A stopped or failed reply, and a reply that waits for an answer, keep the chat in view.
+    if (stoppedRef.current || status !== 'ready') return;
+    const reply = messageSnapshot.current.at(-1);
+    if (!hasVisibleContent(reply)) return;
+    if (assistantStatus({ messages: messageSnapshot.current, streaming: false }).phase !== 'idle') return;
+    const open = conversationSubject(reply);
+    if (open) void executeShapeAction(open, buildShapeActionDeps(qc));
+  }, [streaming, status, thread, qc]);
+
   // Refresh server queries when any mutating mail tool finishes.
   useEffect(() => {
     if (!toolSignature || preview) return;
@@ -1089,9 +1166,11 @@ export function AssistantChat({
     }
   }, [toolSignature, preview, qc]);
 
-  const send = async (text: string) => {
+  // `files` is false for a request that did not come from the composer. The files
+  // in the composer then stay there: the user did not send them yet.
+  const send = async (text: string, { files: takesFiles = true }: { files?: boolean } = {}) => {
     const trimmed = text.trim();
-    const filesForTurn = pendingFiles;
+    const { sent: filesForTurn, kept } = filesOfTurn(pendingFiles, takesFiles);
     if ((!trimmed && !filesForTurn.length) || busy || sendingFilesRef.current) return false;
     const validationError = validateChatFiles(filesForTurn);
     if (validationError) {
@@ -1138,10 +1217,14 @@ export function AssistantChat({
         : activeAccount
           ? `Active account: ${activeAccount}`
           : 'Working across all mailboxes (call list_accounts to enumerate).',
-      !inboxLinkIds && selectedThreadId ? `Currently focused thread id: ${selectedThreadId}` : '',
+      // A mail that stays selected behind another page is not the current item.
+      !inboxLinkIds && selectedThreadId && showsReader(useClientStore.getState().primaryView)
+        ? `Currently focused thread id: ${selectedThreadId}`
+        : '',
       chatScopeKind === 'area' && chatScopeAreaId
         ? `This conversation is scoped to Albatross Area ${chatScopeAreaId}. Keep context and questions within that Area unless the user explicitly broadens scope.`
         : '',
+      attachedItemContext(sessionIdRef.current, trimmed),
     ]
       .filter(Boolean)
       .join('\n');
@@ -1160,8 +1243,8 @@ export function AssistantChat({
       mediaType: file.contentType || 'application/octet-stream',
       url: chatUploadPath(file.uploadId),
     }));
-    pendingFilesRef.current = [];
-    setPendingFiles([]);
+    pendingFilesRef.current = kept;
+    setPendingFiles(kept);
     void sendMessage(
       {
         text: trimmed || 'Use the attached file(s).',
@@ -1192,7 +1275,13 @@ export function AssistantChat({
   // The composer's route: the run, the armed redirect, or the chat.
   const sendFromComposer = async (text: string) => {
     if (composerMode === 'run' && steerRun) return steerNote(steerRun.id, text);
-    if (composerMode === 'redirect' && redirectRunId) return redirectSend(redirectRunId, text);
+    if (composerMode === 'redirect' && redirectRunId) {
+      if (pendingFilesRef.current.length) {
+        toast.error(RUN_WORDS_ONLY);
+        return false;
+      }
+      return redirectSend(redirectRunId, text);
+    }
     return send(text);
   };
   // "Send again" on a receipt: to the run that works now, else through the chat.
@@ -1205,7 +1294,7 @@ export function AssistantChat({
       if (!sent) markNote(message.id, true);
       return;
     }
-    void send(text);
+    void send(text, { files: false });
   };
   useEffect(() => {
     if (preview || !assistantPrompt || busy) return;
@@ -1217,7 +1306,7 @@ export function AssistantChat({
       sessionIdRef.current = newChatId();
       if (chatScopeKind === 'global') setLastChatId(sessionIdRef.current);
     }
-    void sendRef.current(prompt);
+    void sendRef.current(prompt, { files: false });
   }, [preview, thread, assistantPrompt, busy, chatScopeKind, setLastChatId]);
 
   useEffect(() => {
@@ -1254,16 +1343,66 @@ export function AssistantChat({
   }, [pendingBriefResponse, busy, thread, sendMessage, chatScopeKind, setChatScope, setLastChatId]);
 
   const last = messages[messages.length - 1];
-  const waitingForContent = busy && (last?.role !== 'assistant' || !hasVisibleContent(last));
+  // The model ended with no words, also after the retries.
+  const noAnswer =
+    status === 'ready' &&
+    !stoppedRef.current &&
+    last?.role === 'assistant' &&
+    !hasVisibleContent(last) &&
+    emptyRetryCount.current >= EMPTY_REPLY_RETRIES;
+  const failure = error ?? (noAnswer ? NO_ANSWER : null);
+  const activity = assistantStatus({ messages, streaming, failed: Boolean(failure) });
+  const empty = !thread && messages.length === 0 && !error;
+  const [draftLength, setDraftLength] = useState(0);
+  // A mail that stays selected behind the calendar or the files is not open.
+  const openMailSubject = useOpenMailSubject(
+    thread || !showsReader(primaryView) ? null : selectedThreadId,
+    threadAccount || inboxAccount,
+  );
+  const contextRows = contextSuggestions({
+    scope: chatScopeKind,
+    selectedMail: inboxLinkIds?.length,
+    mailSubject: openMailSubject,
+    documentPhrases:
+      primaryView === 'files' && assistantDocument ? assistantPhrases(primaryView, assistantDocument) : null,
+  });
+  const startCapability = useStartCapability();
+  const capabilityRows = useCapabilitySuggestions(aiBarOpen && empty && !contextRows);
+  const suggestions: readonly AssistantSuggestion[] = contextRows ?? capabilityRows;
+  const firstQuestion = userTextFromMessage(messages.find((message) => message.role === 'user')).trim();
+  const savedTitle = chatSessions.find((session) => session._id === sessionIdRef.current)?.title?.trim();
+  // The first question already stands at the top of a short chat. The header names a longer one.
+  const chatTitle =
+    empty || (messages.length <= 2 && (!savedTitle || firstQuestion.startsWith(savedTitle.replace(/…$/, ''))))
+      ? null
+      : savedTitle || firstQuestion;
+  // The launcher shows this work while the panel is closed. A Work thread is a page of its own.
+  const inThread = Boolean(thread);
+  useEffect(() => {
+    if (!inThread)
+      useAssistantActivity.getState().publish({ phase: activity.phase, text: activity.text }, aiBarOpen);
+  }, [inThread, activity.phase, activity.text, aiBarOpen]);
+  useEffect(() => (inThread ? undefined : () => useAssistantActivity.getState().clear()), [inThread]);
   const lastMessageId = last?.id;
+  const openCallKey = (last?.parts ?? [])
+    .map((part) => (part as { toolCallId?: string }).toolCallId)
+    .filter(Boolean)
+    .join(' ');
+  const openRequests = useMemo(() => new Set(openCallKey.split(' ')), [openCallKey]);
   const holdFor = (message: any, index: number) =>
     message.role === 'assistant' && sessionIdRef.current
       ? {
           conversationId: sessionIdRef.current,
           userText: precedingUserText(messages, index),
+          kept: keptReplies.has(String(message.id)),
           onKept: afterHeld,
+          onHeld: () => setKeptReplies((ids) => new Set(ids).add(String(message.id))),
         }
       : undefined;
+  // The last reply ends at the companion, so its action stands there.
+  const lastReplyHold =
+    !inThread && last?.role === 'assistant' ? holdFor(last, messages.length - 1) : undefined;
+  const lastReplyText = lastReplyHold && !busy ? replyTextFromMessage(last) : '';
   const timeline = thread
     ? mergeThreadTimeline(messages, thread.runs, {
         createdAt: (message) => messageCreatedAt(message as { metadata?: unknown }),
@@ -1278,39 +1417,34 @@ export function AssistantChat({
   const tail = (
     <>
       {thread?.replyInProgress && !busy ? <ReplyInProgressBubble onStop={stopReply} /> : null}
-      {waitingForContent ? (
-        <div className="flex items-center gap-2 px-1 py-0.5 text-[12px] text-[var(--color-text-muted)]">
-          <span role="status" aria-label="Working">
-            <RevealDot />
-          </span>
-        </div>
-      ) : null}
-      {error ? (
-        <div className="space-y-1.5 rounded-md border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-2.5 py-1.5 text-[11px] text-[var(--color-danger)]">
-          <div>
-            {/network|fetch|connection|terminated/i.test(error.message)
-              ? 'Connection interrupted. Continue checks saved work before proceeding.'
-              : error.message}
-          </div>
-          {/* Long conversations can hit a limit mid-turn; let the user
-              pick up where it stopped (the server windows the transcript,
-              so the retry fits). */}
-          <button
-            type="button"
-            onClick={() => sendMessage(undefined, { body: { continuation: true } })}
-            className="rounded border border-[var(--color-danger)]/40 px-2 py-0.5 font-medium text-[var(--color-danger)] transition-colors hover:bg-[var(--color-danger)]/15"
-          >
-            Continue
-          </button>
-        </div>
+      {messages.length || error ? (
+        <AssistantTail
+          status={activity}
+          error={failure}
+          runWorks={Boolean(steerRun)}
+          // Long conversations can hit a limit mid-turn; let the user pick up
+          // where it stopped (the server windows the transcript, so the retry fits).
+          continueLabel={noAnswer ? 'Try again' : 'Continue'}
+          onContinue={() =>
+            noAnswer ? void regenerate() : void sendMessage(undefined, { body: { continuation: true } })
+          }
+          action={
+            lastReplyHold && lastReplyText && last ? (
+              <HoldReply key={last.id} messageId={last.id} replyText={lastReplyText} hold={lastReplyHold} />
+            ) : null
+          }
+        />
       ) : null}
     </>
   );
 
   return (
     <section
-      className="flex h-full min-h-0 min-w-0 flex-col"
-      aria-label="Chat with attachments"
+      className="assistant-chat"
+      data-chat-state={empty ? 'empty' : 'active'}
+      data-chat-draft={draftLength > 150 || pendingFiles.length > 0 ? 'long' : undefined}
+      data-chat-place={thread ? 'thread' : presentation}
+      aria-label="Conversation"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes('Files')) event.preventDefault();
       }}
@@ -1370,130 +1504,70 @@ export function AssistantChat({
         </Dialog>
       ) : null}
       {thread ? null : (
-        <header
-          data-assistant-header
-          className="mx-3 mb-1 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 py-1.5"
-        >
-          <div className="flex min-w-0 items-center gap-2 text-[13px]">
-            <span
-              aria-hidden
-              className={cn(
-                'flex shrink-0 items-center justify-center',
-                !streaming && '[&_.siri-orb::before]:[animation-play-state:paused]',
+        <header data-assistant-header className="assistant-header">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="assistant-title"
+                disabled={busy}
+                title={chatTitle || 'Past chats'}
+              >
+                <span className="truncate">{chatTitle || 'Past chats'}</span>
+                <ChevronDown aria-hidden className="size-3.5 shrink-0" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
+              {empty ? null : (
+                <>
+                  <DropdownMenuItem onSelect={startNewChat} disabled={busy}>
+                    Start a new chat
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
               )}
-            >
-              <SiriOrb size="30px" animationDuration={7} colors={ORB_COLORS} variant="ambient" />
-            </span>
-            <button
-              type="button"
-              title={
-                chatScopeKind === 'global' ? 'Global Albatross conversation' : 'Return to global conversation'
-              }
-              onClick={() => {
-                if (chatScopeKind !== 'global') setChatScope({ kind: 'global' });
-              }}
-              disabled={busy || chatScopeKind === 'global'}
-              className="truncate font-medium text-[var(--color-text)] enabled:hover:underline disabled:cursor-default disabled:opacity-70"
-            >
-              {chatScopeKind === 'global'
-                ? 'Albatross'
-                : chatScopeLabel || (chatScopeKind === 'work' ? 'Attached Work' : 'Attached Area')}
-            </button>
+              <DropdownMenuLabel>Past chats</DropdownMenuLabel>
+              {chatSessions.length === 0 ? (
+                <DropdownMenuItem disabled>No saved chats yet</DropdownMenuItem>
+              ) : (
+                chatSessions.map((session) => (
+                  <DropdownMenuItem
+                    key={session._id}
+                    onSelect={() => void loadSession(session._id)}
+                    disabled={busy}
+                    className="flex items-baseline gap-3"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--color-text)]">
+                      {session.title || 'Untitled chat'}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-[var(--color-text-muted)]">
+                      {formatDate(session.updatedAt)}
+                    </span>
+                  </DropdownMenuItem>
+                ))
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <div className="assistant-header__actions">
+            {empty ? null : (
+              <HeaderAction label="New chat" onClick={startNewChat} disabled={busy}>
+                <Plus className="size-4" />
+              </HeaderAction>
+            )}
+            {shrink ? (
+              <HeaderAction label={shrink.label} onClick={() => moveTo(shrink.to)} desktop>
+                <Minimize2 className="size-[15px]" />
+              </HeaderAction>
+            ) : null}
+            {grow ? (
+              <HeaderAction label={grow.label} onClick={() => moveTo(grow.to)} desktop>
+                <Maximize2 className="size-[15px]" />
+              </HeaderAction>
+            ) : null}
+            <HeaderAction label="Close" title="Close (⌘K)" onClick={() => setAiBarOpen(false)}>
+              <X className="size-4" />
+            </HeaderAction>
           </div>
-          <ButtonGroup aria-label="Chat controls" className="assistant-header-actions ml-auto rounded-ui">
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={() => setPresentation(presentation === 'full' ? 'split' : 'full')}
-              title={presentation === 'full' ? 'Show current page' : 'Focus on chat'}
-              aria-label={presentation === 'full' ? 'Show current page' : 'Focus on chat'}
-              className="hidden md:inline-flex"
-            >
-              {presentation === 'full' ? (
-                <PanelLeftOpen className="size-4" />
-              ) : (
-                <PanelLeftClose className="size-4" />
-              )}
-            </Button>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={() => setPresentation(presentation === 'corner' ? 'split' : 'corner')}
-              title={presentation === 'corner' ? 'Expand chat beside this page' : 'Return to corner chat'}
-              aria-label={
-                presentation === 'corner' ? 'Expand chat beside this page' : 'Return to corner chat'
-              }
-              className="hidden md:inline-flex"
-            >
-              {presentation === 'corner' ? (
-                <Maximize2 className="size-4" />
-              ) : (
-                <Minimize2 className="size-4" />
-              )}
-            </Button>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={startNewChat}
-              disabled={busy}
-              title="New chat"
-              className="size-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)] md:size-8"
-            >
-              <RowIcon icon={PlusIcon} size={14} />
-              <span className="sr-only">New chat</span>
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  disabled={busy}
-                  title="Chat history"
-                  className="size-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)] md:size-8"
-                >
-                  <RowIcon icon={HistoryIcon} size={14} />
-                  <span className="sr-only">Chat history</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="max-h-80 w-72 overflow-y-auto">
-                <DropdownMenuLabel>Previous chats</DropdownMenuLabel>
-                {chatSessions.length === 0 ? (
-                  <DropdownMenuItem disabled>No saved chats yet</DropdownMenuItem>
-                ) : (
-                  chatSessions.map((session) => (
-                    <DropdownMenuItem
-                      key={session._id}
-                      onSelect={() => void loadSession(session._id)}
-                      disabled={busy}
-                      className="flex flex-col items-start gap-0.5"
-                    >
-                      <span className="w-full truncate text-[12.5px] text-[var(--color-text)]">
-                        {session.title || 'Untitled chat'}
-                      </span>
-                      <span className="text-[10.5px] text-[var(--color-text-faint)]">
-                        {formatDate(session.updatedAt)} · {session.messageCount} message
-                        {session.messageCount === 1 ? '' : 's'}
-                      </span>
-                    </DropdownMenuItem>
-                  ))
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={startNewChat} disabled={busy}>
-                  Start a new chat
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={() => setAiBarOpen(false)}
-              title="Close (⌘K)"
-              className="size-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)] md:size-8"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span className="sr-only">Close</span>
-            </Button>
-          </ButtonGroup>
         </header>
       )}
 
@@ -1503,63 +1577,68 @@ export function AssistantChat({
           scrollButton={thread.scrollButton ?? null}
           scrollMemory={thread.memory?.scroll}
         >
-          <ChatContainerContent data-thread-column className="gap-4 px-4 py-4">
-            <ChatPartContext.Provider value={partHandlers}>
-              {thread.intro}
-              {earlierCount ? <TimelineDivider label={EARLIER_CHAT_DIVIDER} /> : null}
-              {timelineWithExtras.map((item, index) => {
-                if (item.kind === 'extra') {
+          <ChatContainerContent data-thread-column className="gap-5 px-4 py-4">
+            <OpenRequestContext.Provider value={openRequests}>
+              <ChatPartContext.Provider value={partHandlers}>
+                {thread.intro}
+                {earlierCount ? <TimelineDivider label={EARLIER_CHAT_DIVIDER} /> : null}
+                {timelineWithExtras.map((item, index) => {
+                  if (item.kind === 'extra') {
+                    return (
+                      <ChatContainerMessage
+                        key={`extra:${item.extra.id}`}
+                        data-timeline-extra={item.extra.id}
+                      >
+                        {item.extra.node}
+                      </ChatContainerMessage>
+                    );
+                  }
+                  if (item.kind === 'run') {
+                    return (
+                      <ChatContainerMessage key={`run:${item.run.id}`} data-timeline-run={item.run.id}>
+                        {thread.renderRun(item.run, item.continues)}
+                      </ChatContainerMessage>
+                    );
+                  }
+                  const message = item.message as any;
+                  const ownIndex = messageIndex.get(message.id) ?? index;
+                  const receipt =
+                    message.role === 'user'
+                      ? noteReceipt(message, thread.runs, { time: (at) => formatLogTime(at) })
+                      : null;
                   return (
-                    <ChatContainerMessage key={`extra:${item.extra.id}`} data-timeline-extra={item.extra.id}>
-                      {item.extra.node}
+                    <ChatContainerMessage key={message.id}>
+                      <MessageView
+                        message={message}
+                        streaming={streaming && message.id === lastMessageId}
+                        // A message that started a run is a command, not knowledge to hold.
+                        hold={
+                          startedRunIds(message as { parts?: unknown[] }).length
+                            ? undefined
+                            : holdFor(message, ownIndex)
+                        }
+                      />
+                      {receipt ? (
+                        <NoteReceiptLine receipt={receipt} onSendAgain={() => void sendAgain(message)} />
+                      ) : null}
                     </ChatContainerMessage>
                   );
-                }
-                if (item.kind === 'run') {
-                  return (
-                    <ChatContainerMessage key={`run:${item.run.id}`} data-timeline-run={item.run.id}>
-                      {thread.renderRun(item.run, item.continues)}
-                    </ChatContainerMessage>
-                  );
-                }
-                const message = item.message as any;
-                const ownIndex = messageIndex.get(message.id) ?? index;
-                const receipt =
-                  message.role === 'user'
-                    ? noteReceipt(message, thread.runs, { time: (at) => formatLogTime(at) })
-                    : null;
-                return (
-                  <ChatContainerMessage key={message.id}>
-                    <MessageView
-                      message={message}
-                      streaming={streaming && message.id === lastMessageId}
-                      // A message that started a run is a command, not knowledge to hold.
-                      hold={
-                        startedRunIds(message as { parts?: unknown[] }).length
-                          ? undefined
-                          : holdFor(message, ownIndex)
-                      }
-                    />
-                    {receipt ? (
-                      <NoteReceiptLine receipt={receipt} onSendAgain={() => void sendAgain(message)} />
-                    ) : null}
-                  </ChatContainerMessage>
-                );
-              })}
-              {tail}
-              {thread.outro}
-            </ChatPartContext.Provider>
+                })}
+                {tail}
+                {thread.outro}
+              </ChatPartContext.Provider>
+            </OpenRequestContext.Provider>
           </ChatContainerContent>
         </ChatContainer>
       ) : null}
 
       {!thread && (briefContext || pendingBriefResponse) ? (
         <div
-          className="mx-3 mb-2 flex items-center justify-between gap-2 text-[11px] text-[var(--color-text-muted)]"
+          className="assistant-column mb-2 flex items-center justify-between gap-2 text-[12px] text-[var(--color-text-muted)]"
           data-assistant-brief-context
         >
           <span className="truncate">
-            {pendingBriefResponse ? 'Up next · ' : 'From your brief · '}
+            {pendingBriefResponse ? 'Up next: ' : 'From your brief: '}
             {(pendingBriefResponse || briefContext)?.title}
           </span>
           <Button
@@ -1575,71 +1654,52 @@ export function AssistantChat({
           </Button>
         </div>
       ) : null}
-      {thread ? null : messages.length === 0 ? (
-        <div className="scrollable flex flex-1 flex-col items-center justify-center gap-5 px-5 py-8 text-center">
-          <AssistantGreeting
-            phrase={invitation || assistantPhrases(primaryView, assistantDocument)[0]}
-            clerkEnabled={clerkEnabled}
-            userName={userName}
-          />
-          <div className="flex w-full max-w-[320px] flex-col gap-2">
-            {(inboxLinkIds
-              ? inboxLinkIds.length
-                ? SELECTED_MAIL_SUGGESTIONS
-                : AREA_MAIL_SUGGESTIONS
-              : primaryView === 'files' && assistantDocument
-                ? assistantPhrases(primaryView, assistantDocument)
-                : chatScopeKind === 'work'
-                  ? WORK_SUGGESTIONS
-                  : selectedThreadId
-                    ? THREAD_SUGGESTIONS
-                    : BASE_SUGGESTIONS
-            ).map((s) => (
-              <PromptSuggestion
-                key={s}
-                variant="outline"
-                onClick={() => void send(s)}
-                className="h-auto w-full justify-start whitespace-normal rounded-ui border-[var(--color-control-border)] bg-[var(--color-control)] px-3 py-2.5 text-left text-[12.5px] font-normal text-[var(--color-text)] shadow-none transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)]"
-              >
-                {s}
-              </PromptSuggestion>
-            ))}
-          </div>
-        </div>
+      {thread ? null : empty ? (
+        <AssistantEmptyAbove
+          pose={draftLength ? 'listen' : 'rest'}
+          progress={Math.min(1, draftLength / 90)}
+          clerkEnabled={clerkEnabled}
+          userName={userName}
+          openItem={assistantDocument && primaryView === 'files' ? assistantDocument.title : openMailSubject}
+          scopeLabel={chatScopeKind === 'global' ? null : chatScopeLabel}
+        />
       ) : (
         <ChatContainer className="relative flex-1">
-          <ChatContainerContent className="gap-4 px-3.5 py-4">
-            <ChatPartContext.Provider value={partHandlers}>
-              {messages.map((m, i) => (
-                <ChatContainerMessage key={m.id}>
-                  <MessageView
-                    message={m}
-                    streaming={streaming && i === messages.length - 1}
-                    hold={holdFor(m, i)}
-                  />
-                </ChatContainerMessage>
-              ))}
-            </ChatPartContext.Provider>
+          <ChatContainerContent className="assistant-column gap-5 pb-8 pt-3">
+            <OpenRequestContext.Provider value={openRequests}>
+              <ChatPartContext.Provider value={partHandlers}>
+                {messages.map((m, i) => {
+                  const isLast = i === messages.length - 1;
+                  // A reply with no words yet is the companion's line only.
+                  if (isLast && !hasVisibleContent(m, streaming)) return null;
+                  return (
+                    <ChatContainerMessage key={m.id}>
+                      <MessageView
+                        message={m}
+                        streaming={streaming && isLast}
+                        hold={isLast ? undefined : holdFor(m, i)}
+                      />
+                    </ChatContainerMessage>
+                  );
+                })}
+              </ChatPartContext.Provider>
+            </OpenRequestContext.Provider>
             {tail}
           </ChatContainerContent>
         </ChatContainer>
       )}
 
-      {/* Composer: a rounded floating field pinned to the panel bottom —
-            no hard border-t seam, it hovers over the translucent surface. */}
-      <div
-        ref={inputWrapRef}
-        data-thread-composer={thread ? '' : undefined}
-        className={thread ? 'mx-auto w-full max-w-[680px] px-1' : undefined}
-      >
-        {!thread && primaryView === 'files' && assistantDocument ? (
+      {/* The composer keeps one place in the tree. Before the first message it
+          stands in the middle, under the companion; then it glides down. */}
+      <div ref={inputWrapRef} data-thread-composer={thread ? '' : undefined} className="assistant-composer">
+        {!thread && !empty && primaryView === 'files' && assistantDocument ? (
           <p
             data-assistant-document-context
-            className="mb-2 truncate px-1 text-[11px] text-[var(--color-text-muted)]"
+            className="mb-2 truncate px-1 text-[12px] text-[var(--color-text-muted)]"
             title={assistantDocument.title}
           >
             {assistantDocument.title}
-            {assistantDocument.dirty ? ' · Unsaved changes' : ''}
+            {assistantDocument.dirty ? ' has unsaved changes' : ''}
           </p>
         ) : null}
         <ChatComposer
@@ -1654,6 +1714,7 @@ export function AssistantChat({
           streaming={streaming}
           hasFiles={pendingFiles.length > 0}
           onSendText={sendFromComposer}
+          onDraftLength={thread ? undefined : setDraftLength}
           onStop={stopReply}
           draftMemory={thread?.memory?.draft}
           runRoute={
@@ -1682,8 +1743,8 @@ export function AssistantChat({
                 />
               ) : null}
               {chatScopeKind !== 'global' && !thread ? (
-                <div className="flex px-1 pt-1">
-                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-ui border border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] px-2.5 py-1 text-[10.5px] text-[var(--color-accent)]">
+                <div className="flex px-2 pt-2">
+                  <span className="assistant-chip" data-tone="scope">
                     <span className="truncate">
                       {chatScopeKind === 'work' ? 'Work' : 'Area'}: {chatScopeLabel || 'Current context'}
                     </span>
@@ -1695,21 +1756,19 @@ export function AssistantChat({
                       title={`Detach ${chatScopeKind}`}
                       className="shrink-0 enabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      <X className="size-2.5" />
+                      <X className="size-3" />
                     </button>
                   </span>
                 </div>
               ) : null}
               {pendingFiles.length ? (
-                <div className="flex flex-wrap gap-1 px-1 pb-1">
+                <div className="assistant-files">
                   {pendingFiles.map((file, index) => (
-                    <span
-                      key={`${file.name}-${file.size}-${file.lastModified}`}
-                      className="inline-flex items-center gap-1 rounded-ui border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)]"
-                    >
-                      {file.name}
+                    <span key={`${file.name}-${file.size}-${file.lastModified}`} className="assistant-chip">
+                      <span className="truncate">{file.name}</span>
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={() => {
                           const next = pendingFilesRef.current.filter((_, i) => i !== index);
                           pendingFilesRef.current = next;
@@ -1719,10 +1778,18 @@ export function AssistantChat({
                         title={`Remove ${file.name}`}
                         className="hover:text-[var(--color-danger)]"
                       >
-                        <X className="size-2.5" />
+                        <X className="size-3" />
                       </button>
                     </span>
                   ))}
+                  {uploadingFiles ? (
+                    <span
+                      role="status"
+                      className="self-center px-1 text-[13px] text-[var(--color-text-muted)]"
+                    >
+                      {pendingFiles.length > 1 ? 'Uploading your files…' : 'Uploading your file…'}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </>
@@ -1734,10 +1801,10 @@ export function AssistantChat({
                 size="icon-sm"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={busy}
-                title="Attach a file for the assistant"
-                className="text-[var(--color-text-faint)] hover:text-[var(--color-text)]"
+                title="Attach a file"
+                className="size-9 rounded-ui text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               >
-                <Paperclip className="size-3.5" />
+                <Paperclip className="size-4" />
                 <span className="sr-only">Attach file</span>
               </Button>
               <input
@@ -1756,6 +1823,21 @@ export function AssistantChat({
           }
         />
       </div>
+      {thread ? null : (
+        <AssistantEmptyBelow
+          show={empty}
+          // A draft or a file is a request of its own, so the rows step back.
+          quiet={draftLength > 0 || pendingFiles.length > 0}
+          suggestions={suggestions}
+          disabled={busy}
+          onStart={(suggestion) => {
+            focusComposer();
+            if (suggestion.prompt) void send(suggestion.prompt, { files: false });
+            else if (suggestion.href) startCapability({ kind: 'open', href: suggestion.href });
+          }}
+          more={<WhatAlbatrossCanDo className="assistant-start" />}
+        />
+      )}
       <SecureItemSheet
         request={secureSheet?.request ?? null}
         onClose={() => {
@@ -1773,45 +1855,51 @@ export function AssistantChat({
   );
 }
 
-const BASE_SUGGESTIONS = [
-  'What needs me first today? Check deadlines and what’s already in progress.',
-  'Who am I waiting on? Check for new replies.',
-  'Triage my newest 25 inbox threads',
-  'Summarize unread from this week',
-];
+function HeaderAction({
+  label,
+  title = label,
+  desktop = false,
+  children,
+  ...props
+}: {
+  label: string;
+  title?: string;
+  /** A phone has one size for the chat, so the size controls stay away there. */
+  desktop?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      title={title}
+      aria-label={label}
+      className={cn('assistant-header__action', desktop && 'max-md:hidden')}
+      {...props}
+    >
+      {children}
+    </Button>
+  );
+}
 
-const AREA_MAIL_SUGGESTIONS = [
-  'Which messages need my reply? Show the original emails.',
-  'What deadlines or decisions came up this week?',
-  'Which replies am I waiting for in this Area?',
-];
+/** While a reply runs, its thoughts and its running step are the companion's line, not content. */
+/** Which files go with a request. Only the composer sends its files; they stay there for all other requests. */
+export function filesOfTurn(pending: File[], fromComposer: boolean): { sent: File[]; kept: File[] } {
+  return fromComposer ? { sent: pending, kept: [] } : { sent: [], kept: pending };
+}
 
-const SELECTED_MAIL_SUGGESTIONS = [
-  'Read these conversations and summarize what changed.',
-  'Draft replies for my review where I owe an answer.',
-  'What commitments and dates should I track?',
-];
-
-const THREAD_SUGGESTIONS = [
-  'Summarize this thread',
-  'Draft a polite no to the latest message',
-  'Extract action items',
-  'Watch for a reply to my last sent message and notify me when it arrives.',
-];
-
-const WORK_SUGGESTIONS = [
-  'I have already made progress. Search my connected sources and update this plan.',
-  'What is the next concrete step?',
-  'Check whether the evidence says any step is already done.',
-];
-
-function hasVisibleContent(message: any): boolean {
+export function hasVisibleContent(message: any, streaming = false): boolean {
   if (!message) return false;
   if (message.role === 'user') return true;
+  const carried = streaming ? runningToolCallId(message.parts) : null;
   for (const part of message.parts || []) {
     const type = part?.type;
+    if (carried && part?.toolCallId === carried) continue;
     if (type === 'text' && (part.text || '').trim()) return true;
-    if ((type === 'reasoning' || type === 'thinking') && (part.text || part.reasoning || '').trim())
+    const thought = type === 'reasoning' || type === 'thinking';
+    if (thought && (part.text || part.reasoning || '').trim() && (!streaming || part.state === 'done'))
       return true;
     if (typeof type === 'string' && (type.startsWith('tool-') || type === 'dynamic-tool')) return true;
   }
@@ -1821,7 +1909,33 @@ function hasVisibleContent(message: any): boolean {
 interface HoldReplyContext {
   conversationId: string;
   userText: string;
+  kept?: boolean;
   onKept?: (cards: HoldCard[]) => void;
+  onHeld?: () => void;
+}
+
+function HoldReply({
+  messageId,
+  replyText,
+  hold,
+}: {
+  messageId: string;
+  replyText: string;
+  hold: HoldReplyContext;
+}) {
+  return (
+    <HoldThisControl
+      messageId={messageId}
+      conversationId={hold.conversationId}
+      userText={hold.userText}
+      replyText={replyText}
+      initiallyKept={hold.kept}
+      onKept={(result) => {
+        hold.onHeld?.();
+        hold.onKept?.(result.existing ? [] : result.cards);
+      }}
+    />
+  );
 }
 
 export const MessageView = memo(
@@ -1850,7 +1964,7 @@ export const MessageView = memo(
                   download={part.url.startsWith('data:') ? part.filename || 'Attachment' : undefined}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 flex items-center gap-2 rounded-lg border border-[var(--color-border)] p-2 text-xs"
+                  className="mt-2 flex items-center gap-2 rounded-ui border border-[var(--color-border)] p-2 text-xs"
                 >
                   {part.mediaType?.startsWith('image/') ? (
                     <img
@@ -1869,16 +1983,24 @@ export const MessageView = memo(
       );
     }
     const replyText = streaming ? '' : replyTextFromMessage(message);
+    const segments = groupMessageParts(message.parts || []);
+    const lastWords = segments.findLastIndex(
+      (segment) => segment.kind === 'part' && segment.part.type === 'text',
+    );
     return (
       <MessageBubble from="assistant">
-        <MessageBubbleContent className="flex w-full max-w-full flex-col gap-2 bg-transparent px-0 py-0">
+        <MessageBubbleContent className="flex w-full max-w-full flex-col gap-2.5 bg-transparent px-0 py-0">
           <Thought parts={message.parts || []} streaming={streaming} />
-          {groupMessageParts(message.parts || []).map((segment) =>
+          {segments.map((segment, index) =>
             segment.kind === 'work-log' ? (
               <WorkLog
                 key={segment.key}
                 rows={segment.rows}
-                finished={!streaming}
+                // The steps fold when the words after them start, so a long
+                // answer does not move when it ends.
+                finished={
+                  !streaming || (index < lastWords && segment.rows.every((row) => row.state !== 'running'))
+                }
                 renderRich={renderRichTool}
               />
             ) : segment.part.type === 'reasoning' || segment.part.type === 'thinking' ? null : (
@@ -1891,14 +2013,7 @@ export const MessageView = memo(
             ),
           )}
           {hold && replyText ? (
-            <HoldThisControl
-              messageId={String(message.id)}
-              conversationId={hold.conversationId}
-              userText={hold.userText}
-              replyText={replyText}
-              onKept={(result) => hold.onKept?.(result.existing ? [] : result.cards)}
-              className="-mt-0.5"
-            />
+            <HoldReply messageId={String(message.id)} replyText={replyText} hold={hold} />
           ) : null}
         </MessageBubbleContent>
       </MessageBubble>
@@ -1909,6 +2024,7 @@ export const MessageView = memo(
     previous.streaming === next.streaming &&
     previous.hold?.conversationId === next.hold?.conversationId &&
     previous.hold?.userText === next.hold?.userText &&
+    previous.hold?.kept === next.hold?.kept &&
     previous.hold?.onKept === next.hold?.onKept,
 );
 
@@ -1926,10 +2042,11 @@ function Thought({ parts, streaming }: { parts: any[]; streaming: boolean }) {
     if (live && start.current == null) start.current = Date.now();
     if (!live && start.current != null && duration == null) setDuration(Date.now() - start.current);
   }, [live, duration]);
-  if (!text.trim()) return null;
+  // While it thinks, the companion says so. The text is here when it is done.
+  if (live || !text.trim()) return null;
   return (
     <ThoughtChain className="w-full">
-      <ThoughtChainStep status={live ? 'active' : 'done'} defaultOpen={false}>
+      <ThoughtChainStep status="done" defaultOpen={false}>
         <ThoughtChainTrigger>{reasoningLabel(live, duration)}</ThoughtChainTrigger>
         <ThoughtChainContent>
           <Markdown className="text-[12px] text-muted-foreground">{text}</Markdown>
@@ -1950,11 +2067,14 @@ function ChatComposer({
   secure,
   before,
   draftMemory,
+  onDraftLength,
   ...props
 }: Omit<AskHoldComposerProps, 'value' | 'onValueChange' | 'canSend' | 'onSend'> & {
   onSendText: (text: string) => Promise<boolean>;
   hasFiles: boolean;
   secure?: { enabled: boolean; openSheet: SecureSheetOpener };
+  /** How much text the draft holds. The companion follows it. */
+  onDraftLength?: (length: number) => void;
   /** The thread's draft: read on mount, written on every change (T3). */
   draftMemory?: { get: () => string; set: (text: string) => void };
 }) {
@@ -1964,6 +2084,7 @@ function ChatComposer({
   useEffect(() => {
     draftMemory?.set(value);
   }, [draftMemory, value]);
+  useEffect(() => onDraftLength?.(value.length), [onDraftLength, value.length]);
   const [noticeShown, setNoticeShown] = useState(false);
   const matches = useMemo(() => detectSecretShapes(value), [value]);
   const match = matches[0] ?? null;
@@ -2022,6 +2143,7 @@ function ChatComposer({
         value={value}
         onValueChange={setValue}
         canSend={Boolean(value.trim()) || hasFiles}
+        hasFiles={hasFiles}
         onSend={send}
         // "Ask now" on the Hold line: the text goes to chat. When chat cannot
         // take it yet, the composer puts it back without a loss of a newer draft.
@@ -2098,15 +2220,23 @@ export interface ChatPartHandlers {
   stepRun?: { runs: readonly ThreadRunView[]; render: (run: ThreadRunView, continues: boolean) => ReactNode };
 }
 const NO_SECURE_ITEMS: readonly SecureItemView[] = [];
+/** How many times an empty answer starts again without a word. */
+const EMPTY_REPLY_RETRIES = 2;
+const NO_ANSWER = new Error('No answer came back.');
 type SecureSheetOpener = NonNullable<ChatPartHandlers['secure']>['openSheet'];
 
 export const ChatPartContext = createContext<ChatPartHandlers>({ answer: () => {} });
+/**
+ * The calls of the last message. Only they can take an answer: the chat gives
+ * an answer to its last message. Null outside a conversation, where each is open.
+ */
+export const OpenRequestContext = createContext<ReadonlySet<string> | null>(null);
 
 function TimelineDivider({ label }: { label: string }) {
   return (
     <div
       data-slot="timeline-divider"
-      className="flex items-center gap-3 py-1 text-[11px] text-[var(--color-text-faint)]"
+      className="flex items-center gap-3 py-1 text-[11px] text-[var(--color-text-muted)]"
     >
       <span aria-hidden className="h-px flex-1 bg-[var(--color-border)]" />
       <span>{label}</span>
@@ -2264,6 +2394,7 @@ const Part = memo(function Part({
   shape?: ToolShape | null;
   streaming?: boolean;
 }) {
+  const openRequests = useContext(OpenRequestContext);
   const type = part.type;
   if (type === 'text') {
     const text = part.text || '';
@@ -2272,7 +2403,7 @@ const Part = memo(function Part({
     return (
       <Markdown
         streaming={streaming && part.state !== 'done'}
-        className="prose prose-sm max-w-none text-[13px] leading-relaxed text-[var(--color-text)] dark:prose-invert [&_a]:text-[var(--color-accent)]"
+        className="assistant-prose prose prose-sm max-w-none text-[var(--color-text)] dark:prose-invert [&_a]:text-[var(--color-accent)]"
       >
         {text}
       </Markdown>
@@ -2280,6 +2411,10 @@ const Part = memo(function Part({
   }
   if (type === 'dynamic-tool' || (typeof type === 'string' && type.startsWith('tool-'))) {
     const toolName = toolPartName(part);
+    const waits =
+      part.state === 'approval-requested' || (isHitlToolName(toolName) && part.state === 'input-available');
+    if (waits && openRequests && !openRequests.has(part.toolCallId))
+      return <PassedRequest toolName={toolName} part={part} />;
     if (toolName === 'ask_user') return <AskUserPart part={part} />;
     if (toolName === 'ask_form') return <AskFormPart part={part} />;
     if (toolName === 'ask_secure_detail') return <AskSecureDetailPart part={part} />;

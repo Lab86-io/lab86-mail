@@ -9,29 +9,8 @@ import type { ReactNode } from 'react';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 
-export function SectionHeading({
-  title,
-  blurb,
-  aside,
-}: {
-  title: string;
-  blurb: string;
-  /** A short state read-out on the right: counts, saved, on or off. */
-  aside?: ReactNode;
-}) {
-  return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b border-[var(--color-border)] pb-4">
-      <div className="min-w-0">
-        <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
-        <p className="mt-0.5 max-w-xl text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">
-          {blurb}
-        </p>
-      </div>
-      {aside ? (
-        <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--color-text-faint)]">{aside}</span>
-      ) : null}
-    </div>
-  );
+export function SectionHeading({ title }: { title: string }) {
+  return <h2 className="mb-5 text-[17px] font-semibold tracking-tight">{title}</h2>;
 }
 
 export function SettingsCard({

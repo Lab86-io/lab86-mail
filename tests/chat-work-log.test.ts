@@ -6,6 +6,7 @@ import {
   shouldCollapseWorkLog,
   toolPartSignature,
   workLogHeader,
+  workSentence,
 } from '../lib/chat/work-log';
 
 const tool = (id: string, state = 'output-available') => ({
@@ -80,12 +81,26 @@ describe('chat work log', () => {
     if (segment.kind !== 'work-log') throw new Error('Expected work log');
     expect(shouldCollapseWorkLog(segment.rows, false)).toBe(false);
     expect(shouldCollapseWorkLog(segment.rows, true)).toBe(true);
-    expect(workLogHeader(segment.rows, true, 6000).text).toBe('Did 3 things · 6s');
+    expect(workLogHeader(segment.rows).text).toBe('Searched your mail for “invoice”');
     segment.rows[0].state = 'running';
-    expect(workLogHeader(segment.rows, false).text).toBe('Working');
+    expect(workLogHeader(segment.rows).text).toBe('Working');
     segment.rows[0].state = 'failed';
     expect(shouldCollapseWorkLog(segment.rows, true)).toBe(false);
-    expect(workLogHeader(segment.rows, true).text).toBe('1 step failed');
+    expect(workLogHeader(segment.rows).text).toBe('1 step failed');
+  });
+
+  test('a finished log says what was done, in one sentence', () => {
+    expect(workSentence(['Read the thread'])).toBe('Read the thread');
+    expect(workSentence(['Read the thread', 'Read the thread', 'Checked your calendar'])).toBe(
+      'Read the thread and checked your calendar',
+    );
+    expect(workSentence(['Searched your mail — 2 results', 'Read the thread', 'Checked your calendar'])).toBe(
+      'Searched your mail, read the thread, and checked your calendar',
+    );
+    expect(workSentence(['Searched your mail', 'Read the thread', 'B', 'C'])).toBe(
+      'Searched your mail, read the thread, and 2 more steps',
+    );
+    expect(workSentence([])).toBe('');
   });
 
   test('text deltas do not retrigger tool effects', () => {
@@ -107,7 +122,7 @@ describe('chat work log', () => {
     const settled = settleWorkLogRows(segment.rows, true);
     expect(settled[0]).toBe(segment.rows[0]);
     expect(settled[2].part).toMatchObject({ state: 'output-error', errorText: expect.any(String) });
-    expect(workLogHeader(settled, true)).toMatchObject({ text: '1 step failed', running: false });
+    expect(workLogHeader(settled)).toMatchObject({ text: '1 step failed', running: false });
     expect(shouldCollapseWorkLog(settled, true)).toBe(false);
     expect(segment.rows[2].state).toBe('running');
   });

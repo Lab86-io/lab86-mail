@@ -5,21 +5,17 @@ import type { ObligationView } from '../lib/obligations/contract';
 import { NEEDS_YOU_FIXTURE_NOW as NOW, NEEDS_YOU_FIXTURE_TIMEZONE as TZ } from '../lib/obligations/fixtures';
 import { groupNeedsYou } from '../lib/obligations/groups';
 import { startOfLocalDay } from '../lib/obligations/rules';
-import { TODAY_PREVIEW_EVENTS, TODAY_PREVIEW_ITEMS } from '../lib/obligations/today-fixtures';
 import {
   allDayEvents,
   clockLabel,
   homeQueue,
   scheduleLines,
-  type TodayNoteLines,
   type TodayScheduleEvent,
-  todayNote,
   todayRowLine,
   todayRows,
 } from '../lib/obligations/today-page';
 
 const HOUR = 3_600_000;
-const text = (note: TodayNoteLines) => `${note.lead} ${note.day}`;
 
 const item = (overrides: Partial<ObligationView> & { id: string }): ObligationView => ({
   kind: 'reply',
@@ -152,57 +148,6 @@ describe('the schedule', () => {
   });
 });
 
-describe('the note', () => {
-  const note = (items: ObligationView[], events: TodayScheduleEvent[], now = NOW) => {
-    const list = rowsOf(items);
-    return text(
-      todayNote({
-        rows: list.rows,
-        open: list.open,
-        dueToday: list.dueToday,
-        lines: scheduleLines(events, now),
-        now,
-        timezone: TZ,
-      }),
-    );
-  };
-
-  test('the fixture day says the news, the count, and what is next', () => {
-    expect(note(TODAY_PREVIEW_ITEMS, TODAY_PREVIEW_EVENTS)).toBe(
-      '8 things need you, 3 of them today. Start with Harbor Air. Design review ends at 11:30 AM. Lunch with Mara is next, at 12 PM.',
-    );
-  });
-
-  test('it never promises a time that has passed', () => {
-    expect(note([], TODAY_PREVIEW_EVENTS, NOW + 10 * HOUR)).toBe(
-      'Nothing needs you right now. Your calendar is clear for the rest of today.',
-    );
-  });
-
-  test('an empty day says so', () => {
-    expect(note([], [])).toBe('Nothing needs you right now. Nothing is on your calendar today.');
-  });
-
-  test('one item, and one sender with many notices, read as one thing to start', () => {
-    expect(note([item({ id: 'r', asker: 'Marin' })], [])).toStartWith(
-      'One thing needs you. Start with Marin.',
-    );
-    expect(
-      note(
-        [
-          item({ id: 'a', kind: 'change', asker: 'Stripe', title: 'Failed.' }),
-          item({ id: 'b', kind: 'change', asker: 'Stripe', title: 'Failed.', createdAt: NOW - 2 * HOUR }),
-        ],
-        [],
-      ),
-    ).toStartWith('One thing needs you. Start with Stripe. Nothing is');
-  });
-
-  test('a next event soon counts the minutes', () => {
-    expect(note([], [event('Standup', 0.25, 0.5)])).toEndWith('Standup starts in 15 minutes.');
-  });
-});
-
 describe('the local day', () => {
   test('its window ends at the next midnight, on a short or a long day', () => {
     const ny = 'America/New_York';
@@ -223,19 +168,6 @@ describe('the row line', () => {
     expect(todayRowLine('Answer the invitation: Vendor review')).toBe('Invitation: Vendor review');
     expect(todayRowLine('Can you review the plan?')).toBe('Can you review the plan?');
     expect(todayRowLine('The payment failed.')).toBe('The payment failed');
-  });
-
-  test('a long gap before the next event says so', () => {
-    expect(
-      todayNote({
-        rows: [],
-        open: 0,
-        dueToday: 0,
-        lines: scheduleLines([event('Squash', 3, 4)], NOW),
-        now: NOW,
-        timezone: TZ,
-      }).day,
-    ).toBe('No more events until Squash at 2:05 PM.');
   });
 });
 

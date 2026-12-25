@@ -30,7 +30,7 @@ export function WorkCard({ shape }: { shape: Extract<ToolShape, { kind: 'work' }
                   style={{ width: `${ratio * 100}%` }}
                 />
               </span>
-              <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-text-faint)]">
+              <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-text-muted)]">
                 {formatProgress(progress)}
               </span>
             </span>

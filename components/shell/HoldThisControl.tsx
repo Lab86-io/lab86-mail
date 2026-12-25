@@ -18,6 +18,8 @@ export interface HoldThisControlProps {
   replyText: string;
   hold?: (input: HoldInput) => Promise<HoldResult>;
   onKept?: (result: HoldResult) => void;
+  /** The reply is kept already. The save can end after this control moved to a new place. */
+  initiallyKept?: boolean;
   className?: string;
 }
 
@@ -31,9 +33,11 @@ export function HoldThisControl({
   replyText,
   hold = holdText,
   onKept,
+  initiallyKept = false,
   className,
 }: HoldThisControlProps) {
-  const [state, setState] = useState<HoldThisState>('idle');
+  const [own, setState] = useState<HoldThisState>('idle');
+  const state: HoldThisState = initiallyKept ? 'kept' : own;
   const inFlight = useRef(false);
 
   const run = async () => {
@@ -58,7 +62,7 @@ export function HoldThisControl({
 
   const kept = state === 'kept';
   return (
-    <div className={cn('flex items-center gap-2 text-[11.5px]', className)}>
+    <div className={cn('flex items-center gap-2 text-[12px]', className)}>
       <button
         type="button"
         data-hold-this={messageId}
@@ -67,7 +71,7 @@ export function HoldThisControl({
         disabled={kept}
         aria-disabled={kept || undefined}
         className={cn(
-          'rounded px-1 py-0.5 font-medium transition-colors duration-[var(--duration-fast)]',
+          'relative -mx-1.5 rounded-item px-1.5 py-1 font-medium transition-colors duration-[var(--duration-fast)]',
           kept
             ? 'cursor-default text-[var(--color-accent-2)]'
             : 'text-[var(--color-text-muted)] hover:text-[var(--color-accent-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent-2)]/40',

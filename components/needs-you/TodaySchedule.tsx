@@ -2,7 +2,12 @@
 
 import { useConvexAuth, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
+import { ItemActions } from '@/components/item-actions/ItemActions';
+import { useLastSeen } from '@/hooks/use-last-seen';
+import type { ItemSubject } from '@/lib/item-actions/contract';
+import { eventPhase } from '@/lib/item-actions/rules';
+import type { ItemActionDeps } from '@/lib/item-actions/run';
 import { startOfLocalDay } from '@/lib/obligations/rules';
 import {
   allDayEvents,
@@ -11,13 +16,22 @@ import {
   scheduleLines,
   type TodayScheduleEvent,
 } from '@/lib/obligations/today-page';
+import { eventsForDisk } from '@/lib/shell/last-seen-rules';
 import { cn } from '@/lib/utils';
 
-const dayEventsQuery = makeFunctionReference<
-  'query',
-  { startAt: number; endAt: number },
-  TodayScheduleEvent[]
->('calendarData:myDayEvents');
+/** What the day read adds to an event so that its line can act. An older row has none of it. */
+export interface ScheduleEvent extends TodayScheduleEvent {
+  accountId?: string;
+  calendarId?: string;
+  joinUrl?: string;
+}
+
+const dayEventsQuery = makeFunctionReference<'query', { startAt: number; endAt: number }, ScheduleEvent[]>(
+  'calendarData:myDayEvents',
+);
+
+// The disk keeps one day: each day has its own key, and the store drops old ones.
+const dayEventsForDisk = (events: TodayScheduleEvent[]) => eventsForDisk(events);
 
 const AFTER_ANY_DAY_MS = 26 * 60 * 60_000;
 
@@ -35,7 +49,11 @@ export function useDayEvents(now: number, timezone: string | undefined) {
     () => (startAt === undefined || !timezone ? null : localDayWindow(startAt, timezone)),
     [startAt, timezone],
   );
-  return useQuery(dayEventsQuery, isAuthenticated && args ? args : 'skip');
+  return useLastSeen(
+    startAt === undefined ? null : `day-events:${startAt}`,
+    useQuery(dayEventsQuery, isAuthenticated && args ? args : 'skip'),
+    dayEventsForDisk,
+  );
 }
 
 const clock = (at: number, timezone: string) => clockLabel(at, timezone).replace(' ', '\u00a0');
@@ -47,18 +65,92 @@ const TITLE_TONE: Record<ScheduleState, string> = {
   later: 'font-medium text-[var(--color-text)]',
 };
 
+/** One line of the day as an item: Join when the call is near, Prepare before that. */
+export function scheduleSubject(event: ScheduleEvent, now: number): ItemSubject {
+  const { accountId, calendarId } = event;
+  const prefix = accountId ? `${accountId}:` : '';
+  const known = Boolean(prefix && calendarId && event.id.startsWith(prefix));
+  return {
+    kind: 'schedule_line',
+    id: event.id,
+    title: event.title,
+    place: 'Calendar',
+    startAt: event.startAt,
+    ...(known ? { accountId, calendarId, eventId: event.id.slice(prefix.length) } : {}),
+    ...(event.joinUrl ? { joinUrl: event.joinUrl } : {}),
+    // An all-day event has no start to join.
+    facts: { phase: event.allDay ? 'later' : eventPhase(event.startAt, event.endAt, now) },
+  };
+}
+
+/**
+ * The actions of one line. What runs now and what is next show their best
+ * action. The other lines have a quiet menu at the right edge. What passed
+ * shows it under the pointer and the keyboard, and always on a touch screen.
+ */
+function LineActions({
+  event,
+  now,
+  timezone,
+  lead,
+  past,
+  deps,
+}: {
+  event: ScheduleEvent;
+  now: number;
+  timezone: string;
+  lead: boolean;
+  past: boolean;
+  deps?: ItemActionDeps;
+}) {
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const item = useMemo(() => scheduleSubject(event, minute), [event, minute]);
+  return (
+    <ItemActions
+      item={item}
+      now={now}
+      timezone={timezone}
+      deps={deps}
+      menuOnly={!lead}
+      className={cn('empty:hidden', lead ? 'mt-1.5' : 'block')}
+      barClassName={
+        lead
+          ? undefined
+          : cn(
+              'absolute right-0 top-0.5',
+              past &&
+                'opacity-0 transition-opacity focus-within:opacity-100 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100',
+            )
+      }
+    />
+  );
+}
+
 /** The day as a short list: what passed, what runs, what is next, and the open room between. */
 export function TodaySchedule({
   events,
   now,
   timezone,
   onOpen,
+  deps,
 }: {
-  events: readonly TodayScheduleEvent[] | undefined;
+  events: readonly ScheduleEvent[] | undefined;
   now: number;
   timezone: string;
   onOpen: () => void;
+  /** The app behind the actions. The tests give their own. */
+  deps?: ItemActionDeps;
 }) {
+  const actions = (event: ScheduleEvent, state: ScheduleState): ReactNode => (
+    <LineActions
+      event={event}
+      now={now}
+      timezone={timezone}
+      lead={state === 'now' || state === 'next'}
+      past={state === 'past'}
+      deps={deps}
+    />
+  );
   const lines = useMemo(() => scheduleLines(events ?? [], now), [events, now]);
   const allDay = useMemo(() => allDayEvents(events ?? []), [events]);
   return (
@@ -77,9 +169,14 @@ export function TodaySchedule({
       </div>
       <div className="border-t border-[var(--color-border)] pt-2">
         {allDay.map((event) => (
-          <p key={event.id} className="py-1 text-[13px] text-[var(--color-text-muted)]">
+          <div
+            key={event.id}
+            data-today-all-day
+            className="group/line relative min-h-7 py-1 pr-8 text-[13px] text-[var(--color-text-muted)] pointer-coarse:min-h-11 pointer-coarse:pr-12"
+          >
             {event.title}
-          </p>
+            {actions(event, 'later')}
+          </div>
         ))}
         {events && !lines.length && !allDay.length ? (
           <p className="py-1.5 text-[13px] text-[var(--color-text-muted)]">Nothing is scheduled today.</p>
@@ -100,8 +197,11 @@ export function TodaySchedule({
                 key={line.event.id}
                 data-today-event={line.state}
                 className={cn(
-                  'grid grid-cols-[62px_minmax(0,1fr)] items-baseline gap-x-2',
+                  'group/line relative grid grid-cols-[62px_minmax(0,1fr)] items-baseline gap-x-2',
                   line.state === 'past' ? 'py-0.5' : 'py-1.5',
+                  line.state !== 'now' &&
+                    line.state !== 'next' &&
+                    'min-h-7 pr-8 pointer-coarse:min-h-11 pointer-coarse:pr-12',
                   // Only what runs now has a fill. The text stays on the column edge.
                   line.state === 'now' &&
                     '-mx-2 my-0.5 rounded-[var(--radius-control)] bg-[var(--color-accent-soft)] px-2',
@@ -118,14 +218,9 @@ export function TodaySchedule({
                   )}
                 >
                   {clock(line.event.startAt, timezone)}
-                  {line.state === 'now' || line.state === 'next' ? (
-                    <span
-                      className={cn(
-                        'block text-[12px] font-medium leading-[18px]',
-                        line.state === 'now' ? 'text-[var(--color-accent)]' : 'text-[var(--color-text)]',
-                      )}
-                    >
-                      {line.state === 'now' ? 'Now' : 'Next'}
+                  {line.state === 'now' ? (
+                    <span className="block text-[12px] font-medium leading-[18px] text-[var(--color-accent)]">
+                      Now
                     </span>
                   ) : null}
                 </span>
@@ -140,6 +235,7 @@ export function TodaySchedule({
                         : `Ends ${clock(line.event.endAt, timezone)}`}
                     </span>
                   ) : null}
+                  {actions(line.event, line.state)}
                 </span>
               </li>
             ),

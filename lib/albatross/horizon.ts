@@ -223,7 +223,14 @@ export interface HorizonClock {
   today(ms: number): { year: number; month: number; day: number; weekday: number };
   /** Midnight of a calendar day. Month and day may overflow, like `Date`. */
   midnight(year: number, month: number, day: number): number;
+  /**
+   * Nine on the clock of a calendar day. A day with a clock change has 23 or
+   * 25 hours, so nine hours after midnight is not always nine o'clock.
+   */
+  morning(year: number, month: number, day: number): number;
 }
+
+const MORNING_HOUR = 9;
 
 const LOCAL_CLOCK: HorizonClock = {
   today(ms) {
@@ -232,6 +239,9 @@ const LOCAL_CLOCK: HorizonClock = {
   },
   midnight(year, month, day) {
     return new Date(year, month, day, 0, 0, 0, 0).getTime();
+  },
+  morning(year, month, day) {
+    return new Date(year, month, day, MORNING_HOUR, 0, 0, 0).getTime();
   },
 };
 
@@ -248,6 +258,10 @@ export function horizonClock(timezone?: string | null): HorizonClock {
   } catch {
     return LOCAL_CLOCK;
   }
+  const at = (year: number, month: number, day: number, time: string) => {
+    const iso = new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);
+    return parseIsoInTimezone(`${iso}T${time}`, timezone, 'horizon');
+  };
   return {
     today(ms) {
       const parts = format.formatToParts(new Date(ms));
@@ -257,10 +271,8 @@ export function horizonClock(timezone?: string | null): HorizonClock {
       const day = get('day');
       return { year, month, day, weekday: new Date(Date.UTC(year, month, day)).getUTCDay() };
     },
-    midnight(year, month, day) {
-      const iso = new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);
-      return parseIsoInTimezone(`${iso}T00:00:00`, timezone, 'horizon');
-    },
+    midnight: (year, month, day) => at(year, month, day, '00:00:00'),
+    morning: (year, month, day) => at(year, month, day, `0${MORNING_HOUR}:00:00`),
   };
 }
 

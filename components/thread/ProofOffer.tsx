@@ -80,23 +80,16 @@ export function ProofOfferMatchSummary({ match }: { match: ProofMatchCandidate }
   if (match.gate === 'unchecked') {
     return (
       <>
-        Does this settle something you are carrying? It shares words with{' '}
-        {match.proofWhat ? `“${match.proofWhat}”` : 'the outcome'} for{' '}
-        <span className="font-medium">{match.workTitle}</span>.
-        <span className="ml-1 text-[var(--color-text-muted)]">
-          Unverified match — the check did not run. File it only if it really is proof.
-        </span>
+        Is this the proof for <span className="font-medium">{match.workTitle}</span>
+        {match.proofWhat ? `: “${match.proofWhat}”` : ''}? Albatross did not check it. The words only look
+        alike.
       </>
     );
   }
   return (
     <>
-      Does this settle something you are carrying? Albatross matched it to{' '}
-      {match.proofWhat ? `“${match.proofWhat}”` : 'the outcome'} for{' '}
-      <span className="font-medium">{match.workTitle}</span>.
-      <span className="ml-1 text-[var(--color-text-muted)]">
-        Albatross can file it as proof and close the thing when it is done.
-      </span>
+      Is this the proof for <span className="font-medium">{match.workTitle}</span>
+      {match.proofWhat ? `: “${match.proofWhat}”` : ''}?
     </>
   );
 }
@@ -199,9 +192,11 @@ export function ProofOffer({
           <ProofOfferMatchSummary match={suggestedMatch} />
         </p>
         <div className="flex shrink-0 gap-1.5">
-          <Button type="button" size="xs" variant="outline" onClick={() => setPicking((value) => !value)}>
-            {picking ? 'Never mind' : 'Choose another'}
-          </Button>
+          {matches.length > 1 || suggestedMatch.outstanding.length > 1 ? (
+            <Button type="button" size="xs" variant="outline" onClick={() => setPicking((value) => !value)}>
+              {picking ? 'Never mind' : 'Choose another'}
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="xs"
@@ -238,7 +233,7 @@ export function ProofOffer({
         </div>
       </div>
 
-      {error ? <p className="mt-2 text-[11.5px] text-[var(--color-text-muted)]">{error}</p> : null}
+      {error ? <p className="mt-2 text-[11.5px] text-[var(--color-danger)]">{error}</p> : null}
 
       {picking ? (
         <ul className="mt-2.5 space-y-1 border-t border-dashed border-[var(--color-border)] pt-2.5">

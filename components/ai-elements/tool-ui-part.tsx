@@ -13,6 +13,7 @@
 import { ExternalLink, Mail, Paperclip } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { FileResult } from '@/components/ai-elements/shapes/file-result';
+import { showPageBesideChat } from '@/components/shell/page-beside';
 import { Loader } from '@/components/ui/loader';
 import { emailPreviewThreadTarget } from '@/lib/ai/email-preview-routing';
 import { useClientStore } from '@/lib/client-state';
@@ -229,7 +230,7 @@ export function ToolUiDisplayPart({
             {Number(output.actionsApplied || 0)
               ? `Created ${Number(output.actionsApplied)} ${Number(output.actionsApplied) === 1 ? 'action' : 'actions'}`
               : ''}
-            {Number(output.actionsApplied || 0) && Number(output.calendarEventsCreated || 0) ? ' · ' : ''}
+            {Number(output.actionsApplied || 0) && Number(output.calendarEventsCreated || 0) ? ' and ' : ''}
             {Number(output.calendarEventsCreated || 0)
               ? `${Number(output.calendarEventsCreated)} ${Number(output.calendarEventsCreated) === 1 ? 'calendar hold' : 'calendar holds'}`
               : ''}
@@ -278,16 +279,11 @@ export function ToolUiDisplayPart({
           if (!path) return;
           event.preventDefault();
           window.history.pushState(window.history.state, '', path);
-          const state = useClientStore.getState();
-          const besideChat =
-            state.aiBarOpen &&
-            window.innerWidth >= 768 &&
-            (document.querySelector('[data-assistant-workspace]')?.clientWidth || 0) >= 646;
-          state.setPrimaryView('files');
-          if (besideChat) state.setAssistantPresentation('split');
+          showPageBesideChat();
+          useClientStore.getState().setPrimaryView('files');
           window.dispatchEvent(new Event('lab86-mail:files-navigate'));
         }}
-        className="surface-card surface-accent-2 rounded-card block w-full min-w-0 text-left text-[var(--color-text)] transition hover:border-[var(--color-accent-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
+        className="surface-card rounded-card block w-full min-w-0 text-left text-[var(--color-text)] transition hover:border-[var(--color-border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
       >
         <FileResult
           title={title}
@@ -297,7 +293,7 @@ export function ToolUiDisplayPart({
             toolName === 'document_suggest_changes' || output.status === 'proposed'
               ? 'Review the suggestion in the editor'
               : output.status === 'applied' || toolName === 'word_document_edit'
-                ? `Saved revision ${output.revision} · Open file`
+                ? `Open revision ${output.revision}`
                 : 'Open the editable file'
           }
           summary={typeof output.summary === 'string' ? output.summary : undefined}

@@ -379,7 +379,7 @@ export interface AreaIndexStatusLike {
 
 export interface AreaIndexStatusSummary {
   label: string;
-  tone: 'active' | 'done' | 'warning' | 'quiet';
+  tone: 'active' | 'warning';
 }
 
 /** Every Area is opt-in user data; there is no protected system default. */
@@ -449,64 +449,21 @@ export function resolveAreaSelection(
   return { areaId: null, state: 'missing' };
 }
 
+/** One line only when an area can miss mail now. A healthy area has no status. */
 export function areaIndexStatusSummary(status?: AreaIndexStatusLike | null): AreaIndexStatusSummary | null {
-  if (!status) return null;
-  const run = status.latestRun ?? null;
-  const mail = status.mail ?? null;
-  const scanned = Math.max(0, Math.floor(Number(run?.scanned ?? 0)));
-  const matched = Math.max(0, Math.floor(Number(run?.matched ?? 0)));
-  const mailboxTotal = Math.max(0, Math.floor(Number(mail?.total ?? 0)));
-  const mailboxIndexing = Math.max(0, Math.floor(Number(mail?.indexing ?? 0)));
-  const mailboxErrored = Math.max(0, Math.floor(Number(mail?.errored ?? 0)));
-  const messagesSynced = Math.max(0, Math.floor(Number(mail?.messagesSynced ?? 0)));
-
-  if (run?.status === 'queued') return { label: 'Area check queued', tone: 'active' };
-  if (run?.status === 'running') {
+  const run = status?.latestRun?.status;
+  const mail = status?.mail;
+  const errored = Math.max(0, Math.floor(Number(mail?.errored ?? 0)));
+  if (run === 'error') return { label: 'The last area check stopped', tone: 'warning' };
+  if (errored > 0) {
     return {
-      label: scanned ? `Checking areas · ${scanned.toLocaleString()} scanned` : 'Checking areas now',
-      tone: 'active',
-    };
-  }
-  if (run?.status === 'error') return { label: 'Area check needs retry', tone: 'warning' };
-  if (mailboxErrored > 0) {
-    return {
-      label: mailboxErrored === 1 ? '1 mailbox sync error' : `${mailboxErrored} mailbox sync errors`,
+      label: errored === 1 ? '1 mailbox has stopped' : `${errored} mailboxes have stopped`,
       tone: 'warning',
     };
   }
-  if (mailboxIndexing > 0) {
-    return {
-      label:
-        mailboxIndexing === 1
-          ? `1 mailbox indexing${messagesSynced ? ` · ${messagesSynced.toLocaleString()} messages` : ''}`
-          : `${mailboxIndexing} mailboxes indexing${messagesSynced ? ` · ${messagesSynced.toLocaleString()} messages` : ''}`,
-      tone: 'active',
-    };
-  }
-  if (run?.status === 'done') {
-    // Report what was examined and what matched — never imply coverage. Most
-    // mail matches no Area, and that is the expected outcome, so "N scanned ·
-    // M linked" is the honest shape. "filed" is gone with the catch-all (#100).
-    return {
-      label: scanned
-        ? `Areas checked · ${scanned.toLocaleString()} scanned · ${matched.toLocaleString()} linked`
-        : 'Areas checked',
-      tone: 'done',
-    };
-  }
-  if (mailboxTotal > 0) return { label: 'Mail index ready', tone: 'done' };
-  return { label: 'Waiting for mailbox index', tone: 'quiet' };
-}
-
-export function areaIndexStatusTitle(status?: AreaIndexStatusLike | null): string | null {
-  const summary = areaIndexStatusSummary(status);
-  if (!summary) return null;
-  const run = status?.latestRun;
-  if (!run) return summary.label;
-  if (run.status === 'done' && summary.tone !== 'done') return summary.label;
-  const scanned = Math.max(0, Math.floor(Number(run.scanned ?? 0)));
-  const matched = Math.max(0, Math.floor(Number(run.matched ?? 0)));
-  return `${run.reason || 'Area check'} · ${run.status} · ${scanned.toLocaleString()} scanned, ${matched.toLocaleString()} linked`;
+  if (run === 'queued' || run === 'running') return { label: 'Checking areas now', tone: 'active' };
+  if (Number(mail?.indexing ?? 0) > 0) return { label: 'Albatross reads your mail now', tone: 'active' };
+  return null;
 }
 
 // Fixed editorial order: the operational artifacts first (mail is the highest
@@ -608,7 +565,7 @@ const dayFormat = (locale: string) =>
 const timeFormat = (locale: string) =>
   new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
 
-// One line of when: "Wed, Jul 8 · 2:00 PM – 3:30 PM", all-day and multi-day
+// One line of when: "Wed, Jul 8, 2:00 PM – 3:30 PM", all-day and multi-day
 // variants included. All-day events conventionally end at the next midnight,
 // so the end is nudged back a minute before comparing days.
 export function formatEventTime(startAt: number, endAt: number, allDay: boolean, locale = 'en-US'): string {
@@ -617,12 +574,12 @@ export function formatEventTime(startAt: number, endAt: number, allDay: boolean,
   const day = dayFormat(locale);
   if (allDay) {
     const adjustedEnd = new Date(Math.max(startAt, endAt - 60_000));
-    if (start.toDateString() === adjustedEnd.toDateString()) return `${day.format(start)} · all day`;
-    return `${day.format(start)} – ${day.format(adjustedEnd)} · all day`;
+    if (start.toDateString() === adjustedEnd.toDateString()) return `${day.format(start)}, all day`;
+    return `${day.format(start)} – ${day.format(adjustedEnd)}, all day`;
   }
   const time = timeFormat(locale);
   if (start.toDateString() === end.toDateString()) {
-    return `${day.format(start)} · ${time.format(start)} – ${time.format(end)}`;
+    return `${day.format(start)}, ${time.format(start)} – ${time.format(end)}`;
   }
   return `${day.format(start)} ${time.format(start)} – ${day.format(end)} ${time.format(end)}`;
 }
@@ -644,8 +601,7 @@ export function taskRowMeta(
   const date = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' });
   if (task.completedAt) return { state: 'done', label: `Done ${date.format(new Date(task.completedAt))}` };
   if (task.dueAt != null) {
-    if (task.dueAt < now)
-      return { state: 'overdue', label: `Overdue · ${date.format(new Date(task.dueAt))}` };
+    if (task.dueAt < now) return { state: 'overdue', label: `Overdue, ${date.format(new Date(task.dueAt))}` };
     return { state: 'due', label: `Due ${date.format(new Date(task.dueAt))}` };
   }
   return { state: 'open', label: 'No due date' };
@@ -1193,34 +1149,19 @@ export interface EvidenceCountsLike {
   facts: { verified: number; candidate: number };
 }
 
-// The one-line rollup above the supporting Evidence band: only non-zero facets,
-// in a fixed order, so a noisy mailbox is summarized rather than dumped. Mail,
-// events, and tasks are bounded previews — when more exist than were shown, the
-// label reads "30+ threads" (honest about the cap) rather than a false exact
-// total. Facts are exact. Empty array when the area has no evidence yet (the
-// band then hides).
-export function evidenceRollup(counts: EvidenceCountsLike): AreaPulseSegment[] {
-  const segments: AreaPulseSegment[] = [];
-  const pushPreview = (id: string, preview: EvidencePreview, one: string, many: string) => {
-    const n = Math.max(0, Math.floor(Number(preview?.shown ?? 0)));
-    if (n <= 0) return;
-    const noun = n === 1 && !preview.hasMore ? one : many;
-    segments.push({ id, label: preview.hasMore ? `${n}+ ${noun}` : `${n} ${noun}` });
-  };
-  const pushExact = (id: string, n: number, one: string, many: string) => {
-    if (n > 0) segments.push({ id, label: `${n} ${n === 1 ? one : many}` });
-  };
-  pushPreview('mail', counts.mail, 'thread', 'threads');
-  pushPreview('events', counts.events, 'event', 'events');
-  pushPreview('tasks', counts.tasks, 'task', 'tasks');
-  pushExact('verified', counts.facts.verified, 'verified fact', 'verified facts');
-  pushExact('candidate', counts.facts.candidate, 'context ask', 'context asks');
-  return segments;
+// The supporting Evidence band hides when the area has nothing to show. Each
+// section names its own rows, so the band header has no summary of counts.
+export function hasAreaEvidence(counts: EvidenceCountsLike): boolean {
+  return (
+    [counts.mail, counts.events, counts.tasks].some((preview) => Number(preview?.shown ?? 0) > 0) ||
+    counts.facts.verified > 0 ||
+    counts.facts.candidate > 0
+  );
 }
 
 // Places are supporting evidence too, even when an Area has no linked
 // mail/events/tasks/context yet. Keep this gate pure so the only-places state
 // cannot disappear behind the artifact rollup condition again.
-export function shouldShowEvidenceBand(evidenceSegments: number, places: number): boolean {
-  return evidenceSegments > 0 || places > 0;
+export function shouldShowEvidenceBand(hasEvidence: boolean, places: number): boolean {
+  return hasEvidence || places > 0;
 }

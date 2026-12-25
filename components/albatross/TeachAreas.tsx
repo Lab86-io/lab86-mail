@@ -67,13 +67,7 @@ export function TeachAreas() {
   return (
     <div className="space-y-8">
       <section>
-        <div className="mb-4">
-          <h2 className="text-[16px] font-semibold tracking-tight">Areas</h2>
-          <p className="mt-0.5 text-[12.5px] text-[var(--color-text-muted)]">
-            The parts of your life Albatross keeps coherent. This is the same Albatross conversation, scoped
-            to shaping your Areas and grounded in your actual mail.
-          </p>
-        </div>
+        <h2 className="mb-5 text-[17px] font-semibold tracking-tight">Areas</h2>
         <TeachChat />
       </section>
       <AreaManagementList />
@@ -286,7 +280,7 @@ function TeachChat() {
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] shadow-[var(--shadow-soft)]">
       <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3.5 py-2">
-        <span className="text-[12.5px] font-medium text-[var(--color-text)]">Albatross · Areas</span>
+        <span className="text-[12.5px] font-medium text-[var(--color-text)]">Areas</span>
         {messages.length ? (
           <button
             type="button"
@@ -786,11 +780,9 @@ function AreaManagementList() {
                     </Badge>
                   </div>
                   <div className="mt-0.5 truncate text-[11.5px] text-[var(--color-text-muted)]">
-                    {area.factCounts.verified === 1
-                      ? '1 thing Albatross knows'
-                      : `${area.factCounts.verified} things Albatross knows`}
-                    {area.factCounts.candidate ? ` · ${area.factCounts.candidate} to confirm` : ''}
-                    {area.primaryDomain ? ` · ${area.primaryDomain}` : ''}
+                    {area.factCounts.candidate
+                      ? `${area.factCounts.candidate} to confirm`
+                      : area.primaryDomain}
                   </div>
                 </div>
               )}

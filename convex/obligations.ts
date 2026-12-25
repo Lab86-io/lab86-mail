@@ -11,6 +11,7 @@ import {
   type ObligationView,
   UNDO_WINDOW_MS,
 } from '../lib/obligations/contract';
+import { localDay } from '../lib/obligations/evidence';
 import {
   anyPushChannel,
   decideObligationPush,
@@ -18,6 +19,17 @@ import {
   PUSH_WINDOW_MS,
   releasePlan,
 } from '../lib/obligations/push-policy';
+import {
+  AGENDA_WINDOW_MS,
+  type AgendaEvent,
+  agendaEvent,
+  countSignal,
+  mergeAgenda,
+  recommend,
+  type SenderSignals,
+  type SignalKind,
+  senderSignalKey,
+} from '../lib/obligations/recommend';
 import {
   type CalendarEventFacts,
   CLOSED_RETENTION_MS,
@@ -30,6 +42,7 @@ import {
   contentObligation,
   contentObligationSource,
   mailObligations,
+  NAMED_PROBABILITY,
   type ObligationSourceMessage,
   ownParticipant,
   PREPARE_WINDOW_MS,
@@ -196,6 +209,127 @@ async function preferenceRow(ctx: QueryCtx | MutationCtx, userId: string) {
     .unique();
 }
 
+// ---------------------------------------------------------------------------
+// What the recommendations read beside the rows: a compact calendar of the
+// next days, and what the user did with each sender. Each is one small
+// userDocs row, so the page does not read the calendar or old rows.
+// ---------------------------------------------------------------------------
+
+const AGENDA_KIND = 'needsYouAgenda';
+const SIGNALS_KIND = 'needsYouSignals';
+
+async function smallDoc(ctx: QueryCtx | MutationCtx, userId: string, kind: string) {
+  return ctx.db
+    .query('userDocs')
+    .withIndex('by_user_kind_key', (q) => q.eq('userId', userId).eq('kind', kind).eq('key', 'default'))
+    .unique();
+}
+
+async function putSmallDoc(
+  ctx: MutationCtx,
+  userId: string,
+  kind: string,
+  row: Awaited<ReturnType<typeof smallDoc>>,
+  doc: Record<string, unknown>,
+  at: number,
+) {
+  if (row) await ctx.db.patch(row._id, { doc, updatedAt: at });
+  else await ctx.db.insert('userDocs', { userId, kind, key: 'default', doc, createdAt: at, updatedAt: at });
+}
+
+/** The signals of the saved row. A list, because a field name in Convex takes ASCII only and a name does not. */
+function senderSignals(doc: { senders?: Array<SenderSignals & { key: string }> } | undefined) {
+  return Object.fromEntries((doc?.senders ?? []).map(({ key, ...entry }) => [key, entry])) as Record<
+    string,
+    SenderSignals
+  >;
+}
+
+/**
+ * Counts what the user did with an item of a sender. Undo takes the count
+ * back. It gives true when the count changed: one tap that closes five
+ * notices counts once, so its Undo must also take back only one.
+ */
+async function recordSignal(
+  ctx: MutationCtx,
+  row: Pick<Obligation, 'userId' | 'kind' | 'source' | 'asker' | 'askerAddress'>,
+  kind: SignalKind,
+  by: 1 | -1,
+  at: number,
+): Promise<boolean> {
+  const key = row.kind === 'code' ? undefined : senderSignalKey(row);
+  if (!key) return false;
+  const saved = await smallDoc(ctx, row.userId, SIGNALS_KIND);
+  const before = senderSignals(saved?.doc);
+  const next = countSignal(before, key, kind, by, at);
+  if (next === before) return false;
+  const senders = Object.entries(next).map(([name, entry]) => ({ key: name, ...entry }));
+  await putSmallDoc(ctx, row.userId, SIGNALS_KIND, saved, { senders }, at);
+  return true;
+}
+
+/** Keeps the compact calendar in step with changed or deleted events. It writes only when a kept event changes. */
+async function updateAgenda(
+  ctx: MutationCtx,
+  userId: string,
+  rows: EventRow[],
+  self: string[],
+  at: number,
+  deleted = false,
+) {
+  // The reasons say "today" and "tomorrow", and a live query runs again only
+  // when its data changes. The day in this row makes it run again each day.
+  const { timezone } = await userPreference(ctx, userId);
+  const day = localDay(at, timezone);
+  const near = rows.filter((row) => row.userId === userId && row.startAt <= at + AGENDA_WINDOW_MS);
+  const saved = await smallDoc(ctx, userId, AGENDA_KIND);
+  const kept = (saved?.doc?.events ?? []) as AgendaEvent[];
+  const events: AgendaEvent[] = [];
+  // An event that moved out of the window, was cancelled, or was declined goes.
+  const gone = rows.map((row) => row.providerEventId);
+  if (!deleted)
+    for (const row of near) {
+      const event = row.endAt > at ? agendaEvent(eventFacts(row), self) : null;
+      if (event) events.push(event);
+    }
+  const next = mergeAgenda(kept, { events, gone }, at);
+  if (saved?.doc?.day === day && JSON.stringify(next) === JSON.stringify(kept)) return;
+  await putSmallDoc(ctx, userId, AGENDA_KIND, saved, { events: next, day }, at);
+}
+
+/**
+ * The views with their recommendation. Its reason and its due time are also the
+ * `why` and the `dueAt` of the view, so a client that does not know the
+ * recommendation shows the same facts.
+ */
+function withRecommendations(
+  entries: Array<{ view: ObligationView; row: Obligation }>,
+  agenda: { events?: AgendaEvent[] } | undefined,
+  signals: Parameters<typeof senderSignals>[0],
+  at: number,
+  timezone: string,
+): ObligationView[] {
+  const picks = recommend({
+    items: entries.map(({ view, row }) => ({ view, evidence: row.evidence, sourceAt: row.sourceAt })),
+    events: agenda?.events ?? [],
+    signals: senderSignals(signals),
+    now: at,
+    timezone,
+  });
+  return entries.map(({ view }) => {
+    const recommendation = picks.get(view.id);
+    if (!recommendation) return view;
+    // A limit that the calendar gives ("before the board call") is the due time of the row too.
+    const dated = view.kind !== 'code' && view.kind !== 'rsvp' && view.kind !== 'prepare';
+    return {
+      ...view,
+      ...(recommendation.why ? { why: recommendation.why } : {}),
+      ...(dated && recommendation.due ? { dueAt: recommendation.due.at } : {}),
+      recommendation,
+    };
+  });
+}
+
 /**
  * The NeedsYouSnapshot of one user: the open and snoozed obligations, and the
  * ones closed since the start of the user's day. Each read is one index range
@@ -212,7 +346,9 @@ export async function loadNeedsYouSnapshot(
   const timezone = preference?.timezone || 'UTC';
   if (!enabled) return { enabled: false, timezone, items: [] };
   const dayStart = startOfLocalDay(at, timezone);
-  const [open, snoozed, closed] = await Promise.all([
+  const [agenda, signals, open, snoozed, closed] = await Promise.all([
+    smallDoc(ctx, userId, AGENDA_KIND),
+    smallDoc(ctx, userId, SIGNALS_KIND),
     ctx.db
       .query('obligations')
       .withIndex('by_user_state', (q) => q.eq('userId', userId).eq('state', 'open'))
@@ -230,7 +366,7 @@ export async function loadNeedsYouSnapshot(
       .take(CLOSED_READ),
   ]);
   const seen = new Set<string>();
-  const items: ObligationView[] = [];
+  const entries: Array<{ view: ObligationView; row: Obligation }> = [];
   for (const row of [...open, ...snoozed, ...closed]) {
     const id = String(row._id);
     if (seen.has(id)) continue;
@@ -238,9 +374,13 @@ export async function loadNeedsYouSnapshot(
     const view = await viewOf(ctx, row, at);
     // A code that expired before today is not part of today's list.
     if (!isOpen(view.state) && (view.closedAt ?? at) < dayStart) continue;
-    items.push(view);
+    entries.push({ view, row });
   }
-  return { enabled: true, timezone, items };
+  return {
+    enabled: true,
+    timezone,
+    items: withRecommendations(entries, agenda?.doc, signals?.doc, at, timezone),
+  };
 }
 
 /** `api.obligations.needsYou`: the snapshot of the signed-in user. */
@@ -335,6 +475,7 @@ function contentPatch(wanted: WantedObligation, sourceMessageId: string | undefi
     excerpt: wanted.excerpt,
     due: wanted.due,
     dueAt: wanted.dueAt,
+    evidence: wanted.evidence,
     probability: wanted.probability,
     pushLevel: wanted.pushLevel,
     messageId: wanted.messageId,
@@ -500,6 +641,9 @@ async function applyWanted(ctx: MutationCtx, input: SourceSync): Promise<string[
   for (const row of rows) {
     if (kinds.has(row.kind) || !isOpen(row.state)) continue;
     const close = input.closeGone(row);
+    // `closedAt` marks the repair of an old row, and that is no answer of today.
+    if (!close.closedAt && close.reason === 'sent_reply') await recordSignal(ctx, row, 'handled', 1, at);
+    if (!close.closedAt && close.reason === 'aged_out') await recordSignal(ctx, row, 'ignored', 1, at);
     await ctx.db.patch(row._id, {
       ...sourceClose(close.state, close.reason, close.closedAt ?? at),
       ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}),
@@ -747,11 +891,29 @@ async function threadSiblings(ctx: MutationCtx, row: Obligation) {
   ).filter((entry) => entry._id !== row._id && entry.kind !== 'code' && isOpen(entry.state));
 }
 
+/**
+ * True when the row asks about a newer mail than the one that the user saw.
+ * The check runs in the same transaction as the close, so a sync cannot come
+ * between the two. An installed app that names no mail works as before.
+ */
+function movedOn(row: Obligation, seen: string | undefined) {
+  return Boolean(seen && row.messageId && row.messageId !== seen);
+}
+
+/**
+ * The newest mail that this close answers. A mail that arrived after the last
+ * check of the thread is not part of it when the user named the mail, so it
+ * can open the row again. Without a name, the close covers all of the thread.
+ */
+function closedAtMessage(row: Obligation, latest: string | undefined, seen: string | undefined) {
+  return seen ? (row.sourceMessageId ?? latest) : (latest ?? row.sourceMessageId);
+}
+
 type ActResult =
   | { ok: true; obligation: ObligationView; undoUntil?: number }
   | {
       ok: false;
-      error: 'not_found' | 'closed' | 'invalid' | 'undo_expired' | 'send_pending';
+      error: 'not_found' | 'closed' | 'invalid' | 'undo_expired' | 'send_pending' | 'newer_mail';
       pendingId?: string;
     };
 
@@ -792,6 +954,8 @@ export const act = mutation({
     correction: v.optional(v.any()),
     // Undo of a reply: the route cancelled the outbox send first.
     sendCancelled: v.optional(v.boolean()),
+    // Done, Later, Not mine: the mail that the user saw.
+    messageId: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<ActResult> => {
     requireInternalSecret(args.internalSecret);
@@ -820,6 +984,8 @@ export const act = mutation({
         updatedAt: at,
       });
       await ctx.db.patch(row._id, restore(row));
+      if (undo.counted)
+        await recordSignal(ctx, row, row.state === 'dismissed' ? 'notMine' : 'handled', -1, at);
       if (undo.correctionId) {
         await putBriefCorrection(ctx, row.userId, undo.correctionId, undo.previousCorrection ?? null);
         // The other rows of the thread that the same Not mine closed.
@@ -834,12 +1000,14 @@ export const act = mutation({
       return result();
     }
     if (!isOpen(row.state)) return { ok: false, error: 'closed' };
+    if (movedOn(row, args.messageId)) return { ok: false, error: 'newer_mail' };
     const previous = { state: row.state as OpenState, snoozedUntil: row.snoozedUntil };
     const until = at + UNDO_WINDOW_MS;
     const thread = await threadRow(ctx, row);
-    const closedMessageId = thread?.latestMessageId ?? row.sourceMessageId;
+    const closedMessageId = closedAtMessage(row, thread?.latestMessageId, args.messageId);
     if (args.action === 'rsvp') {
       if (row.kind !== 'rsvp') return { ok: false, error: 'invalid' };
+      await recordSignal(ctx, row, 'handled', 1, at);
       // The organizer has the answer already, so there is no Undo.
       await ctx.db.patch(row._id, {
         state: 'done',
@@ -874,6 +1042,7 @@ export const act = mutation({
       // Done on a reply without a sent reply: no second check (decision 8).
       const reason: ObligationCloseReason =
         row.kind === 'reply' && !(await userReplied(ctx, row)) ? 'user_done_no_reply' : 'user_done';
+      const counted = await recordSignal(ctx, row, 'handled', 1, at);
       await ctx.db.patch(row._id, {
         state: 'done',
         closeReason: reason,
@@ -882,7 +1051,7 @@ export const act = mutation({
         closedMessageId,
         pushHeldUntil: undefined,
         pushHoldReason: undefined,
-        undo: { until, ...previous },
+        undo: { until, ...previous, ...(counted ? { counted } : {}) },
         updatedAt: at,
       });
       return result(until);
@@ -911,9 +1080,11 @@ export const act = mutation({
         state: entry.state as OpenState,
         snoozedUntil: entry.snoozedUntil,
         ...(withCorrection && correctionId ? { correctionId, previousCorrection } : {}),
+        ...(withCorrection && counted ? { counted } : {}),
       },
       updatedAt: at,
     });
+    const counted = await recordSignal(ctx, row, 'notMine', 1, at);
     await ctx.db.patch(row._id, dismiss(row, true));
     if (correctionId)
       for (const entry of await threadSiblings(ctx, row))
@@ -933,21 +1104,25 @@ export const recordReply = mutation({
     id: v.string(),
     pendingId: v.optional(v.string()),
     fireAt: v.optional(v.number()),
+    /** The mail that the reply answers. A row that moved on to a newer mail stays open. */
+    messageId: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<ActResult> => {
     requireInternalSecret(args.internalSecret);
     const row = await ownRow(ctx, args.userId, args.id);
     if (!row) return { ok: false, error: 'not_found' };
     if (!isOpen(row.state)) return { ok: false, error: 'closed' };
+    if (movedOn(row, args.messageId)) return { ok: false, error: 'newer_mail' };
     const at = now();
     const thread = await threadRow(ctx, row);
     const undoUntil = args.pendingId && args.fireAt && args.fireAt > at ? args.fireAt : undefined;
+    const counted = await recordSignal(ctx, row, 'handled', 1, at);
     await ctx.db.patch(row._id, {
       state: 'done',
       closeReason: 'sent_reply',
       closedAt: at,
       closedBy: 'user',
-      closedMessageId: thread?.latestMessageId ?? row.sourceMessageId,
+      closedMessageId: closedAtMessage(row, thread?.latestMessageId, args.messageId),
       pushHeldUntil: undefined,
       pushHoldReason: undefined,
       undo: undoUntil
@@ -956,6 +1131,7 @@ export const recordReply = mutation({
             state: row.state as OpenState,
             snoozedUntil: row.snoozedUntil,
             pendingId: args.pendingId,
+            ...(counted ? { counted } : {}),
           }
         : undefined,
       updatedAt: at,
@@ -971,6 +1147,8 @@ export const saveDraft = mutation({
     internalSecret: v.optional(v.string()),
     userId: v.string(),
     id: v.string(),
+    /** The mail that the draft answers. */
+    messageId: v.optional(v.string()),
     draft: v.object({
       to: v.array(v.string()),
       cc: v.array(v.string()),
@@ -982,6 +1160,8 @@ export const saveDraft = mutation({
     requireInternalSecret(args.internalSecret);
     const row = await ownRow(ctx, args.userId, args.id);
     if (!row) return { saved: false };
+    // A newer mail came while the draft was made, so the draft answers the wrong one.
+    if (args.messageId && row.messageId !== args.messageId) return { saved: false };
     const at = now();
     await ctx.db.patch(row._id, {
       draft: {
@@ -1269,6 +1449,15 @@ async function userPreference(ctx: QueryCtx | MutationCtx, userId: string) {
   return obligationPushSettingsFromRow(await preferenceRow(ctx, userId));
 }
 
+async function ownerNamesFor(ctx: QueryCtx | MutationCtx, userId: string): Promise<string[]> {
+  const user = await ctx.db
+    .query('users')
+    .withIndex('by_clerk_user_id', (q) => q.eq('clerkUserId', userId))
+    .unique();
+  const name = user?.name?.trim();
+  return name ? [name] : [];
+}
+
 /**
  * Syncs the obligation of one labelled content item. A mail item only lends
  * its Albatross to the rows of its thread. It returns the ids that need a
@@ -1297,6 +1486,8 @@ export async function syncContentObligation(
         .unique();
   const work = await workLink(ctx, userId, labels?.workId, at);
   const settings = await userPreference(ctx, userId);
+  // Only notes and documents name the owner in their text.
+  const ownerNames = source === 'granola' || source === 'drive' ? await ownerNamesFor(ctx, userId) : [];
   const owned = !connector || connector.userId === userId;
   const wanted =
     labels && owned
@@ -1307,6 +1498,7 @@ export async function syncContentObligation(
             vipSenders: settings.vipSenders,
             timezone: settings.timezone,
             recentWorkIds: work?.recent ? [work.workId] : [],
+            ownerNames,
             fill: input.fill,
           },
           at,
@@ -1359,7 +1551,9 @@ export async function fillContentObligations(ctx: MutationCtx, userId: string, a
     .take(CONTENT_FILL_ITEMS);
   let synced = 0;
   for (const item of items) {
-    if (item.deleted || !item.labels?.actionable || !contentObligationSource(item.source)) continue;
+    const labels = item.labels as ContentLabelFacts | undefined;
+    const likely = labels?.actionable || (labels?.actionableProbability ?? 0) >= NAMED_PROBABILITY;
+    if (item.deleted || !likely || !contentObligationSource(item.source)) continue;
     await syncContentObligation(ctx, { userId, item, push: false, fill: true, at });
     synced += 1;
   }
@@ -1425,6 +1619,7 @@ export async function syncCalendarObligations(
 ) {
   const at = context?.at ?? now();
   const self = context?.self ?? (await selfAddressesFor(ctx, userId));
+  await updateAgenda(ctx, userId, events, self, at);
   let synced = 0;
   for (const row of events) {
     if (row.userId !== userId) continue;
@@ -1546,6 +1741,11 @@ export async function closeCalendarEventObligations(
     }
   }
   return closed;
+}
+
+/** Takes deleted events out of the compact calendar. */
+export async function dropAgendaEvents(ctx: MutationCtx, userId: string, rows: EventRow[], at = now()) {
+  await updateAgenda(ctx, userId, rows, [], at, true);
 }
 
 /** Calendar events that one fill pass reads: the next 14 days. */
@@ -1904,6 +2104,8 @@ export const sweep = internalMutation({
       const step = sweepStep(row, at);
       if (step.action === 'close') {
         await ctx.db.patch(row._id, { ...sourceClose(step.state, step.closeReason, at), updatedAt: at });
+        // A notice that aged out untouched: the user passes over this sender.
+        if (step.closeReason === 'aged_out') await recordSignal(ctx, row, 'ignored', 1, at);
         counts.closed += 1;
       } else if (step.action === 'demote') {
         await ctx.db.patch(row._id, { pushLevel: 'normal', sweepAt: step.sweepAt, updatedAt: at });
@@ -1939,7 +2141,7 @@ export const sweep = internalMutation({
 // ---------------------------------------------------------------------------
 
 /** The version of the rules that the rows of a user follow. A higher value starts the repair. */
-export const OBLIGATION_RULES_VERSION = 3;
+export const OBLIGATION_RULES_VERSION = 4;
 /** Mail rows (all kinds and states) that one repair page reads, at most. */
 export const REPAIR_SCAN = 200;
 /** A repair with no page for this long has stopped: the next claim resumes it. */

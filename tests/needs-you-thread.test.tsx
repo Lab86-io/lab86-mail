@@ -92,7 +92,7 @@ describe('the cards', () => {
     const text = card?.textContent ?? '';
     expect(card?.className).toContain('surface-accent');
     expect(text).toContain(THREAD_OBLIGATION_COPY.kicker);
-    expect(text).toContain('Slack · #release');
+    expect(text).toContain('Slack, #release');
     expect(text).toContain('10:02 AM');
     expect(text).toContain('Asks for the Q3 numbers before the Friday review.');
     expect(text).toContain('Priya named you and asked for the numbers.');
@@ -126,6 +126,15 @@ describe('the cards', () => {
     const rsvp = renderToStaticMarkup(<ThreadObligations {...props({ items: [byId('ob_rsvp')] }).value} />);
     const buttons = [...doc(rsvp).querySelectorAll('button[data-variant]')].map((node) => node.textContent);
     expect(buttons).toEqual(['Yes', 'No', 'Maybe', 'Later', 'Not mine']);
+    // The event starts in one hour: each time of "Later" is after its start.
+    const soon = { ...byId('ob_rsvp'), eventStart: NOW + 3_600_000 };
+    const late = renderToStaticMarkup(<ThreadObligations {...props({ items: [soon] }).value} />);
+    expect([...doc(late).querySelectorAll('button[data-variant]')].map((node) => node.textContent)).toEqual([
+      'Yes',
+      'No',
+      'Maybe',
+      'Not mine',
+    ]);
   });
 
   test('nothing renders without items, and a snoozed item stays out', () => {

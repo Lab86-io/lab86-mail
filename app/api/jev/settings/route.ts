@@ -91,7 +91,8 @@ export function createJevSettingsRoutes(dependencies = defaults) {
         return {
           configured: false,
           // Only an access error has a message for the user (CASA finding S7).
-          configurationMessage: error instanceof AiAccessError ? error.message : 'Jev is unavailable.',
+          configurationMessage:
+            error instanceof AiAccessError ? error.message : 'Mail sorting is unavailable.',
         };
       }
     });
@@ -130,7 +131,8 @@ export function createJevSettingsRoutes(dependencies = defaults) {
         .then((bytes) => JSON.parse(bytes.toString('utf8')))
         .catch(() => null);
       const parsed = inputSchema.safeParse(body);
-      if (!parsed.success) return NextResponse.json({ error: 'Invalid Jev settings.' }, { status: 400 });
+      if (!parsed.success)
+        return NextResponse.json({ error: 'These mail sorting settings are not valid.' }, { status: 400 });
       await enforceUserRateLimit({
         userId: user.userId,
         key: `jev:${parsed.data.action}`,
@@ -182,7 +184,10 @@ export function createJevSettingsRoutes(dependencies = defaults) {
           { error: 'These settings changed in another window. Reload and try again.' },
           { status: 409 },
         );
-      return NextResponse.json({ error: 'Jev settings could not be saved. Try again.' }, { status: 503 });
+      return NextResponse.json(
+        { error: 'Your mail sorting settings did not save. Try again.' },
+        { status: 503 },
+      );
     }
   }
 

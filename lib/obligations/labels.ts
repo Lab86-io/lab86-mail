@@ -57,6 +57,15 @@ export function closeReasonLabel(reason: ObligationCloseReason | undefined): str
   }
 }
 
+/** The same, for one item. An answered invitation closes at the answer, before its event starts. */
+export function closedLabel(
+  obligation: Pick<ObligationView, 'closeReason' | 'kind' | 'state'> | null | undefined,
+): string {
+  if (obligation?.kind === 'rsvp' && obligation.state === 'done' && obligation.closeReason === 'event_passed')
+    return 'Answered';
+  return closeReasonLabel(obligation?.closeReason);
+}
+
 /** The kind word of the row meta and the detail source line. */
 export function kindLabel(obligation: Pick<ObligationView, 'kind' | 'pushLevel'>): string {
   switch (obligation.kind) {
@@ -165,7 +174,7 @@ export interface DueLabel {
 
 /** The due column of one row. */
 export function dueLabel(obligation: ObligationView, now: number, timezone: string | undefined): DueLabel {
-  if (isClosedObligation(obligation)) return { text: closeReasonLabel(obligation.closeReason), tone: 'done' };
+  if (isClosedObligation(obligation)) return { text: closedLabel(obligation), tone: 'done' };
   if (obligation.kind === 'code') {
     const expiresAt = obligation.code?.expiresAt;
     if (!expiresAt) return { text: '', tone: 'plain' };
@@ -231,10 +240,10 @@ export function sourceWord(obligation: Pick<ObligationView, 'source'>): string {
   return OBLIGATION_SOURCE_LABELS[obligation.source] ?? OBLIGATION_SOURCE_LABELS.mail;
 }
 
-/** "Slack · #release": the source word, then where in the source when the item names it. */
+/** "Slack, #release": the source word, then where in the source when the item names it. */
 export function sourceWords(obligation: Pick<ObligationView, 'source' | 'sourceLabel'>): string {
   const label = obligation.sourceLabel?.trim();
-  return label ? `${sourceWord(obligation)} · ${label}` : sourceWord(obligation);
+  return label ? `${sourceWord(obligation)}, ${label}` : sourceWord(obligation);
 }
 
 /** "Open in Slack": the quiet link that opens the item in its own app. */
@@ -267,6 +276,12 @@ export function rowLeadKind(obligation: Pick<ObligationView, 'kind' | 'source'>)
   if (obligation.kind === 'prepare' || GLYPH_SOURCES.includes(obligation.source)) return 'glyph';
   return 'person';
 }
+
+/**
+ * The invitation of a repeated event stands for the whole series, and the item
+ * does not say if the event repeats. So each question about an answer says this.
+ */
+export const SERIES_NOTE = 'If the event repeats, the answer is for every date.';
 
 /** "Tomorrow 3:00 PM": when the event of an rsvp or prepare item starts. Empty without one. */
 export function eventStartLabel(

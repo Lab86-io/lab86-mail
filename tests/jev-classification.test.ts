@@ -166,8 +166,15 @@ describe('conversation facts, provenance and freshness', () => {
       assessmentFromResponse(input, responseFor(input, { purpose: 'unknown', reply: 0.01 })).status,
     ).toBe('uncertain');
     const weak = responseFor(input);
-    (weak.answers.reply_evidence as any).confidence = 0.1;
+    Object.assign(weak.answers.reply_evidence, { confidence: 0.1, probabilities: { m0: 0.1, none: 0.9 } });
     expect(assessmentFromResponse(input, weak).obligations).toEqual([]);
+    // The only message of a thread needs a fair share, not a clear lead.
+    Object.assign(weak.answers.reply_evidence, { choice: 'none', probabilities: { m0: 0.4, none: 0.6 } });
+    expect(assessmentFromResponse(input, weak).obligations).toMatchObject([
+      // Weak evidence opens an item, and it never pushes.
+      { kind: 'reply', evidence: { messageId: input.messages[0].id }, weakEvidence: true },
+    ]);
+    expect(assessmentFromResponse({ ...input, contextComplete: false }, weak).obligations).toEqual([]);
     delete weak.answers.reply;
     expect(() => assessmentFromResponse(input, weak)).toThrow();
     delete weak.answers.purpose;

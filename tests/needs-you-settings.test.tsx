@@ -47,12 +47,11 @@ describe('the Needs you rows', () => {
     });
     expect(html).toContain('Needs you');
     expect(html).toContain('Push me when something needs me');
-    expect(html).toContain('At most 4 pushes an hour, codes not included.');
+    expect(html).toContain('At most 4 an hour, plus codes. Never one for each new mail.');
     expect(html).toContain('Codes and time-sensitive changes do not wait.');
-    expect(html).toContain('A VIP mail that needs nothing from you does not push.');
+    expect(html).toContain('When they need something from you, the push goes in quiet hours too.');
     expect(html).toContain('dana@northwindlegal.example.com');
     expect(html).toContain('Verification codes');
-    expect(html).toContain('There is no setting for each new mail.');
     expect(html).not.toContain('Push for');
     expect(html).not.toContain('Every new email');
     expect(html).not.toContain('Priority only');
@@ -103,7 +102,7 @@ describe('the Needs you rows', () => {
   test('everyone else keeps the mail alerts as they were', () => {
     const html = render();
     expect(html).toContain('Mail alerts');
-    expect(html).toContain('Priority only');
+    expect(html).toContain('Push for');
     expect(html).not.toContain('Push me when something needs me');
     expect(html).not.toContain('Verification codes');
   });
@@ -125,8 +124,10 @@ describe('the requests', () => {
   const fetchSpy = spyOn(globalThis, 'fetch');
   afterEach(() => fetchSpy.mockReset());
   afterAll(() => fetchSpy.mockRestore());
+  // A list of offers that a different test file left open also reads again after a change.
   const call = (index = 0) => {
-    const [url, init] = fetchSpy.mock.calls[index] as [string, RequestInit];
+    const own = fetchSpy.mock.calls.filter(([url]) => url !== '/api/capabilities');
+    const [url, init] = own[index] as [string, RequestInit];
     return { url, method: init.method, body: init.body ? JSON.parse(String(init.body)) : null };
   };
 
@@ -148,6 +149,8 @@ describe('the requests', () => {
     fetchSpy.mockResolvedValue(Response.json({ obligation: { id: 'ob' } }));
     await postObligationReply('ob', 'Thanks');
     expect(call(1)).toEqual({ url: '/api/obligations/ob/reply', method: 'POST', body: { body: 'Thanks' } });
+    await postObligationReply('ob', 'Thanks', fetch, 'm1');
+    expect(call(2).body).toEqual({ body: 'Thanks', messageId: 'm1' });
   });
 
   test('a failed request throws the server message, or a plain one', async () => {

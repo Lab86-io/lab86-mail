@@ -72,5 +72,6 @@ describe('brief picture frames', () => {
     expect(style['--brief-frame-scale']).toBe('1');
     expect(briefFrameCreditLine(frame)).toContain('Frame: ');
     expect(briefFrameCreditLine(frame)).toContain(frame.credit);
+    expect(briefFrameCreditLine(frame)).not.toContain(' · ');
   });
 });

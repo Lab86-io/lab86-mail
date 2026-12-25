@@ -69,6 +69,20 @@ const runLabels = {
   cancelled: 'Stopped',
 };
 
+async function lastRun(ctx: QueryCtx, userId: string, workId: Id<'albatrossIntents'>) {
+  const run = await ctx.db
+    .query('albatrossStepRuns')
+    .withIndex('by_user', (q) => q.eq('userId', userId).eq('workId', workId))
+    .order('desc')
+    .first();
+  const quiet =
+    run?.trigger === 'conductor' && run.summary === 'No material change.' && run.state === 'handed_off';
+  return {
+    status: quiet ? 'No changes' : run ? runLabels[run.state] : 'Open',
+    summary: run?.summary,
+  };
+}
+
 async function recentWork(ctx: QueryCtx, userId: string) {
   const works = await ctx.db
     .query('albatrossIntents')
@@ -79,26 +93,11 @@ async function recentWork(ctx: QueryCtx, userId: string) {
     works
       .filter((w) => w.workState !== 'archived' && w.workState !== 'released')
       .slice(0, 4)
-      .map(async (work) => {
-        const run = await ctx.db
-          .query('albatrossStepRuns')
-          .withIndex('by_user', (q) => q.eq('userId', userId).eq('workId', work._id))
-          .order('desc')
-          .first();
-        return {
-          workId: work._id,
-          title: work.title || truncateText(work.rawText, 140),
-          status:
-            run?.trigger === 'conductor' &&
-            run.summary === 'No material change.' &&
-            run.state === 'handed_off'
-              ? 'No changes'
-              : run
-                ? runLabels[run.state]
-                : 'Open',
-          summary: run?.summary,
-        };
-      }),
+      .map(async (work) => ({
+        workId: work._id,
+        title: work.title || truncateText(work.rawText, 140),
+        ...(await lastRun(ctx, userId, work._id)),
+      })),
   );
 }
 
@@ -182,7 +181,15 @@ export const desk = query({
     const [review, recent] = await Promise.all([rows(true), rows(false)]);
     return {
       recentWork: agentId ? [] : await recentWork(ctx, userId),
-      monitors: agentId ? [] : await monitors(ctx, userId),
+      // Each watch has the status of its own last check. The recent list is too short for that.
+      monitors: agentId
+        ? []
+        : await Promise.all(
+            (await monitors(ctx, userId)).map(async (watch) => ({
+              ...watch,
+              status: (await lastRun(ctx, userId, watch.workId)).status,
+            })),
+          ),
       paused: await watchesPaused(ctx, userId),
       accounts: (await accounts(ctx, userId))
         .filter((a) => a.status === 'connected')

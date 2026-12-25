@@ -17,36 +17,16 @@ import type { BriefPreferences, BriefPreferencesInput } from '@/lib/brief/prefer
 import { BRIEF_DELIVERY_HOURS, type BriefWeekendMode, briefHourLabel } from '@/lib/brief/schedule';
 import { cn } from '@/lib/utils';
 
-export const BRIEF_WEEKEND_COPY: Record<BriefWeekendMode, { label: string; detail: string }> = {
-  full: { label: 'Full edition', detail: 'Saturday and Sunday get the same edition as a weekday.' },
+export const BRIEF_WEEKEND_COPY: Record<BriefWeekendMode, { label: string; detail?: string }> = {
+  full: { label: 'Full edition' },
   light: {
     label: 'Light edition',
-    detail: 'Replies owed, today, and your calendar. Waiting and FYI sections stay out.',
+    detail: 'Only replies you owe, what is due, and your calendar.',
   },
-  off: { label: 'No edition', detail: 'Nothing arrives on Saturday or Sunday.' },
+  off: { label: 'No edition' },
 };
 
 const QUERY_KEY = ['brief-preferences'] as const;
-
-/** One sentence that says when the next editions arrive. Exported for tests. */
-export function briefScheduleSummary(
-  preferences: Pick<BriefPreferences, 'deliveryHour' | 'weekendMode' | 'weeklyReview' | 'timezone'>,
-) {
-  const at = briefHourLabel(preferences.deliveryHour);
-  const zone = preferences.timezone ? ` ${preferences.timezone.replaceAll('_', ' ')} time` : '';
-  const weekend =
-    preferences.weekendMode === 'off'
-      ? 'No edition on Saturday'
-      : preferences.weekendMode === 'light'
-        ? 'A light edition on Saturday'
-        : 'The full edition on Saturday';
-  const sunday = preferences.weeklyReview
-    ? 'the weekly review on Sunday'
-    : preferences.weekendMode === 'off'
-      ? 'none on Sunday'
-      : 'the same on Sunday';
-  return `Weekdays at ${at}${zone}. ${weekend}, and ${sunday}.`;
-}
 
 export function BriefSection() {
   const queryClient = useQueryClient();
@@ -82,27 +62,19 @@ export function BriefSection() {
   const busy = save.isPending;
   return (
     <section>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b border-[var(--color-border)] pb-4">
-        <div className="min-w-0">
-          <h2 className="text-[17px] font-semibold tracking-tight">Daily Brief</h2>
-          <p className="mt-0.5 max-w-xl text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">
-            {briefScheduleSummary(prefs)}
-          </p>
-        </div>
-        <span className="shrink-0 text-[11.5px] text-[var(--color-text-faint)]">
-          {busy ? 'Saving…' : 'Saved'}
-        </span>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+        <h2 className="text-[17px] font-semibold tracking-tight">Daily Brief</h2>
+        {busy ? <span className="shrink-0 text-[11.5px] text-[var(--color-text-muted)]">Saving…</span> : null}
       </div>
 
-      <h3 className="mb-2 text-[12px] font-semibold text-[var(--color-text-muted)]">Delivery</h3>
       <BriefCard>
         <BriefRow
           id="brief-hour"
           label="Delivery time"
           description={
             prefs.timezone
-              ? `In ${prefs.timezone.replaceAll('_', ' ')}. The zone comes from Notifications.`
-              : 'In your calendar zone once it syncs. You can set the zone in Notifications.'
+              ? `${prefs.timezone.replaceAll('_', ' ')} time. Change the zone in Notifications.`
+              : 'The time zone of your calendar. Change the zone in Notifications.'
           }
           control={
             <Select
@@ -149,7 +121,7 @@ export function BriefSection() {
         <BriefRow
           id="brief-weekly"
           label="Weekly review on Sunday"
-          description="What you finished, what is still open, who you wait on, and next week, with Defer and Drop on each item. It replaces the Sunday edition."
+          description="It replaces the Sunday edition."
           control={
             <Switch
               id="brief-weekly"
@@ -159,14 +131,10 @@ export function BriefSection() {
             />
           }
         />
-      </BriefCard>
-
-      <h3 className="mb-2 mt-6 text-[12px] font-semibold text-[var(--color-text-muted)]">Email</h3>
-      <BriefCard>
         <BriefRow
           id="brief-email"
           label="Send each edition by email"
-          description="The edition goes to your sign-in address, with links back to each item."
+          description="To the address you sign in with."
           hint={prefs.email.available ? null : prefs.email.reason}
           disabled={!prefs.email.available}
           control={
@@ -179,9 +147,6 @@ export function BriefSection() {
           }
         />
       </BriefCard>
-      <p className="mt-2.5 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">
-        A missed delivery tries again each hour for four hours. Write a new edition from Today at any time.
-      </p>
     </section>
   );
 }
@@ -204,7 +169,7 @@ function BriefRow({
 }: {
   id: string;
   label: string;
-  description: string;
+  description?: string;
   hint?: ReactNode;
   control: ReactNode;
   disabled?: boolean;
@@ -220,7 +185,9 @@ function BriefRow({
         <Label htmlFor={id} className="text-[13px] font-medium">
           {label}
         </Label>
-        <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">{description}</p>
+        {description ? (
+          <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">{description}</p>
+        ) : null}
         {hint ? (
           <p data-brief-setting-hint className="mt-1 text-[11px] text-[var(--color-text-faint)]">
             {hint}

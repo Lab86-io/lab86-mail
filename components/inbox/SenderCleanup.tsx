@@ -11,7 +11,6 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { callTool } from '@/lib/api-client';
 import type { SenderCleanupRow } from '@/lib/mail/sender-cleanup';
 import { newCleanupBatchId, senderCleanupSummary } from '@/lib/mail/sender-cleanup-view';
-import { formatDate } from '@/lib/shared/format';
 
 /**
  * Sender cleanup (FEATURES item 13): the senders whose recent mail goes
@@ -89,9 +88,8 @@ export function SenderCleanup({
         <DialogContent className="max-h-[82vh] overflow-y-auto sm:max-w-xl">
           <DialogTitle>Sender cleanup</DialogTitle>
           <DialogDescription>
-            Senders whose recent mail you leave unopened or that Albatross sorted as Noise or promotions.
-            Unsubscribe from a list, or block a sender to send their mail to Noise and clear it from the
-            inbox.
+            You leave the mail from these senders unopened. A block sends their mail to Noise and clears it
+            from the inbox.
           </DialogDescription>
           {senders.isLoading ? (
             <p className="text-[13px] text-[var(--color-text-muted)]">Reading your recent mail…</p>
@@ -100,9 +98,7 @@ export function SenderCleanup({
               The sender list could not load. Try again.
             </p>
           ) : !rows.length ? (
-            <p className="text-[13px] text-[var(--color-text-muted)]">
-              No sender stands out. Recent mail you do not read will show here.
-            </p>
+            <p className="text-[13px] text-[var(--color-text-muted)]">No sender to clean up.</p>
           ) : (
             <>
               <div className="flex items-center justify-between gap-3">
@@ -149,9 +145,7 @@ export function SenderCleanup({
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13px] font-medium">{row.name}</p>
-                      <p className="truncate text-[11.5px] text-[var(--color-text-muted)]">
-                        {row.sender} · last {formatDate(row.lastDate)}
-                      </p>
+                      <p className="truncate text-[11.5px] text-[var(--color-text-muted)]">{row.sender}</p>
                       <p className="truncate text-[11.5px] text-[var(--color-text-faint)]">{row.reason}</p>
                     </div>
                     <Button
@@ -168,9 +162,6 @@ export function SenderCleanup({
                   </li>
                 ))}
               </ul>
-              <p className="text-[11.5px] text-[var(--color-text-faint)]">
-                From your {senders.data?.scanned ?? 0} most recent threads.
-              </p>
             </>
           )}
         </DialogContent>

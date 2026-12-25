@@ -70,6 +70,36 @@ export const TodaySummarySchema = z
   .strict();
 export type TodaySummary = z.infer<typeof TodaySummarySchema>;
 
+// What Albatross can do for this user now, the most useful first
+// (lib/capabilities): GET /api/mobile/v1/capabilities. `group` and `missing`
+// are open strings, so a new kind never breaks an installed app. A row has a
+// `prompt` for Ask or an `href` for a place in the app. Not `ready` means
+// that the user must connect `missing` first; `href` opens that place.
+export const CapabilityListItemSchema = z
+  .object({
+    id: identifier,
+    group: z.string().min(1).max(40),
+    title: z.string().min(1).max(80),
+    detail: z.string().min(1).max(200),
+    button: z.string().min(1).max(40),
+    ready: z.boolean(),
+    missing: z.array(z.string().max(40)).max(10),
+    // The words for a suggestion row. `personal`: about one of the user's items.
+    label: z.string().min(1).max(200),
+    personal: z.boolean(),
+    prompt: z.string().min(1).max(500).optional(),
+    href: z.string().min(1).max(500).optional(),
+  })
+  .strict();
+export const CapabilityListSchema = z
+  .object({
+    version: z.literal(1),
+    items: z.array(CapabilityListItemSchema).max(60),
+    serverTime: isoTimestamp,
+  })
+  .strict();
+export type CapabilityList = z.infer<typeof CapabilityListSchema>;
+
 export const ProviderSchema = z.enum(['google', 'microsoft', 'icloud', 'imap']);
 
 export const ProviderCapabilitySetSchema = z
@@ -841,6 +871,43 @@ export const ObligationDueSchema = z.enum(OBLIGATION_DUES);
 export const ObligationPushLevelSchema = z.enum(PUSH_LEVELS);
 export const ObligationCloseReasonSchema = z.enum(OBLIGATION_CLOSE_REASONS);
 
+// The recommendation of an open item (docs/recommendations.md). The kinds and
+// the place are plain strings: a build that does not know a new value reads it
+// and falls back to the item itself.
+export const RecommendationFactSchema = z.object({
+  kind: z.string().min(1),
+  text: z.string(),
+  source: z.string().min(1),
+  sourceKey: z.string().min(1),
+  messageId: z.string().min(1).optional(),
+  eventId: z.string().min(1).optional(),
+  at: epochMs.optional(),
+});
+
+export const RecommendedStepSchema = z.object({
+  kind: z.string().min(1),
+  label: z.string().min(1),
+  prepared: z.boolean(),
+  accountId: optionalIdentifier,
+  threadId: z.string().min(1).optional(),
+  messageId: z.string().min(1).optional(),
+  eventId: z.string().min(1).optional(),
+  workId: optionalIdentifier,
+  url: z.string().optional(),
+});
+
+export const RecommendationSchema = z.object({
+  what: z.string(),
+  why: z.string().optional(),
+  fact: RecommendationFactSchema.optional(),
+  due: z.object({ at: epochMs, wholeDay: z.boolean(), fact: RecommendationFactSchema }).optional(),
+  confidence: z.number(),
+  place: z.string().min(1),
+  rank: z.number().int(),
+  step: RecommendedStepSchema,
+  related: z.array(identifier),
+});
+
 export const ObligationViewSchema = z.object({
   id: identifier,
   kind: ObligationKindSchema,
@@ -874,6 +941,7 @@ export const ObligationViewSchema = z.object({
     .optional(),
   snoozedUntil: epochMs.optional(),
   draftReady: z.boolean().optional(),
+  recommendation: RecommendationSchema.optional(),
   createdAt: epochMs,
   updatedAt: epochMs,
   closedAt: epochMs.optional(),
@@ -887,12 +955,17 @@ export const NeedsYouSnapshotSchema = z.object({
 });
 
 // The body of POST /api/mobile/v1/needs-you/{id}. `later` needs `until`;
-// `rsvp` (calendar invitations) needs `response`.
+// `rsvp` (calendar invitations) needs `response`. Its `version` is the
+// `updatedAt` that the user saw: a changed event answers 409. `messageId` is
+// the mail that the user saw, for `done`, `later`, and `not_mine`: when a newer
+// one came, the server answers 409 and closes nothing.
 export const ObligationActionRequestSchema = z
   .object({
     action: z.enum(['done', 'later', 'not_mine', 'undo', 'rsvp']),
     until: epochMs.optional(),
     response: z.enum(['yes', 'no', 'maybe']).optional(),
+    version: epochMs.optional(),
+    messageId: z.string().min(1).max(512).optional(),
   })
   .strict();
 
@@ -910,7 +983,13 @@ export const ObligationDraftResponseSchema = z.object({
   }),
 });
 
-export const ObligationReplyRequestSchema = z.object({ body: z.string().trim().min(1).max(20_000) }).strict();
+export const ObligationReplyRequestSchema = z
+  .object({
+    body: z.string().trim().min(1).max(20_000),
+    /** The mail that the user read. When a newer one came, the server answers 409 and sends nothing. */
+    messageId: z.string().min(1).max(512).optional(),
+  })
+  .strict();
 
 export const ObligationReplyResponseSchema = z.object({
   obligation: ObligationViewSchema,
@@ -934,6 +1013,8 @@ export const MobileContractV1 = {
     AssistantRouteRequest: AssistantRouteRequestSchema,
     AssistantRouteVerdict: AssistantRouteVerdictSchema,
     BriefEditionKind: BriefEditionKindSchema,
+    CapabilityList: CapabilityListSchema,
+    CapabilityListItem: CapabilityListItemSchema,
     TodaySummary: TodaySummarySchema,
     CommandReceipt: CommandReceiptSchema,
     ContactAccountStatus: ContactAccountStatusSchema,

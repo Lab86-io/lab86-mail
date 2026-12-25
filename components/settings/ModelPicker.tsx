@@ -87,9 +87,7 @@ export function ModelPicker({ slot, value, onChange, catalog, disabled = false, 
     provider: model.provider,
     name: model.name,
     desc: model.note,
-    cost: [formatContextTokens(model.contextTokens), formatPricing(model.pricing)]
-      .filter(Boolean)
-      .join(' · '),
+    cost: [formatContextTokens(model.contextTokens), formatPricing(model.pricing)].filter(Boolean).join(', '),
     tag: model.status === 'legacy' ? 'Older' : TIER_LABELS[model.tier],
     caps: [
       'vision' as const,

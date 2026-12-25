@@ -1009,6 +1009,11 @@ test('a selected investigation retains its sources, coalesces changed mail, and 
   await check();
   expect(await runs()).toHaveLength(2);
   expect((await t.query(api.mailAgents.desk, auth)).monitors?.[0]?.remaining).toBe(1);
+  // The status is that of the last check of this watch.
+  const last = (await runs()).at(-1);
+  if (!last) throw Error('missing run');
+  await t.run((ctx) => ctx.db.patch(last._id, { active: false, state: 'failed' }));
+  expect((await t.query(api.mailAgents.desk, auth)).monitors?.[0]?.status).toBe('Needs retry');
   await expect(
     t.mutation(api.mailAgents.stopMonitoring, { ...auth, userId: 'someone', workId }),
   ).rejects.toThrow();

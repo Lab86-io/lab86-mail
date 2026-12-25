@@ -2,14 +2,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { DelegateDialog } from '../components/item-actions/ItemDialogs';
+import { entryActions, laterFor } from '../components/needs-you/entryActions';
 import { arrivalSentence, NeedsYouToast, newArrivals } from '../components/needs-you/NeedsYouArrivals';
-import { rowPills, rowWords } from '../components/needs-you/NeedsYouRow';
+import { ObligationDetail } from '../components/needs-you/NeedsYouDetail';
+import { dueSentenceWord, joinedWords, NeedsYouRow, rowWords } from '../components/needs-you/NeedsYouRow';
 import { mailThreadOf } from '../components/needs-you/NeedsYouSurface';
 import {
   NEEDS_YOU_ROW_CAP,
   type NeedsYouNotifier,
   NeedsYouView,
   type NeedsYouViewProps,
+  summaryRest,
 } from '../components/needs-you/NeedsYouView';
 import { needsYouExtras } from '../components/needs-you/useNeedsYou';
 import type { NotificationItem } from '../components/notifications/model';
@@ -21,7 +25,7 @@ import type {
   ObligationAlbatrossResponse,
   ObligationView,
 } from '../lib/obligations/contract';
-import { UNDO_WINDOW_MS } from '../lib/obligations/contract';
+import { NEWER_MAIL, UNDO_WINDOW_MS } from '../lib/obligations/contract';
 import {
   NEEDS_YOU_FIXTURE_NOW,
   NEEDS_YOU_FIXTURE_TIMEZONE,
@@ -46,8 +50,9 @@ interface Harness {
   toasts: { kind: string; title: string; description?: string; until?: number }[];
   undo: (() => Promise<void>) | null;
   copied: string[];
-  /** "Start in Albatross" calls, and the Albatross threads the view opened. */
+  /** The items that went to an Albatross, their instructions, and the threads the view opened. */
   started: string[];
+  instructions: (string | undefined)[];
   opened: string[];
 }
 
@@ -57,6 +62,7 @@ function harness(overrides: Partial<NeedsYouViewProps> = {}): Harness {
   const toasts: Harness['toasts'] = [];
   const copied: string[] = [];
   const started: string[] = [];
+  const instructions: Harness['instructions'] = [];
   const opened: string[] = [];
   const state: Harness = {
     actions,
@@ -65,6 +71,7 @@ function harness(overrides: Partial<NeedsYouViewProps> = {}): Harness {
     undo: null,
     copied,
     started,
+    instructions,
     opened,
     props: {} as NeedsYouViewProps,
   };
@@ -127,8 +134,9 @@ function harness(overrides: Partial<NeedsYouViewProps> = {}): Harness {
     },
     onOpenSource: () => {},
     onAlbatrossAction: () => {},
-    onStartAlbatross: async (obligation): Promise<ObligationAlbatrossResponse> => {
+    onStartAlbatross: async (obligation, instruction): Promise<ObligationAlbatrossResponse> => {
       started.push(obligation.id);
+      instructions.push(instruction);
       const workId = obligation.workId ?? 'work_new';
       return {
         workId,
@@ -187,6 +195,11 @@ const buttonNamed = (renderer: ReactTestRenderer, label: string): ReactTestInsta
         (node.props.children === label ||
           (Array.isArray(node.props.children) && node.props.children[0] === label)),
     )[0];
+/** "Ask Albatross to handle it" in the detail, then the press in its dialog. */
+const askFor = async (renderer: ReactTestRenderer, instruction: string) => {
+  await act(async () => buttonNamed(renderer, 'Ask Albatross to handle it').props.onClick());
+  await act(async () => renderer.root.findByType(DelegateDialog).props.onStart(instruction));
+};
 interface KeyEvent {
   key: string;
   metaKey: boolean;
@@ -211,6 +224,121 @@ const key = (value: string, extra: Partial<KeyEvent> = {}): KeyEvent => {
   return event;
 };
 
+describe('Home and the page read as one list', () => {
+  const slack: ObligationView = {
+    ...byId('ob_sow'),
+    id: 'ob_slack',
+    sourceKey: 'slack:launch:1',
+    source: 'slack',
+    sourceLabel: '#launch',
+    threadId: undefined,
+    accountId: undefined,
+    draftReady: false,
+    excerpt: undefined,
+    url: 'https://northwind.slack.example.com/archives/1',
+    title: 'Which logo goes on the sign?',
+    dueAt: undefined,
+    due: 'today',
+    pushLevel: 'none',
+  };
+  const review: ObligationView = {
+    ...slack,
+    id: 'ob_review',
+    sourceKey: 'github:1',
+    source: 'github',
+    kind: 'action',
+    title: 'Review: Move the invoice export to the new queue.',
+    due: 'later',
+  };
+
+  test('a row has the short title of Home, and a due day of today has one colour', () => {
+    const page = doc(
+      renderToStaticMarkup(<NeedsYouView {...harness({ items: [slack, review], extras: [] }).props} />),
+    );
+    expect(page.body.textContent).toContain('Move the invoice export to the new queue');
+    expect(page.body.textContent).not.toContain('Review: Move');
+    const [today, later] = [...page.querySelectorAll('[data-needs-you-due]')];
+    expect(today.textContent).toBe('Due today');
+    expect(today.className).toContain('--color-accent-2');
+    expect(later.textContent).toBe('Due later');
+    expect(later.className).not.toContain('--color-accent');
+  });
+
+  test('the counts leave out a zero', () => {
+    expect(summaryRest({ now: 0, open: 7, closedToday: 0 })).toBe('7 open');
+    expect(summaryRest({ now: 3, open: 19, closedToday: 5 })).toBe(', 19 open, 5 closed today');
+    expect(summaryRest({ now: 2, open: 2, closedToday: 0 })).toBe('');
+    expect(summaryRest({ now: 0, open: 0, closedToday: 0 })).toBe('');
+  });
+
+  const detailOf = (item: ObligationView) => {
+    const noop = () => {};
+    return doc(
+      renderToStaticMarkup(
+        <ObligationDetail
+          obligation={item}
+          now={NOW}
+          timezone={TZ}
+          busy={false}
+          error={null}
+          copied={false}
+          laterOpen={false}
+          laterOptions={laterFor(item, { now: NOW, timezone: TZ })}
+          onLaterOpenChange={noop}
+          onDone={noop}
+          onLater={noop}
+          onNotMine={noop}
+          onSendReply={noop}
+          onDraftChange={noop}
+          onCopy={noop}
+          onOpenSource={noop}
+          onRsvp={noop}
+          actions={entryActions(
+            { type: 'obligation', id: item.id, obligation: item },
+            { now: NOW, timezone: TZ },
+          )}
+          onAction={noop}
+          onOpenWork={noop}
+        />,
+      ),
+    );
+  };
+
+  test('a Slack item without its words has no empty card, and one way to Slack', () => {
+    const page = detailOf(slack);
+    expect(page.body.textContent).not.toContain('The message is in Slack');
+    expect(page.body.textContent).not.toContain('From Slack');
+    expect(page.querySelectorAll('[data-needs-you-open-in]')).toHaveLength(0);
+    const buttons = [...page.querySelectorAll('button')].map((button) => button.textContent);
+    expect(buttons).toEqual([
+      'Reply in Slack',
+      'Done',
+      'Remind me',
+      'Not mine',
+      'Ask Albatross to handle it',
+    ]);
+    // When the first button does something else, the way to the source stays.
+    const mail = detailOf({ ...byId('ob_sow'), excerpt: undefined });
+    expect(mail.body.textContent).toContain('Open in Mail');
+    expect(mail.body.textContent).not.toContain('From the mail');
+  });
+
+  test('the detail has the short title too', () => {
+    expect(detailOf(review).querySelector('h2')?.textContent).toBe(
+      'Move the invoice export to the new queue',
+    );
+  });
+});
+
+describe('the due words of a row', () => {
+  test('a row writes a due word in the same form as the page and the toast', () => {
+    expect(dueSentenceWord({ kind: 'action' }, 'Soon')).toBe('Due soon');
+    expect(dueSentenceWord({ kind: 'action' }, 'Later')).toBe('Due later');
+    expect(dueSentenceWord({ kind: 'action' }, 'Fri')).toBe('Due Friday');
+    expect(dueSentenceWord({ kind: 'action' }, 'Today 6:40 PM')).toBe('Due today, 6:40 PM');
+  });
+});
+
 describe('the list', () => {
   const html = renderToStaticMarkup(<NeedsYouView {...harness().props} />);
   const page = doc(html);
@@ -228,7 +356,7 @@ describe('the list', () => {
       'Waiting on others1',
       'Closed today5',
     ]);
-    expect(page.querySelector('header p')?.textContent).toBe('3 now · 19 open · 5 closed today');
+    expect(page.querySelector('header p')?.textContent).toBe('3 now, 19 open, 5 closed today');
     expect(html).toContain('Activity history');
   });
 
@@ -237,7 +365,7 @@ describe('the list', () => {
     expect(code?.textContent).toBe('482 913');
     expect(code?.className).toContain('text-[22px]');
     expect(html).toContain('Verification code');
-    expect(html).toContain('8 min<small');
+    expect(html).toContain('Expires in 8 min');
     expect(page.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
     expect(page.querySelectorAll('[data-needs-you-row]')).toHaveLength(19);
   });
@@ -246,29 +374,29 @@ describe('the list', () => {
     const rows = [...page.querySelectorAll('[data-needs-you-row]')].map((node) => node.textContent);
     expect(rows[1]).toContain('Harbor Air');
     expect(rows[1]).toContain('Flight HA 220 now departs');
-    expect(rows[1]).toContain('9:12 AM · Time-sensitive change');
-    expect(rows[1]).toContain('Today 6:40 PM');
+    expect(rows[1]).toContain('Today, 6:40 PM');
     expect(rows[2]).toContain('Q3 review deck');
-    expect(rows[2]).toContain('Albatross');
     expect(rows[2]).toContain('Your turn');
     expect(rowText('ob_sow')).toContain('Dana Whitfield');
-    expect(rowText('ob_sow')).toContain('Mail · Northwind Legal');
-    expect(rowText('ob_sow')).toContain('Yesterday 4:48 PM · Reply');
-    expect(rowText('ob_sow')).toContain('Fri');
+    expect(rowText('ob_sow')).toContain('Northwind Legal');
+    expect(rowText('ob_sow')).toContain('Due Friday');
+    // One time in a row: when it is due. The detail also says when it came.
+    expect(rowText('ob_sow')).not.toContain('Yesterday');
+    // One fact beside the next, never a line of dots.
+    expect(rows.some((text) => text?.includes(' · '))).toBe(false);
     expect(rowText('ob_lease')).toContain('Marco Ruiz');
-    expect(rowText('ob_lease')).toContain('6 dayswaiting');
+    expect(rowText('ob_lease')).toContain('6 days waiting');
     // Only one row is in the tab order.
     expect(page.querySelectorAll('[data-needs-you-row] > button[tabindex="0"]')).toHaveLength(1);
   });
 
   test('a connected item names its source and its Albatross; a meeting, an issue, and an event get a glyph', () => {
     expect(rowText('ob_slack_numbers')).toContain('Priya Raman');
-    expect(rowText('ob_slack_numbers')).toContain('Slack · #release');
-    expect(rowText('ob_slack_numbers')).toContain('10:02 AM · Action · Q3 review deck');
-    expect(rowText('ob_github_491')).toContain('GitHub · northwind/web #491');
-    expect(rowText('ob_rsvp')).toContain('Calendar · Harbor Labs follow-up');
-    expect(rowText('ob_rsvp')).toContain('Invitation');
-    expect(rowText('ob_rsvp')).toContain('Tomorrow 3:00 PM');
+    expect(rowText('ob_slack_numbers')).toContain('#release');
+    expect(rowText('ob_slack_numbers')).toContain('Q3 review deck');
+    expect(rowText('ob_github_491')).toContain('northwind/web #491');
+    expect(rowText('ob_rsvp')).toContain('Harbor Labs follow-up');
+    expect(rowText('ob_rsvp')).toContain('Starts tomorrow, 3:00 PM');
     // Phase 1.1: the three-day-old card failure is in Today, not Now.
     expect(
       page.querySelector('[data-needs-you-row="ob_card"]')?.closest('section')?.getAttribute('aria-label'),
@@ -279,37 +407,45 @@ describe('the list', () => {
         ?.closest('section')
         ?.getAttribute('aria-label'),
     ).toBe('Today');
-    const glyphs = [...page.querySelectorAll('[data-needs-you-row] [data-needs-you-glyph]')].map((node) =>
-      node.getAttribute('data-needs-you-glyph'),
-    );
-    expect(glyphs).toEqual(['calendar', 'granola', 'bitbucket', 'atlassian']);
-    // A person keeps initials, whatever the source.
+    const glyphs = (selector: string) =>
+      [...page.querySelectorAll(`[data-needs-you-row] ${selector}`)].map((node) =>
+        node.getAttribute('data-needs-you-glyph'),
+      );
+    // A system has its glyph as the lead of the row.
+    expect(glyphs('[data-needs-you-glyph]:not(.absolute)')).toEqual([
+      'calendar',
+      'granola',
+      'bitbucket',
+      'atlassian',
+    ]);
+    // A person keeps initials, with the source as a small mark on them.
+    expect(glyphs('[data-needs-you-glyph].absolute')).toEqual(['github', 'calendar', 'slack', 'drive']);
     expect(page.querySelector('[data-needs-you-row="ob_slack_numbers"] [role="img"]')?.textContent).toBe(
       'PR',
     );
   });
 
-  test('the hover pills follow the first action', () => {
-    const handlers = {
-      onOpen: () => {},
-      onDone: () => {},
-      onCopy: () => {},
-      onRsvp: () => {},
-      onStartAlbatross: () => {},
-    };
-    const labels = (id: string) => rowPills(byId(id), handlers).map((pill) => pill.label);
-    expect(labels('ob_code_now')).toEqual(['Copy', 'Done']);
-    expect(labels('ob_sow')).toEqual(['Reply', 'Done']);
-    expect(labels('ob_rsvp')).toEqual(['Yes', 'No']);
-    expect(labels('ob_slack_numbers')).toEqual(['Start in Albatross', 'Done']);
-    expect(labels('ob_nda')).toEqual(['Done']);
+  test('each open row shows its best action and a menu; a closed row shows none', () => {
+    const clock = { now: NOW, timezone: TZ };
+    const labels = (id: string) =>
+      entryActions({ type: 'obligation', id, obligation: byId(id) }, clock).map((action) => action.label);
+    expect(labels('ob_code_now')).toEqual(['Copy code', 'Open mail', 'Done', 'Not mine']);
+    expect(labels('ob_sow')[0]).toBe('Reply');
+    expect(labels('ob_rsvp').slice(0, 3)).toEqual(['Accept', 'Answer maybe', 'Decline']);
     expect(labels('ob_kickoff')).toEqual([]);
-    expect(rowPills(byId('ob_code_now'), { ...handlers, copied: true })[0].label).toBe('Copied');
-    expect(rowPills(byId('ob_rsvp'), { onOpen: () => {} })).toEqual([]);
+    for (const row of page.querySelectorAll('[data-needs-you-row]')) {
+      const id = row.getAttribute('data-needs-you-row');
+      expect(`${id}: ${row.querySelectorAll('[data-item-action]').length}`).toBe(`${id}: 1`);
+    }
+    // Everything except a sign-in code and the daily check-in can go to Albatross.
+    for (const item of fixture.items.filter((row) => row.state === 'open' && row.kind !== 'code'))
+      expect(`${item.id}: ${labels(item.id).includes('Ask Albatross to handle it')}`).toBe(
+        `${item.id}: true`,
+      );
   });
 
   test('the empty detail invites a selection; with nothing open it says so', () => {
-    expect(html).toContain('A little attention goes a long way.');
+    expect(html).toContain('Choose an item to read it.');
     const empty = renderToStaticMarkup(
       <NeedsYouView
         {...harness({ items: fixture.items.filter((item) => item.state !== 'open'), extras: [] }).props}
@@ -338,6 +474,16 @@ describe('the list', () => {
     expect(page.body.textContent).toContain('Show 5 more');
   });
 
+  test('a row that stands for more items says notices of one sender, or one matter in more places', () => {
+    const entry = (kind: ObligationView['kind'], source: ObligationView['source']) => ({
+      type: 'obligation' as const,
+      id: 'joined',
+      obligation: { ...byId('ob_sow'), kind, source },
+    });
+    expect(joinedWords(entry('change', 'mail'), 2)).toBe('3 notices');
+    expect(joinedWords(entry('action', 'github'), 1)).toBe('GitHub and 1 more');
+  });
+
   test('row words for a closed code and for an Albatross item', () => {
     const closedCode: NeedsYouEntry<NotificationItem> = {
       type: 'obligation',
@@ -346,11 +492,11 @@ describe('the list', () => {
     };
     expect(rowWords(closedCode, NOW, TZ)).toMatchObject({
       line: 'Verification code.',
-      meta: '7:58 AM',
+      when: '7:58 AM',
       due: { text: 'Code used', tone: 'done' },
     });
     const question: NeedsYouEntry<NotificationItem> = { type: 'albatross', id: 'q', item: extras[0] };
-    expect(rowWords(question, NOW, TZ)).toMatchObject({ name: 'Q3 review deck', source: 'Albatross' });
+    expect(rowWords(question, NOW, TZ)).toMatchObject({ name: 'Q3 review deck', place: '' });
     const checkin: NeedsYouEntry<NotificationItem> = {
       type: 'albatross',
       id: 'k',
@@ -358,7 +504,6 @@ describe('the list', () => {
     };
     expect(rowWords(checkin, NOW, TZ)).toMatchObject({
       name: 'Daily check-in',
-      meta: 'Check-in',
       due: { text: 'Today' },
     });
   });
@@ -386,6 +531,67 @@ describe('the detail', () => {
     expect(html).not.toContain('Draft ready');
   });
 
+  test('a newer mail while the user writes: the reply waits for another look, and the words stay', async () => {
+    const h = harness();
+    const sent: (string | undefined)[] = [];
+    const list = (messageId: string) =>
+      h.props.items.map((entry) => (entry.id === 'ob_sow' ? { ...entry, messageId } : entry));
+    let newest = 'm_1';
+    const props = {
+      ...h.props,
+      onSendReply: async (obligation: ObligationView, body: string) => {
+        sent.push(obligation.messageId);
+        if (obligation.messageId !== newest) throw new Error(NEWER_MAIL);
+        return h.props.onSendReply(obligation, body);
+      },
+    };
+    const renderer = await mount({ ...props, items: list('m_1') });
+    await act(async () => rowButton(renderer, 'ob_sow').props.onClick());
+    const field = () => renderer.root.findByType('textarea');
+    await act(async () => field().props.onChange({ target: { value: 'Yes, that works.' } }));
+    // The list is live: the new mail takes the place of the old one under the draft.
+    newest = 'm_2';
+    await act(async () => renderer.update(<NeedsYouView {...props} items={list('m_2')} />));
+    await act(async () => buttonNamed(renderer, 'Send reply').props.onClick());
+    expect(sent).toEqual(['m_1']);
+    expect(h.replies).toEqual([]);
+    const alert = renderer.root.findAll((node) => node.type === 'div' && node.props.role === 'alert')[0];
+    expect(alert.children).toContain(NEWER_MAIL);
+    expect(field().props.value).toBe('Yes, that works.');
+    // The user read the sentence and the new mail. Now the reply goes out.
+    await act(async () => buttonNamed(renderer, 'Send reply').props.onClick());
+    expect(sent).toEqual(['m_1', 'm_2']);
+    expect(h.replies).toEqual([{ id: 'ob_sow', body: 'Yes, that works.' }]);
+  });
+
+  test('Retry sends the words on the screen, and a newer mail offers no Retry', async () => {
+    const h = harness();
+    const sent: string[] = [];
+    let answer = 'The server is busy.';
+    const props = {
+      ...h.props,
+      onSendReply: async (obligation: ObligationView, body: string) => {
+        sent.push(body);
+        if (answer) throw new Error(answer);
+        return h.props.onSendReply(obligation, body);
+      },
+    };
+    const renderer = await mount(props);
+    await act(async () => rowButton(renderer, 'ob_sow').props.onClick());
+    const write = (value: string) =>
+      act(async () => renderer.root.findByType('textarea').props.onChange({ target: { value } }));
+    await write('Yes to all of it.');
+    await act(async () => buttonNamed(renderer, 'Send reply').props.onClick());
+    await write('Not this week.');
+    await act(async () => buttonNamed(renderer, 'Retry').props.onClick());
+    expect(sent).toEqual(['Yes to all of it.', 'Not this week.']);
+    answer = NEWER_MAIL;
+    await act(async () => buttonNamed(renderer, 'Retry').props.onClick());
+    expect(renderer.root.findAll((node) => node.children.includes(NEWER_MAIL)).length).toBeGreaterThan(0);
+    expect(renderer.root.findAll((node) => node.children.includes('Retry'))).toHaveLength(0);
+    expect(h.replies).toEqual([]);
+  });
+
   test('Done closes at once with Undo; Undo brings the row back; a reply says no reply was sent', async () => {
     const h = harness();
     const renderer = await mount(h.props);
@@ -395,8 +601,8 @@ describe('the detail', () => {
     expect(h.toasts[0]).toMatchObject({ kind: 'undo', title: 'Done', description: 'No reply sent.' });
     // The row moved to Closed today with its reason, and the next row is open in the detail.
     const closedHead = renderer.root
-      .findByProps({ 'data-needs-you-list': true })
-      .findByProps({ 'aria-expanded': false });
+      .findByProps({ 'aria-label': 'Closed today' })
+      .find((node) => node.type === 'button' && node.props['aria-expanded'] === false);
     await act(async () => closedHead.props.onClick());
     const closedRow = renderer.root.findAll(
       (node) => node.type === 'li' && node.props['data-needs-you-row'] === 'ob_sow',
@@ -424,7 +630,7 @@ describe('the detail', () => {
     expect(new Set(options.map((option) => option.until)).size).toBe(3);
     await act(async () => detail.props.onLater(options[1]));
     expect(h.actions[0]).toEqual({ id: 'ob_nda', action: { action: 'later', until: options[1].until } });
-    expect(h.toasts[0]).toMatchObject({ title: 'Later' });
+    expect(h.toasts[0]).toMatchObject({ title: 'Put off' });
   });
 
   test('Not mine dismisses', async () => {
@@ -489,11 +695,13 @@ describe('the detail', () => {
       'Q3 review deck',
     );
     expect(html).toContain('Open thread');
-    expect(html).toContain('Starts a run in Q3 review deck with Priya Raman’s message as its input.');
+    // The button names the action. No sentence explains it.
+    expect(html).not.toContain('as its input');
     // No draft card: a Slack reply is not a mail reply.
     expect(html).not.toContain('Draft reply');
-    await act(async () => buttonNamed(renderer, 'Start in Albatross').props.onClick());
+    await askFor(renderer, 'Send the numbers to the channel.');
     expect(h.started).toEqual(['ob_slack_numbers']);
+    expect(h.instructions).toEqual(['Send the numbers to the channel.']);
     expect(h.opened).toEqual(['work_q3_deck']);
     expect(h.toasts[0]).toMatchObject({ kind: 'info', title: 'Started in Albatross' });
     // The row stays open until the run reports the step done.
@@ -502,7 +710,7 @@ describe('the detail', () => {
     ).toHaveLength(1);
   });
 
-  test('an item without an Albatross offers Start in Albatross as a quiet link, and a new one opens', async () => {
+  test('an item without an Albatross offers Ask Albatross in the button row, and a new one opens', async () => {
     const h = harness();
     const renderer = await mount(h.props);
     await act(async () => rowButton(renderer, 'ob_jira_lab212').props.onClick());
@@ -513,13 +721,16 @@ describe('the detail', () => {
     expect(html).toContain('Open in Jira');
     expect(html).not.toContain('Open thread');
     expect(html).toContain('Done closes this. Undo for 10 seconds.');
-    await act(async () => buttonNamed(renderer, 'Start in Albatross').props.onClick());
+    // The button asks first, with one proposed instruction. Nothing started yet.
+    await act(async () => buttonNamed(renderer, 'Ask Albatross to handle it').props.onClick());
+    expect(h.started).toEqual([]);
+    await act(async () => renderer.root.findByType(DelegateDialog).props.onStart('Fix the title.'));
     expect(h.started).toEqual(['ob_jira_lab212']);
     expect(h.opened).toEqual(['work_new']);
     expect(h.toasts[0]).toMatchObject({ kind: 'info', title: 'Started a new Albatross' });
   });
 
-  test('an invitation shows the event and answers Yes, No, or Maybe', async () => {
+  test('an invitation shows the event, so Accept, Maybe, and Decline answer at once', async () => {
     const h = harness();
     const renderer = await mount(h.props);
     await act(async () => rowButton(renderer, 'ob_rsvp').props.onClick());
@@ -530,9 +741,8 @@ describe('the detail', () => {
     expect(html).toContain('Harbor Labs follow-up');
     expect(html).toContain('Mira Sato, Lena Fischer, and you.');
     expect(html).toContain('Open in Calendar');
-    expect(html).toContain('Yes, No, and Maybe answer the invitation');
-    expect(buttonNamed(renderer, 'Yes')).toBeDefined();
-    expect(buttonNamed(renderer, 'No')).toBeDefined();
+    expect(buttonNamed(renderer, 'Accept')).toBeDefined();
+    expect(buttonNamed(renderer, 'Decline')).toBeDefined();
     await act(async () => buttonNamed(renderer, 'Maybe').props.onClick());
     expect(h.actions).toEqual([{ id: 'ob_rsvp', action: { action: 'rsvp', response: 'maybe' } }]);
     // The answer already went to the calendar: no undo window, so a plain toast and no Undo.
@@ -542,7 +752,7 @@ describe('the detail', () => {
     expect(h.undo).toBeNull();
   });
 
-  test('a prepare item shows the event, its time, and the people, with Done first', async () => {
+  test('a prepare item shows the event, its time, and the people, with Prepare first and Done beside it', async () => {
     const prepare = { ...byId('ob_prepare'), workId: undefined, workTitle: undefined };
     const h = harness({ items: fixture.items.map((item) => (item.id === 'ob_prepare' ? prepare : item)) });
     const renderer = await mount(h.props);
@@ -552,8 +762,8 @@ describe('the detail', () => {
     expect(html).toContain('Board check-in');
     expect(html).toContain('Tomorrow 9:00 AM');
     expect(html).toContain('Rafael Costa, Priya Raman, Noor Haddad, and you.');
-    expect(html).toContain('closes itself when the event starts');
-    expect(buttonNamed(renderer, 'Done').props['data-variant']).toBe('default');
+    expect(buttonNamed(renderer, 'Prepare').props['data-variant']).toBe('default');
+    expect(buttonNamed(renderer, 'Done').props['data-variant']).toBe('ghost');
     await act(async () => buttonNamed(renderer, 'Done').props.onClick());
     expect(h.actions).toEqual([{ id: 'ob_prepare', action: { action: 'done' } }]);
   });
@@ -582,6 +792,47 @@ describe('the detail', () => {
     const section = renderer.root.findByProps({ 'aria-label': 'Details' });
     expect(renderToStaticMarkup(section.props.children)).toContain('The server said no.');
     expect(h.toasts).toEqual([]);
+  });
+
+  test('a failure and its Retry stay with their own item', async () => {
+    const h = harness({
+      onObligationAction: async () => {
+        throw new Error('You are offline.');
+      },
+    });
+    const renderer = await mount(h.props);
+    const alerts = () =>
+      renderer.root
+        .findAll((node) => typeof node.type === 'string' && node.props.role === 'alert')
+        .map((node) => node.type);
+    const act1 = (id: string, actionId: string) => {
+      const row = renderer.root.findAll((node) => node.type === NeedsYouRow && node.props.entry.id === id)[0];
+      const action = row.props.actions.find((entry: { id: string }) => entry.id === actionId);
+      return row.props.onAction(action);
+    };
+    // Another item is open in the detail. The failed row says why, and the detail offers no Retry.
+    await act(async () => rowButton(renderer, 'ob_sow').props.onClick());
+    await act(async () => act1('ob_review', 'done'));
+    expect(alerts()).toEqual(['li']);
+    expect(buttonNamed(renderer, 'Retry')).toBeUndefined();
+    // Its own detail has both.
+    await act(async () => act1('ob_sow', 'done'));
+    expect(alerts()).toEqual(['div']);
+    expect(buttonNamed(renderer, 'Retry')).toBeDefined();
+  });
+
+  test('Tab goes from the row that has the focus to its own actions', async () => {
+    const renderer = await mount(harness().props);
+    const inOrder = () =>
+      renderer.root
+        .findAll((node) => node.type === NeedsYouRow && node.props.focusable)
+        .map((node) => node.props.entry.id);
+    const [first] = inOrder();
+    await act(async () =>
+      rowButton(renderer, first).props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, target: null }),
+    );
+    expect(inOrder()).toHaveLength(1);
+    expect(inOrder()[0]).not.toBe(first);
   });
 
   test('an open request selects its item', async () => {
@@ -628,12 +879,12 @@ describe('the keys', () => {
     await act(async () => rowButton(renderer, 'ob_flight').props.onKeyDown(key('Enter')));
     const details = renderer.root.findByProps({ 'aria-label': 'Details' });
     await act(async () => details.props.onKeyDown(key('Enter', { metaKey: true })));
-    expect(h.actions[0]).toEqual({ id: 'ob_flight', action: { action: 'done' } });
+    expect(h.started).toEqual(['ob_flight']);
     await act(async () => rowButton(renderer, 'ob_sow').props.onKeyDown(key('Enter')));
     const typed = key('e', { target: { tagName: 'TEXTAREA' } });
     await act(async () => renderer.root.findByProps({ 'aria-label': 'Details' }).props.onKeyDown(typed));
     expect(typed.prevented).toBeUndefined();
-    expect(h.actions).toHaveLength(1);
+    expect(h.actions).toEqual([]);
   });
 
   test('the keys are in the shortcuts sheet, and none collides with a global mail key', () => {
@@ -650,7 +901,7 @@ describe('the keys', () => {
 
 describe('the bell and the toast', () => {
   test('the bell counts the Now group for a flag user, and attention items for everyone else', () => {
-    expect(bellWords(3, true)).toEqual({ title: 'Needs you · 3 now', label: 'Needs you, 3 now' });
+    expect(bellWords(3, true)).toEqual({ title: 'Needs you, 3 now', label: 'Needs you, 3 now' });
     expect(bellWords(0, true)).toEqual({ title: 'Needs you', label: 'Needs you' });
     expect(bellWords(2, false)).toEqual({
       title: 'Notifications',
@@ -692,7 +943,7 @@ describe('the bell and the toast', () => {
       />,
     );
     expect(reply).toContain('asks you to confirm the revised start date');
-    expect(reply).toContain('Mail · Northwind Legal · Reply · Due Friday');
+    expect(reply).toContain('>Northwind Legal, due Friday<');
     expect(reply).toContain('>Open<');
     expect(reply).toContain('>Later<');
     const code = renderToStaticMarkup(
@@ -708,6 +959,19 @@ describe('the bell and the toast', () => {
     expect(code).toContain('482 913');
     expect(code).toContain('Copy code');
     expect(code).not.toContain('>Later<');
+    // An invitation that starts in one hour has no later time that is still in time.
+    const soon = renderToStaticMarkup(
+      <NeedsYouToast
+        obligation={{ ...byId('ob_sow'), kind: 'rsvp', eventStart: NOW + 60 * 60_000 }}
+        now={NOW}
+        timezone={TZ}
+        onOpen={noop}
+        onLater={noop}
+        onCopy={noop}
+      />,
+    );
+    expect(soon).toContain('>Open<');
+    expect(soon).not.toContain('>Later<');
   });
 
   test('the source thread comes from the fields, or from the source key', () => {
@@ -752,14 +1016,14 @@ describe('an approval on the page', () => {
     });
     expect(line.name).toBe('Send the invite: Q3 review kickoff');
     expect(line.line).toBe('To Dana Reyes, Priya Shah. Starts Nov 3, 2026, 2:00 PM.');
-    expect(line.source).toBe('');
+    expect(line.place).toBe('');
     expect(line.due.text).toBe('Your turn');
   });
 
   test('Approve and Decline are on the row, Approve first, and the row keeps its state word', async () => {
     const renderer = await mount(withApproval());
     expect(buttonsOf(rowOf(renderer)).filter(Boolean)).toEqual(['Approve', 'Decline']);
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('Approve from the row sends the tool call and the row says what happened', async () => {
@@ -788,7 +1052,7 @@ describe('an approval on the page', () => {
       'Approved. The invite went out. Albatross goes on with the next part.',
     );
     expect(buttonsOf(rowOf(renderer)).filter(Boolean)).toEqual([]);
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('a claiming row offers no press on the row or in the detail', async () => {
@@ -802,7 +1066,7 @@ describe('an approval on the page', () => {
     expect(buttonsOf(rowOf(renderer)).filter(Boolean)).toEqual([]);
     const detail = renderer.root.findByProps({ 'aria-label': 'Details' });
     expect(detail.findAll((node) => node.type === 'button' && node.props.children === 'Approve')).toEqual([]);
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('the detail shows who gets it before the control, and a failure shows the real message', async () => {
@@ -824,7 +1088,7 @@ describe('an approval on the page', () => {
     expect(alert[0].children).toEqual(['This was already declined.']);
     // The row can try again.
     expect(buttonNamed(renderer, 'Approve')).toBeTruthy();
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('Cmd+Enter in the detail is Approve, and the live queue dropping the row keeps its words', async () => {
@@ -848,7 +1112,7 @@ describe('an approval on the page', () => {
     expect(textOf(rowOf(renderer))).toContain('Approved. The invite went out.');
     // The count leaves the decided row out: the fixture's three items are in Now.
     expect(textOf(renderer.root.findByType('header'))).toContain('3 now');
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 
   test('the note leaves after the decision, and the quiet link stays', async () => {
@@ -863,6 +1127,6 @@ describe('an approval on the page', () => {
     expect(words).toContain('Declined. Nothing went out.');
     expect(words).not.toContain('It goes out only after you approve it.');
     expect(buttonNamed(renderer, 'Open the Albatross')).toBeTruthy();
-    renderer.unmount();
+    await act(async () => renderer.unmount());
   });
 });

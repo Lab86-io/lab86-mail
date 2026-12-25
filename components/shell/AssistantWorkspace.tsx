@@ -9,10 +9,18 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { AssistantFrameContext, type FrameState } from './assistant-frame';
+import {
+  ASSISTANT_CHAT_MIN_PX,
+  ASSISTANT_PAGE_MIN_PX,
+  ASSISTANT_SEAM_PX,
+  ASSISTANT_SPLIT_MIN_WIDTH_PX,
+} from './assistant-geometry';
 import './assistant-workspace.css';
 
 export type AssistantPresentation = 'corner' | 'split' | 'full';
@@ -22,12 +30,8 @@ export type AssistantPresentation = 'corner' | 'split' | 'full';
  * presentation unless the phone or a narrow window forces `full`. */
 export type AssistantLayout = 'closed' | 'corner' | 'split' | 'full';
 
-export const ASSISTANT_PAGE_MIN_PX = 280;
-export const ASSISTANT_CHAT_MIN_PX = 360;
-export const ASSISTANT_SEAM_PX = 6;
+export { ASSISTANT_CHAT_MIN_PX, ASSISTANT_PAGE_MIN_PX, ASSISTANT_SEAM_PX, ASSISTANT_SPLIT_MIN_WIDTH_PX };
 export const ASSISTANT_DEFAULT_PAGE_SHARE = 50;
-/** Below this width a split cannot honor both minimums, so it paints full. */
-export const ASSISTANT_SPLIT_MIN_WIDTH_PX = ASSISTANT_PAGE_MIN_PX + ASSISTANT_SEAM_PX + ASSISTANT_CHAT_MIN_PX;
 export const ASSISTANT_SHARE_STEP = 2;
 export const ASSISTANT_SHARE_STEP_LARGE = 10;
 /** Two presses on the seam this close in time and space reset the split. */
@@ -206,6 +210,11 @@ export function AssistantWorkspace({
   const layout = resolveAssistantLayout({ open, presentation, mobile, width });
   const pageHidden = layout === 'full';
   const share = clampPageShare(pageShare, width);
+  const splitFits = !mobile && (width == null || width >= ASSISTANT_SPLIT_MIN_WIDTH_PX);
+  const frame = useMemo<FrameState>(
+    () => ({ now: layout === 'closed' ? presentation : layout, splitFits }),
+    [layout, presentation, splitFits],
+  );
 
   useEffect(() => {
     setPageShare(readStoredShare());
@@ -358,8 +367,6 @@ export function AssistantWorkspace({
         {children}
       </div>
 
-      <div className="assistant-workspace__halo" aria-hidden />
-
       {layout === 'split' ? (
         <hr
           tabIndex={0}
@@ -370,7 +377,7 @@ export function AssistantWorkspace({
           aria-valuemax={Math.round(clampPageShare(100, width))}
           aria-valuenow={Math.round(share)}
           aria-valuetext={`Page ${Math.round(share)}%, chat ${Math.round(100 - share)}%`}
-          title="Drag to resize · arrow keys to nudge · double-click or Enter to reset"
+          title="Drag to resize. Double-click to reset."
           className="assistant-workspace__seam"
           data-assistant-seam=""
           onKeyDown={onSeamKeyDown}
@@ -391,7 +398,9 @@ export function AssistantWorkspace({
         className="assistant-workspace__chat"
         onKeyDown={onChatKeyDown}
       >
-        <div className="assistant-workspace__frame">{assistant}</div>
+        <div className="assistant-workspace__frame">
+          <AssistantFrameContext.Provider value={frame}>{assistant}</AssistantFrameContext.Provider>
+        </div>
       </section>
     </div>
   );

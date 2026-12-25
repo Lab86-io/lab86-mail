@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import type { UseQueryResult } from 'convex/react';
+import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { HomeDecisions, openHomeThread } from '../components/agents/AgentReviewLink';
@@ -50,6 +51,18 @@ const words = (row: ReactTestInstance): string =>
   row.children.map((c) => (typeof c === 'string' ? c : words(c))).join('');
 const globals = globalThis as Record<string, unknown>;
 const was = globals.IS_REACT_ACT_ENVIRONMENT;
+// The menu of a decision listens to the keys of the page.
+const dom = new JSDOM('<!doctype html><html><body></body></html>');
+const before = { window: globals.window, document: globals.document };
+beforeAll(() => {
+  Object.assign(globals, { window: dom.window, document: dom.window.document });
+});
+afterAll(() => {
+  for (const [name, value] of Object.entries(before)) {
+    if (value === undefined) delete globals[name];
+    else globals[name] = value;
+  }
+});
 afterEach(async () => {
   await act(async () => tree?.unmount());
   globals.IS_REACT_ACT_ENVIRONMENT = was;
@@ -90,7 +103,7 @@ test('review opens the source, uses edited text and version, table and board use
   await click('Open email');
   expect(opened).toEqual([item]);
   await act(async () => tree.root.findByType('textarea').props.onChange({ target: { value: 'Revised' } }));
-  await click('Approve & send');
+  await click('Send reply');
   expect(sent).toEqual([{ op: 'approve', itemId: 'row', version: 12, text: 'Revised' }]);
   await click('Table');
   expect(words(tree.root.findByType('table'))).toContain('$450');
@@ -104,7 +117,7 @@ test('review opens the source, uses edited text and version, table and board use
 test('a paused decision cannot run and a proposed agent must be started explicitly', async () => {
   const { sent, click, button } = await render({ ...data, agents: [{ ...agent, status: 'proposed' }] });
   await click('Offer');
-  expect(button('Approve & send').props.disabled).toBe(true);
+  expect(button('Send reply').props.disabled).toBe(true);
   expect(sent).toEqual([]);
   await click('Start agent');
   expect(sent).toEqual([{ op: 'activate', agentId: 'a' }]);
@@ -151,7 +164,24 @@ test('a failed scoped read offers a way back instead of a false empty state', as
 test('a scoped result restores reviews missing from the global page', async () => {
   await render({ ...data, more: true, items: [] }, { status: 'success', data });
   expect(words(tree.root)).toContain('Offer');
-  expect(words(tree.root)).toContain('1 to review');
+  expect(words(tree.root)).not.toContain('No decisions waiting');
+});
+
+test('a decision row says each fact once', async () => {
+  await render();
+  // The Review tab and the selected agent already say these.
+  expect(words(tree.root)).not.toContain('Needs review');
+  expect(words(tree.root)).not.toContain('to review');
+  const card = tree.root.findAll((node) => node.type === 'button' && words(node).includes('Offer'))[0];
+  expect(words(card)).not.toContain(agent.name);
+});
+
+test('setup keeps the consent sentence and shows no invented row', async () => {
+  await render({ ...data, agents: [], items: [] });
+  const text = words(tree.root);
+  expect(text).toContain('An outside service reads the matching mail.');
+  expect(text).toContain('Nothing goes out until you approve it.');
+  expect(text).not.toContain('Example row');
 });
 
 test('the agent desk scrolls inside the shell’s fixed-height block', async () => {
@@ -183,7 +213,7 @@ test('desk cards link to Agents even with no rows and retain all source actions'
 test('research requires its own approval with the reviewed version and edited instruction', async () => {
   const { sent, click, button } = await render({ ...data, agents: [{ ...agent, action: 'research' }] });
   await click('Offer');
-  expect(button('Approve & create task')).toBeUndefined();
+  expect(button('Create task')).toBeUndefined();
   expect(sent).toHaveLength(0);
   await act(async () =>
     tree.root.findByType('textarea').props.onChange({ target: { value: 'Compare dates' } }),
@@ -238,10 +268,40 @@ test('an active watch appears once and stops by work id even without a recurring
     '',
   );
   expect(words(tree.root).match(/Compare quotes/g)).toHaveLength(1);
-  expect(words(tree.root)).toContain('3 left');
+  expect(words(tree.root)).toContain('Until ');
   expect(tree.root.findAllByType('form')).toHaveLength(0);
   await click('Stop watching');
   expect(sent).toEqual([{ op: 'stopMonitoring', workId: 'abc' }]);
+});
+
+test('a watch whose last check failed says so in place of its end date', async () => {
+  const watch = { workId: 'abc', title: 'Compare quotes', until: Date.now() + 86400000, remaining: 3 };
+  const show = (status: string) =>
+    render(
+      // The recent list holds four rows, so an older watch is not in it.
+      { ...data, agents: [], items: [], recentWork: [], monitors: [{ ...watch, status }] },
+      undefined,
+      '',
+    );
+  await show('Needs retry');
+  expect(words(tree.root)).toContain('Needs retry');
+  expect(words(tree.root)).not.toContain('Until ');
+  await show('No changes');
+  expect(words(tree.root)).toContain('Until ');
+});
+
+test('a search that finds nothing says when it read only the newest rows', async () => {
+  const find = async (more: boolean, filter: string) => {
+    await render({ ...data, more }, undefined, filter);
+    const field = tree.root.findAllByType('input').find((input) => input.props.type === 'search')!;
+    await act(async () => field.props.onChange({ target: { value: 'zebra' } }));
+    return words(tree.root);
+  };
+  expect(await find(true, '')).toContain(
+    'Only the newest rows were searched. Select an agent to search more.',
+  );
+  expect(await find(true, 'a')).not.toContain('Select an agent');
+  expect(await find(false, '')).not.toContain('Only the newest rows');
 });
 
 test('Ask identifies the selected tracker even if another tracker has the same name', async () => {

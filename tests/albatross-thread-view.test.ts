@@ -36,7 +36,6 @@ import {
   runStateLine,
   runUsesPage,
   saveBoxLabel,
-  savedCountLine,
   savedLabelsFromAnswer,
   startedRunIds,
   stepNumberFor,
@@ -362,8 +361,6 @@ describe('personal details rows', () => {
     ]);
     expect(rows[3]).toMatchObject({ label: 'Phone', detail: null });
     expect(personalDetailRows(null, PERSONAL_DETAIL_LABELS)).toEqual([]);
-    expect(savedCountLine(response.details)).toBe('2 saved');
-    expect(savedCountLine([])).toBeNull();
   });
 
   test('says where each detail came from, with the date', () => {

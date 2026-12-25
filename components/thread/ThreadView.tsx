@@ -9,6 +9,14 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { toastWithUndo } from '@/components/inbox/mail-undo-toast';
+import { ItemActionList, ItemMenu } from '@/components/item-actions/ItemMenu';
+import {
+  mustReadAgain,
+  type ThreadHead,
+  ThreadOpening,
+  threadHeadKey,
+  threadIsGone,
+} from '@/components/loading-ui/thread-opening';
 import { ThreadNeedsYou } from '@/components/needs-you/ThreadNeedsYouStrip';
 import { MAIL_PUSH_QUERY_KEY, saveMailPushSettings } from '@/components/settings/MailAlertsSettings';
 import { ALL_ACCOUNTS } from '@/components/shell/Rail';
@@ -20,12 +28,7 @@ import { CornerUpLeftIcon } from '@/components/ui/corner-up-left';
 import { CornerUpRightIcon } from '@/components/ui/corner-up-right';
 import { DeleteIcon } from '@/components/ui/delete';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MaximizeIcon } from '@/components/ui/maximize';
 import { MinimizeIcon } from '@/components/ui/minimize';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -33,12 +36,18 @@ import { ReplyAllIcon } from '@/components/ui/reply-all';
 import { RowIcon } from '@/components/ui/row-icon';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { api } from '@/convex/_generated/api';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { holdsSignInCode } from '@/lib/item-actions/rules';
+import { contactSubject, mailSubject } from '@/lib/item-actions/subjects';
 import type { JevAssessment } from '@/lib/jev/contract';
+import { senderNameDisagrees } from '@/lib/mail/sender-check';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import { emailNeedsIsolatedFrame, sanitizeEmailFrameHtml, sanitizeEmailHtml } from '@/lib/sanitize';
 import { emailFromHeader, formatDate, shortFrom } from '@/lib/shared/format';
 import type { Attachment } from '@/lib/shared/types';
+import { readLastSeen } from '@/lib/shell/last-seen';
 import { unreadMessageIds } from '@/lib/shell/reader-read-state';
 import { cn } from '@/lib/utils';
 import { AttachmentIcon } from './attachment-chip';
@@ -48,7 +57,7 @@ import {
   canEmbedAttachmentPreview,
 } from './attachment-preview';
 import { InlineComposer } from './InlineComposer';
-import { JevMailDetails } from './JevMailDetails';
+import { MailReasonDialog, useMailReason } from './JevMailDetails';
 import { blockSenderWithUndo, UnsubscribeDialog } from './UnsubscribeDialog';
 import { useAllowSend } from './use-allow-send';
 
@@ -56,6 +65,9 @@ import { useAllowSend } from './use-allow-send';
 // offset matches the reader card the header now sits on.
 // The floating action bar's quiet buttons; the Albatross declaration beside
 // them carries its own accent-hover treatment.
+/** The strip and the reply bar have their own buttons for these. */
+const READER_BUTTONS = ['reply', 'open_draft', 'archive', 'trash'] as const;
+
 const BAR_BUTTON =
   'flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12.5px] text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-control)] hover:text-[var(--color-text)] disabled:pointer-events-none disabled:opacity-50';
 
@@ -117,10 +129,14 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     args: account && threadId ? { account, threadId } : 'skip',
   });
   const liveData = liveThread.status === 'success' ? liveThread.data : undefined;
+  // A thread that was open before in this visit opens again at once. Message
+  // text stays in memory: it can hold a code, so it never goes to the disk.
+  const seenKey = account && threadId ? `thread:${account}:${threadId}` : null;
   const {
     data: fallbackThreadData,
     isLoading: fallbackThreadLoading,
     error: fallbackThreadError,
+    isFetchedAfterMount: secondReadIsNew,
     refetch: refetchFallbackThread,
   } = useQuery({
     queryKey: ['thread', account, threadId],
@@ -131,7 +147,6 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
         messages: any[];
         summary?: string | null;
         summaryAt?: number | null;
-        summaryModel?: string | null;
         jev?: JevAssessment | null;
       }>('get_thread', {
         account,
@@ -144,7 +159,17 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });
-  const data = liveData || fallbackThreadData;
+  const liveAnswer = { status: liveThread.status, hasData: Boolean(liveData) };
+  const readAgain = mustReadAgain(liveAnswer, {
+    hasData: Boolean(fallbackThreadData),
+    isNew: secondReadIsNew,
+  });
+  useEffect(() => {
+    if (readAgain) void refetchFallbackThread();
+  }, [readAgain, refetchFallbackThread]);
+  const gone = threadIsGone(liveAnswer, Boolean(fallbackThreadError));
+  const kept = useLastSeen<any>(seenKey, liveData || fallbackThreadData || undefined);
+  const data = gone ? undefined : kept;
   const isLoading = !data && (liveThread.status === 'pending' || fallbackThreadLoading);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
 
@@ -326,6 +351,8 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   const cachedSummary = data?.summary || '';
   const cachedSummaryFresh = Boolean(data?.summaryAt && Date.now() - data.summaryAt < 6 * 60 * 60_000);
   const [summaryEnabled, setSummaryEnabled] = useState(false);
+  const [reasonOpen, setReasonOpen] = useState(false);
+  const showReason = useMailReason(data?.jev);
   const canSummarizeThread = messages.length > 1;
   useEffect(() => {
     setSummaryEnabled(false);
@@ -388,6 +415,17 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   const newest = ordered[0];
   const replyAnchor = newest?._id || null;
   const replyLabel = newest ? shortFrom(newest.from) : undefined;
+  // A sign-in code stays in the mail, and it can be in any message of the thread.
+  const signInCode = useMemo(
+    () =>
+      ordered.some((message) =>
+        holdsSignInCode(
+          message.subject,
+          `${message.snippet || ''}\n${(message.textBody || '').slice(0, 4_000)}`,
+        ),
+      ),
+    [ordered],
+  );
   useEffect(() => {
     if (pendingReplyBody == null) return;
     if (!threadId || !replyAnchor) return;
@@ -455,24 +493,17 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   if (!threadId) {
     return (
       <div className="grid h-full place-items-center text-center text-[12px] text-[var(--color-text-muted)]">
-        <div className="flex flex-col items-center gap-2">
-          <div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--color-bg-subtle)]">
-            <Mail className="h-5 w-5 text-[var(--color-text-faint)]" />
-          </div>
-          <p className="max-w-[280px]">
-            Select a thread to read. <kbd>j</kbd>/<kbd>k</kbd> to navigate.
-          </p>
-        </div>
+        <p>Select a thread to read.</p>
       </div>
     );
   }
 
-  if (!data && (loadTimedOut || (liveThread.status === 'error' && fallbackThreadError))) {
+  if (!data && (loadTimedOut || gone || (liveThread.status === 'error' && fallbackThreadError))) {
     const detail =
       fallbackThreadError instanceof Error
         ? fallbackThreadError.message
         : liveThread.status === 'error'
-          ? 'Live mail stopped responding.'
+          ? 'Albatross could not read this thread.'
           : 'The thread did not finish loading.';
     return (
       <div className="grid h-full place-items-center px-6 text-center">
@@ -498,10 +529,11 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
   if (isLoading || !data) {
     return (
       <div className={shellOuter}>
-        <div className={cn(shellInner, 'space-y-3 p-4')}>
-          {['summary', 'body', 'footer'].map((key) => (
-            <div key={key} className="h-24 rounded-lg shimmer" />
-          ))}
+        <div className={shellInner}>
+          <ThreadOpening
+            head={threadId ? readLastSeen<ThreadHead>(threadHeadKey(account, threadId)) : undefined}
+            onClose={() => setSelectedThread(null)}
+          />
         </div>
       </div>
     );
@@ -532,7 +564,7 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
         // GitHub-projects-style side panel: full height, flush to the right
         // edge (squared), rounded on the left, sliding in from the right.
         threadFullscreen &&
-          'fixed inset-y-0 right-0 z-[80] h-auto w-[calc(100vw-24px)] overflow-hidden rounded-l-ui border-l border-[var(--color-border)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]',
+          'fixed inset-y-0 right-0 z-50 h-auto w-[calc(100vw-24px)] overflow-hidden rounded-l-ui border-l border-[var(--color-border)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]',
       )}
     >
       <div className={cn('@container relative', shellInner)}>
@@ -555,8 +587,22 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
             <IconBtn title="Trash (#)" onClick={() => trash.mutate()}>
               <RowIcon icon={DeleteIcon} size={14} />
             </IconBtn>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+            <ItemMenu
+              item={mailSubject('mail_open', {
+                accountId: account,
+                threadId: threadId || '',
+                messageId: newest?._id,
+                subject: data.subject,
+                from: replyLabel,
+                signInCode,
+              })}
+              exclude={READER_BUTTONS}
+              className="w-56"
+              onChanged={refetchSearch}
+              onDone={(action) => {
+                if (action.id === 'remind') setSelectedThread(null);
+              }}
+              trigger={
                 <Button
                   type="button"
                   variant="ghost"
@@ -567,39 +613,41 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem
-                  className="text-[12.5px]"
-                  onSelectAfterClose={() => setUnsubscribeOpen(true)}
-                >
-                  Unsubscribe…
+              }
+            >
+              <DropdownMenuItem className="text-[12.5px]" onSelectAfterClose={() => setUnsubscribeOpen(true)}>
+                Unsubscribe…
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-[12.5px]"
+                disabled={block.isPending}
+                onSelect={() => block.mutate()}
+              >
+                Block sender
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-[12.5px]"
+                disabled={markVip.isPending || !emailFromHeader(newest?.from)}
+                onSelect={() => {
+                  const sender = emailFromHeader(newest?.from);
+                  if (sender) markVip.mutate(sender);
+                }}
+              >
+                Always push this sender
+              </DropdownMenuItem>
+              {showReason ? (
+                <DropdownMenuItem className="text-[12.5px]" onSelectAfterClose={() => setReasonOpen(true)}>
+                  Why this mail is here
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="text-[12.5px]"
-                  disabled={block.isPending}
-                  onSelect={() => block.mutate()}
-                >
-                  Block sender
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="text-[12.5px]"
-                  disabled={markVip.isPending || !emailFromHeader(newest?.from)}
-                  onSelect={() => {
-                    const sender = emailFromHeader(newest?.from);
-                    if (sender) markVip.mutate(sender);
-                  }}
-                >
-                  Always push this sender
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              ) : null}
+            </ItemMenu>
           </div>
           <UnsubscribeDialog
             target={threadId ? { account, threadId, mailbox: mailboxEmail } : null}
             open={unsubscribeOpen}
             onOpenChange={setUnsubscribeOpen}
           />
+          <MailReasonDialog assessment={data.jev} open={reasonOpen} onOpenChange={setReasonOpen} />
           <div className={SEGMENT_GROUP}>
             <IconBtn
               title={threadFullscreen ? 'Exit full screen' : 'Full screen'}
@@ -634,19 +682,6 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
               providerThreadId as `threadId`); use the canonical thread id from
               the store so chips match the cards' sourceThreadId, not ''. */}
           <LinkedTaskChips threadId={threadId || ''} />
-          <JevMailDetails assessment={data.jev} />
-          {/* A single message shows its sender and time in the header right
-              below; repeating them here says nothing twice. */}
-          {messages.length > 1 ? (
-            <div className="mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11.5px] text-[var(--color-text-muted)]">
-              <span className="shrink-0">{messages.length} messages</span>
-              <span className="shrink-0">·</span>
-              <span className="truncate">{shortFrom(lastMessage?.from)}</span>
-              <span className="shrink-0">·</span>
-              <span className="shrink-0">{formatDate(lastMessage?.date)}</span>
-            </div>
-          ) : null}
-
           {/* Most proof that a real-life thing happened arrives by email. The
               offer sits directly under the thread that might be it. */}
           <ProofOffer
@@ -658,13 +693,8 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
           {canSummarizeThread ? (
             <SummaryCard
               data={summary.data?.summary || cachedSummary}
-              model={
-                summary.data?.model ||
-                (data && 'summaryModel' in data ? data.summaryModel : null) ||
-                (cachedSummary ? 'cached' : '')
-              }
               loading={!cachedSummary && summaryEnabled && summary.isLoading}
-              error={summary.error ? (summary.error as Error).message : null}
+              failed={summary.isError}
               onRetry={() => {
                 setSummaryEnabled(true);
                 summary.refetch();
@@ -792,7 +822,8 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={() => setThreadFullscreen(false)}
-          className="fixed inset-0 z-[70] cursor-default bg-black/50 backdrop-blur-[2px]"
+          // The layer of the menus and the dialogs: they come later in the page, so they are on top.
+          className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px]"
         />
         {reader}
       </>,
@@ -805,52 +836,32 @@ export function ThreadView({ variant = 'split' }: { variant?: ThreadViewVariant 
 
 // Flat interior: the summary is a section with a rule, not a box — the
 // surface already did the depth work.
-function SummaryCard({
+export function SummaryCard({
   data,
   loading,
-  model,
-  error,
+  failed,
   onRetry,
 }: {
   data: string;
   loading: boolean;
-  model: string;
-  error: string | null;
+  failed: boolean;
   onRetry: () => void;
 }) {
+  if (!loading && !failed && !data) return null;
   return (
     <motion.section
+      aria-label="Summary"
       layout
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
-      className="relative mt-4 border-b border-[var(--color-border)]/70 pb-3"
+      className="relative border-b border-[var(--color-border)]/70 pb-3"
     >
-      <header className="mb-1.5 flex items-center justify-between">
-        <span className="font-display text-[11.5px] italic text-[var(--color-text-muted)]">Summary</span>
-        <div className="flex items-center gap-2">
-          <span
-            className="text-[10px] text-[var(--color-text-faint)]"
-            title="Model that generated this summary"
-          >
-            {model || 'Model'}
-          </span>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="text-[10px] text-[var(--color-text-faint)] underline-offset-2 hover:text-[var(--color-text)] hover:underline"
-          >
-            retry
-          </button>
-        </div>
-      </header>
       {loading ? (
         <div className="space-y-1.5">
           <div className="h-3 w-3/4 rounded shimmer" />
           <div className="h-3 w-4/5 rounded shimmer" />
           <div className="h-3 w-2/3 rounded shimmer" />
         </div>
-      ) : error ? (
-        <div className="text-[12px] text-[var(--color-danger)]">Couldn't summarize: {error}</div>
       ) : data ? (
         <motion.div
           layout="size"
@@ -863,9 +874,18 @@ function SummaryCard({
             {data}
           </MessageResponse>
         </motion.div>
-      ) : (
-        <div className="text-[12px] text-[var(--color-text-muted)]">No summary yet.</div>
-      )}
+      ) : null}
+      {failed && !loading ? (
+        // An older summary stays readable, and the failure stays visible with it.
+        <div className={cn('flex items-center gap-3 text-[12.5px]', data && 'mt-2', DANGER_TEXT)}>
+          {data
+            ? 'Albatross could not update this summary.'
+            : 'Albatross could not write a summary of this thread.'}
+          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
     </motion.section>
   );
 }
@@ -886,26 +906,46 @@ function MessageCard({
   const [open, setOpen] = useState(defaultOpen);
   const sender = contactFromHeader(message.from, message.fromName);
   const recipient = contactFromHeader(message.to || message.account);
+  const nameDisagrees = senderNameDisagrees(sender.name, sender.email);
   return (
     // Flat interior: messages separate with hairlines, not boxes — the
     // surface already did the depth work.
     <article className="border-b border-[var(--color-border)]/70 last:border-b-0">
       <div className="grid w-full grid-cols-[30px_1fr_auto] items-center gap-3 py-2.5 text-left">
-        <ContactButton contact={sender} avatarSrc={photoUrl} onShowEmails={onShowContactEmails}>
+        <ContactButton
+          contact={sender}
+          account={account}
+          avatarSrc={photoUrl}
+          onShowEmails={onShowContactEmails}
+        >
           <Avatar name={sender.name} src={photoUrl} size={26} />
         </ContactButton>
         <div className="flex min-w-0 flex-col gap-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <ContactButton contact={sender} avatarSrc={photoUrl} onShowEmails={onShowContactEmails}>
+          {/* The whole real address must show, so a long one goes to its own line. */}
+          <div className={cn('flex min-w-0 items-center gap-x-2', nameDisagrees && 'flex-wrap')}>
+            <ContactButton
+              contact={sender}
+              account={account}
+              avatarSrc={photoUrl}
+              onShowEmails={onShowContactEmails}
+            >
               {/* font-display matches the sender voice everywhere else: the
                   list rows and the thread title. */}
               <span className="block truncate font-display text-[13px] font-semibold text-[var(--color-text)]">
                 {sender.name}
               </span>
             </ContactButton>
+            {nameDisagrees ? (
+              <span
+                data-real-address
+                className="min-w-0 break-all text-[11.5px] font-medium text-[var(--color-text)]"
+              >
+                {sender.email}
+              </span>
+            ) : null}
             {/* "to" is the mail convention; an arrow reads as a forward. */}
             <span className="shrink-0 text-[11.5px] italic text-[var(--color-text-faint)]">to</span>
-            <ContactButton contact={recipient} onShowEmails={onShowContactEmails}>
+            <ContactButton contact={recipient} account={account} onShowEmails={onShowContactEmails}>
               <span className="block truncate text-[11.5px] text-[var(--color-text-muted)]">
                 {recipient.name}
               </span>
@@ -926,7 +966,7 @@ function MessageCard({
           onClick={() => setOpen((v) => !v)}
           // min-height keeps the collapse toggle a real target; the bare
           // chevron alone was a sliver.
-          className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 text-[var(--color-text-faint)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
+          className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
           aria-expanded={open}
           title={open ? 'Hide details' : 'Show details'}
         >
@@ -976,13 +1016,18 @@ function contactFromHeader(value: string | null | undefined, savedName?: string)
   return { name, email, raw };
 }
 
+/** The card of a person has its own "Show emails with them". */
+const CONTACT_BUTTONS = ['find_mail'] as const;
+
 function ContactButton({
   contact,
+  account,
   avatarSrc,
   children,
   onShowEmails,
 }: {
   contact: ContactInfo;
+  account: string;
   avatarSrc?: string | null;
   children: React.ReactNode;
   onShowEmails: (email: string) => void;
@@ -1020,12 +1065,11 @@ function ContactButton({
           >
             Show emails with them
           </button>
-          <a
-            href={`mailto:${contact.email}`}
-            className="flex h-8 items-center gap-2 rounded-md px-2 text-[12px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-          >
-            New email
-          </a>
+          <ItemActionList
+            item={contactSubject({ name: contact.name, email: contact.email }, account)}
+            exclude={CONTACT_BUTTONS}
+            itemClassName="flex h-8 items-center gap-2 rounded-md px-2 text-left text-[12px] text-[var(--color-text)] hover:bg-[var(--color-bg-subtle)]"
+          />
         </div>
       </PopoverContent>
     </Popover>
@@ -1272,7 +1316,9 @@ function Attachments({
             <>
               <DialogHeader className="border-b border-[var(--color-border)] px-4 py-3 pr-11">
                 <DialogTitle className="truncate text-[14px]">{preview.filename}</DialogTitle>
-                <DialogDescription className="text-[11px]">{preview.meta || preview.mime}</DialogDescription>
+                <DialogDescription className="text-[11px]">
+                  {preview.meta || preview.previewLabel}
+                </DialogDescription>
               </DialogHeader>
               <div className="min-h-0 bg-[var(--color-bg)] px-4 pb-4 pt-1">
                 <AttachmentPreview item={preview} />

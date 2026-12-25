@@ -13,6 +13,8 @@ interface DraggableEventProps {
 export function DraggableEvent({ event, children, className }: DraggableEventProps) {
   const { startDrag, endDrag, isDragging, draggedEvent } = useDragDrop();
 
+  // An event of a read-only calendar, or the copy of the last visit, which can be old.
+  const movable = !event.readOnly;
   const isCurrentlyDragged = isDragging && draggedEvent?.id === event.id;
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -21,10 +23,11 @@ export function DraggableEvent({ event, children, className }: DraggableEventPro
 
   return (
     <motion.div
-      className={`${className || ''} w-full ${isCurrentlyDragged ? 'opacity-50 cursor-grabbing' : 'cursor-grab'}`}
-      draggable
+      className={`${className || ''} w-full ${isCurrentlyDragged ? 'opacity-50 cursor-grabbing' : movable ? 'cursor-grab' : 'cursor-pointer'}`}
+      draggable={movable}
       onClick={(e: React.MouseEvent<HTMLDivElement>) => handleClick(e)}
       onDragStart={(e) => {
+        if (!movable) return;
         (e as DragEvent).dataTransfer!.setData('text/plain', event.id.toString());
         startDrag(event);
       }}

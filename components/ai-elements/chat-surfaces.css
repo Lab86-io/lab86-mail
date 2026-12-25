@@ -151,3 +151,22 @@ a:focus-visible > .chat-file-result .chat-file-preview__page[data-page="2"] {
     transform: none;
   }
 }
+
+/* The choices of a question stand on the card itself, not in a second box. */
+.question-options [role="option"] {
+  color: var(--color-text);
+}
+
+.question-options > [role="listbox"] {
+  overflow: visible;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* A step cuts what it holds while it folds. A cut shadow stays as gray squares
+   at the corners of a card, so a card in a step has its border only. */
+[data-slot="thought-chain"] :is(.surface-card, [class*="--shadow-soft"]) {
+  box-shadow: none;
+}

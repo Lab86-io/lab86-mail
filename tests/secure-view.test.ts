@@ -32,7 +32,6 @@ import {
   secretNoticeCanSave,
   secretNoticeLine,
   secretToItem,
-  secureCountLine,
   secureFieldRows,
   secureGroups,
   secureItemHint,
@@ -45,7 +44,7 @@ import {
   secureUseTone,
   sitePreview,
 } from '../lib/albatross/secure-view';
-import { SETTINGS_TAB_META, settingsNavGroups } from '../lib/albatross/settings-nav';
+import { SETTINGS_TAB_GROUP, settingsNavGroups } from '../lib/albatross/settings-nav';
 import { SETTINGS_TABS, settingsTabFromSearch } from '../lib/albatross/teach-ui';
 import { threadDetailFixture, threadRunFixtures } from '../lib/albatross/thread-fixtures';
 import {
@@ -67,7 +66,7 @@ describe('the settings tab', () => {
   test('Passwords and IDs sits after Personal details in the You group and can hide', () => {
     const ids = SETTINGS_TABS.map((tab) => tab.id);
     expect(ids.indexOf('secure')).toBe(ids.indexOf('personal') + 1);
-    expect(SETTINGS_TAB_META.secure.group).toBe('you');
+    expect(SETTINGS_TAB_GROUP.secure).toBe('you');
     expect(settingsTabFromSearch('secure')).toBe('secure');
     const you = settingsNavGroups().find((group) => group.id === 'you');
     expect(you?.items.map((item) => item.label)).toContain('Passwords and IDs');
@@ -99,11 +98,6 @@ describe('the list', () => {
     expect(idsOnly.map((group) => group.kind)).toEqual(['id_number']);
     expect(idsOnly[0].dateOfBirth).toBeNull();
     expect(secureGroups([]).map((group) => group.kind)).toEqual(['id_number']);
-  });
-
-  test('the count line', () => {
-    expect(secureCountLine(items)).toBe('4 saved');
-    expect(secureCountLine([])).toBe('Nothing saved yet');
   });
 
   test('a row line shows the site, the masked hints, and the safe facts, never a value', () => {
@@ -270,6 +264,12 @@ describe('the allow block', () => {
     expect(allowQuestion({ kind: 'date_of_birth', itemLabel: 'Date of birth', site: 'ny.gov' })).toBe(
       'Use your date of birth on ny.gov?',
     );
+    expect(allowQuestion({ kind: 'sign_in', itemLabel: 'Harbor Bank', site: 'harborbank.test' })).toBe(
+      'Use your Harbor Bank sign-in on harborbank.test?',
+    );
+    expect(allowQuestion({ kind: 'api_key', itemLabel: 'Harbor Maps', site: 'maps.test' })).toBe(
+      'Use your Harbor Maps key on maps.test?',
+    );
     expect(
       allowReason({
         kind: 'date_of_birth',
@@ -337,6 +337,13 @@ describe('the ask_secure_detail card and the save offer', () => {
     );
     expect(secureRequestExistsTitle(secureRequestFixture)).toBe(
       'Your sign-in for springfieldwater.gov is saved',
+    );
+    expect(secureRequestExistsTitle({ kind: 'id_number', label: 'Passport number' })).toBe(
+      'Your passport number is saved',
+    );
+    expect(secureRequestExistsTitle({ kind: 'date_of_birth' })).toBe('Your date of birth is saved');
+    expect(secureRequestExistsTitle({ kind: 'api_key', site: 'maps.test' })).toBe(
+      'Your key for maps.test is saved',
     );
   });
 

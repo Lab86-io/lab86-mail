@@ -239,10 +239,10 @@ function PresentationReceipt({
       <strong>{input.title}</strong>
       {result.decision === 'continue' && result.brief && (
         <p>
-          {result.brief.audience} · {result.brief.contentSlides} content slides + {result.brief.sectionBreaks}{' '}
+          {result.brief.audience}, {result.brief.contentSlides} content slides + {result.brief.sectionBreaks}{' '}
           section breaks + opening & close
           <br />
-          {result.brief.sources.map((source) => SOURCE_LABELS[source]).join(' · ')}
+          {result.brief.sources.map((source) => SOURCE_LABELS[source]).join(', ')}
         </p>
       )}
       {result.decision === 'continue' && result.design && (
@@ -253,8 +253,8 @@ function PresentationReceipt({
             fontPair={result.design.fontPair}
           />
           <p>
-            {result.design.theme} · {FONT_DESCRIPTIONS[result.design.fontPair]}
-            {result.design.imagery && ` · ${IMAGERY_LABELS[result.design.imagery]}`}
+            {result.design.theme}, {FONT_DESCRIPTIONS[result.design.fontPair].replace(' · ', ', ')}
+            {result.design.imagery && `, ${IMAGERY_LABELS[result.design.imagery]}`}
           </p>
         </>
       )}
@@ -323,7 +323,7 @@ export function PresentationPicker({
   const currentSlide = input.stage === 'storyboard' ? slides[step] : undefined;
   const title =
     titles[step] ??
-    (currentSlide ? `Slide ${step + 1} · ${currentSlide.title}` : 'Ready to build your presentation?');
+    (currentSlide ? `Slide ${step + 1}: ${currentSlide.title}` : 'Ready to build your presentation?');
   function move(to: number) {
     setError('');
     setStep(to);
@@ -392,10 +392,10 @@ export function PresentationPicker({
       <div className="presentation-choice-topline">
         <span className="presentation-choice-eyebrow">
           {input.stage === 'brief'
-            ? '01 · The brief'
+            ? 'The brief'
             : input.stage === 'design'
-              ? '02 · Visual direction'
-              : '03 · Your storyboard'}
+              ? 'Visual direction'
+              : 'Your storyboard'}
         </span>
         <span>
           {step + 1} / {count}

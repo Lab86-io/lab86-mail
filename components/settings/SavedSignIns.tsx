@@ -22,8 +22,7 @@ export interface BrowserContextState {
 
 export const SAVED_SIGN_INS_COPY = {
   title: 'Signed-in sites',
-  description:
-    'When you sign in to a site in the shared browser, the browser stays signed in for the next run. No password is kept here.',
+  description: 'The shared browser stays signed in to these. No password is kept here.',
   none: 'No signed-in sites.',
   forget: 'Sign out everywhere',
   forgetting: 'Signing out…',

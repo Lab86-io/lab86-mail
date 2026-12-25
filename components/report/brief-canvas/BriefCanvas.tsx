@@ -70,7 +70,6 @@ export function BriefCanvas({
   mastheadFrame,
   footer,
   embedded = false,
-  noiseCount,
   hideInactive = false,
   surface = 'daily',
   reportId,
@@ -95,9 +94,6 @@ export function BriefCanvas({
   /** Flow inside a parent scroll instead of owning the viewport. Today reads as
    *  one page, so the brief cannot bring its own scrollbar to it. */
   embedded?: boolean;
-  /** Scanned threads that did not earn a place. The letter prints one footer
-   *  line from it. */
-  noiseCount?: number | null;
 }) {
   const queryClient = useQueryClient();
   // The live layer of Today: the Needs you list under the masthead of the
@@ -523,7 +519,7 @@ export function BriefCanvas({
         </header>
       ) : null}
       {livePage ? null : letterKind ? (
-        <BriefLetter document={document} kind={letterKind} context={context} noiseCount={noiseCount} />
+        <BriefLetter document={document} kind={letterKind} context={context} />
       ) : (
         /* Editorial masonry preserves authored visual order while measuring
            each story's real height. Wide concepts claim horizontal room, not

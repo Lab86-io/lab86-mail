@@ -77,9 +77,8 @@ export function buildAttachmentPreviewItem(input: AttachmentPreviewInput): Attac
   const mime = input.mimeType?.trim() || 'application/octet-stream';
   const previewKind = attachmentPreviewKind(mime, filename);
   const ext = extensionFromFilename(filename).slice(0, 6).toUpperCase();
-  const meta = [attachmentKindLabel(previewKind, ext), formatBytes(input.size || 0)]
-    .filter(Boolean)
-    .join(' · ');
+  // The file name already ends in its kind.
+  const meta = formatBytes(input.size || 0);
   return {
     filename,
     mime,

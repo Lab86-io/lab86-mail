@@ -78,7 +78,7 @@ function Probe(props: { states: CalendarSyncStateView[]; nowMs: number; host: Fa
     host: props.host,
     enabled: props.enabled,
   });
-  return <span data-line={latest.line} data-active={latest.active} />;
+  return <span data-active={latest.active} />;
 }
 
 async function mount(host: FakeHost, states: CalendarSyncStateView[], nowMs = T0, enabled = true) {
@@ -176,7 +176,7 @@ describe('useCalendarResync', () => {
     await mount(host, states);
     expect(host.requests).toEqual([{ url: '/api/calendar/resync', body: { reason: 'view_open' } }]);
     expect(latest?.active).toBe(false);
-    expect(latest?.line).toBe('Synced 4 minutes ago');
+    expect(latest?.lastSyncedAt).toBe(T0 - 4 * MIN);
   });
 
   test('view_open waits for the live data', async () => {
@@ -201,13 +201,12 @@ describe('useCalendarResync', () => {
     expect(host.requests[1].body.reason).toBe('view_open');
   });
 
-  test('a started kick shows the line until the live query settles', async () => {
+  test('a started kick stays active until the live query settles', async () => {
     const host = fakeHost();
     host.responses.push({ status: 200, body: { ok: true, started: true, lastSyncedAt: T0 - 10 * MIN } });
     const states = [ready('a', T0 - 10 * MIN)];
     const { update } = await mount(host, states);
     expect(latest?.active).toBe(true);
-    expect(latest?.line).toBe('Syncing');
     // The cap timer is armed.
     expect([...host.timers.values()].map((t) => t.delayMs)).toContain(SYNC_SETTLE_CAP_MS);
     // The live query catches up.
@@ -215,10 +214,10 @@ describe('useCalendarResync', () => {
     expect(latest?.active).toBe(true);
     await update([ready('a', T0 + 3_000)], T0 + 4_000);
     expect(latest?.active).toBe(false);
-    expect(latest?.line).toBe('Synced just now');
+    expect(latest?.lastSyncedAt).toBe(T0 + 3_000);
   });
 
-  test('the sentence posts manual_http and a 429 shows the retry copy until it expires', async () => {
+  test('the control posts manual_http and a 429 holds the limit until it expires', async () => {
     const host = fakeHost();
     host.responses.push({ status: 200, body: { ok: true, started: false, lastSyncedAt: T0 - 2 * MIN } });
     host.responses.push({ status: 429, body: { ok: false, retryAfterSeconds: 180 } });
@@ -227,29 +226,48 @@ describe('useCalendarResync', () => {
     await act(async () => latest?.resync('manual_http'));
     expect(host.requests[1].body).toEqual({ reason: 'manual_http' });
     expect(latest?.error).toEqual({ kind: 'limited', retryAt: T0 + 180_000 });
-    expect(latest?.line).toBe('Too many syncs. Try again in 3 minutes.');
     await update(states, T0 + 2 * MIN);
-    expect(latest?.line).toBe('Too many syncs. Try again in 1 minute.');
+    expect(latest?.error).toEqual({ kind: 'limited', retryAt: T0 + 180_000 });
     await update(states, T0 + 3 * MIN);
     expect(latest?.error).toBeNull();
-    expect(latest?.line).toBe('Synced 5 minutes ago');
   });
 
-  test('a failed manual kick shows the failure sentence; a failed view_open stays quiet', async () => {
+  test('a failed manual kick reports the failure; a failed view_open stays quiet', async () => {
     const host = fakeHost();
     host.responses.push({ status: 500, body: { ok: false, error: 'down' } });
     host.responses.push({ status: 500, body: { ok: false, error: 'down' } });
     const states = [ready('a', T0 - 2 * MIN)];
     await mount(host, states);
     expect(latest?.error).toBeNull();
-    expect(latest?.line).toBe('Synced 2 minutes ago');
     await act(async () => latest?.resync('pull'));
     expect(host.requests[1].body).toEqual({ reason: 'pull' });
     expect(latest?.error).toEqual({ kind: 'failed' });
-    expect(latest?.line).toBe('Could not sync. Try again.');
   });
 
-  test('the hold is capped: after 20 s the sentence shows the failure copy', async () => {
+  test('a started kick that ends in an account error is a failure, until a later sync works', async () => {
+    const host = fakeHost();
+    host.responses.push({ status: 200, body: { ok: true, started: true, lastSyncedAt: T0 - 10 * MIN } });
+    const { update } = await mount(host, [ready('a', T0 - 10 * MIN)]);
+    expect(latest?.active).toBe(true);
+    await update([{ ...ready('a', T0 - 10 * MIN), status: 'error', updatedAt: T0 + 2_000 }], T0 + 3_000);
+    expect(latest?.active).toBe(false);
+    expect(latest?.error).toEqual({ kind: 'failed' });
+    await update([ready('a', T0 + 60_000)], T0 + 61_000);
+    expect(latest?.error).toBeNull();
+  });
+
+  test('an account whose last update failed is a failure without a request from this page', async () => {
+    const host = fakeHost();
+    const view = await mount(host, [ready('a', T0 - MIN, { status: 'error' }), ready('b', T0 - MIN)]);
+    expect(latest?.error).toEqual({ kind: 'failed' });
+    // While a new update runs, the page shows the update and not the old failure.
+    await view.update([ready('a', T0 - MIN, { status: 'syncing' }), ready('b', T0 - MIN)]);
+    expect(latest?.error).toBeNull();
+    await view.update([ready('a', T0), ready('b', T0 - MIN)]);
+    expect(latest?.error).toBeNull();
+  });
+
+  test('the hold is capped: after 20 s the kick is a failure', async () => {
     const host = fakeHost();
     host.responses.push({ status: 200, body: { ok: true, started: true, lastSyncedAt: T0 - 10 * MIN } });
     await mount(host, [ready('a', T0 - 10 * MIN)]);
@@ -258,7 +276,7 @@ describe('useCalendarResync', () => {
     expect(cap).toBeDefined();
     await act(async () => host.fire(cap![0]));
     expect(latest?.active).toBe(false);
-    expect(latest?.line).toBe('Could not sync. Try again.');
+    expect(latest?.error).toEqual({ kind: 'failed' });
   });
 
   test('a slow sync that ends well after the cap clears the failure (CAL-9)', async () => {
@@ -268,22 +286,21 @@ describe('useCalendarResync', () => {
     const cap = [...host.timers.entries()].find(([, t]) => t.delayMs === SYNC_SETTLE_CAP_MS);
     await act(async () => host.fire(cap![0]));
     expect(latest?.error).toEqual({ kind: 'failed' });
-    // Still running: the sync line hides the failure.
+    // Still running: the active sync hides the failure.
     await update([{ ...ready('a', T0 - 10 * MIN), status: 'syncing' }], T0 + 30_000);
-    expect(latest?.line).toBe('Syncing');
+    expect(latest?.active).toBe(true);
     // It ends as ready: the failure must not come back.
     await update([ready('a', T0 + 40_000)], T0 + 41_000);
     expect(latest?.error).toBeNull();
-    expect(latest?.line).toBe('Synced just now');
+    expect(latest?.lastSyncedAt).toBe(T0 + 40_000);
   });
 
-  test('a server-started sync shows the line without a client kick', async () => {
+  test('a server-started sync is active without a client kick', async () => {
     const host = fakeHost();
     const { update } = await mount(host, [ready('a', T0 - MIN)]);
     expect(latest?.active).toBe(false);
     await update([{ ...ready('a', T0 - MIN), status: 'syncing' }]);
     expect(latest?.active).toBe(true);
-    expect(latest?.line).toBe('Syncing');
     await update([ready('a', T0 + 2_000)], T0 + 3_000);
     expect(latest?.active).toBe(false);
   });

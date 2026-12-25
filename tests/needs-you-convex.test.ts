@@ -309,7 +309,7 @@ describe('syncThread lifecycle', () => {
     const [row] = await rows(t);
     expect(String(row._id)).toBe(id);
     expect(row).toMatchObject({
-      title: 'Also, can you add the travel line?',
+      title: 'Can you add the travel line?',
       messageId: 'm2',
       sourceMessageId: 'm2',
     });
@@ -699,6 +699,51 @@ describe('user actions (act)', () => {
     });
   });
 
+  test('a close names the mail that the user saw, and a newer one keeps the item open', async () => {
+    const t = harness();
+    const id = await openReply(t);
+    const newer = {
+      latestMessageId: 'm2',
+      messages: [maya, { ...maya, id: 'm2', body: 'Also, can you add the travel line?' }],
+      assessment: verdict({
+        obligations: [
+          {
+            kind: 'reply',
+            evidence: { messageId: 'm2', text: 'Also, can you add the travel line?' },
+            probability: 0.97,
+          },
+        ],
+      }),
+    };
+    await sync(t, newer);
+    for (const action of ['done', 'later', 'not_mine'] as const)
+      expect(
+        await t.mutation(ob.act, { ...scope, id, action, until: CLOCK + 3_600_000, messageId: 'm1' }),
+      ).toEqual({ ok: false, error: 'newer_mail' });
+    expect(await t.mutation(ob.recordReply, { ...scope, id, messageId: 'm1' })).toEqual({
+      ok: false,
+      error: 'newer_mail',
+    });
+    expect((await rows(t))[0]).toMatchObject({ state: 'open', messageId: 'm2' });
+    expect(await t.mutation(ob.act, { ...scope, id, action: 'done', messageId: 'm2' })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  test('a mail that nobody checked yet opens the item again after a close that names the older mail', async () => {
+    const t = harness();
+    const id = await openReply(t);
+    // The mail is here, and the check of the thread did not run yet.
+    await mail(t, 'm2', 'Also, can you add the travel line?');
+    await t.mutation(ob.act, { ...scope, id, action: 'done', messageId: 'm1' });
+    expect((await rows(t))[0]).toMatchObject({ state: 'done', closedMessageId: 'm1' });
+    await sync(t, {
+      latestMessageId: 'm2',
+      messages: [maya, { ...maya, id: 'm2', body: 'Also, can you add the travel line?' }],
+    });
+    expect((await rows(t))[0].state).toBe('open');
+  });
+
   test('a saved draft is kept for the current source message only', async () => {
     const t = harness();
     const id = await openReply(t);
@@ -710,6 +755,11 @@ describe('user actions (act)', () => {
     };
     expect(await t.mutation(ob.saveDraft, { ...scope, id, draft })).toEqual({ saved: true });
     expect(await t.mutation(ob.saveDraft, { ...scope, id: 'nope', draft })).toEqual({ saved: false });
+    // A draft that was made for an older mail does not become the draft of the newest one.
+    const late = { ...draft, body: 'An answer to the older mail.' };
+    expect(await t.mutation(ob.saveDraft, { ...scope, id, messageId: 'm0', draft: late })).toEqual({
+      saved: false,
+    });
     const record = await t.query(ob.get, { ...scope, id });
     expect(record.draft).toEqual(draft);
     expect(record.obligation.draftReady).toBe(true);

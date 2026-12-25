@@ -16,8 +16,10 @@
   min-width: 0;
 }
 .calendar-toolbar__views {
-  grid-area: 2 / 1;
+  grid-area: 2 / 1 / auto / -1;
   display: flex;
+  /* A sync problem is a sentence. It takes its own line on a narrow screen. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-width: 0;

@@ -174,10 +174,23 @@ export function inboxDateGroupLabel(value: number | string, now: Date = new Date
   if (that >= dayStart(now, -6) && that < dayStart(now, 1)) {
     const weekday = date.toLocaleDateString(undefined, { weekday: 'long' });
     const day = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    return `${weekday} · ${day}`;
+    return `${weekday}, ${day}`;
   }
   if (date.getFullYear() === now.getFullYear()) return date.toLocaleDateString(undefined, { month: 'long' });
   return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+// The date of one row under the headers above. A day header already names the
+// day, so the row shows only the time. A month header does not, so the row
+// shows its date.
+export function inboxRowTime(value: number | string, now: Date = new Date()): string {
+  const ts = typeof value === 'string' ? new Date(value).getTime() : value;
+  if (!ts || Number.isNaN(ts)) return '';
+  const label = inboxDateGroupLabel(ts, now);
+  const date = new Date(ts);
+  if (label === date.toLocaleDateString(undefined, { month: 'long' })) return formatDate(ts);
+  if (label === date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) return formatDate(ts);
+  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
 }
 
 export function gmailUrlFor(account: string, threadIdOrMessageId: string): string {

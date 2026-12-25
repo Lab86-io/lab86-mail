@@ -54,12 +54,12 @@ function ApprovalCardReceipt({
     >
       <div
         className={cn(
-          "bg-card/60 flex w-full items-center gap-3 rounded-2xl border px-4 py-3 shadow-xs",
+          "bg-card/60 flex w-full items-center gap-2.5 rounded-field border px-4 py-3",
         )}
       >
         <span
           className={cn(
-            "flex size-8 shrink-0 items-center justify-center rounded-full bg-muted",
+            "flex shrink-0 self-start pt-0.5",
             isApproved ? "text-primary" : "text-muted-foreground",
           )}
         >
@@ -80,6 +80,7 @@ export function ApprovalCard({
   description,
   icon,
   metadata,
+  message,
   variant,
   confirmLabel,
   cancelLabel,
@@ -102,16 +103,6 @@ export function ApprovalCard({
       }
     },
     [onConfirm, onCancel],
-  );
-
-  const handleKeyDown = React.useCallback(
-    (event: React.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCancel?.();
-      }
-    },
-    [onCancel],
   );
 
   const isDestructive = resolvedVariant === "destructive";
@@ -143,18 +134,19 @@ export function ApprovalCard({
       ) : (
         <article
           className={cn(
-            "flex w-full min-w-64 max-w-md flex-col gap-3",
+            // One surface: the question, the facts, and the two answers.
+            "bg-card flex w-full min-w-64 max-w-md flex-col rounded-field border shadow-xs",
             "text-foreground",
             className,
           )}
           data-slot="approval-card"
           data-tool-ui-id={id}
-          role="dialog"
+          // The card waits in the conversation. Only its two buttons answer.
+          role="group"
           aria-labelledby={`${id}-title`}
           aria-describedby={description ? `${id}-description` : undefined}
-          onKeyDown={handleKeyDown}
         >
-          <div className="bg-card flex w-full flex-col gap-4 rounded-2xl border p-5 shadow-xs">
+          <div className="flex w-full flex-col gap-3 px-4 pt-3.5 pb-3">
             <div className="flex items-start gap-3">
               {Icon && (
                 <span
@@ -171,7 +163,7 @@ export function ApprovalCard({
               <div className="flex flex-1 flex-col gap-1">
                 <h2
                   id={`${id}-title`}
-                  className="text-base font-semibold leading-tight"
+                  className="text-[15px] font-semibold leading-snug"
                 >
                   {title}
                 </h2>
@@ -191,19 +183,38 @@ export function ApprovalCard({
                 <Separator />
                 <dl className="flex flex-col gap-2 text-sm">
                   {metadata.map((item, index) => (
-                    <div key={index} className="flex justify-between gap-4">
-                      <dt className="text-muted-foreground shrink-0">
+                    <div key={index} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3">
+                      <dt className="text-muted-foreground">
                         {item.key}
                       </dt>
-                      <dd className="min-w-0 truncate">{item.value}</dd>
+                      <dd className="min-w-0 whitespace-pre-line break-words">
+                        {item.value}
+                      </dd>
                     </div>
                   ))}
                 </dl>
               </>
             )}
+
+            {message ? (
+              // The words that go out. A long message scrolls here, so the answers stay in view.
+              <div
+                role="group"
+                aria-label="Message"
+                tabIndex={0}
+                data-slot="approval-message"
+                className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words border-t pt-3 text-sm leading-relaxed outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-accent)]"
+              >
+                {message}
+              </div>
+            ) : null}
           </div>
-          <div className="@container/actions">
-            <ActionButtons actions={actions} onAction={handleAction} />
+          <div className="@container/actions px-2.5 pb-2.5">
+            <ActionButtons
+              actions={actions}
+              onAction={handleAction}
+              className="grid grid-cols-2 gap-2 @sm/actions:flex"
+            />
           </div>
         </article>
       )}

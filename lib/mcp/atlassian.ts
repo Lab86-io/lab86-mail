@@ -13,6 +13,7 @@ const JIRA_FIELDS = [
   // Only the assignee id: it marks issues assigned to the user. No name of
   // another person is read or kept (Atlassian personal data reporting).
   'assignee',
+  'duedate',
   'project',
   'issuetype',
   'priority',
@@ -75,6 +76,8 @@ interface JiraIssue {
     project?: { key?: string; name?: string };
     issuetype?: { name?: string };
     priority?: { name?: string } | null;
+    /** "2026-11-17", the due date of the issue. */
+    duedate?: string | null;
     description?: unknown;
   };
 }
@@ -231,8 +234,20 @@ export function normalizeJiraIssue(
       statusCategory: fields.status?.statusCategory?.key,
       issueType,
       priority,
+      ...(fields.duedate ? { due: fields.duedate } : {}),
     },
-    searchText: [key, summaryText, project, state, issueType, priority, site.name, 'jira', description]
+    searchText: [
+      key,
+      summaryText,
+      project,
+      state,
+      issueType,
+      priority,
+      site.name,
+      'jira',
+      fields.duedate ? `due ${fields.duedate}` : '',
+      description,
+    ]
       .filter(Boolean)
       .join(' '),
   };
@@ -614,7 +629,7 @@ export async function loadAtlassianChangedIssues(
 // --- Live reads for the assistant. Nothing here is stored. ---
 
 const JIRA_KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/u;
-const JIRA_ISSUE_FIELDS = [...JIRA_FIELDS, 'created', 'labels', 'duedate', 'parent', 'subtasks'];
+const JIRA_ISSUE_FIELDS = [...JIRA_FIELDS, 'created', 'labels', 'parent', 'subtasks'];
 const JIRA_COMMENT_LIMIT = 10;
 
 function quoted(value: string) {

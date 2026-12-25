@@ -38,6 +38,8 @@ export const obligationSchema = z.object({
   kind: z.enum(['reply', 'action', 'waiting']),
   evidence: evidenceSchema,
   probability: z.number().min(0).max(1),
+  /** The answer named its message below the bar. The item can open, but it never pushes. */
+  weakEvidence: z.boolean().optional(),
 });
 export const jevAssessmentSchema = z.object({
   version: z.literal(JEV_VERSION),

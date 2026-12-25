@@ -44,6 +44,10 @@ export const isPublicRoute = createRouteMatcher([
   // The AutoFill extension has no Clerk session. The handler accepts a
   // consume-scoped token, or else the Clerk session of the app.
   '/api/mobile/one-time-codes/consume',
+  // The Inbox widget has no Clerk session either. These two handlers accept
+  // only a widget token; the route that makes the token stays protected.
+  '/api/mobile/widget/inbox',
+  '/api/mobile/widget/inbox/action',
   // Provider redirects can arrive with no Clerk cookie (native web sessions).
   // The single-use, short-lived OAuth state is the credential.
   '/api/mcp/oauth/callback',

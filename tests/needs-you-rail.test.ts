@@ -18,7 +18,7 @@ test('the secondary tools still link to Needs you after the three main destinati
   expect(rail.slice(row)).toContain("setPrimaryView('notifications')");
 });
 
-test('count-only callers skip the current-move read; the hook skips it and its timer when asked', () => {
+test('no caller of the notifications hook reads the current move or keeps its timer', () => {
   for (const file of [
     'components/needs-you/RailNeedsYouRow.tsx',
     'components/shell/NotificationCenter.tsx',
@@ -27,6 +27,6 @@ test('count-only callers skip the current-move read; the hook skips it and its t
     expect(readFileSync(file, 'utf8')).toContain('useNeedsYou({ execution: false })');
   expect(readFileSync('components/needs-you/useNeedsYou.ts', 'utf8')).toContain('useNotifications(options)');
   const hook = readFileSync('components/notifications/useNotifications.ts', 'utf8');
-  expect(hook).toContain("isAuthenticated && withExecution ? { nowMs } : 'skip'");
-  expect(hook).toContain('if (!isAuthenticated || !withExecution) return;');
+  expect(hook).not.toContain('executionSnapshot');
+  expect(hook).not.toContain('setInterval');
 });

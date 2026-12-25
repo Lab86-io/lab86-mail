@@ -4,7 +4,6 @@ import {
   CalendarDays,
   ChevronDown,
   CircleCheck,
-  Ellipsis,
   FileText,
   GitBranch,
   GitPullRequest,
@@ -16,29 +15,26 @@ import {
   SquareKanban,
 } from 'lucide-react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { useState } from 'react';
 import { ApprovalDecisionPills, useApprovalView } from '@/components/albatross/ApprovalDecision';
+import { ItemActionBar, type RunItemAction } from '@/components/item-actions/ItemActionBar';
+import { ItemResult } from '@/components/item-actions/ItemActions';
 import type { NotificationItem } from '@/components/notifications/model';
 import { Avatar } from '@/components/ui/avatar';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { type ApprovalView, approvalRowLine } from '@/lib/albatross/approval-decision';
-import type { ObligationSource, ObligationView } from '@/lib/obligations/contract';
-import type { LaterOption, NeedsYouEntry, NeedsYouGroup } from '@/lib/obligations/groups';
+import type { ItemAction } from '@/lib/item-actions/contract';
+import {
+  OBLIGATION_SOURCE_LABELS,
+  type ObligationSource,
+  type ObligationView,
+} from '@/lib/obligations/contract';
+import type { NeedsYouEntry, NeedsYouGroup } from '@/lib/obligations/groups';
 import { isClosedObligation } from '@/lib/obligations/groups';
 import {
   agoLabel,
   type DueLabel,
   type DueTone,
   dueLabel,
-  kindLabel,
-  primaryAction,
   rowLeadKind,
-  sourceWords,
   spacedCode,
   whenLabel,
 } from '@/lib/obligations/labels';
@@ -48,8 +44,9 @@ import { cn } from '@/lib/utils';
 export type NeedsYouListEntry = NeedsYouEntry<NotificationItem>;
 
 const DUE_TONE: Record<DueTone, string> = {
-  plain: 'text-[var(--color-text-faint)]',
-  today: 'font-medium text-[var(--color-accent-3)]',
+  plain: 'text-[var(--color-text-muted)]',
+  // Time is short: the same colour on Home, on the page, and in the detail.
+  today: 'font-medium text-[var(--color-accent-2)]',
   hot: 'font-medium text-[var(--color-accent-2)]',
   done: 'font-medium text-[var(--color-success)]',
 };
@@ -148,57 +145,44 @@ function albatrossDue(item: NotificationItem): DueLabel {
 export function rowWords(entry: NeedsYouListEntry, now: number, timezone: string, approval?: ApprovalView) {
   if (entry.type === 'albatross') {
     const { item } = entry;
-    const checkin = item.kind === 'checkin';
-    if (approval) {
+    const when = item.createdAt ? whenLabel(item.createdAt, now, timezone) : '';
+    if (approval)
       return {
         name: item.title,
-        // The title is long, and the round lead already says Albatross.
-        source: '',
+        place: '',
         line: approval.line ?? approvalRowLine(item.body),
-        meta: [item.createdAt ? whenLabel(item.createdAt, now, timezone) : null, item.source]
-          .filter(Boolean)
-          .join(' · '),
+        when,
         due: { text: approval.word, tone: approval.tone } as DueLabel,
       };
-    }
     return {
-      name: checkin ? 'Daily check-in' : item.context.replace(/ · you put this down$/, ''),
-      source: 'Albatross',
+      name: item.kind === 'checkin' ? 'Daily check-in' : item.context.replace(/ · you put this down$/, ''),
+      place: '',
       line: item.title,
-      meta: [
-        item.createdAt ? whenLabel(item.createdAt, now, timezone) : null,
-        checkin ? 'Check-in' : item.source,
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      when,
       due: albatrossDue(item),
     };
   }
   const { obligation } = entry;
   const closed = isClosedObligation(obligation);
-  const when = whenLabel(obligation.createdAt, now, timezone);
-  const meta =
-    obligation.kind === 'code'
-      ? closed
-        ? when
-        : `${when} · ${agoLabel(obligation.createdAt, now)}`
-      : closed
-        ? when
-        : [when, kindLabel(obligation), obligation.workTitle?.trim() || null].filter(Boolean).join(' · ');
-  // "Board check-in · Calendar · Board check-in" says the place twice: the asker already names it.
-  const label = obligation.sourceLabel?.trim();
-  const line = obligation.kind === 'code' && closed ? 'Verification code.' : obligation.title;
   return {
     name: obligation.asker,
-    source: sourceWords({
-      source: obligation.source,
-      sourceLabel: label && label !== obligation.asker ? label : undefined,
-    }),
-    line,
-    meta,
-    when,
+    place: placeWord(obligation),
+    line: obligation.kind === 'code' && closed ? 'Verification code.' : todayRowLine(obligation.title),
+    when:
+      obligation.kind === 'code' && !closed
+        ? agoLabel(obligation.createdAt, now)
+        : whenLabel(obligation.createdAt, now, timezone),
     due: dueLabel(obligation, now, timezone),
   };
+}
+
+/**
+ * The mark on the avatar names the source, so the words name only the place,
+ * and not when the row already says it: "Answer the invitation: Standup".
+ */
+function placeWord({ sourceLabel, asker, title }: ObligationView) {
+  const place = sourceLabel?.trim();
+  return place && place !== asker && !title.includes(place) ? place : '';
 }
 
 export interface NeedsYouRowProps {
@@ -208,81 +192,30 @@ export interface NeedsYouRowProps {
   selected: boolean;
   /** The one row in the tab order. */
   focusable: boolean;
-  draftReady?: boolean;
   copied?: boolean;
   busy?: boolean;
   onOpen: () => void;
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
-  onDone?: () => void;
-  onCopy?: () => void;
-  onRsvp?: (response: 'yes' | 'no' | 'maybe') => void;
-  onStartAlbatross?: () => void;
-  onReview?: () => void;
-  /** The Later menu on the row, beside Done. Without options the row has no Later pill. */
-  laterOptions?: readonly LaterOption[];
-  onLater?: (option: LaterOption) => void;
-  /** An Albatross question or approval: the one action of its row ("Answer"). */
-  onAlbatrossAction?: () => void;
-  albatrossActionLabel?: string;
-  /** Reply in place (the Today list). Without it, the Reply pill opens the row. */
-  onReply?: () => void;
-  /** A closed row inside its Undo window shows Undo in place of the due word. */
+  /** What the user can do here, best first (lib/item-actions). */
+  actions?: readonly ItemAction[];
+  onAction?: RunItemAction;
+  /** What just happened, in place of the actions: "Done", "Put off", "Accepted". */
+  resultWord?: string;
+  /** Undo beside that word, while the window is open. An answer that went out has none. */
   onUndo?: () => void;
-  /** The word beside Undo, when it is not the close reason ("Later"). */
-  undoWord?: string;
-  /** The pills stay in view, not only on hover: a touch screen, or a list outside the page. */
-  pillsAlways?: boolean;
-  /** No side padding: the row sits in a measure that already has its inset (the Today list). */
+  /** No side padding: the row sits in a measure that already has its inset (the Home list). */
   flush?: boolean;
-  /**
-   * The Today list: the actions always show, at the right on a wide column and
-   * under the text on a narrow one. The due word moves into the meta line.
-   */
-  actionsInline?: boolean;
-  /** How many more notices this row stands for (one sender on the Today list). */
+  /** The Home list: larger words, and the actions at the right of a wide row or under a narrow one. */
+  home?: boolean;
+  /** How many more items this row stands for: notices of one sender, or one matter in more places. */
   bundled?: number;
-  /** The first row of the Today list: only its first action has the solid fill. */
+  /** Something under the row belongs to it, and draws the line. */
+  undivided?: boolean;
+  /** The first row of the Home list: only its first action has the solid fill. */
   lead?: boolean;
-  /** A row of the Today list that is not due today: its first action stays neutral. */
+  /** A row of the Home list that is not due today: its first action stays neutral. */
   quiet?: boolean;
   registerRef: (node: HTMLButtonElement | null) => void;
-}
-
-interface Pill {
-  label: string;
-  onClick: () => void;
-  primary?: boolean;
-}
-
-/** The hover pills of one open obligation: the first action, then Done. An invitation shows Yes and No. */
-export function rowPills(
-  obligation: ObligationView,
-  handlers: Pick<NeedsYouRowProps, 'onOpen' | 'onDone' | 'onCopy' | 'onRsvp' | 'onStartAlbatross'> & {
-    copied?: boolean;
-    /** Reply in place; without it, Reply opens the row. */
-    onReply?: () => void;
-  },
-): Pill[] {
-  if (isClosedObligation(obligation)) return [];
-  const pills: Pill[] = [];
-  const primary = primaryAction(obligation);
-  if (primary === 'copy') {
-    if (handlers.onCopy)
-      pills.push({ label: handlers.copied ? 'Copied' : 'Copy', onClick: handlers.onCopy, primary: true });
-  } else if (primary === 'send_reply') {
-    pills.push({ label: 'Reply', onClick: handlers.onReply ?? handlers.onOpen, primary: true });
-  } else if (primary === 'rsvp') {
-    const { onRsvp } = handlers;
-    if (onRsvp) {
-      pills.push({ label: 'Yes', onClick: () => onRsvp('yes'), primary: true });
-      pills.push({ label: 'No', onClick: () => onRsvp('no') });
-    }
-    return pills;
-  } else if (primary === 'start_albatross' && handlers.onStartAlbatross) {
-    pills.push({ label: 'Start in Albatross', onClick: handlers.onStartAlbatross, primary: true });
-  }
-  if (handlers.onDone) pills.push({ label: 'Done', onClick: handlers.onDone });
-  return pills;
 }
 
 const FULL_DAYS: Record<string, string> = {
@@ -297,29 +230,24 @@ const FULL_DAYS: Record<string, string> = {
 
 /** A due word alone asks the reader to guess: "Fri" reads "Due Fri"; an invitation says when it starts. */
 export function dueSentenceWord(obligation: Pick<ObligationView, 'kind'>, text: string): string {
+  if (obligation.kind === 'code' && /^\d/.test(text)) return `Expires in ${text}`;
   if (!text || obligation.kind === 'code' || obligation.kind === 'waiting' || /^(over|past)/i.test(text))
     return text;
-  const word = /^(Today|Tomorrow|Yesterday)\b/.test(text)
+  // A change is news about a time. Nobody owes it.
+  if (obligation.kind === 'change') return text.replace(/^(Today|Tomorrow) /, '$1, ');
+  const word = /^(Today|Tomorrow|Yesterday|Soon|Later)\b/.test(text)
     ? text.charAt(0).toLowerCase() + text.slice(1)
     : (FULL_DAYS[text] ?? text);
   const when = word.replace(/^(today|tomorrow|yesterday) /, '$1, ');
-  return `${obligation.kind === 'rsvp' || obligation.kind === 'prepare' ? 'Starts' : 'Due'} ${when}`;
+  // A preparation without a time is due on a day. The event itself starts at a time.
+  const starts = obligation.kind === 'rsvp' || (obligation.kind === 'prepare' && /\d:\d\d/.test(text));
+  return `${starts ? 'Starts' : 'Due'} ${when}`;
 }
 
-/**
- * On the Today list the mark on the avatar names the source, so the words name
- * only the place, and not when the line already says it: "Answer the invitation: Standup".
- */
-function placeWords(entry: NeedsYouListEntry, source: string, inline: boolean | undefined) {
-  if (!inline || entry.type !== 'obligation') return source;
-  const { sourceLabel, asker, title } = entry.obligation;
-  const place = sourceLabel?.trim();
-  return place && place !== asker && !title.includes(place) ? place : '';
-}
-
-/** The word of a row whose first action only opens the item: what the person does there. */
-export function firstActionWord(obligation: Pick<ObligationView, 'source' | 'title'>): string {
-  return /^review\b/i.test(obligation.title) ? 'Review' : 'Open';
+/** A row that stands for more items: notices of one sender, or one matter in more than one place. */
+export function joinedWords(entry: NeedsYouListEntry, more: number) {
+  if (entry.type !== 'obligation' || entry.obligation.kind === 'change') return `${more + 1} notices`;
+  return `${OBLIGATION_SOURCE_LABELS[entry.obligation.source]} and ${more} more`;
 }
 
 export function NeedsYouRow({
@@ -328,30 +256,21 @@ export function NeedsYouRow({
   timezone,
   selected,
   focusable,
-  draftReady,
   copied,
   busy,
   onOpen,
   onKeyDown,
-  onDone,
-  onCopy,
-  onRsvp,
-  onStartAlbatross,
-  onReview,
-  laterOptions,
-  onLater,
-  onAlbatrossAction,
-  albatrossActionLabel,
-  onReply,
+  actions = [],
+  onAction,
+  resultWord,
   onUndo,
-  undoWord,
-  pillsAlways,
   flush,
-  actionsInline,
+  home,
   bundled = 0,
   lead,
   quiet,
   registerRef,
+  undivided = false,
 }: NeedsYouRowProps) {
   const approval = entry.type === 'albatross' ? entry.item.approval : undefined;
   const approvalView = useApprovalView(approval);
@@ -359,82 +278,38 @@ export function NeedsYouRow({
   const obligation = entry.type === 'obligation' ? entry.obligation : null;
   const closed = obligation ? isClosedObligation(obligation) : false;
   const code = obligation?.kind === 'code' && !closed ? obligation.code : null;
-  const pills = obligation
-    ? rowPills(obligation, { onOpen, onDone, onCopy, onRsvp, onStartAlbatross, copied, onReply })
-    : onAlbatrossAction && !(actionsInline && approvalView?.canDecide)
-      ? [{ label: albatrossActionLabel || 'Answer', onClick: onAlbatrossAction, primary: true }]
-      : [];
-  // The Today list: each row says where to start, so a row with no other first action opens.
-  if (actionsInline && obligation && !closed) {
-    if (onReview) pills.unshift({ label: 'Review reply', onClick: onReview, primary: true });
-    if (obligation.kind === 'change' && !obligation.workId && onStartAlbatross && bundled === 0)
-      pills.unshift({ label: 'Check impact', onClick: onStartAlbatross, primary: true });
-    if (!pills.some((pill) => pill.primary))
-      pills.unshift({ label: firstActionWord(obligation), onClick: onOpen, primary: true });
-    for (const pill of pills)
-      pill.label =
-        pill.label === 'Start in Albatross'
-          ? 'Open work'
-          : pill.label === 'Yes'
-            ? 'Accept'
-            : pill.label === 'No'
-              ? 'Decline'
-              : pill.label === 'Reply' && draftReady
-                ? 'Open draft'
-                : pill.label;
-  }
-  const mainPills = actionsInline ? pills.slice(0, 1) : pills;
-  const otherPills = actionsInline ? pills.slice(1) : [];
-  if (
-    actionsInline &&
-    onStartAlbatross &&
-    !closed &&
-    !pills.some((pill) => pill.onClick === onStartAlbatross) &&
-    !bundled
-  )
-    otherPills.push({
-      label: obligation?.workId ? 'Open work' : 'Prepare in background',
-      onClick: onStartAlbatross,
-    });
-  const reason =
-    actionsInline && lead && !closed && obligation?.kind !== 'code' ? obligation?.why?.trim() : '';
-  const later = obligation && !closed && obligation.kind !== 'code' && onLater && laterOptions?.length;
-  const [laterOpen, setLaterOpen] = useState(false);
-  const undo = Boolean(onUndo) && (closed || Boolean(undoWord));
-  const hasPills = pills.length > 0 || Boolean(later);
-  const due = words.due;
-  const urgent = obligation?.pushLevel === 'time_sensitive';
-  const statusWord = obligation
-    ? due.text
-      ? dueSentenceWord(obligation, due.text)
-      : urgent
-        ? 'Urgent'
-        : ''
-    : due.text;
-  const pillClass = (primary?: boolean) =>
-    actionsInline
-      ? cn(
-          // 36 px with a 44 px target on a touch width; 32 px beside a wide row.
-          'h-11 w-full whitespace-nowrap rounded-[var(--radius-control)] border px-2 text-[13.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-ring)] disabled:opacity-60 @[560px]:h-8 @[560px]:text-[13px]',
-          primary
-            ? lead
-              ? 'border-transparent bg-[var(--color-accent)] text-[var(--color-accent-foreground)] hover:opacity-90'
-              : quiet
-                ? 'border-[color-mix(in_oklab,var(--color-text)_22%,var(--color-content))] bg-transparent font-medium text-[var(--color-text)] hover:bg-[var(--color-control-hover)]'
-                : 'border-transparent bg-[color-mix(in_oklab,var(--color-accent)_11%,var(--color-content))] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-foreground)] dark:bg-[color-mix(in_oklab,var(--color-accent)_28%,var(--color-content))]'
-            : // The way out of a row stays quiet: text only until the pointer is on it.
-              'border-transparent bg-transparent text-[color-mix(in_oklab,var(--color-text)_78%,var(--color-content))] hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)]',
-        )
-      : cn(
-          'h-[22px] whitespace-nowrap rounded-[8px] border bg-[var(--color-bg-elevated)] px-2 text-[12px] font-medium leading-5 transition-colors hover:bg-[var(--color-control-hover)] disabled:opacity-60',
-          primary
-            ? 'border-[color-mix(in_oklab,var(--color-accent)_40%,var(--color-border))] text-[var(--color-accent)]'
-            : 'border-[var(--color-border)] text-[var(--color-text-muted)]',
-        );
+  const reason = home && lead && !closed && obligation?.kind !== 'code' ? obligation?.why?.trim() : '';
+  const result = resultWord ?? (onUndo && closed ? words.due.text : undefined);
+  const { due } = words;
+  const urgent = obligation?.pushLevel === 'time_sensitive' && !closed;
+  const dueWord = obligation && !closed ? dueSentenceWord(obligation, due.text) : due.text;
+  const decides = Boolean(approval && approvalView?.canDecide);
+  const place = bundled > 0 ? joinedWords(entry, bundled) : words.place;
+  // The mark on the picture names the place already. A screen reader still hears it.
+  const marked = Boolean(obligation && obligation.source !== 'mail' && rowLeadKind(obligation) === 'person');
+  const showsActions = !result && !closed && Boolean(onAction) && actions.length > 0;
+  // A code never goes into a label that a screen reader or a log can keep.
+  const name = obligation?.kind === 'code' ? 'sign-in code' : words.line;
+  const dueLine = result ? null : dueWord ? (
+    <span
+      data-needs-you-due
+      className={cn('whitespace-nowrap', urgent && due.tone === 'plain' ? DUE_TONE.hot : DUE_TONE[due.tone])}
+    >
+      {dueWord}
+      {due.sub && !home && obligation?.kind !== 'code' ? ` ${due.sub}` : ''}
+    </span>
+  ) : urgent ? (
+    <span data-needs-you-due className="whitespace-nowrap font-medium text-[var(--color-accent-2)]">
+      Urgent today
+    </span>
+  ) : null;
   return (
     <li
       data-needs-you-row={entry.id}
-      className="group relative border-b border-[var(--color-list-divider,var(--color-border))]"
+      className={cn(
+        'group relative border-[var(--color-list-divider,var(--color-border))]',
+        !undivided && 'border-b',
+      )}
     >
       <button
         type="button"
@@ -445,12 +320,12 @@ export function NeedsYouRow({
         onKeyDown={onKeyDown}
         className={cn(
           'grid w-full items-start gap-x-3 text-left transition-colors hover:bg-[var(--color-hover-soft)] focus-visible:rounded-ui focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)]',
-          actionsInline
+          home
             ? cn(
                 'grid-cols-[32px_minmax(0,1fr)] pb-1.5 pt-2.5 @[560px]:py-2.5',
-                approvalView?.canDecide ? '@[560px]:pr-[232px]' : '@[560px]:pr-[180px]',
+                decides ? '@[560px]:pr-[268px]' : '@[560px]:pr-[192px]',
               )
-            : 'grid-cols-[28px_minmax(0,1fr)_auto] py-[11px]',
+            : 'grid-cols-[28px_minmax(0,1fr)] py-[11px]',
           flush ? 'px-0' : 'px-5',
           selected && 'bg-[var(--color-selected-soft)]',
           closed && 'opacity-[0.72]',
@@ -458,10 +333,7 @@ export function NeedsYouRow({
       >
         <span className="relative">
           <RowLead entry={entry} />
-          {actionsInline &&
-          obligation &&
-          obligation.source !== 'mail' &&
-          rowLeadKind(obligation) !== 'glyph' ? (
+          {obligation && marked ? (
             <SourceGlyph
               source={obligation.source}
               size={18}
@@ -473,62 +345,35 @@ export function NeedsYouRow({
         <span className="min-w-0">
           <span
             className={cn(
-              'flex min-w-0',
-              actionsInline ? 'flex-wrap items-baseline gap-x-2' : 'items-baseline gap-2',
+              'flex min-w-0 items-baseline gap-x-2 leading-[18px]',
+              home
+                ? 'flex-wrap text-[13px]'
+                : // The actions sit at the end of this line. The title under it has the whole width.
+                  cn('text-[12px]', showsActions && 'min-h-7 items-center pr-[158px] pointer-coarse:pr-0'),
             )}
           >
             <span
               className={cn(
-                'max-w-[75%] shrink-0 truncate leading-[18px] text-[var(--color-text)]',
-                actionsInline
-                  ? 'text-[13px] font-medium text-[color-mix(in_oklab,var(--color-text)_82%,var(--color-content))]'
-                  : 'font-display text-[14px] font-medium',
+                'max-w-[75%] shrink-0 truncate',
+                home
+                  ? 'font-medium text-[color-mix(in_oklab,var(--color-text)_82%,var(--color-content))]'
+                  : 'font-display text-[14px] font-medium text-[var(--color-text)]',
               )}
             >
               {words.name}
             </span>
-            {bundled > 0 || placeWords(entry, words.source, actionsInline) ? (
+            {place ? (
               <span
                 data-needs-you-source
                 className={cn(
-                  'flex min-w-0 shrink items-baseline gap-[7px] leading-[18px] text-[var(--color-text-muted)]',
-                  actionsInline ? 'text-[13px]' : 'text-[11px]',
+                  'min-w-0 truncate text-[var(--color-text-muted)]',
+                  home && marked && bundled === 0 && 'sr-only',
                 )}
               >
-                <span
-                  aria-hidden
-                  className={cn(
-                    'size-[3px] shrink-0 rounded-full bg-[var(--color-text-faint)]',
-                    actionsInline && 'hidden',
-                  )}
-                />
-                <span className="truncate">
-                  {bundled > 0 ? `${bundled + 1} notices` : placeWords(entry, words.source, actionsInline)}
-                </span>
+                {place}
               </span>
             ) : null}
-            {actionsInline && statusWord ? (
-              <span className="text-[13px] leading-[18px]">
-                {statusWord ? (
-                  <span
-                    data-needs-you-due
-                    className={
-                      urgent && !due.text
-                        ? 'rounded-[5px] bg-[color-mix(in_oklab,var(--color-accent-2)_14%,var(--color-content))] px-1.5 py-0.5 font-semibold text-[var(--color-accent-2)]'
-                        : due.tone === 'plain' && !urgent
-                          ? 'text-[var(--color-text-muted)]'
-                          : // On this list a due word says one thing: time is short.
-                            'font-medium text-[var(--color-accent-2)]'
-                    }
-                  >
-                    {statusWord}
-                  </span>
-                ) : null}
-                {urgent && !due.text ? (
-                  <span className="ml-1.5 font-medium text-[var(--color-accent-2)]">Today</span>
-                ) : null}
-              </span>
-            ) : null}
+            {home ? dueLine : null}
           </span>
           {code ? (
             <span className="mt-[3px] flex items-baseline gap-3">
@@ -544,13 +389,13 @@ export function NeedsYouRow({
             <span
               className={cn(
                 'mt-0.5 line-clamp-2 text-pretty',
-                actionsInline
+                home
                   ? 'text-[15px] font-medium leading-[21px] tracking-[-0.003em]'
                   : 'text-[13px] leading-[18px]',
                 closed ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]',
               )}
             >
-              {actionsInline ? todayRowLine(words.line) : words.line}
+              {words.line}
             </span>
           )}
           {reason && reason !== words.line && reason !== obligation?.title ? (
@@ -558,132 +403,62 @@ export function NeedsYouRow({
               {reason}
             </span>
           ) : null}
-          {actionsInline ? null : (
-            <span className="mt-1 block text-[11px] leading-[14px] text-[var(--color-text-faint)]">
-              {words.meta}
-              {draftReady ? ' · Draft ready' : ''}
+          {home ? null : (
+            <span className="mt-1 flex min-w-0 items-baseline gap-x-3 text-[12px] leading-4 text-[var(--color-text-muted)]">
+              {dueLine}
+              {/* One time in a row: when it is due, or when it came. The detail has both. */}
+              {words.when && !dueLine ? (
+                <span className="whitespace-nowrap tabular-nums">{words.when}</span>
+              ) : null}
+              {obligation?.workTitle?.trim() ? (
+                <span className="min-w-0 truncate">{obligation.workTitle.trim()}</span>
+              ) : null}
             </span>
           )}
         </span>
-        {actionsInline ? null : (
-          <span
-            data-needs-you-due
-            className={cn(
-              'whitespace-nowrap pt-px text-right text-[11.5px] leading-[18px] tabular-nums',
-              DUE_TONE[due.tone],
-              hasPills && !pillsAlways && 'group-hover:invisible group-focus-within:invisible',
-              laterOpen && 'invisible',
-              (hasPills && pillsAlways) || undo ? 'invisible' : undefined,
-            )}
-          >
-            {due.text}
-            {due.sub ? (
-              <small className="block text-[10.5px] font-normal text-[var(--color-text-faint)]">
-                {due.sub}
-              </small>
-            ) : null}
-          </span>
-        )}
       </button>
-      {approval && approvalView?.canDecide ? (
-        <ApprovalDecisionPills
-          approval={approval}
-          size={actionsInline ? 'block' : 'row'}
-          className={
-            actionsInline
-              ? 'flex flex-wrap gap-2 pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:w-[220px] @[560px]:-translate-y-1/2 @[560px]:pb-0 @[560px]:pl-0'
-              : cn(
-                  'absolute bottom-[9px]',
-                  flush ? 'right-0' : 'right-3',
-                  pillsAlways ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
-                )
-          }
-        />
-      ) : null}
-      {undo ? (
+      {result ? (
         <span
           className={cn(
-            'absolute flex items-baseline gap-2',
-            actionsInline ? 'top-3' : 'top-[9px]',
+            'absolute top-1/2 -translate-y-1/2 rounded-[var(--radius-control)] bg-[var(--color-content)] pl-3',
             flush ? 'right-0' : 'right-3',
           )}
         >
-          <span className={cn('text-[11.5px] leading-[22px]', DUE_TONE.done)}>{undoWord ?? due.text}</span>
-          <button
-            type="button"
-            data-needs-you-undo
-            onClick={(event) => {
-              event.stopPropagation();
-              onUndo?.();
-            }}
-            className={pillClass(true)}
-          >
-            Undo
-          </button>
+          <ItemResult word={result} onUndo={onUndo} />
         </span>
-      ) : hasPills ? (
+      ) : decides || showsActions ? (
         <span
           className={cn(
-            actionsInline
-              ? 'grid grid-cols-[minmax(0,120px)_44px] gap-1 pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:-translate-y-1/2 @[560px]:pb-0 @[560px]:pl-0'
-              : cn(
-                  'absolute top-[9px] gap-1',
-                  flush ? 'right-0' : 'right-3',
-                  // The menu is a portal: focus leaves the row, and the pills must stay.
-                  pillsAlways || laterOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
+            'flex items-center gap-1',
+            home
+              ? 'flex-wrap pb-2.5 pl-[44px] @[560px]:absolute @[560px]:right-0 @[560px]:top-1/2 @[560px]:-translate-y-1/2 @[560px]:flex-nowrap @[560px]:pb-0 @[560px]:pl-0'
+              : // A thumb needs 44 px, and that covers the title. So on a touch screen they stand under it.
+                cn(
+                  'absolute top-[9px] pointer-coarse:static pointer-coarse:pb-2.5',
+                  flush ? 'right-0 pointer-coarse:pl-10' : 'right-3 pointer-coarse:pl-[60px]',
                 ),
           )}
         >
-          {mainPills.map((pill) => (
-            <button
-              key={pill.label}
-              type="button"
-              tabIndex={pillsAlways ? 0 : -1}
-              disabled={busy}
-              onClick={(event) => {
-                event.stopPropagation();
-                pill.onClick();
-              }}
-              className={pillClass(pill.primary)}
-            >
-              {pill.label}
-            </button>
-          ))}
-          {later || otherPills.length ? (
-            <DropdownMenu open={laterOpen} onOpenChange={setLaterOpen}>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  data-needs-you-later
-                  aria-label={
-                    actionsInline
-                      ? `More actions for ${obligation?.kind === 'code' ? 'sign-in code' : words.line}`
-                      : undefined
-                  }
-                  tabIndex={pillsAlways ? 0 : -1}
-                  disabled={busy}
-                  onClick={(event) => event.stopPropagation()}
-                  className={pillClass()}
-                >
-                  {actionsInline ? <Ellipsis aria-hidden className="mx-auto size-4" /> : 'Later'}
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {otherPills.map((pill) => (
-                  <DropdownMenuItem key={pill.label} onSelect={pill.onClick}>
-                    {pill.label}
-                  </DropdownMenuItem>
-                ))}
-                {later
-                  ? laterOptions.map((option) => (
-                      <DropdownMenuItem key={option.id} onSelect={() => onLater(option)}>
-                        {actionsInline ? 'Later · ' : ''}
-                        {option.label}
-                      </DropdownMenuItem>
-                    ))
-                  : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {approval && decides ? (
+            <ApprovalDecisionPills
+              approval={approval}
+              size={home ? 'block' : 'row'}
+              className={home ? 'flex w-[220px] gap-2' : 'flex'}
+            />
+          ) : null}
+          {showsActions && onAction ? (
+            <ItemActionBar
+              actions={actions}
+              name={name}
+              onRun={onAction}
+              size={home ? 'row' : 'compact'}
+              tone={home ? (lead ? 'solid' : quiet ? 'quiet' : 'soft') : 'quiet'}
+              busy={busy}
+              bestLabel={copied ? 'Copied' : undefined}
+              menuOnly={decides}
+              tabIndex={home || focusable ? 0 : -1}
+              className={decides && home ? 'grid-cols-[44px]' : undefined}
+            />
           ) : null}
         </span>
       ) : null}

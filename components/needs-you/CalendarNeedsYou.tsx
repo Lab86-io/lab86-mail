@@ -3,18 +3,16 @@
 // Needs you on the calendar (docs/research/needs-you-web-2-design-2026-11-02.md).
 // The `rsvp` and `prepare` items of an event show in the event dialog with
 // their actions, and the week and day block carries one small mark. One
-// snapshot read at the calendar surface; the blocks read a context.
+// snapshot read at the calendar surface; the blocks read a context. An event
+// with no item has actions too: Join, Prepare, Make a task, Ask Albatross.
 
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
+import { ItemActions } from '@/components/item-actions/ItemActions';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import type { ItemSubject } from '@/lib/item-actions/contract';
+import { eventPhase } from '@/lib/item-actions/rules';
+import type { ItemActionDeps } from '@/lib/item-actions/run';
 import type { ObligationView } from '@/lib/obligations/contract';
-import { laterOptions } from '@/lib/obligations/groups';
 import { kindLabel } from '@/lib/obligations/labels';
 import {
   type CalendarOccurrence,
@@ -24,19 +22,21 @@ import {
 import { cn } from '@/lib/utils';
 import { useNeedsYouSnapshot } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
+import { ObligationActions } from './ObligationActions';
 import { useNowMs } from './useNeedsYou';
 import { type ObligationPost, useObligationActions } from './useObligationActions';
 
 export const CALENDAR_NEEDS_YOU_COPY = {
   kicker: 'Needs you',
-  yes: 'Yes',
-  no: 'No',
+  yes: 'Accept',
+  no: 'Decline',
   maybe: 'Maybe',
-  done: 'Done',
-  later: 'Later',
-  rsvpNote: 'The answer goes to your calendar. It has no Undo.',
-  prepareNote: 'Done closes this. Undo for 10 seconds.',
+  rsvpNote: 'Your answer goes to the organizer. It has no Undo.',
 } as const;
+
+/** The three answers have their own buttons: the dialog shows the event that they answer. */
+const ANSWERS = ['accept', 'maybe', 'decline', 'open_event'] as const;
+const HERE = ['open_event'] as const;
 
 interface CalendarNeedsYouValue {
   byEvent: ReadonlyMap<string, ObligationView[]>;
@@ -110,36 +110,100 @@ export function EventNeedsYouMark({ event, className }: { event: CalendarOccurre
   );
 }
 
-/** The item card in the event dialog: the sentence, why, and Yes/No/Maybe or Done/Later. */
-export function EventNeedsYou({ event }: { event: CalendarOccurrence }) {
+/** What the event dialog knows about its event. */
+export interface EventItemSource extends CalendarOccurrence {
+  title?: string;
+  endDate?: string;
+  calendarId?: string;
+  allDay?: boolean;
+  pending?: boolean;
+  participants?: Array<{ email?: string; name?: string; status?: string }>;
+  organizer?: { email?: string; name?: string };
+  // The provider owns the shape.
+  conferencing?: any;
+}
+
+/** An event as an item. Null for a copy that the calendar did not confirm yet. */
+export function eventSubject(event: EventItemSource, now: number): ItemSubject | null {
+  const startAt = event.startDate ? Date.parse(event.startDate) : Number.NaN;
+  if (!event.title || !event.accountId || event.pending || Number.isNaN(startAt)) return null;
+  const endAt = event.endDate ? Date.parse(event.endDate) : undefined;
+  const { conferencing, participants = [] } = event;
+  const url = conferencing?.details?.url || conferencing?.details?.meetingUrl || conferencing?.url;
+  // The id of a primary calendar is the address of its owner.
+  const own = participants.find(
+    (person) => person.email && person.email.toLowerCase() === event.calendarId?.toLowerCase(),
+  );
+  return {
+    kind: 'event',
+    id: event.id,
+    title: event.title,
+    place: 'Calendar',
+    accountId: event.accountId,
+    calendarId: event.calendarId,
+    eventId: event.id,
+    startAt,
+    ...(event.organizer?.name || event.organizer?.email
+      ? { from: event.organizer.name || event.organizer.email }
+      : {}),
+    ...(typeof url === 'string' && /^https:\/\//i.test(url) ? { joinUrl: url } : {}),
+    facts: {
+      phase: event.allDay ? 'later' : eventPhase(startAt, endAt, now),
+      withPeople: participants.length > 1,
+      invitation: own?.status === 'noreply',
+    },
+  };
+}
+
+/** The top of the event dialog: the items that wait for this event, or the actions of the event itself. */
+export function EventNeedsYou({ event, deps }: { event: EventItemSource; deps?: ItemActionDeps }) {
   const value = useContext(CalendarNeedsYouContext);
   const items = useEventObligations(event);
   const actions = useObligationActions({ post: value?.post });
   const live = useMemo(() => actions.merge(items), [actions, items]);
-  if (!value || !live.length) return null;
-  const options = laterOptions(value.now, value.timezone);
+  const clock = useNowMs(60_000);
+  const now = value?.now ?? clock;
+  const item = useMemo(() => eventSubject(event, now), [event, now]);
+  if (!value || !live.length)
+    return item ? (
+      <ItemActions key={item.id} item={item} now={now} timezone={value?.timezone} tone="soft" deps={deps} />
+    ) : null;
   return (
     <div data-event-needs-you className="space-y-3">
-      {live.map((item) => {
-        const closed = item.state !== 'open' && item.state !== 'snoozed';
+      {live.map((obligation) => {
+        const closed = obligation.state !== 'open' && obligation.state !== 'snoozed';
         // One request at a time across the dialog: an event can hold two items.
         const busy = actions.busyId !== null;
-        const error = actions.error?.id === item.id ? actions.error.text : null;
+        const invitation = obligation.kind === 'rsvp';
+        const error = invitation && actions.error?.id === obligation.id ? actions.error.text : null;
+        const answer = (label: string, response: 'yes' | 'no' | 'maybe') => (
+          <Button
+            size="sm"
+            variant={response === 'yes' ? 'default' : 'ghost'}
+            className="pointer-coarse:h-11"
+            disabled={busy}
+            onClick={() => void actions.act(obligation, { action: 'rsvp', response })}
+          >
+            {label}
+          </Button>
+        );
         return (
           <div
-            key={item.id}
-            data-event-obligation={item.id}
+            key={obligation.id}
+            data-event-obligation={obligation.id}
             className="corner-smooth surface-accent rounded-ui border border-[var(--surface-border)] bg-[var(--color-bg-elevated)] px-3.5 py-3"
           >
             <p className="flex items-baseline gap-2 text-[11px] font-semibold text-[var(--color-accent)]">
               {CALENDAR_NEEDS_YOU_COPY.kicker}
-              <span className="font-normal text-[var(--color-text-muted)]">{kindLabel(item)}</span>
+              <span className="font-normal text-[var(--color-text-muted)]">{kindLabel(obligation)}</span>
             </p>
             <p className="mt-1 text-pretty font-display text-[15px] font-medium leading-snug text-[var(--color-text)]">
-              {item.title}
+              {obligation.title}
             </p>
-            {item.why ? (
-              <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">{item.why}</p>
+            {obligation.why ? (
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">
+                {obligation.why}
+              </p>
             ) : null}
             {error ? (
               <p role="alert" className="mt-2 text-[12px] text-[var(--color-danger)]">
@@ -148,67 +212,32 @@ export function EventNeedsYou({ event }: { event: CalendarOccurrence }) {
             ) : null}
             {closed ? (
               <p className="mt-2 text-[12px] font-medium text-[var(--color-success)]">
-                {item.kind === 'rsvp' ? 'Answered' : 'Done'}
+                {invitation ? 'Answered' : 'Done'}
               </p>
             ) : (
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                {item.kind === 'rsvp' ? (
+                {invitation ? (
                   <>
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => void actions.act(item, { action: 'rsvp', response: 'yes' })}
-                    >
-                      {CALENDAR_NEEDS_YOU_COPY.yes}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void actions.act(item, { action: 'rsvp', response: 'no' })}
-                    >
-                      {CALENDAR_NEEDS_YOU_COPY.no}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void actions.act(item, { action: 'rsvp', response: 'maybe' })}
-                    >
-                      {CALENDAR_NEEDS_YOU_COPY.maybe}
-                    </Button>
+                    {answer(CALENDAR_NEEDS_YOU_COPY.yes, 'yes')}
+                    {answer(CALENDAR_NEEDS_YOU_COPY.maybe, 'maybe')}
+                    {answer(CALENDAR_NEEDS_YOU_COPY.no, 'no')}
                   </>
-                ) : (
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void actions.act(item, { action: 'done' })}
-                  >
-                    {CALENDAR_NEEDS_YOU_COPY.done}
-                  </Button>
-                )}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="ghost" disabled={busy}>
-                      {CALENDAR_NEEDS_YOU_COPY.later}
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    {options.map((option) => (
-                      <DropdownMenuItem
-                        key={option.id}
-                        onSelect={() => void actions.act(item, { action: 'later', until: option.until })}
-                      >
-                        {option.label}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <span className="ml-auto text-[11px] text-[var(--color-text-faint)]">
-                  {item.kind === 'rsvp'
-                    ? CALENDAR_NEEDS_YOU_COPY.rsvpNote
-                    : CALENDAR_NEEDS_YOU_COPY.prepareNote}
-                </span>
+                ) : null}
+                <ObligationActions
+                  obligation={obligation}
+                  ledger={actions}
+                  now={now}
+                  timezone={value.timezone}
+                  tone="soft"
+                  menuOnly={invitation}
+                  exclude={invitation ? ANSWERS : HERE}
+                  deps={deps}
+                />
+                {invitation ? (
+                  <span className="ml-auto text-[12px] text-[var(--color-text-muted)]">
+                    {CALENDAR_NEEDS_YOU_COPY.rsvpNote}
+                  </span>
+                ) : null}
               </div>
             )}
           </div>

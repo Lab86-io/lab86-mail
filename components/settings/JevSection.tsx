@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
 import { ContentSettings } from '@/components/settings/ContentSettings';
-import { JevDemo } from '@/components/settings/JevDemo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -18,10 +17,6 @@ export interface JevSettingsState {
   model: string;
   classifier: ClassifierSettings;
   revision: number;
-  counts: { accepted: number; uncertain: number; pending: number; unavailable: number };
-  sampledThreads: number;
-  sampleLimit: number;
-  lastEvaluatedAt: number | null;
 }
 export interface ClassifierSettings {
   selectedId: string;
@@ -44,43 +39,40 @@ export async function settingsRequest(body?: unknown) {
       : { cache: 'no-store' },
   );
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error || 'Classification settings could not load.');
+  if (!response.ok || !result) throw new Error(result?.error || 'Mail sorting settings could not load.');
   return result;
 }
 const controls: Array<{
   key: Exclude<keyof JevPreferences, 'followUpDays'>;
   label: string;
-  description: string;
+  description?: string;
 }> = [
   {
     key: 'enabled',
-    label: 'Classify incoming mail',
-    description: 'Keep conversation, reply, action, and waiting states up to date as mail arrives.',
+    label: 'Sort incoming mail',
+    description: 'Marks what needs a reply, what needs an action, and what waits for someone else.',
   },
   {
     key: 'briefAccountChanges',
-    label: 'Important account and booking changes',
-    description: 'Include payment failures, cancellations, and other meaningful changes in your Brief.',
+    label: 'Payment problems and cancellations in the Brief',
   },
   {
     key: 'briefNewsletters',
     label: 'Newsletters in the Brief',
-    description: 'Allow informational digests to compete for a Brief highlight.',
   },
   {
     key: 'briefPromotions',
-    label: 'Promotions in the Brief',
-    description: 'Allow optional offers and event invitations to compete for a highlight.',
+    label: 'Offers and event invitations in the Brief',
   },
   {
     key: 'searchRelevance',
-    label: 'Rank search by relevance',
-    description: 'Find the conversation or document you asked for, using recency after relevance.',
+    label: 'Best matches first in search',
+    description: 'Off puts the newest mail first.',
   },
   {
     key: 'showExplanations',
     label: 'Show why mail needs attention',
-    description: 'Show the classification and its supporting message in the reader.',
+    description: 'In the More menu of a thread.',
   },
 ];
 
@@ -111,24 +103,18 @@ export function JevSettingsPanel({
   return (
     <section aria-labelledby="jev-heading" className="space-y-6">
       <header>
-        <div className="flex items-center justify-between gap-3">
-          <h2 id="jev-heading" className="text-[17px] font-semibold">
-            Classification
-          </h2>
-          <span className="text-xs text-[var(--color-text-muted)]">
-            {!state.preferences.enabled ? 'Paused' : state.configured ? 'Connected' : 'Setup needed'}
-          </span>
-        </div>
-        <p className="mt-2 text-sm text-[var(--color-text-muted)]">
-          How Albatross organizes your mail, finds open requests, and chooses what belongs in your Brief.
-        </p>
+        <h2 id="jev-heading" className="text-[17px] font-semibold tracking-tight">
+          Mail sorting
+        </h2>
       </header>
-      <ClassifierPicker
-        classifier={state.classifier}
-        busy={busy}
-        selectClass={selectClass}
-        onSelect={onSelectClassifier}
-      />
+      {state.classifier.canChange ? (
+        <ClassifierPicker
+          classifier={state.classifier}
+          busy={busy}
+          selectClass={selectClass}
+          onSelect={onSelectClassifier}
+        />
+      ) : null}
       {!state.configured && (
         <p
           role="status"
@@ -150,17 +136,19 @@ export function JevSettingsPanel({
           <div key={control.key} className="flex items-center justify-between gap-5 px-4 py-4">
             <label htmlFor={`jev-${control.key}`} className="min-w-0">
               <span className="block text-sm font-medium">{control.label}</span>
-              <span
-                id={`jev-${control.key}-help`}
-                className="mt-1 block text-xs leading-relaxed text-[var(--color-text-muted)]"
-              >
-                {control.description}
-              </span>
+              {control.description ? (
+                <span
+                  id={`jev-${control.key}-help`}
+                  className="mt-1 block text-xs leading-relaxed text-[var(--color-text-muted)]"
+                >
+                  {control.description}
+                </span>
+              ) : null}
             </label>
             <Switch
               id={`jev-${control.key}`}
               aria-label={control.label}
-              aria-describedby={`jev-${control.key}-help`}
+              aria-describedby={control.description ? `jev-${control.key}-help` : undefined}
               checked={state.preferences[control.key]}
               disabled={busy}
               onCheckedChange={(checked) =>
@@ -171,7 +159,7 @@ export function JevSettingsPanel({
         ))}
         <div className="flex items-center justify-between gap-5 px-4 py-4">
           <label htmlFor="jev-follow-up" className="text-sm">
-            Surface waiting conversations after
+            Remind me about unanswered mail after
           </label>
           <select
             id="jev-follow-up"
@@ -196,52 +184,21 @@ export function JevSettingsPanel({
           </select>
         </div>
       </div>
-      <section aria-labelledby="jev-activity" className="space-y-3">
-        <h3 id="jev-activity" className="text-sm font-medium">
-          Classification activity
-        </h3>
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {(
-            [
-              ['accepted', 'Classified'],
-              ['uncertain', 'Needs context'],
-              ['pending', 'Pending'],
-              ['unavailable', 'Unavailable'],
-            ] as const
-          ).map(([key, label]) => (
-            <div
-              key={key}
-              className="rounded-[var(--radius-control)] border border-[var(--color-border)] p-3"
-            >
-              <dt className="text-xs text-[var(--color-text-muted)]">{label}</dt>
-              <dd className="mt-1 text-xl tabular-nums">{state.counts[key]}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="text-xs text-[var(--color-text-muted)]">
-          Recent {state.sampledThreads} threads, up to {state.sampleLimit}.{' '}
-          {state.lastEvaluatedAt
-            ? `Last classified ${new Date(state.lastEvaluatedAt).toLocaleString()}.`
-            : 'No completed classifications yet.'}
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || !state.configured || !state.preferences.enabled}
-          onClick={onReprocess}
-        >
-          Recheck existing mail
-        </Button>
-      </section>
-      <JevDemo configured={state.configured} />
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy || !state.configured || !state.preferences.enabled}
+        onClick={onReprocess}
+      >
+        Sort recent mail again
+      </Button>
       <ContentSettings />
       <section aria-labelledby="jev-corrections" className="space-y-3">
         <h3 id="jev-corrections" className="text-sm font-medium">
-          Your Brief corrections
+          Always in or out of the Brief
         </h3>
         <p className="text-xs text-[var(--color-text-muted)]">
-          Choose exactly what to include or exclude. Messages remain in your mailbox and searchable. A sender
-          rule affects that address, not its whole domain.
+          Mail that you keep out stays in your mailbox and in search.
         </p>
         {state.corrections.length ? (
           <ul className="divide-y divide-[var(--color-border)] rounded-[var(--radius-control)] border border-[var(--color-border)]">
@@ -250,8 +207,7 @@ export function JevSettingsPanel({
                 <div className="min-w-0">
                   <span className="block truncate">{rule.match}</span>
                   <span className="text-xs text-[var(--color-text-muted)]">
-                    {rule.scope} ·{' '}
-                    {rule.brief === 'exclude' ? 'Keep out of Brief' : 'Include in Brief candidates'}
+                    {rule.brief === 'exclude' ? 'Kept out' : 'Included'}
                   </span>
                 </div>
                 <Button
@@ -271,9 +227,7 @@ export function JevSettingsPanel({
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="text-sm text-[var(--color-text-muted)]">No corrections yet.</p>
-        )}
+        ) : null}
         <form
           className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
@@ -299,7 +253,7 @@ export function JevSettingsPanel({
           }}
         >
           <label className="space-y-1 text-xs">
-            Match
+            Kind
             <select
               aria-label="Correction scope"
               className={`${selectClass} block`}
@@ -308,8 +262,8 @@ export function JevSettingsPanel({
               onChange={(event) => setScope(event.target.value as JevCorrection['scope'])}
             >
               <option value="sender">Sender address</option>
-              <option value="list">Mailing list ID</option>
-              <option value="thread">Thread ID</option>
+              <option value="list">Mailing list</option>
+              <option value="thread">One thread</option>
             </select>
           </label>
           <label htmlFor="jev-correction-value" className="min-w-40 flex-1 space-y-1 text-xs">
@@ -349,15 +303,10 @@ export function JevSettingsPanel({
             size="sm"
             disabled={busy || !match.trim() || (state.corrections.length >= 100 && !matchingCorrection)}
           >
-            Add correction
+            Add
           </Button>
         </form>
       </section>
-      <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-        The classifier labels messages and keeps evidence for its results. It does not send replies, archive
-        messages, or complete work. Your corrections take precedence. Mail needing more context remains
-        available for review.
-      </p>
     </section>
   );
 }
@@ -373,51 +322,30 @@ function ClassifierPicker({
   selectClass: string;
   onSelect: (classifierId: string) => void;
 }) {
-  const selected = classifier.options.find((option) => option.id === classifier.selectedId);
   return (
     <div className="space-y-2 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-4 py-4">
       <div className="flex items-center justify-between gap-5">
         <label htmlFor="classifier-model" className="min-w-0">
-          <span className="block text-sm font-medium">Classifier model</span>
+          <span className="block text-sm font-medium">Sorting model</span>
           <span className="mt-1 block text-xs text-[var(--color-text-muted)]">
-            {classifier.canChange
-              ? 'Applies to every account on this deployment.'
-              : 'Chosen by the deployment operator.'}
+            For every account on this server. A change sorts the last 30 days again.
           </span>
         </label>
-        {classifier.canChange ? (
-          <select
-            id="classifier-model"
-            className={selectClass}
-            value={classifier.selectedId}
-            disabled={busy}
-            onChange={(event) => onSelect(event.target.value)}
-          >
-            {classifier.options.map((option) => (
-              <option key={option.id} value={option.id} disabled={!option.configured}>
-                {option.label}
-                {option.configured ? '' : ' (not configured)'}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <span id="classifier-model" className="text-sm">
-            {selected?.label || classifier.selectedId}
-          </span>
-        )}
+        <select
+          id="classifier-model"
+          className={selectClass}
+          value={classifier.selectedId}
+          disabled={busy}
+          onChange={(event) => onSelect(event.target.value)}
+        >
+          {classifier.options.map((option) => (
+            <option key={option.id} value={option.id} disabled={!option.configured}>
+              {option.label}
+              {option.configured ? '' : ' (not configured)'}
+            </option>
+          ))}
+        </select>
       </div>
-      {selected && (
-        <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-          {selected.vendor}. {selected.description}
-          {selected.status === 'experimental' ? ' Not yet validated against the mail evaluation set.' : ''}
-        </p>
-      )}
-      {classifier.canChange && (
-        <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-          Switching rechecks the last 30 days and open requests. Current results stay visible until the new
-          model replaces them.
-        </p>
-      )}
     </div>
   );
 }
@@ -435,9 +363,9 @@ export function JevSection() {
     onSuccess: async (_data, variables: any) => {
       setNotice(
         variables.action === 'reprocess'
-          ? 'Existing mail is queued for a background recheck.'
+          ? 'Albatross sorts your recent mail again. This can take some minutes.'
           : variables.action === 'selectClassifier'
-            ? 'Classifier changed. Recent mail is queued for a recheck.'
+            ? 'Model changed. Albatross sorts recent mail again.'
             : 'Settings saved.',
       );
       await client.invalidateQueries({ queryKey: ['jev-settings'] });
@@ -451,13 +379,13 @@ export function JevSection() {
   if (query.isPending)
     return (
       <p role="status" className="text-sm text-[var(--color-text-muted)]">
-        Loading classification settings…
+        Loading mail sorting…
       </p>
     );
   if (query.isError || !query.data)
     return (
       <div role="alert">
-        <p>Classification settings could not load.</p>
+        <p>Mail sorting settings could not load.</p>
         <Button variant="outline" onClick={() => query.refetch()}>
           Try again
         </Button>

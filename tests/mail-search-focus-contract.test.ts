@@ -89,7 +89,14 @@ describe('the global mail-search keyboard contract', () => {
     expect(inbox).toContain('nlSearchIntent ? (\n                <SearchEmptyState');
     expect(inbox).not.toContain('translatedQuery || nlSearchIntent ? (');
     expect(inbox).toContain('No mail matched your search');
+    expect(inbox).toContain("setTranslatedSearch(null, editable, 'typed')");
+    expect(inbox).toContain('Edit the search');
+    // The words themselves stay one tap away when the translated search finds nothing.
     expect(inbox).toContain("setTranslatedSearch(null, nlSearchIntent, 'typed')");
+    expect(inbox).toContain('Search these exact words');
+    // The search field already shows the words; no chip repeats them.
+    expect(inbox).not.toContain('Asked: {nlSearchIntent}');
+    expect(inbox).not.toContain('Searching · ');
     expect(inbox).not.toContain('aria-label="Clear generated filter"');
   });
 });

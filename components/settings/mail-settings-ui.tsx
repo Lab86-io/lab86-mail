@@ -8,15 +8,8 @@ import { cn } from '@/lib/utils';
 // their own files (signatures, saved replies, voice, mail alerts). Same
 // classes as app/settings/page.tsx so the sections read as one page.
 
-export function MailSettingsGroupTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return (
-    <div className="mb-2 mt-7 flex items-end justify-between gap-3">
-      <h3 className="text-[12px] font-semibold text-[var(--color-text-muted)]">{children}</h3>
-      {aside ? (
-        <span className="text-[11.5px] tabular-nums text-[var(--color-text-faint)]">{aside}</span>
-      ) : null}
-    </div>
-  );
+export function MailSettingsGroupTitle({ children }: { children: ReactNode }) {
+  return <h3 className="mb-2 mt-7 text-[12px] font-semibold text-[var(--color-text-muted)]">{children}</h3>;
 }
 
 export function MailSettingsCard({ children, className }: { children: ReactNode; className?: string }) {

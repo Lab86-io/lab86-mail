@@ -21,7 +21,7 @@ export function BoardCard({ shape }: { shape: Extract<ToolShape, { kind: 'board'
                 className="flex items-baseline gap-1.5 text-[12px] text-[var(--color-text-muted)]"
               >
                 <span>{column.name}</span>
-                <span className="tabular-nums text-[var(--color-text-faint)]">{column.count}</span>
+                <span className="tabular-nums text-[var(--color-text-muted)]">{column.count}</span>
               </li>
             ))}
           </ul>

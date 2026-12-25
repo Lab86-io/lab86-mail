@@ -25,7 +25,7 @@ export function ReceiptCard({ shape }: { shape: Extract<ToolShape, { kind: 'rece
             {shape.title}
           </span>
           {SURFACE_LABEL[shape.surface] ? (
-            <span className="shrink-0 text-[11px] text-[var(--color-text-faint)]">
+            <span className="shrink-0 text-[11px] text-[var(--color-text-muted)]">
               {SURFACE_LABEL[shape.surface]}
             </span>
           ) : null}
@@ -37,7 +37,7 @@ export function ReceiptCard({ shape }: { shape: Extract<ToolShape, { kind: 'rece
           <dl className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px]">
             {entries.map(([key, value]) => (
               <div key={key} className="flex min-w-0 items-baseline gap-1">
-                <dt className="shrink-0 text-[var(--color-text-faint)]">{key}</dt>
+                <dt className="shrink-0 text-[var(--color-text-muted)]">{key}</dt>
                 <dd className="truncate text-[var(--color-text-muted)]">{value}</dd>
               </div>
             ))}
