@@ -978,7 +978,7 @@ function genericSentences(toolName: string, output: Record<string, unknown>): To
   const n = resultCount(output);
   const capitalized = human.charAt(0).toUpperCase() + human.slice(1);
   const words = human.split(' ');
-  const at = words.findIndex((word) => word in TOOL_VERBS);
+  const at = words.findIndex((word) => Object.hasOwn(TOOL_VERBS, word));
   const object = words.filter((_, index) => index !== at).join(' ');
   if (at >= 0 && object) {
     const [running, done] = TOOL_VERBS[words[at]];

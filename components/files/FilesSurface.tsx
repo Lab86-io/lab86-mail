@@ -1515,7 +1515,10 @@ export function ProviderConnectionRow({
                   {connection.error || 'Albatross cannot read this drive. Connect it again.'}
                 </p>
               ) : connection.missingCapabilities?.length ? (
-                <p className="basis-full text-[10.5px] leading-relaxed text-[var(--color-text-muted)]">
+                <p
+                  role="status"
+                  className="basis-full text-[10.5px] leading-relaxed text-[var(--color-text-muted)]"
+                >
                   {driveReconnectMessage(connection.missingCapabilities)}
                 </p>
               ) : null}
