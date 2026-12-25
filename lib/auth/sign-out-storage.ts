@@ -1,4 +1,5 @@
 import { abandonBrowserPush } from '../notifications/web-push-client';
+import { forgetLastSeen } from '../shell/last-seen';
 
 /**
  * Sign-out clears the app data that the browser keeps (CASA S9, ASVS 8.2.3).
@@ -9,6 +10,7 @@ import { abandonBrowserPush } from '../notifications/web-push-client';
  * - localStorage `lab86-logo-v1:<domain>`: sender logo verdicts.
  * - localStorage `lab86-mail-assistant-split` and `lab86-mail-onboarding-dismissed-v1`.
  * - localStorage `lab86-brief-latest-v1`: one slim latest edition of the Daily Brief.
+ * - localStorage `lab86-seen-v1:<surface>`: the last content of each surface, without codes.
  * - localStorage `tasks-lens`, `board-view:<boardId>`, and `calendar-settings-v2`.
  * - localStorage `react-resizable-panels:lab86-mail-shell-v2:<panes>`: the shell layout.
  * - sessionStorage `albatross.notifications.v1:<userId>`.
@@ -96,6 +98,8 @@ export interface StorageTargets {
 
 /** Removes the app keys from localStorage and sessionStorage. It does not throw. */
 export function clearAppStorage(targets: StorageTargets = {}): string[] {
+  // The copies in memory go too, and a waiting write must not bring one back.
+  forgetLastSeen();
   const local = 'local' in targets ? targets.local : browserStorage('localStorage');
   const session = 'session' in targets ? targets.session : browserStorage('sessionStorage');
   return [...clearAppKeys(local ?? null), ...clearAppKeys(session ?? null)];
