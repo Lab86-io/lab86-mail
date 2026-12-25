@@ -71,29 +71,27 @@ struct CompanionView: View {
         let half = CompanionBird.Motion.breath / 2
         while !Task.isCancelled {
             withAnimation(.easeInOut(duration: half)) { idle.breath = 1 - idle.breath }
-            await pause(half)
+            guard await pause(half) else { return }
         }
     }
 
     private func blink() async {
         while !Task.isCancelled {
-            await pause(CompanionBird.Motion.blinkEvery)
-            guard !Task.isCancelled else { return }
+            guard await pause(CompanionBird.Motion.blinkEvery) else { return }
             let half = CompanionBird.Motion.blink / 2
             withAnimation(.easeIn(duration: half)) { idle.lid = 0.08 }
-            await pause(half)
+            guard await pause(half) else { return }
             withAnimation(.easeOut(duration: half)) { idle.lid = 1 }
         }
     }
 
     private func glance() async {
         while !Task.isCancelled {
-            await pause(CompanionBird.Motion.glanceEvery / 2)
-            guard !Task.isCancelled else { return }
+            guard await pause(CompanionBird.Motion.glanceEvery / 2) else { return }
             withAnimation(.easeInOut(duration: 0.22)) { idle.facing = -1 }
-            await pause(CompanionBird.Motion.glanceHold)
+            guard await pause(CompanionBird.Motion.glanceHold) else { return }
             withAnimation(.easeInOut(duration: 0.22)) { idle.facing = 1 }
-            await pause(CompanionBird.Motion.glanceEvery / 2)
+            guard await pause(CompanionBird.Motion.glanceEvery / 2) else { return }
         }
     }
 
@@ -101,7 +99,7 @@ struct CompanionView: View {
         let half = CompanionBird.Motion.glide / 2
         while !Task.isCancelled {
             withAnimation(.easeInOut(duration: half)) { idle.glide = idle.glide == 1 ? -1 : 1 }
-            await pause(half)
+            guard await pause(half) else { return }
         }
     }
 
@@ -110,20 +108,27 @@ struct CompanionView: View {
         let time = CompanionBird.Motion.land
         idle = CompanionIdle(drop: -CompanionBird.Motion.landDrop)
         // One frame in the air, or the two changes become one.
-        await pause(0.02)
+        guard await pause(0.02) else { return }
         withAnimation(.easeIn(duration: time * 0.46)) {
             idle = CompanionIdle(drop: 0, stretch: CGSize(width: 1.05, height: 0.91))
         }
-        await pause(time * 0.46)
+        guard await pause(time * 0.46) else { return }
         withAnimation(.easeOut(duration: time * 0.26)) {
             idle = CompanionIdle(drop: -1.5, stretch: CGSize(width: 0.985, height: 1.03))
         }
-        await pause(time * 0.26)
+        guard await pause(time * 0.26) else { return }
         withAnimation(.easeInOut(duration: time * 0.28)) { idle = CompanionIdle() }
     }
 
-    private func pause(_ seconds: Double) async {
-        try? await Task.sleep(for: .seconds(seconds))
+    /// False when another pose took over. The old movement then stops, and it
+    /// does not write over the new pose.
+    private func pause(_ seconds: Double) async -> Bool {
+        do {
+            try await Task.sleep(for: .seconds(seconds))
+            return !Task.isCancelled
+        } catch {
+            return false
+        }
     }
 }
 

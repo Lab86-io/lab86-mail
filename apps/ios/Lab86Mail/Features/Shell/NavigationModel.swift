@@ -288,7 +288,7 @@ final class NavigationModel {
     /// them there. Nothing starts until Send.
     private(set) var composerWords: String?
     /// The thread whose reader opens its reply as soon as the mail is there.
-    var pendingReplyThreadID: String?
+    var pendingReply: ThreadRoute?
 
     func requestComposerFocus(words: String? = nil) {
         wantsComposerFocus = true
@@ -305,9 +305,9 @@ final class NavigationModel {
         return composerWords
     }
 
-    func consumeReply(for threadID: String) -> Bool {
-        guard pendingReplyThreadID == threadID else { return false }
-        pendingReplyThreadID = nil
+    func consumeReply(for route: ThreadRoute) -> Bool {
+        guard let pendingReply, pendingReply.id == route.id else { return false }
+        self.pendingReply = nil
         return true
     }
 
@@ -351,6 +351,14 @@ final class NavigationModel {
         workRoute = nil
         projectRoute = nil
         documentRoute = nil
+    }
+
+    /// A page from the sidebar or the place switch. Inbox from a label goes
+    /// back to Main.
+    func openPlace(_ place: PrimaryTab) {
+        let leavesLabel = place == .mail && mailLabelID != nil
+        selectPrimary(place)
+        if leavesLabel { pendingMailCategory = MailCategoryScope.main.rawValue }
     }
 
     // Search is a destination-level request, not only a transient toolbar

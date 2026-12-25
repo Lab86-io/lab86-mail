@@ -22,6 +22,21 @@ enum PlaceSwitchPolicy {
     static func marks(_ place: PrimaryTab, selected: PrimaryTab, needsAttention: Bool) -> Bool {
         place == .today && selected != .today && needsAttention
     }
+
+    /// The mark promises something to decide on Home. The live page shows
+    /// approvals and questions. Suggestions stand in Activity, so they do not
+    /// count there.
+    static func homeNeedsAttention(approvals: Int, suggestions: Int, questions: Int, showsLiveList: Bool) -> Bool {
+        ActivityInbox.needsAttention(
+            approvals: approvals, suggestions: showsLiveList ? 0 : suggestions, questions: questions
+        )
+    }
+
+    /// A tap on the open place does nothing, with one exception: Inbox leaves
+    /// a label for Main, as in the sidebar.
+    static func answersTap(_ place: PrimaryTab, selected: PrimaryTab, mailLabelID: String?) -> Bool {
+        place != selected || (place == .mail && mailLabelID != nil)
+    }
 }
 
 #if os(iOS)
@@ -48,9 +63,10 @@ struct PlaceSwitch: View {
         .glassEffect(.regular.interactive(), in: .capsule)
         .animation(reduceMotion ? nil : .snappy(duration: 0.26), value: selected)
         .sensoryFeedback(.selection, trigger: selected)
-        // The bar keeps its height at every text size. The large content
+        // The bar keeps its height and its width at every text size, or the
+        // controls beside it have no room on a small phone. The large content
         // viewer shows the words to a person who holds a place.
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Places")
     }
@@ -59,7 +75,9 @@ struct PlaceSwitch: View {
         let isSelected = place == selected
         let isMarked = PlaceSwitchPolicy.marks(place, selected: selected, needsAttention: needsAttention)
         return Button {
-            guard !isSelected else { return }
+            guard PlaceSwitchPolicy.answersTap(
+                place, selected: selected, mailLabelID: environment.navigation.mailLabelID
+            ) else { return }
             onSelect(place)
         } label: {
             Text(place.title)
@@ -67,14 +85,14 @@ struct PlaceSwitch: View {
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundStyle(isSelected ? environment.theme.accentColor : Color.primary.opacity(0.72))
-                .padding(.horizontal, 14)
-                .frame(maxHeight: .infinity)
+                .padding(.horizontal, 11)
+                .frame(minWidth: 44, maxHeight: .infinity)
                 .overlay(alignment: .topTrailing) {
                     if isMarked {
                         Circle()
                             .fill(environment.theme.accent2Color)
                             .frame(width: 7, height: 7)
-                            .offset(x: -5, y: 7)
+                            .offset(x: -3, y: 7)
                     }
                 }
                 .background {
@@ -84,7 +102,11 @@ struct PlaceSwitch: View {
                             .matchedGeometryEffect(id: "place", in: glide)
                     }
                 }
-                .contentShape(Rectangle().inset(by: -Self.gap))
+                // The touch has the full height of the bar. Each place keeps its
+                // own width.
+                .padding(.vertical, Self.gap)
+                .contentShape(.rect)
+                .padding(.vertical, -Self.gap)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(place.title)

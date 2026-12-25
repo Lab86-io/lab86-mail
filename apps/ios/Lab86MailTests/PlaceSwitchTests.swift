@@ -23,6 +23,51 @@ struct PlaceSwitchTests {
         #expect(!PlaceSwitchPolicy.marks(.chat, selected: .mail, needsAttention: true))
     }
 
+    // The live list has no suggestions, so they do not promise a decision there.
+    @Test func theMarkCountsOnlyWhatHomeShows() {
+        #expect(!PlaceSwitchPolicy.homeNeedsAttention(approvals: 0, suggestions: 2, questions: 0, showsLiveList: true))
+        #expect(PlaceSwitchPolicy.homeNeedsAttention(approvals: 0, suggestions: 2, questions: 0, showsLiveList: false))
+        #expect(PlaceSwitchPolicy.homeNeedsAttention(approvals: 1, suggestions: 0, questions: 0, showsLiveList: true))
+        #expect(PlaceSwitchPolicy.homeNeedsAttention(approvals: 0, suggestions: 0, questions: 1, showsLiveList: true))
+    }
+
+    @Test func theOpenPlaceAnswersATapOnlyToLeaveALabel() {
+        #expect(PlaceSwitchPolicy.answersTap(.today, selected: .mail, mailLabelID: nil))
+        #expect(!PlaceSwitchPolicy.answersTap(.mail, selected: .mail, mailLabelID: nil))
+        #expect(PlaceSwitchPolicy.answersTap(.mail, selected: .mail, mailLabelID: "receipts"))
+        #expect(!PlaceSwitchPolicy.answersTap(.today, selected: .today, mailLabelID: "receipts"))
+    }
+
+    // The words and the scope of a chat outlive its page. An empty chat about
+    // one mail does not keep the Ask place.
+    @Test func onlyAnEmptyChatAboutOneItemGivesUpItsPlace() {
+        func chat(_ scope: AssistantChatScope) -> AssistantChatModel {
+            AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil, scope: scope)
+        }
+        let mail = AssistantChatScope.mail(ThreadRoute(accountID: "a", threadID: "t"), subject: "Offsite venue")
+        #expect(!chat(.global).isUnusedScopedChat)
+        let scoped = chat(mail)
+        #expect(scoped.isUnusedScopedChat)
+        scoped.composerText = "  "
+        #expect(scoped.isUnusedScopedChat)
+        scoped.composerText = "Draft a reply"
+        #expect(!scoped.isUnusedScopedChat)
+    }
+
+    @Test func aSecondCategoryAlsoMeansThatAReplyIsDue() {
+        func thread(_ category: String?, _ second: [String]?) -> MailThreadSummary {
+            MailThreadSummary(
+                id: "t", accountID: "a", subject: "Offsite venue", sender: "Sarah Chen <sarah.chen@northwind.example>",
+                snippet: "", date: .now, unread: false, starred: false,
+                category: category, secondaryCategories: second, labelIDs: nil
+            )
+        }
+        #expect(thread("needs_reply", nil).needsReply)
+        #expect(thread("custom:label-1", ["needs_reply"]).needsReply)
+        #expect(!thread("main", ["orders"]).needsReply)
+        #expect(!thread(nil, nil).needsReply)
+    }
+
     private func isOpen(
         focused: Bool = false, hasContent: Bool = false, route: BarRoute = .ask,
         pinned: Bool = false, run: Bool = false, speaking: Bool = false, largeText: Bool = false

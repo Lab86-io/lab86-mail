@@ -127,7 +127,7 @@ struct MailView: View {
                     .disabled(selectedThreads.isEmpty)
                 }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Trash", systemImage: "trash", role: .destructive) {
+                    Button(ItemWords.delete, systemImage: "trash", role: .destructive) {
                         performBulkRemoval(label: "Moved to Trash") { threads in
                             await environment.store.bulkTrash(threads)
                         }
@@ -173,47 +173,55 @@ struct MailView: View {
                     #endif
                 }
             }
-            ToolbarItem(placement: Self.scopeMenuPlacement) {
-                Menu {
-                    #if os(iOS)
-                    if mailboxScope != .snoozed {
-                        Button("Select emails") { setEditing(true) }
-                    }
-                    #endif
-                    Section("Account") {
-                        scopeButton(title: "All Accounts", selected: accountScope.isEmpty) {
-                            accountScope.removeAll()
+            // The phone has room for one control here. "Done" takes the place
+            // of the options while the person selects.
+            if !(showsPlaceSwitch && editMode.isEditing) {
+                ToolbarItem(placement: Self.scopeMenuPlacement) {
+                    Menu {
+                        #if os(iOS)
+                        if mailboxScope != .snoozed {
+                            Button("Select emails") { setEditing(true) }
                         }
-                        ForEach(environment.store.accounts) { account in
-                            scopeButton(
-                                title: accountMenuTitle(account.id, fallback: account.displayName ?? account.email),
-                                selected: accountScope.contains(account.id)
-                            ) {
-                                if accountScope.contains(account.id) {
-                                    accountScope.remove(account.id)
-                                } else {
-                                    accountScope.insert(account.id)
+                        #endif
+                        Section("Account") {
+                            scopeButton(title: "All Accounts", selected: accountScope.isEmpty) {
+                                accountScope.removeAll()
+                            }
+                            ForEach(environment.store.accounts) { account in
+                                scopeButton(
+                                    title: accountMenuTitle(account.id, fallback: account.displayName ?? account.email),
+                                    selected: accountScope.contains(account.id)
+                                ) {
+                                    if accountScope.contains(account.id) {
+                                        accountScope.remove(account.id)
+                                    } else {
+                                        accountScope.insert(account.id)
+                                    }
                                 }
                             }
                         }
-                    }
-                    Section("Mailbox") {
-                        Picker("Mailbox", selection: $mailboxScope) {
-                            ForEach(MailboxScope.allCases) { mailbox in
-                                Label(mailbox.title, systemImage: mailbox.symbol).tag(mailbox)
+                        Section("Mailbox") {
+                            Picker("Mailbox", selection: $mailboxScope) {
+                                ForEach(MailboxScope.allCases) { mailbox in
+                                    Label(mailbox.title, systemImage: mailbox.symbol).tag(mailbox)
+                                }
                             }
                         }
+                        Section {
+                            Button("Scheduled") { showsScheduledSends = true }
+                            Button("Sender cleanup") { showsSenderCleanup = true }
+                        }
+                    } label: {
+                        #if os(iOS)
+                        // A wide screen has the menu of the app beside this one.
+                        Label(
+                            "Mail options",
+                            systemImage: showsPlaceSwitch ? "ellipsis" : "line.3.horizontal.decrease"
+                        )
+                        #else
+                        Label(scopeTitle, systemImage: "line.3.horizontal.decrease.circle")
+                        #endif
                     }
-                    Section {
-                        Button("Scheduled") { showsScheduledSends = true }
-                        Button("Sender cleanup") { showsSenderCleanup = true }
-                    }
-                } label: {
-                    #if os(iOS)
-                    Label("Mail options", systemImage: "ellipsis")
-                    #else
-                    Label(scopeTitle, systemImage: "line.3.horizontal.decrease.circle")
-                    #endif
                 }
             }
             if mailboxScope != .snoozed, showsSelectButton {
@@ -485,7 +493,7 @@ struct MailView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                Button("Show all mail") {
+                Button(mailboxScope == .inbox ? "Show all accounts" : "Show the inbox") {
                     accountScope.removeAll()
                     mailboxScope = .inbox
                 }
@@ -556,7 +564,7 @@ struct MailView: View {
                     Task { await environment.store.trash(thread) }
                 }
             }
-            .contextMenu { rowMenu(thread, badges: badges) }
+            .contextMenu { rowMenu(thread) }
         }
     }
 
@@ -569,14 +577,14 @@ struct MailView: View {
 
     // What to do with the mail comes first, in the order that each list uses.
     // How the inbox files it comes after.
-    @ViewBuilder private func rowMenu(_ thread: MailThreadSummary, badges: [String]) -> some View {
+    @ViewBuilder private func rowMenu(_ thread: MailThreadSummary) -> some View {
         Section {
-            if badges.contains(MailRowBadges.needsReply) { replyButton(thread) }
+            if thread.needsReply { replyButton(thread) }
             Button(ItemWords.archive, systemImage: "archivebox") {
                 Task { await environment.store.archive(thread) }
             }
             remindChoices(thread)
-            if !badges.contains(MailRowBadges.needsReply) { replyButton(thread) }
+            if !thread.needsReply { replyButton(thread) }
             Button(ItemWords.handOff) {
                 environment.handOff(
                     ItemRequest.mailRow,
@@ -613,8 +621,9 @@ struct MailView: View {
     // The reader holds the message that a reply quotes, so the reply opens there.
     private func replyButton(_ thread: MailThreadSummary) -> some View {
         Button("Reply", systemImage: "arrowshape.turn.up.left") {
-            environment.navigation.pendingReplyThreadID = thread.id
-            environment.navigation.threadRoute = ThreadRoute(accountID: thread.accountID, threadID: thread.id)
+            let route = ThreadRoute(accountID: thread.accountID, threadID: thread.id)
+            environment.navigation.pendingReply = route
+            environment.navigation.threadRoute = route
         }
     }
 
@@ -655,13 +664,15 @@ struct MailView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else {
-                ContentUnavailableView(
-                    "Nothing is snoozed",
-                    systemImage: "clock",
-                    description: Text(searchText.isEmpty
-                        ? "Snoozed mail comes back to the inbox at its time."
-                        : "Try a different search.")
+                let action = MailEmptyAction.resolve(
+                    searchText: searchText, mailbox: mailboxScope, selection: selection
                 )
+                MailEmptyStateView(copy: MailEmptyCopy(
+                    title: "Nothing is snoozed",
+                    detail: action == .clearSearch
+                        ? "Try a different search."
+                        : "Snoozed mail comes back to the inbox at its time."
+                ), action: action) { perform(action) }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }

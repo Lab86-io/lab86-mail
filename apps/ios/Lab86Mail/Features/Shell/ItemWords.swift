@@ -30,9 +30,20 @@ enum ItemWords {
         let words = name.split(whereSeparator: \.isWhitespace)
         let isName = words.count == 2 && words.allSatisfy { word in
             word.first?.isUppercase == true && word.count > 1 && word.dropFirst().allSatisfy { !$0.isUppercase && !$0.isNumber }
-        }
+        } && !words.contains { groupWords.contains($0.lowercased()) }
         return isName ? String(words[0]) : name
     }
+
+    /// "Harbor Air" and "Finance Team" have the shape of a person's name.
+    /// With one of these words, the whole name stays.
+    private static let groupWords: Set<String> = [
+        "accounts", "agency", "air", "airlines", "app", "bank", "billing", "books", "care", "center", "clinic", "club",
+        "coffee", "college", "committee", "delivery", "dental", "design", "desk", "energy", "events", "finance", "fitness",
+        "foundation", "group", "health", "help", "hosting", "hotel", "insurance", "labs", "legal", "library", "mail", "market",
+        "media", "museum", "news", "office", "orders", "payroll", "pharmacy", "press", "rail", "receipts", "rentals", "sales",
+        "school", "security", "service", "services", "shipping", "shop", "software", "store", "studio", "studios", "support",
+        "systems", "team", "tickets", "travel", "university", "updates", "utilities", "weekly",
+    ]
 }
 
 /// The instruction that "Ask Albatross to handle it" proposes. The person can
@@ -40,8 +51,15 @@ enum ItemWords {
 enum ItemRequest {
     static let mailRow = "Read this mail, tell me what I owe, and draft the reply if one is due."
 
-    static func event(_ title: String, at time: String) -> String {
-        "Prepare me for “\(title)” at \(time) today: the people, the last words between us, and the decisions."
+    /// The request names the day. A chat can stay open past midnight, and an
+    /// event can begin on another day than the one that shows it.
+    static func event(_ title: String, at start: Date, timezone: String? = nil) -> String {
+        let when = "\(ItemTimes.day(start, timezone: timezone)) at \(ItemTimes.clock(start, timezone: timezone))"
+        return "Prepare me for “\(title)” on \(when): the people, the last words between us, and the decisions."
+    }
+
+    static func fact(_ title: String, line: String) -> String {
+        "Tell me more about this, and what I can do: \([title, line].filter { !$0.isEmpty }.joined(separator: ". "))"
     }
 
     static func openMail(from sender: String) -> String {
@@ -66,9 +84,24 @@ enum ItemRequest {
     }
 }
 
+/// A day and a time as a request or a question writes them, in the zone that
+/// Home shows.
+enum ItemTimes {
+    /// "Friday, January 8"
+    static func day(_ date: Date, timezone: String?) -> String {
+        var style = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day()
+        if let zone = NeedsYouClock.safeTimeZone(timezone) { style.timeZone = zone }
+        return date.formatted(style)
+    }
+
+    static func clock(_ date: Date, timezone: String?) -> String {
+        TodayPage.clockLabel(NeedsYouClock.millis(date), timezone: timezone)
+    }
+}
+
 /// The times that "Remind me" offers: three at most, each one a whole label,
 /// so the menu needs no second level. A time after the due time is too late,
-/// and it is left out.
+/// and it is left out. When each time is too late, there is no offer.
 enum RemindTimes {
     struct Option: Identifiable, Hashable, Sendable {
         let label: String
@@ -79,14 +112,24 @@ enum RemindTimes {
     }
 
     static let limit = 3
-    private static let morningHour: ObligationMillis = 9
+    private static let morningHour = 9
+
+    /// Nine on the clock of that day. A day with a clock change has 23 or 25
+    /// hours, so nine hours after midnight is not always nine o'clock.
+    private static func morning(_ days: Int, after now: Date, timezone: String?) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = NeedsYouClock.safeTimeZone(timezone) ?? .autoupdatingCurrent
+        let midnight = calendar.startOfDay(for: now)
+        let day = calendar.date(byAdding: .day, value: days, to: midnight) ?? midnight
+        return calendar.date(bySettingHour: morningHour, minute: 0, second: 0, of: day) ?? day
+    }
 
     static func options(now: Date, timezone: String? = nil, dueAt: ObligationMillis? = nil) -> [Option] {
         let clock = NeedsYouClock(timezone: timezone)
         let at = NeedsYouClock.millis(now)
         let weekday = clock.weekday(at)
         func morning(in days: Int) -> ObligationMillis {
-            clock.startOfDay(at, plusDays: days) + morningHour * NeedsYouClock.hourMillis
+            NeedsYouClock.millis(Self.morning(days, after: now, timezone: timezone))
         }
         var options: [Option] = []
         let laterToday = at + 3 * NeedsYouClock.hourMillis
@@ -102,14 +145,12 @@ enum RemindTimes {
         if weekday != 0 {
             options.append(Option(label: "Remind me next week", until: morning(in: 8 - weekday)))
         }
-        let inTime = dueAt.map { due in due > at ? options.filter { $0.until < due } : options } ?? options
-        return Array((inTime.isEmpty ? Array(options.prefix(1)) : inTime).prefix(limit))
+        if let dueAt, dueAt > at { options.removeAll { $0.until >= dueAt } }
+        return Array(options.prefix(limit))
     }
 
     /// The time that the swipe uses.
     static func tomorrow(now: Date, timezone: String? = nil) -> Date {
-        let clock = NeedsYouClock(timezone: timezone)
-        let at = NeedsYouClock.millis(now)
-        return NeedsYouClock.date(clock.startOfDay(at, plusDays: 1) + morningHour * NeedsYouClock.hourMillis)
+        morning(1, after: now, timezone: timezone)
     }
 }

@@ -266,7 +266,9 @@ final class AppEnvironment {
 
     // Returning through Ask preserves a running conversation, including its Area.
     func showAssistantChat() {
-        if assistantChat == nil { assistantChat = makeAssistantChat(scope: .global) }
+        // An empty chat about one mail does not keep the Ask place. A person
+        // who left it and comes back gets the open desk.
+        if assistantChat?.isUnusedScopedChat ?? true { assistantChat = makeAssistantChat(scope: .global) }
         #if os(macOS)
         navigation.chatPanelPresented = true
         #else
@@ -298,9 +300,14 @@ final class AppEnvironment {
         startAssistantChat(scope: scope)
     }
 
-    /// A button that names its work ("Prepare") starts it at once.
-    func startNow(_ request: String) {
-        startAssistantChat()
+    /// A button that names its work ("Prepare") starts it at once. Words that
+    /// wait in the bar are not part of it, so they stay in the bar.
+    func startNow(_ request: String, about scope: AssistantChatScope = .global) {
+        let text = assistantChat?.composerText ?? ""
+        let files = assistantChat?.composerFiles ?? []
+        startAssistantChat(scope: scope)
+        assistantChat?.composerText = text
+        assistantChat?.composerFiles = files
         assistantChat?.send(request)
     }
 
@@ -342,6 +349,8 @@ final class AppEnvironment {
             showAssistantChat()
         }
         #else
+        // Command-K is a wish to write.
+        navigation.requestComposerFocus()
         showAssistantChat()
         #endif
     }

@@ -14,7 +14,7 @@ struct ChatDeskView: View {
     /// The bird bends to the words while the person types.
     var listening = false
     var progress: Double = 0
-    let onAsk: (String) -> Void
+    let onStart: (ChatDesk.Offer) -> Void
 
     private var birdSize: CGFloat { dynamicTypeSize.isAccessibilitySize ? 64 : 92 }
 
@@ -63,12 +63,12 @@ struct ChatDeskView: View {
             ForEach(desk.offers) { offer in
                 Divider().overlay(environment.theme.hairlineColor)
                 Button {
-                    onAsk(offer.ask)
+                    onStart(offer)
                 } label: {
-                    DeskOfferLabel(offer: offer)
+                    DeskOfferLabel(offer: offer, keepsColumn: desk.offers.contains { $0.mark != .none })
                 }
                 .buttonStyle(DeskOfferStyle())
-                .accessibilityHint(ChatDesk.sendHint)
+                .accessibilityHint(offer.sends ? ChatDesk.sendHint : ChatDesk.openHint)
             }
         }
     }
@@ -77,6 +77,7 @@ struct ChatDeskView: View {
 /// The row answers the finger: the words stay, and a soft field shows.
 private struct DeskOfferStyle: ButtonStyle {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -86,7 +87,7 @@ private struct DeskOfferStyle: ButtonStyle {
                     .padding(.horizontal, -10)
                     .opacity(configuration.isPressed ? 1 : 0)
             }
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -94,12 +95,14 @@ private struct DeskOfferLabel: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let offer: ChatDesk.Offer
+    /// Another offer has a mark, so the words of each offer start in one column.
+    let keepsColumn: Bool
 
     private var large: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            if !large { DeskOfferMark(mark: offer.mark) }
+            if !large, keepsColumn { DeskOfferMark(mark: offer.mark) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(offer.title)
                     .font(.body.weight(.medium))
@@ -115,8 +118,9 @@ private struct DeskOfferLabel: View {
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            // The same arrow as the send control: this row is a message.
-            Image(systemName: "arrow.up")
+            // The same arrow as the send control: this row is a message. A row
+            // that opens a page points to it.
+            Image(systemName: offer.sends ? "arrow.up" : "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(environment.theme.accentColor)
                 .frame(width: 28, height: 28)
@@ -129,7 +133,8 @@ private struct DeskOfferLabel: View {
     }
 }
 
-/// The identity of an offer: a person, a start time, an area, or Work.
+/// The identity of an offer: a person, a start time, a count, an
+/// area, or the Albatross that waits.
 private struct DeskOfferMark: View {
     @Environment(AppEnvironment.self) private var environment
     @ScaledMetric(relativeTo: .body) private var scaled: CGFloat = 36
@@ -146,7 +151,7 @@ private struct DeskOfferMark: View {
         switch mark {
         case .person(let name, let email):
             SenderAvatar(name: name, email: email, baseSize: 36)
-        case .time(let start):
+        case .time(let start), .count(let start):
             Text(start)
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
@@ -157,20 +162,11 @@ private struct DeskOfferMark: View {
                 .background(environment.theme.accent3Color.opacity(0.13), in: Circle())
         case .area(let id, let name):
             AreaIdentityMark(name: name, seed: id, imageURL: nil, faviconURL: nil, size: size)
-        case .work:
-            glyph(PrimaryTab.work.symbol, tint: environment.theme.accent2Color)
-        case .inbox:
-            glyph(PrimaryTab.mail.symbol, tint: environment.theme.accentColor)
+        case .albatross:
+            CompanionView(size: size * 0.92, live: false)
+                .frame(width: size, height: size)
         case .none:
-            EmptyView()
+            Color.clear.frame(width: size, height: 1)
         }
-    }
-
-    private func glyph(_ name: String, tint: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: size * 0.42, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: size, height: size)
-            .background(tint.opacity(0.13), in: Circle())
     }
 }

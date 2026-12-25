@@ -262,11 +262,11 @@ struct AssistantComposer: View {
     /// Stop while Albatross works. Else dictation, then send, or talk while
     /// there is nothing to send.
     private var trailingControls: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: ComposerShape.gap) {
             if model.isStreaming {
                 stopButton
             } else {
-                DictationButton(voice: voice, draft: $draft) {
+                DictationButton(voice: voice, draft: $draft, stopsOnDisappear: false) {
                     showVoice = true
                     focus.wrappedValue = false
                 }

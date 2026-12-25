@@ -11,6 +11,7 @@ struct AssistantMessageRow: View {
     // The thread this row renders inside, when it renders inside one: a note
     // to a run gets its receipt from it (docs/albatross-threads.md, T7).
     @Environment(\.workThread) private var workThread
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: AssistantChatModel
     let message: AssistantChatMessage
     /// The reply that streams now.
@@ -135,7 +136,7 @@ struct AssistantMessageRow: View {
             }
         }
         .frame(minHeight: 44)
-        .animation(.easeOut(duration: 0.2), value: isStreamingReply)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isStreamingReply)
     }
 
     @ViewBuilder private func blockView(_ block: AssistantTranscriptBlock) -> some View {

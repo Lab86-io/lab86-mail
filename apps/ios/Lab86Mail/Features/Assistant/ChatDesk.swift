@@ -12,6 +12,7 @@ struct ChatDesk: Equatable, Sendable {
     /// server classified the thread as one that needs a reply.
     struct Mail: Equatable, Sendable {
         let id: String
+        var accountID = ""
         let senderName: String
         let subject: String
         let date: Date
@@ -65,10 +66,22 @@ struct ChatDesk: Equatable, Sendable {
         case person(name: String, email: String?)
         /// The start time of an event, "3:30".
         case time(String)
+        /// How many: the number says more than a picture of a tray.
+        case count(String)
         case area(id: String, name: String)
-        case work
-        case inbox
+        /// An Albatross itself.
+        case albatross
         case none
+    }
+
+    /// The item that an offer is about. The chat then holds the item itself:
+    /// two mails can have one sender and one subject.
+    enum Target: Equatable, Sendable {
+        case chat
+        case mail(ThreadRoute)
+        case area(id: String, name: String)
+        /// The question of a Work stands on its page, so the tap opens it.
+        case work(id: String, title: String)
     }
 
     /// One offer: the words on the row, why now, and the ask the tap sends.
@@ -78,6 +91,15 @@ struct ChatDesk: Equatable, Sendable {
         let title: String
         let detail: String?
         let ask: String
+        var target: Target = .chat
+        /// The subject of the mail, for the line over the bar.
+        var subject: String? = nil
+
+        /// The tap sends a message. An offer of a Work opens a page.
+        var sends: Bool {
+            if case .work = target { return false }
+            return true
+        }
     }
 
     let dateline: String
@@ -116,6 +138,7 @@ struct ChatDesk: Equatable, Sendable {
         "Look over tomorrow with me",
     ]
     static let sendHint = "Albatross starts this now"
+    static let openHint = "Opens the question"
 
     static func make(
         input: Input,
@@ -171,10 +194,11 @@ struct ChatDesk: Equatable, Sendable {
         if let work = input.work.first {
             offers.append(Offer(
                 id: "work-\(work.id)",
-                mark: .work,
-                title: "Move “\(work.title)” forward",
-                detail: "It waits for an answer from you",
-                ask: "What does “\(work.title)” need from me? Do the parts that you can do."
+                mark: .albatross,
+                title: "Answer for “\(work.title)”",
+                detail: "It cannot move on without you",
+                ask: "",
+                target: .work(id: work.id, title: work.title)
             ))
         } else if let area = input.areas.first(where: { $0.needsYou > 0 }) {
             offers.append(Offer(
@@ -184,7 +208,8 @@ struct ChatDesk: Equatable, Sendable {
                 detail: area.needsYou == 1
                     ? "One thing there waits for you"
                     : "\(countWord(area.needsYou).capitalized(with: locale)) things there wait for you",
-                ask: "What does \(area.name) need from me?"
+                ask: "What does \(area.name) need from me?",
+                target: .area(id: area.id, name: area.name)
             ))
         }
         for item in mail.dropFirst() where offers.count < offerLimit {
@@ -193,7 +218,7 @@ struct ChatDesk: Equatable, Sendable {
         if offers.count < offerLimit, input.unreadCount > 1 {
             offers.append(Offer(
                 id: "unread",
-                mark: .inbox,
+                mark: input.unreadCount > 99 ? .none : .count("\(input.unreadCount)"),
                 title: "Sort \(countWord(input.unreadCount)) unread emails",
                 detail: "Find the ones that need a decision",
                 ask: "Read my unread emails and tell me which ones need a decision."
@@ -214,10 +239,12 @@ struct ChatDesk: Equatable, Sendable {
         return Offer(
             id: "mail-\(item.id)",
             mark: .person(name: item.senderName, email: item.senderEmail),
-            title: "Write a reply to \(name)",
+            title: name.isEmpty ? "Write a reply" : "Write a reply to \(name)",
             // Why now comes first: a long subject loses its end, not the reason.
             detail: item.waitsOnReply ? "Waits since \(when). \(item.subject)" : item.subject,
-            ask: "Write a reply to \(item.senderName) about “\(item.subject)”. Show it to me before you send it."
+            ask: "Write a reply to \(item.senderName) about “\(item.subject)”. Show it to me before you send it.",
+            target: item.accountID.isEmpty ? .chat : .mail(ThreadRoute(accountID: item.accountID, threadID: item.id)),
+            subject: item.subject
         )
     }
 
@@ -231,7 +258,7 @@ struct ChatDesk: Equatable, Sendable {
             detail: minutes <= 90
                 ? "Starts in \(minutes == 1 ? "1 minute" : "\(minutes) minutes")"
                 : "Starts at \(event.start.formatted(base.hour().minute()))",
-            ask: "Prepare me for \(event.title) at \(event.start.formatted(base.hour().minute())) today."
+            ask: ItemRequest.event(event.title, at: event.start, timezone: calendar.timeZone.identifier)
         )
     }
 
@@ -262,7 +289,8 @@ struct ChatDesk: Equatable, Sendable {
         return words.indices.contains(count) ? words[count] : "\(count)"
     }
 
-    /// "Priya Patel" gives "Priya"; a bare address gives its mailbox.
+    /// "Priya Patel" gives "Priya"; a bare address gives its mailbox. A
+    /// company keeps its whole name.
     static func firstName(_ name: String) -> String {
         let cleaned = name
             .replacingOccurrences(of: "\"", with: "")
@@ -270,7 +298,7 @@ struct ChatDesk: Equatable, Sendable {
         if cleaned.contains("@"), !cleaned.contains(" ") {
             return String(cleaned.prefix { $0 != "@" })
         }
-        return cleaned.split(separator: " ").first.map(String.init) ?? cleaned
+        return ItemWords.shortName(cleaned)
     }
 
     private static func style(calendar: Calendar, locale: Locale) -> Date.FormatStyle {
@@ -300,17 +328,17 @@ extension ChatDesk.Input {
     init(store: ProductStore) {
         // A thread that waits for a reply stays a candidate after it is read.
         let candidates = store.threads.filter { thread in
-            (thread.unread || thread.category == "needs_reply")
-                && Self.isReplyCandidate(category: thread.category)
+            (thread.needsReply || (thread.unread && Self.isReplyCandidate(category: thread.category)))
                 && !Self.isNoReply(email: thread.senderEmail)
         }
         let mail = ChatDesk.mailOrder(candidates.map { thread in
             ChatDesk.Mail(
                 id: thread.id,
+                accountID: thread.accountID,
                 senderName: thread.senderDisplayName,
                 subject: thread.subject,
                 date: thread.date,
-                waitsOnReply: thread.category == "needs_reply",
+                waitsOnReply: thread.needsReply,
                 senderEmail: thread.senderEmail
             )
         }).prefix(ChatDesk.offerLimit)

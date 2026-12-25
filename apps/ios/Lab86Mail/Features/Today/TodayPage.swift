@@ -145,6 +145,7 @@ enum TodayRowAction: Hashable, Sendable {
     case answer
     case done
     case handOff
+    case askInChat
 }
 
 /// An answer to an invitation that waits for one more look: it goes to other
@@ -157,17 +158,26 @@ struct TodayInvitationAnswer: Hashable, Sendable {
     var verb: String { response == .no ? "Decline" : "Accept" }
     var word: String { response == .no ? "Declined" : "Accepted" }
 
-    /// "Friday, January 8 at 3 PM. Dana gets your answer. You cannot undo it."
+    /// "Friday, January 8 at 3 PM. Dana gets your answer. …" The server answers
+    /// a series as one event, and it does not say here if there is a series.
+    /// So the question says it each time.
     func message(timezone: String?) -> String {
         var parts: [String] = []
-        if let start = row.entry.obligation?.eventStart {
-            var day = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day()
-            if let zone = NeedsYouClock.safeTimeZone(timezone) { day.timeZone = zone }
-            parts.append("\(NeedsYouClock.date(start).formatted(day)) at \(TodayPage.clockLabel(start, timezone: timezone)).")
+        if let start = row.entry.obligation?.eventStart.map(NeedsYouClock.date) {
+            parts.append("\(ItemTimes.day(start, timezone: timezone)) at \(ItemTimes.clock(start, timezone: timezone)).")
         }
         let who = ItemWords.shortName(row.entry.obligation?.asker ?? "")
         parts.append("\(who.isEmpty ? "The organizer" : who) gets your answer. You cannot undo it.")
+        parts.append("If the event repeats, the answer is for every date.")
         return parts.joined(separator: " ")
+    }
+
+    /// The question can stand open while the list reads again. The answer goes
+    /// only to the invitation that the person read.
+    func isCurrent(_ current: ObligationView?) -> Bool {
+        guard let asked = row.entry.obligation, let current, !current.isClosed else { return false }
+        return current.id == asked.id && current.title == asked.title && current.asker == asked.asker
+            && current.eventStart == asked.eventStart && current.dueAt == asked.dueAt
     }
 }
 
@@ -187,6 +197,9 @@ struct TodayLeavingRow: Hashable, Sendable {
     let word: String
     /// An answer to an invitation has left already. It has no Undo.
     var canUndo = true
+    /// The server has not answered yet. The row says its word at once, and
+    /// Undo waits for the answer.
+    var isClosing = false
 }
 
 enum TodayScheduleAction: Hashable, Sendable {

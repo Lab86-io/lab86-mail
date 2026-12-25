@@ -87,7 +87,7 @@ struct AssistantChatScope: Equatable, Sendable {
         }
         let links = values.compactMap(\.stringValue)
         guard links.count == values.count else { throw BackendError.invalidResponse }
-        let label = links.isEmpty ? "\(inboxName) inbox" : "\(inboxName) · \(links.count) selected"
+        let label = links.isEmpty ? "\(inboxName) inbox" : "\(inboxName), \(links.count) selected"
         return Self(kind: .area, contextID: id, label: label, inboxLinkIDs: links)
     }
 
@@ -302,6 +302,10 @@ struct AssistantChatMessage: Identifiable, Equatable, Sendable {
 @Observable
 final class AssistantChatModel {
     private(set) var sessionID: String
+    /// What waits in the bar of Ask. The conversation holds it, so a look at
+    /// Home or the Inbox does not lose a half-written request.
+    var composerText = ""
+    var composerFiles: [ComposeAttachment] = []
     private(set) var scope: AssistantChatScope
     private(set) var messages: [AssistantChatMessage] = []
     private(set) var isStreaming = false
@@ -424,6 +428,12 @@ final class AssistantChatModel {
     }
 
     var hasStarted: Bool { !messages.isEmpty }
+
+    /// A chat about one mail or one area that nobody wrote in yet.
+    var isUnusedScopedChat: Bool {
+        scope != .global && !hasStarted && composerFiles.isEmpty
+            && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     func send(_ raw: String, attachments: [ComposeAttachment] = []) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1738,6 +1748,10 @@ final class AssistantChatModel {
             guard !isStreaming, !isUploading, !Task.isCancelled else { return }
             scope = savedScope
             let restored = (session["messages"]?.arrayValue ?? []).compactMap(Self.message(from:))
+            if self.sessionID != sessionID {
+                composerText = ""
+                composerFiles = []
+            }
             self.sessionID = sessionID
             messages = restored
             errorMessage = nil

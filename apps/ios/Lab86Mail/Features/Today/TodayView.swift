@@ -18,6 +18,7 @@ struct TodayView: View {
     @State private var showsInlineDate = false
     @State private var showsBriefSettings = false
     @State private var liveViewportHeight: CGFloat = 0
+    @State private var editionActionsWidth: CGFloat = 0
 
     private var store: ProductStore { environment.store }
 
@@ -582,8 +583,10 @@ struct TodayView: View {
             let groups = NeedsYouGrouping.groups(
                 items: [], extras: extras, now: NeedsYouClock.millis(now), timezone: environment.needsYou.timezone
             )
-            TodayNeedsYouSection(list: TodayPage.rows(groups: groups, cap: .max), now: now, listWidth: 0)
+            TodayNeedsYouSection(list: TodayPage.rows(groups: groups, cap: .max), now: now, listWidth: editionActionsWidth)
                 .id(environment.sessionStore.ownerID)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editionActionsWidth = $0 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
         }

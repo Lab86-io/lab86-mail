@@ -261,7 +261,7 @@ struct AppShellView: View {
                         ToolbarItem(placement: .principal) {
                             PlaceSwitch(
                                 selected: selected,
-                                needsAttention: environment.decisionsWait,
+                                needsAttention: environment.homeNeedsAttention,
                                 onSelect: openPlace
                             )
                         }
@@ -317,7 +317,7 @@ struct AppShellView: View {
         if place == .chat {
             environment.showAssistantChat()
         } else {
-            environment.navigation.selectPrimary(place)
+            environment.navigation.openPlace(place)
         }
     }
 
@@ -621,11 +621,7 @@ private struct SourceList: View {
         case .primary(let tab):
             // Mail from a label goes back to Main, as on the Mac. Without it
             // the Mail row would load a page that still shows the label.
-            let leavesLabel = tab == .mail && navigation.mailLabelID != nil
-            navigation.selectPrimary(tab)
-            if leavesLabel {
-                navigation.pendingMailCategory = MailCategoryScope.main.rawValue
-            }
+            navigation.openPlace(tab)
         case .mailLabel(let id, _):
             navigation.selectPrimary(.mail)
             navigation.pendingMailCategory = "custom:\(id)"
