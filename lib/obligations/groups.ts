@@ -28,6 +28,8 @@ export interface NeedsYouGroup<T extends NeedsYouExtraLike = NeedsYouExtraLike> 
   id: NeedsYouGroupId;
   label: string;
   entries: NeedsYouEntry<T>[];
+  /** The start of tomorrow where the user is. */
+  tomorrowAt?: number;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -235,7 +237,14 @@ export function groupNeedsYou<T extends NeedsYouExtraLike>(
   return NEEDS_YOU_GROUP_ORDER.flatMap((id) => {
     const entries = buckets.get(id);
     if (!entries?.length) return [];
-    return [{ id, label: NEEDS_YOU_GROUP_LABELS[id], entries: entries.sort(compareEntries) }];
+    return [
+      {
+        id,
+        label: NEEDS_YOU_GROUP_LABELS[id],
+        entries: entries.sort(compareEntries),
+        tomorrowAt: bounds.startOfTomorrow,
+      },
+    ];
   });
 }
 

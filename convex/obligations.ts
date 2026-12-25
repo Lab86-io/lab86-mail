@@ -1123,6 +1123,8 @@ export const saveDraft = mutation({
     internalSecret: v.optional(v.string()),
     userId: v.string(),
     id: v.string(),
+    /** The mail that the draft answers. */
+    messageId: v.optional(v.string()),
     draft: v.object({
       to: v.array(v.string()),
       cc: v.array(v.string()),
@@ -1134,6 +1136,8 @@ export const saveDraft = mutation({
     requireInternalSecret(args.internalSecret);
     const row = await ownRow(ctx, args.userId, args.id);
     if (!row) return { saved: false };
+    // A newer mail came while the draft was made, so the draft answers the wrong one.
+    if (args.messageId && row.messageId !== args.messageId) return { saved: false };
     const at = now();
     await ctx.db.patch(row._id, {
       draft: {

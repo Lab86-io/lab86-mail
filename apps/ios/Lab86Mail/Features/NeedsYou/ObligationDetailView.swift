@@ -527,7 +527,7 @@ private struct ObligationActionBar: View {
 
     private var closedRow: some View {
         HStack(spacing: 18) {
-            Text(NeedsYouLabels.closeReasonLabel(obligation.closeReason))
+            Text(NeedsYouLabels.closedLabel(obligation))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if let onUndo {

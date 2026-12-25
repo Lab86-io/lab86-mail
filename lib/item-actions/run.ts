@@ -175,7 +175,9 @@ async function ledger(
   change: ObligationAction,
 ): Promise<ItemOutcome> {
   const id = item.obligationId as string;
-  const { undoUntil } = await deps.obligation(id, change);
+  const seen =
+    change.action === 'undo' || !item.messageId ? change : { ...change, messageId: item.messageId };
+  const { undoUntil } = await deps.obligation(id, seen);
   if (!undoUntil || undoUntil <= deps.now()) return { word: action.done };
   return {
     word: action.done,

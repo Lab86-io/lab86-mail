@@ -406,6 +406,18 @@ enum ObligationAction: Hashable, Sendable {
         }
     }
 
+    /// The same body for one item of the list. A close is for the mail that the
+    /// person saw: the server refuses it when a newer one came.
+    func body(seen item: ObligationView?) -> JSONValue {
+        switch self {
+        case .done, .later, .notMine:
+            guard let messageID = item?.messageID, case .object(let fields) = body else { return body }
+            return .object(fields.merging(["messageId": .string(messageID)]) { _, new in new })
+        case .undo, .rsvp:
+            return body
+        }
+    }
+
     /// The word the Undo notice uses for the action.
     var noticeWord: String {
         switch self {

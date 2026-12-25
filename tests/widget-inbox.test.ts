@@ -24,7 +24,7 @@ import {
   type WidgetContext,
   widgetSessionDefaults,
 } from '../lib/mobile/widget/session';
-import type { ObligationView } from '../lib/obligations/contract';
+import { NEWER_MAIL_TO_CLOSE, type ObligationView } from '../lib/obligations/contract';
 
 // Invented people, companies, and mail only.
 const NOW = Date.UTC(2026, 11, 25, 9);
@@ -303,6 +303,16 @@ describe('replies without the Needs you ledger', () => {
     const inbox = await loadWidgetInbox(CONTEXT, { kind: 'needs_reply' }, 8, deps);
     expect(inbox.rows.map((row) => row.threadId)).toEqual(['kept']);
   });
+
+  test('mail of a disconnected account does not show and does not count', async () => {
+    const mail = [thread('gone', { account: 'acct-old' }), thread('kept')];
+    const deps = inboxDeps({ category: byCategory(mail, mail) });
+    for (const kind of ['main', 'needs_reply'] as const) {
+      const inbox = await loadWidgetInbox(CONTEXT, { kind }, 8, deps);
+      expect(inbox.rows.map((row) => row.threadId)).toEqual(['kept']);
+      expect(inbox.count).toBe(1);
+    }
+  });
 });
 
 describe('one-time codes never show', () => {
@@ -429,6 +439,16 @@ describe('widget actions', () => {
     await expect(runWidgetAction(CONTEXT, { action: 'done', obligationId: 'ob-1' }, fault)).rejects.toThrow(
       'did not complete',
     );
+  });
+
+  test('Done on a row with an older mail closes nothing, so the row comes back', async () => {
+    const deps = actionDeps();
+    deps.obligations.get = mock(async () => ({ obligation: item('ob-1', { messageId: 'm2' }) })) as any;
+    const done = (messageId: string) =>
+      runWidgetAction(CONTEXT, { action: 'done', obligationId: 'ob-1', messageId }, deps);
+    await expect(done('m1')).rejects.toThrow(NEWER_MAIL_TO_CLOSE);
+    expect(deps.obligations.act).not.toHaveBeenCalled();
+    expect(await done('m2')).toMatchObject({ ok: true });
   });
 
   test('Archive moves one conversation of a connected account', async () => {

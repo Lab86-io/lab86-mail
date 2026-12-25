@@ -1096,7 +1096,7 @@ function CardMetaChips({ card, hideAssignees }: { card?: BoardCard; hideAssignee
         <span
           className={cn(
             'inline-flex items-center gap-1 text-[10.5px]',
-            overdue ? 'font-medium text-[var(--color-danger)]' : 'text-[var(--color-text-faint)]',
+            overdue ? 'font-medium text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]',
           )}
         >
           <CalendarClock className="size-3" />

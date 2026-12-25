@@ -51,9 +51,17 @@ export function pickedRows<T extends NeedsYouExtraLike>(
         !joined.has(id) && (obligation.recommendation ? obligation.recommendation.place === 'home' : true),
     )
     .sort((a, b) => rankOf(a.obligation) - rankOf(b.obligation));
-  // A new time-sensitive notice is in Now also when its words say "by Friday". That date gives its place here.
+  // A new time-sensitive notice is in Now also when its words say "by Friday". That
+  // date gives its place here. A limit of today is still due today.
+  const tomorrowAt = groups[0]?.tomorrowAt ?? 0;
   const isUrgent = ({ id, pushLevel, kind, recommendation }: ObligationView) =>
-    urgentIds.has(id) && !(kind === 'change' && pushLevel === 'time_sensitive' && recommendation?.due);
+    urgentIds.has(id) &&
+    !(
+      kind === 'change' &&
+      pushLevel === 'time_sensitive' &&
+      recommendation?.due &&
+      recommendation.due.at > tomorrowAt
+    );
   const rows = picks.map((entry): PickedRow<T> => {
     // An answer to an invitation does not prepare the meeting: that item gets its own row after the answer.
     const others = (entry.obligation.recommendation?.related ?? [])

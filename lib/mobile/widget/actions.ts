@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { api, convexQuery } from '@/lib/hosted/convex';
 import { MobileConflictError, MobileNotFoundError } from '@/lib/mobile/v1/http';
 import { obligationActionDefaults } from '@/lib/obligations/action-deps';
-import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
+import { NEWER_MAIL_TO_CLOSE, UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import {
   type ObligationActionDependencies,
   ObligationApiError,
@@ -23,7 +23,8 @@ const id = z.string().trim().min(1).max(500);
  */
 const pressId = z.uuid();
 export const widgetActionSchema = z.union([
-  z.object({ action: z.literal('done'), obligationId: id }),
+  // `messageId` is the mail of the row. A widget of an older app does not send it.
+  z.object({ action: z.literal('done'), obligationId: id, messageId: id.optional() }),
   z.object({ action: z.literal('archive'), accountId: id, threadId: id, pressId }),
   z.object({ action: z.literal('undo'), obligationId: id }),
   z.object({ action: z.literal('undo'), pressId }),
@@ -77,6 +78,7 @@ async function closeItem(
   obligationId: string,
   action: 'done' | 'undo',
   deps: WidgetActionDependencies,
+  messageId?: string,
 ): Promise<WidgetActionResult> {
   const { userId } = context;
   const record = await deps.obligations.get(userId, obligationId);
@@ -91,7 +93,7 @@ async function closeItem(
     const result = await runObligationAction(
       { userId },
       obligationId,
-      { action },
+      { action, ...(messageId ? { messageId } : {}) },
       { ...deps.obligations, cancelSend: keepTheReply },
     );
     return action === 'done' && result.undoUntil
@@ -102,7 +104,8 @@ async function closeItem(
     if (error.status === 404) throw new MobileNotFoundError(error.message);
     if (error.status !== 409) throw error;
     // A second Done on a closed item changes nothing, so it is not a failure.
-    if (action === 'done') return { ok: true };
+    // A newer mail is one: the row must come back with the new question.
+    if (action === 'done' && error.message !== NEWER_MAIL_TO_CLOSE) return { ok: true };
     throw new MobileConflictError(error.message);
   }
 }
@@ -113,7 +116,7 @@ export async function runWidgetAction(
   deps: WidgetActionDependencies = widgetActionDefaults,
 ): Promise<WidgetActionResult> {
   const input = widgetActionSchema.parse(body);
-  if (input.action === 'done') return closeItem(context, input.obligationId, 'done', deps);
+  if (input.action === 'done') return closeItem(context, input.obligationId, 'done', deps, input.messageId);
   if (input.action === 'archive') {
     if (!context.accounts.some((account) => account.id === input.accountId))
       throw new MobileNotFoundError('This account is not connected.');

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { generalCapabilities } from '../components/capabilities/use-capabilities';
-import { hasVisibleContent, MessageView, OpenRequestContext } from '../components/shell/AIBar';
+import { filesOfTurn, hasVisibleContent, MessageView, OpenRequestContext } from '../components/shell/AIBar';
 import { AssistantEmptyAbove, AssistantEmptyBelow } from '../components/shell/AssistantEmpty';
 import { AssistantTail, stoppedReason } from '../components/shell/AssistantTail';
 import { frameMoves } from '../components/shell/assistant-frame';
@@ -515,4 +515,10 @@ describe('a tool without its own sentence', () => {
     expect(toolSentences('tasks_rename_board', {}).done).toBe('Renamed tasks board');
     expect(toolSentences('search', {}).running).toBe('Running search');
   });
+});
+
+test('a request from an item or an offer leaves the files of the composer where they are', () => {
+  const files = [new File(['x'], 'lease.pdf')];
+  expect(filesOfTurn(files, true)).toEqual({ sent: files, kept: [] });
+  expect(filesOfTurn(files, false)).toEqual({ sent: [], kept: files });
 });

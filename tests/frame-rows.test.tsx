@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create } from 'react-test-renderer';
-import { mailFrameRows, mailListRows } from '../components/inbox/Inbox';
+import { liveReach, mailFrameRows, mailListRows } from '../components/inbox/Inbox';
 import { ShellFrame } from '../components/loading-ui/shell-frame';
 import { MailRowsWaiting } from '../components/loading-ui/waiting';
 import { useFrameRows } from '../hooks/use-frame-rows';
@@ -275,6 +275,25 @@ describe('the rows of one mail list', () => {
     // The rank of a search result wins over the live copy of the row.
     const ranked = mailListRows([row('a')], [page('q', row('a', { searchRank: 2 }))], 'q', keyOf, true);
     expect(ranked.rows?.[0]).toMatchObject({ searchRank: 2 });
+  });
+
+  test('a row that left the live list does not come back from a page', () => {
+    const pages = [page('main', row('a'), row('older'))];
+    const left = (item: any) => item._id === 'a';
+    expect(ids(mailListRows([], pages, 'main', keyOf, false, left))).toEqual(['older']);
+    // Without a live answer, the page is all that there is.
+    expect(ids(mailListRows(undefined, pages, 'main', keyOf, false, left))).toEqual(['a', 'older']);
+  });
+
+  test('a live answer covers all dates, or the dates down to its last row when there is more', () => {
+    const live = [row('a', { lastDate: 9 }), row('b', { lastDate: 5 })];
+    expect(liveReach(undefined)).toBe(0);
+    expect(liveReach([], true)).toBe(0);
+    expect(liveReach(live)).toBe(0);
+    expect(liveReach(live, true)).toBe(5);
+    expect(liveReach(Array.from({ length: 150 }, (_, index) => row(`${index}`, { date: 200 - index })))).toBe(
+      51,
+    );
   });
 
   test('the rows of another list stay readable, but they never mix or become this list', () => {

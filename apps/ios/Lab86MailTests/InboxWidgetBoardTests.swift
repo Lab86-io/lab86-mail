@@ -618,6 +618,24 @@ struct InboxWidgetServiceTests {
         #expect(server.bodies[0].keys.sorted() == ["accountId", "action", "pressId", "threadId"])
         #expect(server.bodies[1].keys.sorted() == ["action", "pressId"])
     }
+
+    @Test
+    func doneNamesTheMailOfTheRow() async throws {
+        let server = FakeServer()
+        server.answer("POST action done", 409)
+        server.answer("POST action undo", 200)
+        let client = WidgetInboxClient(credential: credential(), send: server.send)
+        var row = letter("a")
+        row.messageId = "m-1"
+        let press = pressed(row)
+        // A newer mail came, so the server refuses and the row comes back.
+        await #expect(throws: WidgetInboxClient.Failure.refused) { _ = try await client.close(press) }
+        try await client.undo(press)
+        #expect(server.bodies == [
+            ["action": "done", "obligationId": "ob-a", "messageId": "m-1"],
+            ["action": "undo", "obligationId": "ob-a"],
+        ])
+    }
 }
 
 private func answer(_ token: String = "token-1") -> JSONValue {

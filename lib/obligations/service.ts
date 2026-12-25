@@ -13,7 +13,7 @@ import type {
   ObligationReplyResponse,
   ObligationView,
 } from './contract';
-import { NEWER_MAIL } from './contract';
+import { NEWER_MAIL, NEWER_MAIL_TO_CLOSE } from './contract';
 
 export class ObligationApiError extends Error {
   constructor(
@@ -93,7 +93,13 @@ export interface ObligationServiceDependencies {
     sendCancelled?: boolean;
   }): Promise<ActResult>;
   recordReply(input: { userId: string; id: string; pendingId?: string; fireAt?: number }): Promise<ActResult>;
-  saveDraft(input: { userId: string; id: string; draft: ObligationDraftResponse['draft'] }): Promise<unknown>;
+  saveDraft(input: {
+    userId: string;
+    id: string;
+    /** The mail that the draft answers. The ledger keeps no draft for another one. */
+    messageId?: string;
+    draft: ObligationDraftResponse['draft'];
+  }): Promise<unknown>;
   /** The scoped Jev correction of Not mine (lib/brief/steering.ts, "Not for me"). */
   correctionFor(target: ReplyTarget): JevCorrection;
   /** Cancels a reply that waits in the outbox. True when it did not go out. */
@@ -114,10 +120,13 @@ export type ObligationActionDependencies = Pick<
   'flag' | 'get' | 'act' | 'correctionFor' | 'cancelSend' | 'rsvp'
 >;
 
+/** The mail that the user saw. */
+const seenMessage = z.string().min(1).max(512).optional();
+
 const actionSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('done') }).strict(),
-  z.object({ action: z.literal('later'), until: z.number().finite() }).strict(),
-  z.object({ action: z.literal('not_mine') }).strict(),
+  z.object({ action: z.literal('done'), messageId: seenMessage }).strict(),
+  z.object({ action: z.literal('later'), until: z.number().finite(), messageId: seenMessage }).strict(),
+  z.object({ action: z.literal('not_mine'), messageId: seenMessage }).strict(),
   z.object({ action: z.literal('undo') }).strict(),
   z
     .object({
@@ -128,9 +137,7 @@ const actionSchema = z.discriminatedUnion('action', [
     .strict(),
 ]);
 
-const replySchema = z
-  .object({ body: z.string().trim().min(1).max(20_000), messageId: z.string().min(1).max(512).optional() })
-  .strict();
+const replySchema = z.object({ body: z.string().trim().min(1).max(20_000), messageId: seenMessage }).strict();
 
 const ACT_ERRORS: Record<string, [string, number]> = {
   not_found: ['Not found.', 404],
@@ -186,6 +193,10 @@ export async function runObligationAction(
   const action = parsed.data;
   const record = await load(caller, id, deps);
   const base = { userId: caller.userId, id };
+  // The user decided about the mail on the screen. A newer one has a new question.
+  const newest = record.obligation.messageId;
+  if ('messageId' in action && action.messageId && newest && action.messageId !== newest)
+    throw new ObligationApiError(NEWER_MAIL_TO_CLOSE, 409);
   let result: ActResult;
   if (action.action === 'undo') {
     // An Undo after Send reply cancels the send first. A reply that already
@@ -239,7 +250,14 @@ export async function prepareObligationDraft(
   const draft = await deps.generateDraft(caller, target);
   // The draft is kept for the current source message. A failed save only
   // costs a second draft on the next open.
-  await deps.saveDraft({ userId: caller.userId, id, draft }).catch(() => undefined);
+  await deps
+    .saveDraft({
+      userId: caller.userId,
+      id,
+      ...(target.messageId ? { messageId: target.messageId } : {}),
+      draft,
+    })
+    .catch(() => undefined);
   return { draft };
 }
 

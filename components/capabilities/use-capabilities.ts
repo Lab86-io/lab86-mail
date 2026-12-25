@@ -1,8 +1,9 @@
 'use client';
 
-import { type QueryClient, useQuery } from '@tanstack/react-query';
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
+import { onObligationChange } from '@/components/needs-you/data';
 import { showPageBesideChat } from '@/components/shell/page-beside';
 import {
   type CapabilityStart,
@@ -43,7 +44,14 @@ export function prefetchCapabilities(client: QueryClient) {
  * empty Ask screen. `loading` is true until the server answers once.
  */
 export function useCapabilities({ enabled = true, suggest = 4 } = {}) {
-  const { data, isPending } = useQuery({ ...capabilitiesQuery, enabled });
+  // An offer is about one open item. The user can finish that item on Home or
+  // beside the conversation, so the list is read again on each open and after each change.
+  const client = useQueryClient();
+  useEffect(
+    () => onObligationChange(() => void client.invalidateQueries({ queryKey: CAPABILITIES_KEY })),
+    [client],
+  );
+  const { data, isPending } = useQuery({ ...capabilitiesQuery, refetchOnMount: 'always', enabled });
   const rows = useMemo(() => data ?? generalCapabilities(), [data]);
   const suggestions = useMemo(() => suggestCapabilities(rows, suggest), [rows, suggest]);
   return { rows, suggestions, loading: enabled && isPending };

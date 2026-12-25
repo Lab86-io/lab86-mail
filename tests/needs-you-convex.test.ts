@@ -710,6 +710,11 @@ describe('user actions (act)', () => {
     };
     expect(await t.mutation(ob.saveDraft, { ...scope, id, draft })).toEqual({ saved: true });
     expect(await t.mutation(ob.saveDraft, { ...scope, id: 'nope', draft })).toEqual({ saved: false });
+    // A draft that was made for an older mail does not become the draft of the newest one.
+    const late = { ...draft, body: 'An answer to the older mail.' };
+    expect(await t.mutation(ob.saveDraft, { ...scope, id, messageId: 'm0', draft: late })).toEqual({
+      saved: false,
+    });
     const record = await t.query(ob.get, { ...scope, id });
     expect(record.draft).toEqual(draft);
     expect(record.obligation.draftReady).toBe(true);

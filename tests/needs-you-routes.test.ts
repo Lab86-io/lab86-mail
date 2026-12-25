@@ -6,7 +6,12 @@ import { createObligationActionPost } from '../app/api/obligations/[id]/route';
 import { obligationServiceDefaults } from '../app/api/obligations/shared';
 import { AuthRequiredError } from '../lib/auth/current-user';
 import { briefThreadCorrectionId } from '../lib/brief/steering';
-import { NEWER_MAIL, needsYouFlagFor, type ObligationView } from '../lib/obligations/contract';
+import {
+  NEWER_MAIL,
+  NEWER_MAIL_TO_CLOSE,
+  needsYouFlagFor,
+  type ObligationView,
+} from '../lib/obligations/contract';
 import type { ObligationRecord, ObligationServiceDependencies } from '../lib/obligations/service';
 import { RateLimitError } from '../lib/rate-limit';
 
@@ -191,6 +196,21 @@ describe('POST /api/obligations/[id]: actions', () => {
     expect(json.obligation.closeReason).toBe('user_done_no_reply');
   });
 
+  test('Done, Later, and Not mine close nothing when a newer mail came', async () => {
+    for (const action of [
+      { action: 'done' },
+      { action: 'later', until: NOW + 3_600_000 },
+      { action: 'not_mine' },
+    ]) {
+      const { deps, calls } = harness();
+      const old = await call(createObligationActionPost(deps), { ...action, messageId: 'm0' });
+      expect([old.status, old.json.error]).toEqual([409, NEWER_MAIL_TO_CLOSE]);
+      expect(calls.act).toBeUndefined();
+      expect((await call(createObligationActionPost(deps), { ...action, messageId: 'm1' })).status).toBe(200);
+      expect(calls.act).toHaveLength(1);
+    }
+  });
+
   test('later passes the wake time; a refused time is 400', async () => {
     const { deps, calls } = harness();
     await call(createObligationActionPost(deps), { action: 'later', until: NOW + 3_600_000 });
@@ -284,7 +304,7 @@ describe('POST /api/obligations/[id]/draft', () => {
     expect(status).toBe(200);
     expect(json.draft.body).toBe('Confirmed for November 3.');
     expect(calls.generateDraft[0].target).toEqual({ accountId: 'acct', threadId: 'thread', messageId: 'm1' });
-    expect(calls.saveDraft[0]).toMatchObject({ userId: 'u1', id: 'ob1' });
+    expect(calls.saveDraft[0]).toMatchObject({ userId: 'u1', id: 'ob1', messageId: 'm1' });
   });
 
   test('only an open reply has a draft', async () => {

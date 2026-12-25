@@ -377,8 +377,11 @@ export async function loadWidgetInbox(
   const snapshot = deps.flag(userId) ? await deps.needsYou(userId) : null;
   const ledger = snapshot?.enabled === true;
   const read = await scopedThreads(scope, userId, ledger, at, deps);
+  // Mail and items can stay for a moment after their account was disconnected.
+  const connected = new Set(context.accounts.map((account) => account.id));
   const visible = (row: ThreadRow) =>
-    Boolean(row.accountId && row.threadId) &&
+    connected.has(row.accountId) &&
+    Boolean(row.threadId) &&
     inInbox(row) &&
     !row.categories.includes('codes') &&
     !mayShowOneTimeCode({
@@ -397,8 +400,6 @@ export async function loadWidgetInbox(
       .map((row) => mailSourceKey(row.accountId, row.threadId)),
   );
 
-  // An item can stay for a moment after its account was disconnected.
-  const connected = new Set(context.accounts.map((account) => account.id));
   const ledgerItems = (snapshot?.items ?? []).filter(
     (item) =>
       item.source === 'mail' &&

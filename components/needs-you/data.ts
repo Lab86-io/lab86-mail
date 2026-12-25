@@ -60,6 +60,13 @@ export function useWorkObligations(workId: string): ObligationView[] | undefined
 
 type Fetch = typeof fetch;
 
+/** Done, a reply, a draft, and a handover change what Albatross can offer (use-capabilities.ts). */
+const changeListeners = new Set<() => void>();
+export function onObligationChange(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
+
 async function post<T>(url: string, body: unknown, failure: string, fetcher: Fetch): Promise<T> {
   const response = await fetcher(url, {
     method: 'POST',
@@ -68,6 +75,7 @@ async function post<T>(url: string, body: unknown, failure: string, fetcher: Fet
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error((data && typeof data.error === 'string' && data.error) || failure);
+  for (const listener of changeListeners) listener();
   return data as T;
 }
 
@@ -82,14 +90,19 @@ export function postObligationAction(
   return post(obligationPath(id), action, 'Could not save this change.', fetcher);
 }
 
-/** The same, for an item on the screen. An answer to an invitation is for the event that the user saw. */
+/**
+ * The same, for an item on the screen. An answer to an invitation is for the
+ * event that the user saw, and a close is for the mail that the user saw.
+ */
 export function postSeenObligationAction(
-  obligation: Pick<ObligationView, 'id' | 'updatedAt'>,
+  obligation: Pick<ObligationView, 'id' | 'updatedAt' | 'messageId'>,
   action: ObligationAction,
   fetcher: Fetch = fetch,
 ): Promise<ObligationActionResponse> {
-  const seen = action.action === 'rsvp' ? { version: obligation.updatedAt, ...action } : action;
-  return postObligationAction(obligation.id, seen, fetcher);
+  const { id, updatedAt, messageId } = obligation;
+  if (action.action === 'rsvp') return postObligationAction(id, { version: updatedAt, ...action }, fetcher);
+  const seen = action.action === 'undo' || !messageId ? action : { messageId, ...action };
+  return postObligationAction(id, seen, fetcher);
 }
 
 /** The prepared reply of a mail `reply` obligation. */

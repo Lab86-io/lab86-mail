@@ -34,6 +34,18 @@ function words(text: string, max: number) {
 const titleOf = (value: { title: string }) => `“${words(value.title, 60)}”`;
 const personOf = (item: CapabilityItem) => words(item.asker, 32);
 
+/** "Dr. Reed", "J. R. Ode", and "Reed Studio Inc." have a full stop inside a name. */
+const NAME_STOP = /\b(?:Dr|Mrs?|Ms|Prof|St|Jr|Sr|Inc|Ltd|Co|\p{L})\./gu;
+/**
+ * The person in the request that goes to the assistant. A sender chooses the
+ * name of a mail, so the name sits inside quotation marks as a title does. A
+ * name that holds a sentence stays out: the title and the source are enough.
+ */
+const askerOf = (item: CapabilityItem) => {
+  const name = personOf(item);
+  return /[.:;!?…\n]/.test(name.replace(NAME_STOP, '')) ? 'the sender' : `“${name}”`;
+};
+
 function urgencyOf(item: CapabilityItem, now: number) {
   if (item.dueAt !== undefined && item.dueAt <= now + 3 * HOUR) return 40;
   if (item.due === 'today') return 32;
@@ -158,7 +170,7 @@ export const CAPABILITIES: readonly Capability[] = [
       (item) => isMail(item) && item.kind !== 'waiting' && item.kind !== 'rsvp',
       (item) => `What does ${personOf(item)} need from me?`,
       (item) =>
-        `Read the conversation with ${personOf(item)} about ${titleOf(item)}. What do they need from me, and by when?`,
+        `Read the conversation with ${askerOf(item)} about ${titleOf(item)}. What do they need from me, and by when?`,
     ),
   },
 
@@ -177,7 +189,7 @@ export const CAPABILITIES: readonly Capability[] = [
     example: fromItem(
       (item) => isMail(item) && item.kind !== 'waiting',
       (item) => `Find what ${personOf(item)} sent me before`,
-      (item) => `Find the earlier emails and attachments from ${personOf(item)}, in all of my accounts.`,
+      (item) => `Find the earlier emails and attachments from ${askerOf(item)}, in all of my accounts.`,
     ),
   },
   {
@@ -216,7 +228,7 @@ export const CAPABILITIES: readonly Capability[] = [
     example: fromItem(
       (item) => item.source === 'slack',
       (item) => `What did ${personOf(item)} say in Slack?`,
-      (item) => `Read the Slack thread with ${personOf(item)} about ${titleOf(item)}. What is still open?`,
+      (item) => `Read the Slack thread with ${askerOf(item)} about ${titleOf(item)}. What is still open?`,
     ),
   },
   {
@@ -277,7 +289,7 @@ export const CAPABILITIES: readonly Capability[] = [
       (item) => item.kind === 'reply' && isMail(item) && !item.draftReady,
       (item) => `Draft my reply to ${personOf(item)}`,
       (item) =>
-        `Draft my reply to ${personOf(item)} about ${titleOf(item)}. Show me the draft and do not send it.`,
+        `Draft my reply to ${askerOf(item)} about ${titleOf(item)}. Show me the draft and do not send it.`,
     ),
   },
   {
@@ -313,7 +325,7 @@ export const CAPABILITIES: readonly Capability[] = [
       (item) => isMail(item) && isTask(item) && FORM.test(item.title),
       (item) => `Fill in the form from ${personOf(item)}`,
       (item) =>
-        `Find the form from ${personOf(item)} about ${titleOf(item)}. Fill in what you know and list what is missing.`,
+        `Find the form from ${askerOf(item)} about ${titleOf(item)}. Fill in what you know and list what is missing.`,
     ),
   },
   {
@@ -371,7 +383,7 @@ export const CAPABILITIES: readonly Capability[] = [
       (item) => item.kind === 'reply' && MEETING.test(item.title),
       (item) => `Find a time to meet ${personOf(item)}`,
       (item) =>
-        `Find three times that work for ${personOf(item)} about ${titleOf(item)}, and draft the answer.`,
+        `Find three times that work for ${askerOf(item)} about ${titleOf(item)}, and draft the answer.`,
     ),
   },
   {
@@ -387,7 +399,7 @@ export const CAPABILITIES: readonly Capability[] = [
     example: fromItem(
       (item) => isTask(item) && !item.workId && item.due !== 'today',
       (item) => `Plan the steps for ${titleOf(item)}`,
-      (item) => `Keep ${titleOf(item)} from ${personOf(item)} as work, and plan the steps to finish it.`,
+      (item) => `Keep ${titleOf(item)} from ${askerOf(item)} as work, and plan the steps to finish it.`,
     ),
   },
 
@@ -410,7 +422,7 @@ export const CAPABILITIES: readonly Capability[] = [
       (item) => isTask(item) && !item.workId,
       (item) => `Work on ${titleOf(item)} for me`,
       (item) =>
-        `Work on ${titleOf(item)} from ${personOf(item)} in the background. Show me the instruction before you start.`,
+        `Work on ${titleOf(item)} from ${askerOf(item)} in the background. Show me the instruction before you start.`,
     ),
   },
   {
@@ -430,7 +442,7 @@ export const CAPABILITIES: readonly Capability[] = [
       (item) => item.kind === 'waiting' && isMail(item),
       (item) => `Tell me when ${personOf(item)} answers`,
       (item) =>
-        `Watch for the reply from ${personOf(item)} about ${titleOf(item)} and tell me when it arrives.`,
+        `Watch for the reply from ${askerOf(item)} about ${titleOf(item)} and tell me when it arrives.`,
     ),
   },
   {

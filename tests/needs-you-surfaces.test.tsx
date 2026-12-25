@@ -1012,6 +1012,30 @@ describe('the Today list acts in place', () => {
     expect(menuAction(renderer, 'ob_review', 'done')).toBeDefined();
   });
 
+  test('Undo of a sent reply reaches the server, also after a Done that failed', async () => {
+    const asked: string[] = [];
+    const { props } = todayProps({
+      items: few,
+      extras: [],
+      post: async (obligation, action) => {
+        asked.push(action.action);
+        if (action.action === 'done') throw new Error('down');
+        return { obligation: { ...obligation, state: 'open', updatedAt: NOW + 120_000 } };
+      },
+      sendReply: async (obligation) => ({
+        obligation: { ...obligation, state: 'done', closeReason: 'sent_reply', updatedAt: NOW + 60_000 },
+        undoUntil: Date.now() + UNDO_WINDOW_MS,
+      }),
+    });
+    const renderer = await mount(props);
+    await press(menuAction(renderer, 'ob_sow', 'done'));
+    await press(() => button(renderer, 'ob_sow', 'Reply').props.onClick({ stopPropagation() {} }));
+    const send = renderer.root.find((node) => node.type === 'button' && node.props.children === 'Send reply');
+    await press(() => send.props.onClick());
+    await press(() => undoOf(renderer, 'ob_sow')[0].props.onClick({ stopPropagation() {} }));
+    expect(asked).toEqual(['done', 'undo']);
+  });
+
   test('Remind me puts the row off through the row menu and says so with Undo', async () => {
     const { props, actions } = todayProps({ items: few, extras: [] });
     const renderer = await mount(props);

@@ -137,10 +137,20 @@ interface InboxPage {
   nextPageTokens: Record<string, string>;
 }
 
+const LIVE_ROW_LIMIT = INBOX_PAGE_SIZE * 3;
+const dateOf = (row: ThreadRow) => Number(row.lastDate ?? row.date) || 0;
+
+/** The oldest date that a live answer covers: all dates, when it has no more rows to give. */
+export function liveReach(live: ThreadRow[] | undefined, more = false): number {
+  if (!live?.length) return 0;
+  return more || live.length >= LIVE_ROW_LIMIT ? Math.min(...live.map(dateOf)) : 0;
+}
+
 /**
  * The live rows, then the rows of the HTTP pages that the live answer does not
- * have. While another list loads, the pages of the list before it stand in. Those
- * pages never mix with a live answer, and they are not this list's `own` rows.
+ * have. A row that `left` the live list was archived or moved, so a page cannot
+ * bring it back. While another list loads, the pages of the list before it stand
+ * in. Those pages never mix with a live answer, and they are not this list's `own` rows.
  */
 export function mailListRows(
   live: ThreadRow[] | undefined,
@@ -148,13 +158,14 @@ export function mailListRows(
   list: string,
   rowKey: (row: ThreadRow) => string,
   ranked: boolean,
+  left: (row: ThreadRow) => boolean = () => false,
 ): { rows: ThreadRow[] | undefined; own: boolean } {
   if (!live && !pages) return { rows: undefined, own: false };
   const ownPages = (pages ?? []).filter((page) => page.list === list);
   const byKey = new Map((live ?? []).map((row) => [rowKey(row), row]));
   for (const row of (live ? ownPages : (pages ?? [])).flatMap((page) => page.items)) {
     const key = rowKey(row);
-    if (!byKey.has(key) || (ranked && row.searchRank !== undefined)) byKey.set(key, row);
+    if (byKey.has(key) ? ranked && row.searchRank !== undefined : !(live && left(row))) byKey.set(key, row);
   }
   return { rows: [...byKey.values()], own: Boolean(live) || ownPages.length === pages?.length };
 }
@@ -370,7 +381,7 @@ export function Inbox() {
                 : [account],
           category: smartCategory || undefined,
           query: smartCategory || scopedQuery.query === DEFAULT_QUERY ? undefined : scopedQuery.query,
-          limit: INBOX_PAGE_SIZE * 3,
+          limit: LIVE_ROW_LIMIT,
         }
       : 'skip';
   const liveInbox = useConvexQuery({
@@ -522,13 +533,27 @@ export function Inbox() {
     liveInbox.status === 'success' && (smartCategory || query === DEFAULT_QUERY)
       ? (liveInbox.data?.items as ThreadRow[] | undefined)
       : undefined;
+  const liveHasMore = liveInbox.status === 'success' && Boolean(liveInbox.data?.nextPageToken);
   // Each item knows its own account (set by the fan-out above), so row ids remain
   // stable in ALL_ACCOUNTS view and bulk operations can dispatch per mailbox.
   const rowKey = useCallback((item: ThreadRow) => `${item.account || account}:${item._id}`, [account]);
-  const { rows: loadedRows, own } = useMemo(
-    () => mailListRows(liveItems, data?.pages, pageList, rowKey, !smartCategory),
-    [data, liveItems, pageList, rowKey, smartCategory],
-  );
+  // The live list shows its newest rows only. A row that was there and is not
+  // there now has left the list, when the live list still reaches its date.
+  const seenLive = useRef({ list: pageList, keys: new Set<string>() });
+  const { rows: loadedRows, own } = useMemo(() => {
+    if (seenLive.current.list !== pageList) seenLive.current = { list: pageList, keys: new Set() };
+    const { keys } = seenLive.current;
+    for (const row of liveItems ?? []) keys.add(rowKey(row));
+    const reaches = liveReach(liveItems, liveHasMore);
+    return mailListRows(
+      liveItems,
+      data?.pages,
+      pageList,
+      rowKey,
+      !smartCategory,
+      (row) => keys.has(rowKey(row)) && dateOf(row) >= reaches,
+    );
+  }, [data, liveItems, liveHasMore, pageList, rowKey, smartCategory]);
   // The same list as last time stays readable while the new one loads. A
   // search has no such copy: its old rows would answer another question. The
   // Codes list stays in memory only, because each row is there for its code.

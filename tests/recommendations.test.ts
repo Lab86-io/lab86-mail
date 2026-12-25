@@ -1288,6 +1288,19 @@ describe('the rows of Home', () => {
     expect(rows.map((row) => row.urgent)).toEqual([true, false, false]);
   });
 
+  test('an urgent notice with a limit of today stays above a decision without a date', () => {
+    const [notice] = withPicks([
+      item(
+        { id: 'booking', kind: 'change', pushLevel: 'time_sensitive', dueAt: at('2026-11-10T17:00') },
+        { dueText: 'by 5 PM today', dueWholeDay: false, problem: 'booking' },
+      ),
+    ]);
+    const { rows } = todayRows(groupNeedsYou([notice], [], NOW, TZ));
+    expect(rows[0].urgent).toBe(true);
+    const decision = { kind: 'decision' as const };
+    expect(homeQueue(rows, [decision])).toEqual([rows[0], decision]);
+  });
+
   test('a date in the next days leads a question without one, also when an order waits for the answer', () => {
     const waits = item({ id: 'waits' }, { reason: 'We cannot order until you pick one.' }, NOW - 6 * DAY);
     const friday = item({ id: 'friday', dueAt: at('2026-11-13T23:59') }, { dueText: 'by Friday' });

@@ -163,6 +163,8 @@ struct NeedsYouStoreTests {
         let file = try #require(try FileManager.default.contentsOfDirectory(at: cache.directory, includingPropertiesForKeys: nil).first)
         let text = try String(contentsOf: file, encoding: .utf8)
         for plain in ["The plan for 2027", "Review #48291", "It costs $1200", "Lunch at 10am"] { #expect(!NeedsYouCache.mayHoldSecret(plain)) }
+        #expect(NeedsYouCache.mayHoldSecret("482&nbsp;910") && NeedsYouCache.mayHoldSecret("482\u{00A0}910"))
+        #expect(NeedsYouCache.mayHoldSecret("482&#160;910") && NeedsYouCache.mayHoldSecret("4829\u{200B}10"))
         for secret in ["482913", "771204", "650318", "X7K9QP", "x7k9qp", "wxkqpl", "pwd", "password", "Thursday"] { #expect(!text.contains(secret)) }
     }
 
@@ -323,6 +325,22 @@ struct NeedsYouStoreTests {
         #expect(store.undo == nil)
         let undone = server.recorded.filter { $0.body == .object(["action": .string("undo")]) }.map(\.path)
         #expect(undone == ["ob_1", "ob_2", "ob_3"].map { NeedsYouStore.actionPath(id: $0) })
+    }
+
+    @Test("Each close names the mail of its own row")
+    func theCloseNamesItsMail() async throws {
+        let server = StubBackendServer()
+        defer { server.tearDown() }
+        let ids = ["ob_1", "ob_2"]
+        server.routes[NeedsYouStore.path] = Self.snapshot(ids.map { Self.row($0, ["messageId": .string("m_\($0)")]) })
+        for id in ids {
+            server.routes[NeedsYouStore.actionPath(id: id)] = .object(["obligation": Self.row(id, ["state": .string("done")])])
+        }
+        let store = NeedsYouStore(defaults: try makeDefaults())
+        await store.load(server.backend)
+        #expect(await store.act(.done, on: "ob_1", others: ["ob_2"], transport: server.backend))
+        let named = server.recorded.filter { $0.method == "POST" }.map { $0.body?["messageId"]?.stringValue }
+        #expect(named == ["m_ob_1", "m_ob_2"])
     }
 
     @Test("A notice that fails stays open and says why, and Undo leaves it out")

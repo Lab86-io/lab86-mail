@@ -78,9 +78,17 @@ struct NeedsYouCache: Sendable {
     /// hit costs one late row.
     static func mayHoldSecret(_ texts: String?...) -> Bool {
         guard secrets.count == secretPatterns.count else { return true }
-        return texts.compactMap { $0 }.contains { text in
+        return texts.compactMap { $0 }.flatMap { [$0, shown($0)] }.contains { text in
             secrets.contains { $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
         }
+    }
+
+    /// The words as the screen shows them: "482&nbsp;910" reads "482 910"
+    /// there. A character that takes no room is left out.
+    private static func shown(_ text: String) -> String {
+        EmailTextNormalizer.decodeHTMLEntities(text)
+            .replacingOccurrences(of: #"[\u00ad\u200b-\u200f\u2060\ufeff]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[\s\u00a0\u2007\u202f]+"#, with: " ", options: .regularExpression)
     }
 
     static func mayStore(_ row: ObligationView) -> Bool {

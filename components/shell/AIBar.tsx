@@ -1166,9 +1166,11 @@ export function AssistantChat({
     }
   }, [toolSignature, preview, qc]);
 
-  const send = async (text: string) => {
+  // `files` is false for a request that did not come from the composer. The files
+  // in the composer then stay there: the user did not send them yet.
+  const send = async (text: string, { files: takesFiles = true }: { files?: boolean } = {}) => {
     const trimmed = text.trim();
-    const filesForTurn = pendingFiles;
+    const { sent: filesForTurn, kept } = filesOfTurn(pendingFiles, takesFiles);
     if ((!trimmed && !filesForTurn.length) || busy || sendingFilesRef.current) return false;
     const validationError = validateChatFiles(filesForTurn);
     if (validationError) {
@@ -1241,8 +1243,8 @@ export function AssistantChat({
       mediaType: file.contentType || 'application/octet-stream',
       url: chatUploadPath(file.uploadId),
     }));
-    pendingFilesRef.current = [];
-    setPendingFiles([]);
+    pendingFilesRef.current = kept;
+    setPendingFiles(kept);
     void sendMessage(
       {
         text: trimmed || 'Use the attached file(s).',
@@ -1292,7 +1294,7 @@ export function AssistantChat({
       if (!sent) markNote(message.id, true);
       return;
     }
-    void send(text);
+    void send(text, { files: false });
   };
   useEffect(() => {
     if (preview || !assistantPrompt || busy) return;
@@ -1304,7 +1306,7 @@ export function AssistantChat({
       sessionIdRef.current = newChatId();
       if (chatScopeKind === 'global') setLastChatId(sessionIdRef.current);
     }
-    void sendRef.current(prompt);
+    void sendRef.current(prompt, { files: false });
   }, [preview, thread, assistantPrompt, busy, chatScopeKind, setLastChatId]);
 
   useEffect(() => {
@@ -1830,7 +1832,7 @@ export function AssistantChat({
           disabled={busy}
           onStart={(suggestion) => {
             focusComposer();
-            if (suggestion.prompt) void send(suggestion.prompt);
+            if (suggestion.prompt) void send(suggestion.prompt, { files: false });
             else if (suggestion.href) startCapability({ kind: 'open', href: suggestion.href });
           }}
           more={<WhatAlbatrossCanDo className="assistant-start" />}
@@ -1883,6 +1885,11 @@ function HeaderAction({
 }
 
 /** While a reply runs, its thoughts and its running step are the companion's line, not content. */
+/** Which files go with a request. Only the composer sends its files; they stay there for all other requests. */
+export function filesOfTurn(pending: File[], fromComposer: boolean): { sent: File[]; kept: File[] } {
+  return fromComposer ? { sent: pending, kept: [] } : { sent: [], kept: pending };
+}
+
 export function hasVisibleContent(message: any, streaming = false): boolean {
   if (!message) return false;
   if (message.role === 'user') return true;

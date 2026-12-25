@@ -19,6 +19,7 @@ import type {
   ObligationReplyResponse,
   ObligationView,
 } from '@/lib/obligations/contract';
+import { NEWER_MAIL } from '@/lib/obligations/contract';
 import {
   groupNeedsYou,
   isClosedObligation,
@@ -303,6 +304,8 @@ export function NeedsYouView({
         return null;
       } catch (caught) {
         const text = caught instanceof Error && caught.message ? caught.message : failure;
+        // A newer mail came. The next send must be a new decision, so there is no Retry.
+        if (text === NEWER_MAIL) retryRef.current = null;
         setError({ id, text });
         return text;
       } finally {
@@ -401,14 +404,18 @@ export function NeedsYouView({
       ),
     [perform, onStartAlbatross, applyOverride, notify, onOpenWork],
   );
+  // Retry sends the words that are on the screen then, not the words of the first try.
+  const shownDrafts = useRef(drafts);
+  shownDrafts.current = drafts;
   const sendReply = useCallback(
     (obligation: ObligationView) => {
-      const draft = drafts.get(obligation.id);
-      const body = draft?.body.trim();
-      if (!body) return;
+      const words = () => shownDrafts.current.get(obligation.id)?.body.trim();
+      if (!words()) return;
       return perform(
         obligation.id,
         async () => {
+          const body = words();
+          if (!body) throw new Error('Write the reply first.');
           const response = await readMail.send(obligation, (item) => onSendReply(item, body));
           applyOverride(response.obligation);
           selectAfter(obligation.id);
@@ -428,7 +435,7 @@ export function NeedsYouView({
         'Could not send the reply. The draft is still here.',
       );
     },
-    [drafts, perform, onSendReply, readMail, applyOverride, selectAfter, notify, onObligationAction],
+    [perform, onSendReply, readMail, applyOverride, selectAfter, notify, onObligationAction],
   );
   const copy = useCallback(
     (obligation: ObligationView) => {

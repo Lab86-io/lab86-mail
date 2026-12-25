@@ -158,7 +158,7 @@ const UNSUBSCRIBE_METHODS: Record<string, string> = {
   link: 'The sender’s web page',
 };
 
-function joinPeople(people: string[], max = 4): string {
+function joinPeople(people: string[], max = people.length): string {
   if (people.length <= max) return people.join(', ');
   return `${people.slice(0, max).join(', ')}, and ${people.length - max} more`;
 }
@@ -216,6 +216,66 @@ function messageOf(args: Rec): { message?: string } {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   return words ? { message: words } : {};
+}
+
+const REPEAT_UNITS: Record<string, string> = {
+  DAILY: 'day',
+  WEEKLY: 'week',
+  MONTHLY: 'month',
+  YEARLY: 'year',
+};
+const REPEAT_DAYS: Record<string, string> = {
+  MO: 'Monday',
+  TU: 'Tuesday',
+  WE: 'Wednesday',
+  TH: 'Thursday',
+  FR: 'Friday',
+  SA: 'Saturday',
+  SU: 'Sunday',
+};
+const REPEAT_PARTS = new Set(['FREQ', 'INTERVAL', 'BYDAY', 'COUNT', 'UNTIL', 'WKST']);
+
+/** One repeat rule in words, or the rule as it is when the words cannot say all of it. */
+function repeatRule(rule: string): string {
+  const parts = new Map(
+    rule
+      .replace(/^RRULE:/i, '')
+      .split(';')
+      .map((part) => part.toUpperCase().split('=', 2) as [string, string]),
+  );
+  const unit = REPEAT_UNITS[parts.get('FREQ') ?? ''];
+  const days = parts.get('BYDAY')?.split(',') ?? [];
+  const until = /^(\d{4})(\d\d)(\d\d)/.exec(parts.get('UNTIL') ?? '');
+  if (
+    !unit ||
+    [...parts.keys()].some((part) => !REPEAT_PARTS.has(part)) ||
+    days.some((day) => !REPEAT_DAYS[day]) ||
+    (parts.has('UNTIL') && !until)
+  )
+    return rule;
+  const every = Number(parts.get('INTERVAL') ?? 1);
+  const count = Number(parts.get('COUNT') ?? 0);
+  return [
+    every > 1 ? `Every ${every} ${unit}s` : `Every ${unit}`,
+    days.length ? ` on ${days.map((day) => REPEAT_DAYS[day]).join(', ')}` : '',
+    count ? `, ${count} times` : '',
+    until ? `, until ${until[1]}-${until[2]}-${until[3]}` : '',
+  ].join('');
+}
+
+/** What an invitation says besides its time and its people. The card shows all that goes out. */
+function eventDetails(args: Rec) {
+  const rules = Array.isArray(args.recurrence) ? args.recurrence.map(text).filter(Boolean) : [];
+  return [
+    ...row('Repeats', args.clearRecurrence === true ? 'Never' : rules.map(repeatRule).join(', ')),
+    ...row('Where', args.location === '' ? 'No place' : text(args.location)),
+    ...row('Video call', args.conferencing === 'google_meet' ? 'Google Meet' : ''),
+  ];
+}
+
+/** The note of an event, which each invitee reads. */
+function eventNote(args: Rec): { message?: string } {
+  return text(args.description) ? { message: text(args.description) } : {};
 }
 
 /** The name of each file that goes with the message. A file with no name counts as one file. */
@@ -293,9 +353,11 @@ export function approvalSummary(
           ...row('Event', eventName(args)),
           ...row('Starts', whenText(args.startIso, timeZone)),
           ...row('Ends', whenText(args.endIso, timeZone)),
+          ...eventDetails(args),
           ...row('Invitees', joinPeople(attendees, options.maxPeople)),
           ...row('Calendar', text(args.account)),
         ],
+        ...eventNote(args),
         confirmLabel: 'Send invitations',
         denyLabel: 'Cancel',
         intent: 'default',
@@ -318,8 +380,10 @@ export function approvalSummary(
           ...row('New title', renamed),
           ...row('Starts', whenText(args.startIso, timeZone)),
           ...row('Ends', whenText(args.endIso, timeZone)),
+          ...eventDetails(args),
           ...row('Invitees', joinPeople(attendees, options.maxPeople)),
         ],
+        ...eventNote(args),
         confirmLabel: notify ? 'Update and notify' : 'Update event',
         denyLabel: 'Cancel',
         intent: 'default',
@@ -469,7 +533,12 @@ export function approvalRecipientLine(
     case 'calendar_create_event': {
       const to = value('Invitees');
       const starts = options.timeZone ? value('Starts') : '';
-      return sentences(to ? `To ${to}.` : '', starts ? `Starts ${starts}.` : '');
+      const repeats = value('Repeats');
+      return sentences(
+        to ? `To ${to}.` : '',
+        starts ? `Starts ${starts}.` : '',
+        repeats ? `Repeats: ${repeats}.` : '',
+      );
     }
     case 'calendar_rsvp_event': {
       const eventTitle = text(options.event?.title);

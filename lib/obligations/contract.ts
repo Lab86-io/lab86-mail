@@ -64,6 +64,8 @@ export type ObligationCloseReason =
 
 /** Why a reply did not go out: the conversation has a mail that the user did not read. */
 export const NEWER_MAIL = 'A newer mail came in this conversation. Read it, and then send your reply.';
+/** Why Done, Remind me, or Not mine did not close an item: the same reason. */
+export const NEWER_MAIL_TO_CLOSE = 'A newer mail came in this conversation. Read it, and then choose again.';
 
 export const OBLIGATION_KINDS = ['reply', 'action', 'waiting', 'change', 'code', 'rsvp', 'prepare'] as const;
 export const OBLIGATION_STATES = ['open', 'snoozed', 'done', 'resolved', 'dismissed', 'expired'] as const;
@@ -267,11 +269,14 @@ export interface ObligationView {
   closeReason?: ObligationCloseReason;
 }
 
-/** The user's actions on one obligation. `undo` reverses the last close inside UNDO_WINDOW_MS. */
+/**
+ * The user's actions on one obligation. `undo` reverses the last close inside UNDO_WINDOW_MS.
+ * `messageId` is the mail that the user saw. The server closes nothing when a newer one came.
+ */
 export type ObligationAction =
-  | { action: 'done' }
-  | { action: 'later'; until: number }
-  | { action: 'not_mine' }
+  | { action: 'done'; messageId?: string }
+  | { action: 'later'; until: number; messageId?: string }
+  | { action: 'not_mine'; messageId?: string }
   | { action: 'undo' }
   /** Calendar `rsvp` items only. Closes the item as `event_passed` after the answer is sent. */
   /** `version`: the `updatedAt` that the user saw. The server refuses the answer when the event changed since. */

@@ -241,9 +241,9 @@ final class NeedsYouStore {
         var action = action
         // An answer is for the event as the list shows it now.
         if case .rsvp(let response, nil) = action { action = .rsvp(response, version: item(id: id)?.updatedAt) }
-        guard let result = await post(id: id, body: action.body, transport: transport),
+        guard let result = await post(id: id, body: action.body(seen: item(id: id)), transport: transport),
               let outcome = ObligationActionResult(json: result) else { return false }
-        let followers = await postToOthers(others, body: action.body, transport: transport)
+        let followers = await postToOthers(others, action: action, transport: transport)
         guard session == ownerRevision else { return false }
         replace(outcome.obligation)
         for follower in followers { replace(follower) }
@@ -271,7 +271,7 @@ final class NeedsYouStore {
         }
         guard let result = await post(id: undo.obligationID, body: ObligationAction.undo.body, transport: transport),
               let outcome = ObligationActionResult(json: result) else { return false }
-        let followers = await postToOthers(undo.otherIDs, body: ObligationAction.undo.body, transport: transport)
+        let followers = await postToOthers(undo.otherIDs, action: .undo, transport: transport)
         guard session == ownerRevision else { return false }
         replace(outcome.obligation)
         for follower in followers { replace(follower) }
@@ -283,7 +283,7 @@ final class NeedsYouStore {
     /// come back, and the last failure stays on `actionError`.
     private func postToOthers(
         _ ids: [String],
-        body: JSONValue,
+        action: ObligationAction,
         transport: any BackendExchanging
     ) async -> [ObligationView] {
         let session = ownerRevision
@@ -291,7 +291,7 @@ final class NeedsYouStore {
         var failure: String?
         for id in ids {
             guard session == ownerRevision else { return [] }
-            if let result = await post(id: id, body: body, transport: transport),
+            if let result = await post(id: id, body: action.body(seen: item(id: id)), transport: transport),
                let outcome = ObligationActionResult(json: result) {
                 rows.append(outcome.obligation)
             } else if let actionError {

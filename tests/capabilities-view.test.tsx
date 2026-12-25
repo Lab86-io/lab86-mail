@@ -22,6 +22,7 @@ mock.module('next/navigation', () => ({
 }));
 
 const { CapabilityList, CapabilityListView } = await import('../components/capabilities/CapabilityList');
+const { postObligationAction } = await import('../components/needs-you/data');
 const { WhatAlbatrossCanDo } = await import('../components/capabilities/WhatAlbatrossCanDo');
 const { fetchCapabilities, generalCapabilities, startCapability } = await import(
   '../components/capabilities/use-capabilities'
@@ -185,6 +186,33 @@ describe('the list', () => {
       new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } }),
     );
     expect(textOf(failed.root)).toContain('Draft a reply that sounds like you');
+  });
+
+  test('an offer goes away when its item is finished, here or before the next open', async () => {
+    const real = [ranked(['mailbox']), ranked([])];
+    let finished = false;
+    globalThis.fetch = mock(async (url: unknown) => {
+      if (String(url).startsWith('/api/obligations/')) return Response.json({ obligation: {} });
+      return Response.json({ capabilities: real[finished ? 1 : 0] });
+    }) as unknown as typeof fetch;
+    const client = new QueryClient();
+    const reads = () => client.getQueryState(['capabilities'])?.dataUpdateCount;
+    const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    const first = await mount(<CapabilityList />, client);
+    await settle();
+    expect(reads()).toBe(1);
+    expect(textOf(first.root)).toContain('Maya Reed');
+    // The user finishes the item on Home, beside the list.
+    finished = true;
+    await act(async () => void (await postObligationAction('a', { action: 'done' })));
+    await settle();
+    expect(reads()).toBe(2);
+    expect(textOf(first.root)).not.toContain('Draft my reply to Maya Reed');
+    // The list reads again on each open, because another device can finish an item too.
+    await act(async () => first.unmount());
+    await mount(<CapabilityList />, client);
+    await settle();
+    expect(reads()).toBe(3);
   });
 
   test('the Ask mount is one text button that reads the list early', async () => {

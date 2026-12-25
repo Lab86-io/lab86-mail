@@ -956,13 +956,16 @@ export const NeedsYouSnapshotSchema = z.object({
 
 // The body of POST /api/mobile/v1/needs-you/{id}. `later` needs `until`;
 // `rsvp` (calendar invitations) needs `response`. Its `version` is the
-// `updatedAt` that the user saw: a changed event answers 409.
+// `updatedAt` that the user saw: a changed event answers 409. `messageId` is
+// the mail that the user saw, for `done`, `later`, and `not_mine`: when a newer
+// one came, the server answers 409 and closes nothing.
 export const ObligationActionRequestSchema = z
   .object({
     action: z.enum(['done', 'later', 'not_mine', 'undo', 'rsvp']),
     until: epochMs.optional(),
     response: z.enum(['yes', 'no', 'maybe']).optional(),
     version: epochMs.optional(),
+    messageId: z.string().min(1).max(512).optional(),
   })
   .strict();
 

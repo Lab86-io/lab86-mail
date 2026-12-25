@@ -8,6 +8,7 @@ import {
   albatrossNote,
   canSendReply,
   canStartAlbatross,
+  closedLabel,
   closeReasonLabel,
   dueDayLabel,
   dueLabel,
@@ -76,6 +77,14 @@ describe('close reasons and kinds', () => {
     expect(closeReasonLabel('event_passed')).toBe('Event started');
     expect(closeReasonLabel('aged_out')).toBe('Closed by itself');
     expect(closeReasonLabel(undefined)).toBe('Closed');
+  });
+
+  test('an answered invitation says so, and one that nobody answered says that the event started', () => {
+    const closed = { kind: 'rsvp', closeReason: 'event_passed' } as const;
+    expect(closedLabel({ ...closed, state: 'done' })).toBe('Answered');
+    expect(closedLabel({ ...closed, state: 'expired' })).toBe('Event started');
+    expect(closedLabel({ kind: 'reply', state: 'done', closeReason: 'user_done' })).toBe('Done');
+    expect(closedLabel(null)).toBe('Closed');
   });
 
   test('each kind has its word, and a change says when it is time-sensitive', () => {

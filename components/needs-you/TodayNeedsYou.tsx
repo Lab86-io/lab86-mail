@@ -30,7 +30,7 @@ import type {
 } from '@/lib/obligations/contract';
 import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
 import { groupNeedsYou, isClosedObligation } from '@/lib/obligations/groups';
-import { canSendReply, closeReasonLabel } from '@/lib/obligations/labels';
+import { canSendReply, closedLabel } from '@/lib/obligations/labels';
 import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
 import { homeQueue, type TodayRow, todayRowLine, todayRows } from '@/lib/obligations/today-page';
 import type { FrameRow } from '@/lib/shell/frame-rows';
@@ -493,9 +493,9 @@ export function TodayNeedsYou({
             const open = obligation && !closed && !leavingEntry ? obligation : null;
             const undoWord =
               leavingEntry && obligation
-                ? (leavingEntry.word ?? closeReasonLabel(obligation.closeReason))
+                ? (leavingEntry.word ?? closedLabel(obligation))
                 : closed
-                  ? closeReasonLabel(obligation?.closeReason)
+                  ? closedLabel(obligation)
                   : undefined;
             const canUndo = Boolean(
               leavingEntry?.undoable && obligation && leavingEntry.until > now - 100 && undoWord,

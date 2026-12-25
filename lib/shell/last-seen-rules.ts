@@ -3,6 +3,7 @@
 // passcode never go to the disk; the live answer brings them back in a moment.
 
 import type { NeedsYouSnapshot, ObligationView, Recommendation } from '../obligations/contract';
+import { decodeMailText } from '../shared/format';
 
 const SECRET_WORDS =
   /\b(codes?|otp|one[-\s]?time|passcodes?|passwords?|pass\s?phrase|pin|verif(?:y|ication)|2fa|mfa|two[-\s]?factor|magic link|sign[-\s]?in|log[-\s]?in|recovery|reset)\b/i;
@@ -23,9 +24,22 @@ const CODE_SENTENCE =
 const LINK_WITH_KEY = /\bhttps?:\/\/\S*[?#]\S|[?&](?:pwd|pass\w*|token|key|secret|sig\w*|auth\w*)=/i;
 const SECRET_RULES = [SECRET_WORDS, CODE_DIGITS, CODE_LETTERS, CODE_GROUPS, CODE_SENTENCE, LINK_WITH_KEY];
 
+/**
+ * The words as the screen shows them: "482&nbsp;910" reads "482 910" there. Each
+ * kind of space is one space, and a character that takes no room is left out.
+ */
+const shownText = (text: string) =>
+  decodeMailText(text)
+    .replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
+    .replace(/\s+/g, ' ');
+
 /** True when the text can carry a secret. It is wide on purpose: a false hit costs only one late row. */
 export function mayHoldSecret(...texts: Array<string | null | undefined>) {
-  return texts.some((text) => Boolean(text) && SECRET_RULES.some((rule) => rule.test(text as string)));
+  return texts.some((text) => {
+    if (!text) return false;
+    const shown = shownText(text);
+    return SECRET_RULES.some((rule) => rule.test(text) || rule.test(shown));
+  });
 }
 
 /** Only the named fields. A field that the server adds later does not reach the disk by accident. */

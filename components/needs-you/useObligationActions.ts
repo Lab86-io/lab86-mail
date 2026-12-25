@@ -121,6 +121,11 @@ export function useObligationActions(
     (obligation: ObligationView, action: ObligationAction): Promise<boolean> => {
       const request = send(obligation, action);
       running.current.set(obligation.id, request);
+      // An Undo that waits has its own hold on the request. A later one belongs
+      // to a later change, for example a sent reply, and must reach the server.
+      void request.then((landed) => {
+        if (!landed && running.current.get(obligation.id) === request) running.current.delete(obligation.id);
+      });
       return request;
     },
     [send],

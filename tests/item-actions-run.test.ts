@@ -82,15 +82,20 @@ describe('the approval gate', () => {
 describe('each action uses the route that already does it', () => {
   test('an obligation goes through its own route, and Undo too', async () => {
     const item = SAMPLE_ITEMS.needs_you;
+    // The change names the mail that the user saw.
+    const { messageId } = item;
+    expect(messageId).toBeTruthy();
     const { calls, outcome } = await run(item, 'done');
-    expect(calls).toEqual([['obligation', 'ob_reply', { action: 'done' }]]);
+    expect(calls).toEqual([['obligation', 'ob_reply', { action: 'done', messageId }]]);
     expect(outcome).toMatchObject({ word: 'Done', undoUntil: SAMPLE_NOW + 10_000 });
     await outcome.undo?.();
     expect(calls.at(-1)).toEqual(['obligation', 'ob_reply', { action: 'undo' }]);
-    expect((await run(item, 'not_mine')).calls).toEqual([['obligation', 'ob_reply', { action: 'not_mine' }]]);
+    expect((await run(item, 'not_mine')).calls).toEqual([
+      ['obligation', 'ob_reply', { action: 'not_mine', messageId }],
+    ]);
     const option = { id: 'x', label: 'Remind me Friday', until: SAMPLE_NOW + 86_400_000 };
     expect((await run(item, 'remind', { option })).calls).toEqual([
-      ['obligation', 'ob_reply', { action: 'later', until: option.until }],
+      ['obligation', 'ob_reply', { action: 'later', until: option.until, messageId }],
     ]);
   });
 

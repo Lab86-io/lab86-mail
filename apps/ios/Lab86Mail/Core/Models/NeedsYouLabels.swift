@@ -78,6 +78,13 @@ enum NeedsYouLabels {
         }
     }
 
+    /// The same, for one item (`closedLabel`). An answered invitation closes at
+    /// the answer, before its event starts.
+    static func closedLabel(_ obligation: ObligationView) -> String {
+        if obligation.kind == .rsvp, obligation.state == .done, obligation.closeReason == .eventPassed { return "Answered" }
+        return closeReasonLabel(obligation.closeReason)
+    }
+
     /// The kind word of the row meta and the detail source line (`kindLabel`).
     static func kindLabel(kind: ObligationKind, pushLevel: ObligationPushLevel) -> String {
         switch kind {
@@ -161,7 +168,7 @@ enum NeedsYouLabels {
     /// The due column of one row (`dueLabel`).
     static func dueLabel(_ obligation: ObligationView, now: ObligationMillis, timezone: String?) -> NeedsYouDueLabel {
         if obligation.isClosed {
-            return NeedsYouDueLabel(text: closeReasonLabel(obligation.closeReason), tone: .done)
+            return NeedsYouDueLabel(text: closedLabel(obligation), tone: .done)
         }
         if obligation.kind == .code {
             guard let expiresAt = obligation.code?.expiresAt else { return NeedsYouDueLabel(text: "", tone: .plain) }

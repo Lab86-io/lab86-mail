@@ -388,6 +388,13 @@ describe('what the disk may hold', () => {
       expect([text, mayHoldSecret(text)]).toEqual([text, false]);
     expect(mayHoldSecret(undefined, null, '')).toBe(false);
   });
+
+  test('a code that is written with HTML entities or empty characters is a code too', () => {
+    for (const text of ['482&nbsp;910', '482&#160;910', '482\u00a0910', '4829\u200b10', 'Pass&#119;ord'])
+      expect([text, mayHoldSecret(text)]).toEqual([text, true]);
+    const rows = [{ _id: 't1', subject: 'Hello', from: 'Sam Ode', snippet: 'Here it is: 482&nbsp;910' }];
+    expect(mailRowsForDisk(rows)?.[0].snippet).toBe('');
+  });
 });
 
 describe('useLastSeen', () => {

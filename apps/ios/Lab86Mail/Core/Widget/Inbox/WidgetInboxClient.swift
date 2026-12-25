@@ -38,9 +38,12 @@ struct WidgetInboxClient: Sendable {
 
     func close(_ press: WidgetInboxClose) async throws(Failure) -> Closed {
         let row = press.row
-        let body: [String: String]
+        var body: [String: String]
         if row.action == .done, let obligationId = row.obligationId {
             body = ["action": "done", "obligationId": obligationId]
+            // The row can be some minutes old. When a newer mail came, the server
+            // refuses, and the row comes back with the new question.
+            body["messageId"] = row.messageId
         } else {
             body = ["action": "archive", "accountId": row.accountId, "threadId": row.threadId, "pressId": press.id.uuidString]
         }

@@ -57,6 +57,15 @@ export function closeReasonLabel(reason: ObligationCloseReason | undefined): str
   }
 }
 
+/** The same, for one item. An answered invitation closes at the answer, before its event starts. */
+export function closedLabel(
+  obligation: Pick<ObligationView, 'closeReason' | 'kind' | 'state'> | null | undefined,
+): string {
+  if (obligation?.kind === 'rsvp' && obligation.state === 'done' && obligation.closeReason === 'event_passed')
+    return 'Answered';
+  return closeReasonLabel(obligation?.closeReason);
+}
+
 /** The kind word of the row meta and the detail source line. */
 export function kindLabel(obligation: Pick<ObligationView, 'kind' | 'pushLevel'>): string {
   switch (obligation.kind) {
@@ -165,7 +174,7 @@ export interface DueLabel {
 
 /** The due column of one row. */
 export function dueLabel(obligation: ObligationView, now: number, timezone: string | undefined): DueLabel {
-  if (isClosedObligation(obligation)) return { text: closeReasonLabel(obligation.closeReason), tone: 'done' };
+  if (isClosedObligation(obligation)) return { text: closedLabel(obligation), tone: 'done' };
   if (obligation.kind === 'code') {
     const expiresAt = obligation.code?.expiresAt;
     if (!expiresAt) return { text: '', tone: 'plain' };

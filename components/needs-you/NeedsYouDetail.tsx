@@ -18,7 +18,7 @@ import type { ObligationView } from '@/lib/obligations/contract';
 import { isClosedObligation, type LaterOption } from '@/lib/obligations/groups';
 import {
   canSendReply,
-  closeReasonLabel,
+  closedLabel,
   dueLabel,
   dueSentence,
   eventStartLabel,
@@ -299,7 +299,7 @@ export function ObligationDetail({
   if (closed) {
     parts.push({
       key: 'closed',
-      node: <span className="text-[var(--color-success)]">{closeReasonLabel(obligation.closeReason)}</span>,
+      node: <span className="text-[var(--color-success)]">{closedLabel(obligation)}</span>,
     });
   }
   const openSource = mail ? (
@@ -414,7 +414,7 @@ export function ObligationDetail({
               }
             />
             {expired || closed ? (
-              <span>{closed ? closeReasonLabel(obligation.closeReason) : 'Expired'}</span>
+              <span>{closed ? closedLabel(obligation) : 'Expired'}</span>
             ) : (
               <span>
                 Expires in{' '}
@@ -551,9 +551,7 @@ function ClosedLine({
   const at = obligation.closedAt ?? obligation.updatedAt;
   return (
     <p className="mt-auto border-t border-[var(--color-border)] pt-5 text-[12px] text-[var(--color-text-muted)]">
-      <span className="font-medium text-[var(--color-success)]">
-        {closeReasonLabel(obligation.closeReason)}
-      </span>{' '}
+      <span className="font-medium text-[var(--color-success)]">{closedLabel(obligation)}</span>{' '}
       {whenLabel(at, now, timezone)}
     </p>
   );

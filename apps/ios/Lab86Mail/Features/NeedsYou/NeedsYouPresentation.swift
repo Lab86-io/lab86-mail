@@ -156,7 +156,7 @@ enum NeedsYouPresentation {
 
     /// The closed line of a detail: "Replied, Yesterday 4:48 PM".
     static func closedLine(_ obligation: ObligationView, now: ObligationMillis, timezone: String?) -> String {
-        let reason = NeedsYouLabels.closeReasonLabel(obligation.closeReason)
+        let reason = NeedsYouLabels.closedLabel(obligation)
         guard let closedAt = obligation.closedAt else { return reason }
         return "\(reason), \(NeedsYouLabels.whenLabel(closedAt, now: now, timezone: timezone))"
     }

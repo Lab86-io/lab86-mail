@@ -1167,7 +1167,7 @@ function FileList({
     <div className="min-w-0" data-file-list>
       <div
         className={cn(
-          'sticky top-0 z-10 hidden h-8 items-center gap-3 border-b border-[var(--color-border)] bg-[var(--color-content)]/95 px-4 text-[10px] font-medium text-[var(--color-text-faint)] backdrop-blur md:grid',
+          'sticky top-0 z-10 hidden h-8 items-center gap-3 border-b border-[var(--color-border)] bg-[var(--color-content)]/95 px-4 text-[10px] font-medium text-[var(--color-text-muted)] backdrop-blur md:grid',
           showLocation
             ? 'grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_120px_90px_28px]'
             : 'grid-cols-[minmax(0,1fr)_90px_28px]',

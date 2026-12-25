@@ -564,6 +564,34 @@ describe('the detail', () => {
     expect(h.replies).toEqual([{ id: 'ob_sow', body: 'Yes, that works.' }]);
   });
 
+  test('Retry sends the words on the screen, and a newer mail offers no Retry', async () => {
+    const h = harness();
+    const sent: string[] = [];
+    let answer = 'The server is busy.';
+    const props = {
+      ...h.props,
+      onSendReply: async (obligation: ObligationView, body: string) => {
+        sent.push(body);
+        if (answer) throw new Error(answer);
+        return h.props.onSendReply(obligation, body);
+      },
+    };
+    const renderer = await mount(props);
+    await act(async () => rowButton(renderer, 'ob_sow').props.onClick());
+    const write = (value: string) =>
+      act(async () => renderer.root.findByType('textarea').props.onChange({ target: { value } }));
+    await write('Yes to all of it.');
+    await act(async () => buttonNamed(renderer, 'Send reply').props.onClick());
+    await write('Not this week.');
+    await act(async () => buttonNamed(renderer, 'Retry').props.onClick());
+    expect(sent).toEqual(['Yes to all of it.', 'Not this week.']);
+    answer = NEWER_MAIL;
+    await act(async () => buttonNamed(renderer, 'Retry').props.onClick());
+    expect(renderer.root.findAll((node) => node.children.includes(NEWER_MAIL)).length).toBeGreaterThan(0);
+    expect(renderer.root.findAll((node) => node.children.includes('Retry'))).toHaveLength(0);
+    expect(h.replies).toEqual([]);
+  });
+
   test('Done closes at once with Undo; Undo brings the row back; a reply says no reply was sent', async () => {
     const h = harness();
     const renderer = await mount(h.props);
