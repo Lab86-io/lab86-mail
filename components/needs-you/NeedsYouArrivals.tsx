@@ -38,9 +38,7 @@ export interface NeedsYouToastProps {
 /** The in-app toast for a new Now item. A code shows the code and Copy code. */
 export function NeedsYouToast({ obligation, now, timezone, onOpen, onLater, onCopy }: NeedsYouToastProps) {
   const code = obligation.kind === 'code' ? obligation.code : null;
-  const source = [sourceWords(obligation), dueSentence(obligation, now, timezone)]
-    .filter(Boolean)
-    .join(', ');
+  const source = [sourceWords(obligation), dueSentence(obligation, now, timezone)].filter(Boolean).join(', ');
   return (
     <div
       role="status"
