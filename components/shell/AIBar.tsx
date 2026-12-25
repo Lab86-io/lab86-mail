@@ -159,6 +159,7 @@ import type { SecureItemView, SecureRequestAnswer, SecureRequestInput } from '@/
 import { detectSecretShapes, redactSecretShapes } from '@/lib/secure/redact';
 import { formatDate } from '@/lib/shared/format';
 import { assistantPageContext, assistantPhrases } from '@/lib/shell/assistant-context';
+import { CHAT_RESTORE_WINDOW_MS, readChat } from '@/lib/shell/chat-preload';
 import type { ChatSessionSummary } from '@/lib/store/chat-sessions';
 import { cn } from '@/lib/utils';
 import { AssistantLauncher } from './ShellActions';
@@ -631,8 +632,8 @@ export function AssistantChat({
       const generation = ++sessionLoadGenerationRef.current;
       const loadScopeKey = activeScopeKeyRef.current;
       try {
-        const res = await fetch(`/api/chats?id=${encodeURIComponent(id)}&validateInbox=1`);
-        const data = await res.json();
+        // Ask starts this read on hover and when the page is idle.
+        const data = await readChat(id);
         if (generation !== sessionLoadGenerationRef.current || loadScopeKey !== activeScopeKeyRef.current) {
           return false;
         }
@@ -682,7 +683,6 @@ export function AssistantChat({
   // First open: pick up where the user left off — but only if that
   // conversation is RECENT. Restoring an hours-old thread on cmd+k reads as
   // a bug, not a continuation; stale sessions stay in history instead.
-  const CHAT_RESTORE_WINDOW_MS = 30 * 60_000;
   useEffect(() => {
     if (preview || thread || !aiBarOpen || restoredRef.current) return;
     restoredRef.current = true;

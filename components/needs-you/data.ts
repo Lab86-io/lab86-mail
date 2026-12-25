@@ -3,6 +3,7 @@
 import { useConvexAuth, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { create } from 'zustand';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import type {
   NeedsYouSnapshot,
   ObligationAction,
@@ -12,6 +13,7 @@ import type {
   ObligationReplyResponse,
   ObligationView,
 } from '@/lib/obligations/contract';
+import { needsYouForDisk } from '@/lib/shell/last-seen-rules';
 
 /*
  * The server side of Needs you (docs/needs-you-phase-1.md, S3 to S8) lands in
@@ -28,10 +30,19 @@ export const setObligationPush = makeFunctionReference<'mutation', { enabled: bo
   'albatrossNotifications:setObligationPush',
 );
 
-/** The live snapshot. Undefined while it loads, or before sign-in. */
-export function useNeedsYouSnapshot(): NeedsYouSnapshot | undefined {
+function useLiveSnapshot(): NeedsYouSnapshot | undefined {
   const { isAuthenticated } = useConvexAuth();
   return useQuery(needsYouQuery, isAuthenticated ? {} : 'skip');
+}
+
+/** The list as the user saw it last, then the live one. Undefined with nothing to show. */
+export function useNeedsYouSnapshot(): NeedsYouSnapshot | undefined {
+  return useLastSeen('needs-you', useLiveSnapshot(), needsYouForDisk);
+}
+
+/** True when the server answered in this visit. An arrival toast must not compare with an old list. */
+export function useNeedsYouIsLive(): boolean {
+  return useLiveSnapshot() !== undefined;
 }
 
 /** The open items of one Albatross and the items closed today (phase 3, S2). */

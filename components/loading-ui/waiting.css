@@ -1,0 +1,27 @@
+/* The one waiting state of the app. A short wait shows nothing: the shape
+   arrives after 300 ms. It then breathes slowly, one motion for the whole shape
+   instead of a sweep on each bar. */
+@keyframes waiting-arrive {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes waiting-breathe {
+  to {
+    opacity: 0.55;
+  }
+}
+.waiting {
+  animation: waiting-arrive 220ms ease-out 300ms backwards;
+}
+.waiting__shape {
+  animation: waiting-breathe 1.5s ease-in-out 520ms infinite alternate;
+}
+.waiting__bar {
+  background: var(--color-bg-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .waiting__shape {
+    animation: none;
+  }
+}

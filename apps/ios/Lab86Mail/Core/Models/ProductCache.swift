@@ -37,13 +37,12 @@ actor ProductCache: ProductCaching {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
+    static let defaultDirectory = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        .appending(path: "Albatross", directoryHint: .isDirectory)
+
     init(directory: URL? = nil) {
-        if let directory {
-            self.directory = directory
-        } else {
-            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            self.directory = support.appending(path: "Albatross", directoryHint: .isDirectory)
-        }
+        self.directory = directory ?? Self.defaultDirectory
         encoder.dateEncodingStrategy = .millisecondsSince1970
         decoder.dateDecodingStrategy = .millisecondsSince1970
     }
@@ -55,20 +54,24 @@ actor ProductCache: ProductCaching {
     }
 
     func save(_ snapshot: ProductSnapshot, owner: String) throws {
+        try Self.write(encoder.encode(snapshot), to: fileURL(owner: owner), in: directory)
+    }
+
+    /// One private file: protected until the first unlock, and out of the backup.
+    static func write(_ data: Data, to url: URL, in directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var directoryValues = URLResourceValues()
-        directoryValues.isExcludedFromBackup = true
-        var mutableDirectory = directory
-        try? mutableDirectory.setResourceValues(directoryValues)
-        let url = fileURL(owner: owner)
-        try encoder.encode(snapshot).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
+        var mutableDirectory = directory
+        try? mutableDirectory.setResourceValues(values)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         var mutableURL = url
         try? mutableURL.setResourceValues(values)
     }
 
+    /// Removes everything this owner has on the device, the Needs you list too.
     func remove(owner: String) throws {
+        NeedsYouCache(directory: directory).remove(owner: owner)
         let url = fileURL(owner: owner)
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
@@ -76,9 +79,23 @@ actor ProductCache: ProductCaching {
     }
 
     private func fileURL(owner: String) -> URL {
-        let safeOwner = owner.map { character in
+        Self.snapshotURL(owner: owner, in: directory)
+    }
+
+    private static func snapshotURL(owner: String, in directory: URL) -> URL {
+        directory.appending(path: "snapshot-\(fileOwner(owner)).json")
+    }
+
+    /// True when this owner's last content is on the device, so the app can
+    /// open on it.
+    static func hasSnapshot(owner: String) -> Bool {
+        FileManager.default.fileExists(atPath: snapshotURL(owner: owner, in: defaultDirectory).path)
+    }
+
+    /// The owner id as one safe part of a file name.
+    static func fileOwner(_ owner: String) -> String {
+        String(String(owner.map { character in
             character.isLetter || character.isNumber || character == "_" || character == "-" ? character : "_"
-        }
-        return directory.appending(path: "snapshot-\(String(safeOwner).prefix(160)).json")
+        }).prefix(160))
     }
 }

@@ -3,9 +3,9 @@ import Observation
 
 // Needs you (docs/needs-you.md, phase 5): one read-through store for the
 // page, the sidebar row, and the push routing. It reads the mobile v1
-// routes with the app's own session and keeps nothing on disk except one
-// Boolean for each owner: whether the feature is on, so the sidebar and a
-// cold start from a push know the answer before the first read lands.
+// routes with the app's own session. Two things stay on the device for each
+// owner: whether the feature is on, and the last list without its codes
+// (`NeedsYouCache`), so the page opens on rows and not on a wait.
 // The Mac target shares this store; its shell wires the same calls.
 
 @MainActor
@@ -34,6 +34,8 @@ final class NeedsYouStore {
     }
 
     private(set) var snapshot: NeedsYouSnapshot?
+    /// True after the server answered in this session. The rows can be on the
+    /// page before that: see `isReadable`.
     private(set) var loaded = false
     private(set) var isLoading = false
     private(set) var loadError: String?
@@ -49,27 +51,40 @@ final class NeedsYouStore {
     private var cachedEnabled = false
     private var undoTimer: Task<Void, Never>?
     private let defaults: UserDefaults
+    private let cache: NeedsYouCache?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, cache: NeedsYouCache? = nil) {
         self.defaults = defaults
+        self.cache = cache
     }
 
     static func cacheKey(ownerID: String) -> String { "needsYou.enabled.\(ownerID)" }
 
     /// The server's answer, else the last answer for this owner.
     var isEnabled: Bool { snapshot?.enabled ?? cachedEnabled }
+    /// True when there are rows to read: the server's answer, or the last list
+    /// from this device while the answer is on its way.
+    var isReadable: Bool { snapshot != nil }
     var timezone: String? { snapshot?.timezone }
     var items: [ObligationView] { snapshot?.items ?? [] }
 
-    /// The owner changed: the rows go, and the cached flag of the new owner
-    /// is read so the sidebar row shows at once.
-    func activate(ownerID: String?) {
+    /// The owner changed: the rows go. The flag and the last list of the new
+    /// owner are read, so the sidebar row and the page show at once.
+    func activate(ownerID: String?, now: Date = .now) {
         guard self.ownerID != ownerID else { return }
         clear()
         self.ownerID = ownerID
         if let ownerID {
             cachedEnabled = defaults.bool(forKey: Self.cacheKey(ownerID: ownerID))
+            if cachedEnabled { snapshot = cache?.load(owner: ownerID, now: now) }
         }
+    }
+
+    /// Sign-out: the list leaves the device and the memory together, so an
+    /// answer that is still on its way cannot write it again.
+    func forget() {
+        if let ownerID { cache?.remove(owner: ownerID) }
+        clear()
     }
 
     func clear() {
@@ -181,6 +196,12 @@ final class NeedsYouStore {
         if let ownerID {
             defaults.set(snapshot.enabled, forKey: Self.cacheKey(ownerID: ownerID))
         }
+        saveCopy(now: now)
+    }
+
+    private func saveCopy(now: Date = .now) {
+        guard let ownerID, let snapshot else { return }
+        cache?.save(snapshot, owner: ownerID, now: now)
     }
 
     // MARK: - Actions
@@ -381,6 +402,7 @@ final class NeedsYouStore {
             snapshot.items.append(obligation)
         }
         self.snapshot = snapshot
+        saveCopy()
     }
 
     private func offerUndo(for outcome: ObligationActionResult, word: String, otherIDs: [String] = [], now: Date) {

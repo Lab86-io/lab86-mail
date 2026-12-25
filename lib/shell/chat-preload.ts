@@ -1,0 +1,32 @@
+// Starts the read of the last conversation before the reader opens Ask, so the
+// words are there when the panel arrives. The answer stays in memory for a
+// short time and is used once: a conversation can grow on another device.
+
+const KEEP_MS = 60_000;
+
+/** Ask opens the last conversation again only while it is this recent. */
+export const CHAT_RESTORE_WINDOW_MS = 30 * 60_000;
+
+type Fetch = typeof fetch;
+let waiting: { id: string; at: number; answer: Promise<unknown> } | null = null;
+
+const read = (id: string, fetcher: Fetch) =>
+  fetcher(`/api/chats?id=${encodeURIComponent(id)}&validateInbox=1`).then((response) => response.json());
+
+/** Starts the read once. A failed read leaves nothing, so the open asks again. */
+export function preloadChat(id: string | null | undefined, fetcher: Fetch = fetch) {
+  if (!id || (waiting?.id === id && Date.now() - waiting.at < KEEP_MS)) return;
+  const entry = { id, at: Date.now(), answer: read(id, fetcher) };
+  waiting = entry;
+  entry.answer.catch(() => {
+    if (waiting === entry) waiting = null;
+  });
+}
+
+/** The answer of the preload when it is young, or a new read. */
+export function readChat(id: string, fetcher: Fetch = fetch): Promise<any> {
+  const entry = waiting;
+  waiting = null;
+  if (entry?.id === id && Date.now() - entry.at < KEEP_MS) return entry.answer;
+  return read(id, fetcher);
+}

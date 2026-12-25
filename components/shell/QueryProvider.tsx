@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { PendingSendProvider } from '@/components/compose/PendingSendProvider';
 import { bindBriefEditionCache } from '@/lib/brief/edition-cache';
+import { dropLastVisit, restoreLastVisit } from '@/lib/shell/last-visit';
 import { createMutationErrorFallback } from '@/lib/shell/mutation-errors';
 import { SignOutStorageGuard } from './SignOutStorageGuard';
 
@@ -27,15 +28,17 @@ const SIGNED_OUT_CONVEX_AUTH = {
 const signedOutConvexAuth = () => SIGNED_OUT_CONVEX_AUTH;
 
 /**
- * The latest edition on disk, for this signed-in user only. It waits for Clerk
- * to name the user, so a second person on this browser never sees the first
- * person's mail.
+ * The content of the last visit, for this signed-in user only. A second person
+ * on this browser never sees the first person's mail.
  */
 function BriefEditionPersistence() {
   const client = useQueryClient();
   const { isLoaded, userId } = useAuth();
   useEffect(() => {
-    if (!isLoaded || !userId) return;
+    if (!isLoaded) return;
+    // The server named the user for this page load (app/page.tsx). Clerk has the last word.
+    if (!userId) return dropLastVisit(client);
+    restoreLastVisit(client, userId);
     return bindBriefEditionCache(client, userId);
   }, [client, isLoaded, userId]);
   return null;

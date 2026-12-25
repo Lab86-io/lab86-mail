@@ -42,6 +42,10 @@ struct AppShellView: View {
             // its domains at once and paints the brief first.
             async let outbox: Bool = environment.flushCommandOutbox(ownerID: ownerID)
             async let accounts: Bool = Self.refreshAccounts(environment, ownerID: ownerID)
+            // Home shows the Needs you list first, so its read does not wait
+            // for the bootstrap.
+            environment.needsYou.activate(ownerID: ownerID)
+            async let needsYou: Void = environment.needsYou.load(environment.backend)
             await environment.store.bootstrap(cacheOwner: ownerID)
             _ = await (outbox, accounts)
             await environment.refreshTodayWidget()
@@ -49,12 +53,11 @@ struct AppShellView: View {
             await environment.notifications.retryPendingTextResponses()
             // The cached flag decides where a push tap goes before the first
             // Needs you read lands (phase 5).
-            environment.needsYou.activate(ownerID: ownerID)
             environment.navigation.needsYouEnabled = environment.needsYou.isEnabled
             environment.navigation.consumeAppIntentRequests()
             await consumeMailNotificationAction()
             await environment.pendingSends.reconcile(ownerID: environment.sessionStore.ownerID)
-            await environment.needsYou.load(environment.backend)
+            await needsYou
             environment.navigation.needsYouEnabled = environment.needsYou.isEnabled
             BackgroundRefreshCoordinator.shared.schedule()
         }

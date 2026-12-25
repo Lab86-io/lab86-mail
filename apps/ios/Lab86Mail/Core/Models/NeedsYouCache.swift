@@ -1,0 +1,108 @@
+import Foundation
+
+/// The last Needs you list of each owner, on this device. The page opens from
+/// it before the network answers. The files sit beside `ProductCache` with the
+/// same protection, and sign-out removes both.
+///
+/// A one-time code never goes to the disk. A row that can hold a code or a
+/// password stays out as well, with the same words as the web
+/// (`lib/shell/last-seen-rules.ts`). Excerpts of the source messages stay out.
+struct NeedsYouCache: Sendable {
+    static let standard = NeedsYouCache(directory: ProductCache.defaultDirectory)
+    /// An older list says more about last week than about now.
+    static let maxAge: TimeInterval = 7 * 24 * 60 * 60
+    static let maxRows = 60
+
+    let directory: URL
+
+    /// Reads the list on the caller's thread: the file is small, and the first
+    /// frame needs it.
+    func load(owner: String, now: Date = .now) -> NeedsYouSnapshot? {
+        guard let data = try? Data(contentsOf: fileURL(owner: owner)),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let savedAt = json["savedAt"]?.doubleValue else { return nil }
+        let age = NeedsYouClock.millis(now) - savedAt
+        guard age >= 0, age <= Self.maxAge * 1_000 else { return nil }
+        return NeedsYouSnapshot(json: json)
+    }
+
+    /// Saves the list. An empty list removes the file: a day later it would
+    /// say that nothing waits, and that can be false.
+    func save(_ snapshot: NeedsYouSnapshot, owner: String, now: Date = .now) {
+        let rows = snapshot.items.filter(Self.mayStore).prefix(Self.maxRows).map(Self.json)
+        guard snapshot.enabled, !rows.isEmpty else {
+            remove(owner: owner)
+            return
+        }
+        let json: JSONValue = .object([
+            "savedAt": .number(NeedsYouClock.millis(now)),
+            "enabled": .bool(true),
+            "timezone": .string(snapshot.timezone),
+            "items": .array(Array(rows)),
+        ])
+        guard let data = try? JSONEncoder().encode(json) else { return }
+        try? ProductCache.write(data, to: fileURL(owner: owner), in: directory)
+    }
+
+    func remove(owner: String) {
+        try? FileManager.default.removeItem(at: fileURL(owner: owner))
+    }
+
+    private func fileURL(owner: String) -> URL {
+        directory.appending(path: "needs-you-\(ProductCache.fileOwner(owner)).json")
+    }
+
+    // MARK: - What the disk may hold
+
+    private static let secretWords = try? NSRegularExpression(
+        pattern: #"\b(codes?|otp|one[-\s]?time|passcodes?|passwords?|pass\s?phrase|pin|verif(?:y|ication)|2fa|mfa|two[-\s]?factor|magic link|sign[-\s]?in|log[-\s]?in|recovery|reset)\b"#,
+        options: [.caseInsensitive]
+    )
+
+    /// True when the text can carry a secret. It is wide on purpose: a false
+    /// hit costs one late row.
+    static func mayHoldSecret(_ texts: String?...) -> Bool {
+        guard let secretWords else { return true }
+        return texts.compactMap { $0 }.contains { text in
+            secretWords.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        }
+    }
+
+    static func mayStore(_ row: ObligationView) -> Bool {
+        row.kind != .code && row.code == nil
+            && !mayHoldSecret(row.title, row.asker, row.why, row.excerpt)
+    }
+
+    /// The row in the server's own shape, so one reader serves both.
+    private static func json(_ row: ObligationView) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "id": .string(row.id),
+            "kind": .string(row.kind.rawValue),
+            "state": .string(row.state.rawValue),
+            "source": .string(row.source.rawValue),
+            "sourceKey": .string(row.sourceKey),
+            "title": .string(row.title),
+            "asker": .string(row.asker),
+            "due": .string(row.due.rawValue),
+            "pushLevel": .string(row.pushLevel.rawValue),
+            "probability": .number(row.probability),
+            "draftReady": .bool(row.draftReady),
+            "createdAt": .number(row.createdAt),
+            "updatedAt": .number(row.updatedAt),
+        ]
+        let texts: [(String, String?)] = [
+            ("sourceLabel", row.sourceLabel), ("url", row.url?.absoluteString),
+            ("accountId", row.accountID), ("threadId", row.threadID), ("messageId", row.messageID),
+            ("askerAddress", row.askerAddress), ("why", row.why),
+            ("workId", row.workID), ("workTitle", row.workTitle), ("eventId", row.eventID),
+            ("closeReason", row.closeReason?.rawValue),
+        ]
+        for (key, value) in texts { if let value { fields[key] = .string(value) } }
+        let moments: [(String, ObligationMillis?)] = [
+            ("dueAt", row.dueAt), ("eventStart", row.eventStart),
+            ("snoozedUntil", row.snoozedUntil), ("closedAt", row.closedAt),
+        ]
+        for (key, value) in moments { if let value { fields[key] = .number(value) } }
+        return .object(fields)
+    }
+}

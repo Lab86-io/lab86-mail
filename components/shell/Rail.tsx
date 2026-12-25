@@ -43,6 +43,7 @@ import {
 import { UserIcon } from '@/components/ui/user';
 import { UsersIcon } from '@/components/ui/users';
 import { api } from '@/convex/_generated/api';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { railAreaRows } from '@/lib/albatross/area-home';
 import { orderedAreaImageSources } from '@/lib/albatross/area-image';
 import { needsYouBadge } from '@/lib/albatross/work-state';
@@ -51,6 +52,7 @@ import { useClientStore } from '@/lib/client-state';
 import { mailSearchShortcutLabel } from '@/lib/mail/search/focus-contract';
 import { categoricalColor } from '@/lib/shared/format';
 import { normalizePrimaryView, type PrimaryView } from '@/lib/shared/types';
+import { accountsForDisk, someForDisk } from '@/lib/shell/last-seen-rules';
 import { primarySurfaces, type RailSurfaceView, railSurfaces } from '@/lib/shell/rail-surfaces';
 import { NotificationCenter } from './NotificationCenter';
 import { RAIL_SURFACE_ICONS } from './navigation-icons';
@@ -214,7 +216,7 @@ export function Rail({
         ? 15_000
         : 60_000,
   });
-  const accounts = accountsData?.accounts || [];
+  const accounts = useLastSeen('accounts', accountsData, accountsForDisk)?.accounts || [];
   const authedAccounts = accounts.filter((a) => a.authed);
   // Mailboxes whose sign-in expired or was removed (SYNC-2). Sync stops for
   // them until the user reconnects in Settings.
@@ -225,7 +227,7 @@ export function Rail({
     query: api.albatross.railAreas,
     args: convexAuthed ? {} : 'skip',
   });
-  const railAreas =
+  const liveAreas =
     areasResult.status === 'success'
       ? ((areasResult.data as
           | Array<{
@@ -237,6 +239,8 @@ export function Rail({
             }>
           | undefined) ?? [])
       : undefined;
+  // The areas of the last visit hold their place, so the rail does not grow after a load.
+  const railAreas = useLastSeen('rail-areas', liveAreas, someForDisk);
   const { rows: areaRows, overflow: areaOverflow } = railAreaRows(railAreas);
 
   // The Albatrosses badge. Words, never a count of everything being carried.
@@ -370,6 +374,8 @@ export function Rail({
                       tooltip={label}
                       aria-label={label}
                       data-rail-target={view}
+                      onPointerEnter={() => preloadSurface(view)}
+                      onFocus={() => preloadSurface(view)}
                       onClick={() => {
                         setPrimaryView(view);
                         closeMobileSidebar();

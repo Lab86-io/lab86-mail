@@ -59,9 +59,9 @@ struct NeedsYouView: View {
     // MARK: - The states of the page
 
     @ViewBuilder private var content: some View {
-        if !store.loaded, store.isLoading {
+        if !store.isReadable, store.isLoading {
             loadingState
-        } else if !store.loaded, let error = store.loadError {
+        } else if !store.isReadable, let error = store.loadError {
             errorState(error)
         } else {
             list

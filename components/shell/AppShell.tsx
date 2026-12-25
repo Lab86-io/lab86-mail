@@ -37,6 +37,7 @@ import {
   loadAgentSurface,
   loadAlbatrossesSurface,
   loadAreaHome,
+  loadAssistantAfterSurface,
   loadCalendarSurface,
   loadFilesSurface,
   loadInbox,
@@ -56,9 +57,13 @@ function SurfacePaper() {
   return <div data-surface-loading className="h-full w-full bg-[var(--color-content)]" />;
 }
 // The assistant is the largest part of the shell, and it floats over the page.
-// It loads beside the surface and does not hold up the first paint.
-const AIBarTrigger = dynamic(() => import('./AIBar').then((mod) => mod.AIBarTrigger), { ssr: false });
-const AssistantChat = dynamic(() => import('./AIBar').then((mod) => mod.AssistantChat), { ssr: false });
+// It loads after the code of the surface and does not hold up the first paint.
+const AIBarTrigger = dynamic(() => loadAssistantAfterSurface().then((mod) => mod.AIBarTrigger), {
+  ssr: false,
+});
+const AssistantChat = dynamic(() => loadAssistantAfterSurface().then((mod) => mod.AssistantChat), {
+  ssr: false,
+});
 const Today = dynamic(() => loadToday().then((mod) => mod.Today), {
   loading: () => <BriefSkeleton masthead />,
   ssr: false,

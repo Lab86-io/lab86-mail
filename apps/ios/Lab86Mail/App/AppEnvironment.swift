@@ -62,7 +62,7 @@ final class AppEnvironment {
     let threads = ThreadsStore()
     // Needs you (docs/needs-you.md, phase 5): the open obligations, the
     // actions on them, and the flag that shows the sidebar row.
-    let needsYou = NeedsYouStore()
+    let needsYou: NeedsYouStore
     // The composer draft of each Albatross thread, kept across Back.
     let composerDrafts = ComposerDraftStore()
     // The three newest thread models stay warm, so a return is instant and a
@@ -72,6 +72,7 @@ final class AppEnvironment {
     func clearThreadState() {
         assistantChat = nil
         threads.clear()
+        needsYou.forget()
         composerDrafts.removeAll()
         threadModels.removeAll()
     }
@@ -103,8 +104,11 @@ final class AppEnvironment {
         sendAs sendAsOverride: (any SendAsFetching)? = nil
     ) {
         self.configuration = configuration
-        let sessionStore = SessionStore()
+        // The app opens on this owner's last content while the token is read.
+        // Rendering tests keep nothing on disk.
+        let sessionStore = inMemoryPersistence ? SessionStore() : SessionStore(hasStoredCopy: ProductCache.hasSnapshot)
         self.sessionStore = sessionStore
+        needsYou = NeedsYouStore(cache: inMemoryPersistence ? nil : .standard)
         let syncCoordinator = SyncCoordinator()
         self.syncCoordinator = syncCoordinator
         let tokenProvider: @Sendable () async throws -> String = {

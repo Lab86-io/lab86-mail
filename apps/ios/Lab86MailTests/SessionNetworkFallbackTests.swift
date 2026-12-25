@@ -91,4 +91,43 @@ struct SessionNetworkFallbackTests {
         #expect(store.failureMessage == SessionAuthenticationError.sessionNotActive.errorDescription)
         #expect(!store.isValidationPending)
     }
+
+    @Test
+    func aStoredCopyOpensTheShellBeforeTheTokenArrives() async {
+        let store = SessionStore(hasStoredCopy: { $0 == "user-1" })
+        var stateDuringRead: SessionStore.State?
+        await store.synchronize(snapshot: snapshot) {
+            stateDuringRead = store.state
+            return "token"
+        }
+        #expect(stateDuringRead == .ready(ownerID: "user-1"))
+        #expect(store.state == .ready(ownerID: "user-1"))
+        #expect(!store.isValidationPending)
+
+        // Another owner has nothing on this device, so the shell waits.
+        let other = SessionSnapshot(isLoaded: true, userID: "user-2", sessionID: "sess-2", isActive: true)
+        await store.synchronize(snapshot: other) {
+            stateDuringRead = store.state
+            return "token"
+        }
+        #expect(stateDuringRead == .validating(ownerID: "user-2"))
+        #expect(store.state == .ready(ownerID: "user-2"))
+    }
+
+    @Test
+    func aRefusedTokenTakesAStoredCopyDown() async {
+        let store = SessionStore(hasStoredCopy: { _ in true })
+        await store.synchronize(snapshot: snapshot) { throw SessionAuthenticationError.sessionNotActive }
+        #expect(store.ownerID == nil)
+        #expect(store.failureMessage != nil)
+        #expect(!store.isValidationPending)
+    }
+
+    @Test
+    func aSignedOutSessionNeverOpensAStoredCopy() async {
+        let store = SessionStore(hasStoredCopy: { _ in true })
+        let signedOut = SessionSnapshot(isLoaded: true, userID: nil, sessionID: nil, isActive: false)
+        await store.synchronize(snapshot: signedOut) { "token" }
+        #expect(store.state == .signedOut)
+    }
 }
