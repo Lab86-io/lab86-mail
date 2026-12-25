@@ -406,7 +406,7 @@ struct WorkThreadView: View {
                 Text(error).font(.footnote).foregroundStyle(.red)
                 Button("Retry") { Task { await model.loadDetail() } }
                     .buttonStyle(.bordered)
-                    .buttonBorderShape(.roundedRectangle(radius: 8))
+                    .actionShape()
             }
         }
         if model.chat.errorMessage != nil || model.chat.canContinue {
@@ -791,7 +791,7 @@ struct ThreadLoadFailureView: View {
         } actions: {
             Button(Self.retry, action: onRetry)
                 .buttonStyle(.bordered)
-                .buttonBorderShape(.roundedRectangle(radius: 8))
+                .actionShape()
         }
     }
 }

@@ -1,82 +1,176 @@
 import SwiftUI
 
-/// The desk as drawn: the dateline in display italic, the sentence in the
-/// display face, and the rows as plain text with hairlines. Left aligned,
-/// 24 pt margins, inside the chat measure.
+/// The desk as drawn: the bird, the dateline in display italic, the question
+/// in the display face, and three offers. The block stands on the composer,
+/// so the offers are under the thumb and the page above stays quiet.
 struct ChatDeskView: View {
     @Environment(AppEnvironment.self) private var environment
-    // The sentence grows with the text, to a ceiling: uncapped, it filled the
-    // whole screen at the largest sizes and hid the asks under the composer.
-    @ScaledMetric(relativeTo: .title) private var scaledSentence: CGFloat = 30
-    private var sentenceSize: CGFloat { min(scaledSentence, 40) }
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    // The question grows with the text, to a ceiling: uncapped, it filled the
+    // whole screen at the largest sizes and hid the offers under the composer.
+    @ScaledMetric(relativeTo: .title) private var scaledQuestion: CGFloat = 30
+    private var questionSize: CGFloat { min(scaledQuestion, 40) }
     let desk: ChatDesk
+    /// The bird bends to the words while the person types.
+    var listening = false
+    var progress: Double = 0
     let onAsk: (String) -> Void
 
+    private var birdSize: CGFloat { dynamicTypeSize.isAccessibilitySize ? 64 : 92 }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                heading
-                rows
-                    .padding(.top, 28)
+        GeometryReader { page in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    CompanionView(pose: listening ? .listen : .rest, size: birdSize, progress: progress)
+                        .padding(.leading, 2)
+                    heading
+                        .padding(.top, 14)
+                    offers
+                        .padding(.top, 18)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 6)
+                .frame(maxWidth: ChatLayout.measure, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: page.size.height, alignment: .bottom)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 12)
-            .padding(.bottom, 24)
-            .frame(maxWidth: ChatLayout.measure, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            // The largest text reads from the top. Other sizes keep the
+            // offers over the composer when the keyboard takes the room.
+            .defaultScrollAnchor(dynamicTypeSize.isAccessibilitySize ? .top : .bottom)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollDismissesKeyboard(.interactively)
     }
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(desk.dateline)
                 .font(environment.theme.displayType.displayItalicFont(size: 17))
                 .foregroundStyle(.secondary)
             // The metric already scaled the size; a fixed font keeps it once.
-            Text(desk.sentence)
-                .font(environment.theme.displayType.fixedDisplayFont(size: sentenceSize))
+            Text(desk.question)
+                .font(environment.theme.displayType.fixedDisplayFont(size: questionSize))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
-    private var rows: some View {
+    private var offers: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(desk.rows) { row in
-                Button {
-                    onAsk(row.ask)
-                } label: {
-                    DeskRowLabel(row: row)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(ChatDesk.sendHint)
+            ForEach(desk.offers) { offer in
                 Divider().overlay(environment.theme.hairlineColor)
+                Button {
+                    onAsk(offer.ask)
+                } label: {
+                    DeskOfferLabel(offer: offer)
+                }
+                .buttonStyle(DeskOfferStyle())
+                .accessibilityHint(ChatDesk.sendHint)
             }
         }
     }
 }
 
-private struct DeskRowLabel: View {
-    let row: ChatDesk.Row
+/// The row answers the finger: the words stay, and a soft field shows.
+private struct DeskOfferStyle: ButtonStyle {
+    @Environment(AppEnvironment.self) private var environment
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(environment.theme.accentSoftColor)
+                    .padding(.horizontal, -10)
+                    .opacity(configuration.isPressed ? 1 : 0)
+            }
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct DeskOfferLabel: View {
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let offer: ChatDesk.Offer
+
+    private var large: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(row.ask)
-                .font(.body)
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if let source = row.source {
-                Text(source)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        HStack(alignment: .center, spacing: 12) {
+            if !large { DeskOfferMark(mark: offer.mark) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(offer.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(large ? nil : 2)
+                if let detail = offer.detail {
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(large ? 3 : 1)
+                }
             }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            // The same arrow as the send control: this row is a message.
+            Image(systemName: "arrow.up")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(environment.theme.accentColor)
+                .frame(width: 28, height: 28)
+                .background(environment.theme.accentSoftColor, in: Circle())
+                .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .padding(.vertical, large ? 10 : 2)
         .contentShape(.rect)
+    }
+}
+
+/// The identity of an offer: a person, a start time, an area, or Work.
+private struct DeskOfferMark: View {
+    @Environment(AppEnvironment.self) private var environment
+    @ScaledMetric(relativeTo: .body) private var scaled: CGFloat = 36
+    let mark: ChatDesk.Mark
+
+    private var size: CGFloat { min(scaled, 50) }
+
+    var body: some View {
+        content
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch mark {
+        case .person(let name, let email):
+            SenderAvatar(name: name, email: email, baseSize: 36)
+        case .time(let start):
+            Text(start)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+                .foregroundStyle(environment.theme.accent3Color)
+                .frame(width: size, height: size)
+                .background(environment.theme.accent3Color.opacity(0.13), in: Circle())
+        case .area(let id, let name):
+            AreaIdentityMark(name: name, seed: id, imageURL: nil, faviconURL: nil, size: size)
+        case .work:
+            glyph(PrimaryTab.work.symbol, tint: environment.theme.accent2Color)
+        case .inbox:
+            glyph(PrimaryTab.mail.symbol, tint: environment.theme.accentColor)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private func glyph(_ name: String, tint: Color) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(tint.opacity(0.13), in: Circle())
     }
 }
