@@ -114,7 +114,7 @@ struct AssistantMessageRow: View {
         .environment(\.openURL, linkAction)
     }
 
-    /// The bird stands at the foot of the newest reply. It glides while the
+    /// The bird stands at the foot of the newest reply. It flies while the
     /// reply comes, lands when the reply ends, and then the two actions show.
     private var foot: some View {
         HStack(alignment: .center, spacing: 12) {

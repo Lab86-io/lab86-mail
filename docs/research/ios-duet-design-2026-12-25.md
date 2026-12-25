@@ -37,7 +37,7 @@ Craft (a switch in the top bar in place of a tab bar).
 ### Ask
 
 - The companion is a small albatross. It has four poses: it rests on the water,
-  it bends to the words while the person types, it glides while the work runs,
+  it bends to the words while the person types, it flies while the work runs,
   and it lands when the work is done. It never blocks a word or a control. With
   Reduce Motion, each pose is a still picture.
 - The page has a dateline, one question, and three offers. An offer is a task

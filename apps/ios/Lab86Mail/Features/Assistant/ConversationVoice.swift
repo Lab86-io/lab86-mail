@@ -174,7 +174,7 @@ struct DictationButton: View {
 enum VoiceTurn: Equatable {
     case ready, listening, waiting, speaking, paused, review
 
-    /// The bird bends to listen, glides while Albatross works, and else rests.
+    /// The bird bends to listen, flies while Albatross works, and else rests.
     var companionPose: CompanionPose {
         switch self {
         case .listening: .listen
