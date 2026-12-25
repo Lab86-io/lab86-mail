@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The Needs You menu on the Mac (docs/needs-you.md, phase 5; the keyboard
-// table): Mark Done, Later with its three times, Not Mine, Copy Code, Start
+// table): Mark Done, Remind Me with its times, Not Mine, Copy Code, Start
 // in Albatross, and Open in Mail (or Slack, Jira, ...), on the row the page
 // has selected. A menu item runs before the page reads it, so each one is a
 // request in MacRequests; the page names its selected row there. The bare
@@ -37,7 +37,7 @@ struct MacNeedsYouCommands: Commands {
             .keyboardShortcut("d", modifiers: [.shift, .command])
             .disabled(!MacNeedsYouCommandState.doneEnabled(pageUp: pageUp, item: item))
 
-            Menu(MacNeedsYouCommandState.later) {
+            Menu(MacNeedsYouCommandState.remind) {
                 ForEach(laterOptions) { option in
                     Button(option.label) {
                         requests.requestNeedsYouAction(.later(until: option.until))

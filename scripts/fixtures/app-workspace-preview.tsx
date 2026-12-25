@@ -53,8 +53,13 @@ const items = Array.from({ length: 40 }, (_, index) => ({
   manualAgent: (window as any).workspacePreview?.manualAgent ?? false,
   state: () => useClientStore.getState(),
   emitAgent: (event: unknown) => agentStream?.enqueue(encodeEvent(event)),
+  failAgent: (message: string) => {
+    agentStream?.error(new Error(message));
+    agentStream = null;
+  },
   finishAgent: () => {
-    agentStream?.enqueue(encodeEvent({ type: 'text-end', id: 'synthetic-text' }));
+    if ((window as any).workspacePreview.manualAgent !== 'silent')
+      agentStream?.enqueue(encodeEvent({ type: 'text-end', id: 'synthetic-text' }));
     agentStream?.enqueue(encodeEvent({ type: 'finish', finishReason: 'stop' }));
     agentStream?.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
     agentStream?.close();
@@ -75,7 +80,9 @@ globalThis.fetch = (async (input, init) => {
       new ReadableStream<Uint8Array>({
         start(controller) {
           agentStream = controller;
-          controller.enqueue(encodeEvent({ type: 'start', messageId: 'synthetic-assistant' }));
+          controller.enqueue(encodeEvent({ type: 'start', messageId: `synthetic-${requests.length}` }));
+          // 'silent': the script that drives the preview sends every event itself.
+          if ((window as any).workspacePreview.manualAgent === 'silent') return;
           controller.enqueue(encodeEvent({ type: 'text-start', id: 'synthetic-text' }));
           controller.enqueue(
             encodeEvent({

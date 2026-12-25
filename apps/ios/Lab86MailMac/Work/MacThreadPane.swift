@@ -109,10 +109,10 @@ struct MacPagePane: View {
                     .padding(.vertical, 8)
                     .background(
                         environment.theme.elevatedColor,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous)
                     )
                     .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous)
                             .strokeBorder(environment.theme.hairlineColor, lineWidth: 1)
                     }
                     .padding(16)

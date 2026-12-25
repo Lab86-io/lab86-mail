@@ -1,0 +1,87 @@
+/* Ask or Hold. The words share one track, and the mark slides to the current one. */
+
+.route-switch {
+  position: relative;
+  display: inline-grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  align-items: center;
+  height: 36px;
+  padding: 3px;
+  border-radius: var(--radius-ui);
+  corner-shape: var(--corner-shape-ui);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  user-select: none;
+  cursor: pointer;
+}
+
+.route-switch[aria-disabled="true"] {
+  cursor: default;
+}
+
+.route-switch__word {
+  position: relative;
+  padding-inline: 10px;
+  text-align: center;
+  transition: color var(--duration-fast);
+}
+
+.route-switch:not([aria-disabled="true"]):hover .route-switch__word:not([data-on]) {
+  color: var(--color-text);
+}
+
+.route-switch__word[data-on] {
+  color: var(--color-accent);
+}
+
+.route-switch:is([data-route="hold"], [data-route="run"]) .route-switch__word[data-on] {
+  color: var(--color-accent-2);
+}
+
+.route-switch__mark {
+  position: absolute;
+  inset-block: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--route-count, 1));
+  border-radius: calc(var(--radius-ui) - 3px);
+  corner-shape: var(--corner-shape-ui);
+  background: var(--color-accent-soft);
+  transform: translateX(calc(var(--route-index, 0) * 100%));
+  transition:
+    transform 260ms var(--ease-enter),
+    background-color var(--duration-fast),
+    opacity var(--duration-fast);
+}
+
+.route-switch:is([data-route="hold"], [data-route="run"]) .route-switch__mark {
+  background: var(--color-accent-2-soft);
+}
+
+.route-switch[data-pending] .route-switch__mark {
+  opacity: 0.7;
+}
+
+.route-switch[data-locked] .route-switch__mark {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-accent) 45%, transparent);
+}
+
+.route-switch[data-locked]:is([data-route="hold"], [data-route="run"]) .route-switch__mark {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-accent-2) 45%, transparent);
+}
+
+@media (forced-colors: active) {
+  .route-switch__mark {
+    border: 1px solid Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-switch__mark,
+  .route-switch__word {
+    transition: none;
+  }
+}

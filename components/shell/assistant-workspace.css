@@ -46,19 +46,10 @@
   /* Unitless percent of the width left after the seam; see clampPageShare. */
   --assistant-page-share: 50;
   --assistant-seam: 6px;
-  --assistant-corner-inset: 24px;
-  --assistant-corner-width: 420px;
-  --assistant-corner-height: 660px;
-  /* The glass: how much of the panel's own surface colour sits over the
-     blur, the halo's wash at its strongest point, and the edge highlight.
-     Light pages blur to near-white, so a light tint keeps text on its
-     contrast floor; dark pages need a little more body. */
-  --assistant-glass-fill: 82%;
-  --assistant-glass-blur: 28px;
-  --assistant-halo-wash: 18%;
-  --assistant-glass-edge: color-mix(in oklab, #fff 62%, transparent);
-  --assistant-glass-border: color-mix(in oklab, var(--color-border) 78%, transparent);
-  --assistant-glass-shadow: 0 22px 56px rgb(15 23 42 / 0.1), 0 2px 8px rgb(15 23 42 / 0.05);
+  /* Less than the inset of a list row, so no row shows its end past the panel. */
+  --assistant-corner-inset: 10px;
+  --assistant-corner-width: 432px;
+  --assistant-corner-height: 680px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -68,20 +59,6 @@
   min-height: 0;
   height: 100%;
   overflow: hidden;
-}
-
-.dark .assistant-workspace {
-  --assistant-glass-fill: 86%;
-  --assistant-halo-wash: 24%;
-  --assistant-glass-edge: color-mix(in oklab, #fff 9%, transparent);
-  --assistant-glass-border: color-mix(in oklab, var(--color-border-strong) 70%, transparent);
-  --assistant-glass-shadow: 0 22px 56px rgb(0 0 0 / 0.38), 0 2px 8px rgb(0 0 0 / 0.24);
-}
-
-@media (max-width: 639px) {
-  .assistant-workspace {
-    --assistant-corner-inset: 12px;
-  }
 }
 
 /* The page pane: a stacking context of its own so page overlays (reader
@@ -116,8 +93,7 @@
   min-height: 0;
 }
 
-.assistant-workspace__seam,
-.assistant-workspace__halo {
+.assistant-workspace__seam {
   display: none;
 }
 
@@ -131,49 +107,23 @@
   width: min(var(--assistant-corner-width), calc(100% - var(--assistant-corner-inset) * 2));
   height: min(var(--assistant-corner-height), calc(100% - var(--assistant-corner-inset) * 2));
   overflow: hidden;
-  border: 1px solid var(--assistant-glass-border);
-  border-radius: var(--radius-panel);
+  border: 1px solid var(--color-control-border);
+  /* The composer's radius plus the room around it. */
+  border-radius: var(--radius-float);
   corner-shape: var(--corner-shape-ui);
-  background: color-mix(in oklab, var(--color-content) var(--assistant-glass-fill), transparent);
-  -webkit-backdrop-filter: blur(var(--assistant-glass-blur)) saturate(1.2);
-  backdrop-filter: blur(var(--assistant-glass-blur)) saturate(1.2);
-  /* A one-pixel inner highlight is the whole frame; the shadow is soft and
-     wide so the panel reads as a lens over the page, not a card on it. */
-  box-shadow:
-    inset 0 0 0 1px var(--assistant-glass-edge),
-    var(--assistant-glass-shadow);
+  background: var(--color-content);
+  box-shadow: var(--shadow-pop);
   transform-origin: 100% 100%;
   transition:
+    height 360ms var(--ease-enter),
     opacity var(--duration-moderate) var(--ease-enter),
     transform var(--duration-moderate) var(--ease-enter),
     visibility 0s linear 0s;
 }
 
-.assistant-workspace[data-layout="corner"][data-open="true"] .assistant-workspace__halo {
-  display: block;
-  position: absolute;
-  right: calc(var(--assistant-corner-inset) - 140px);
-  bottom: calc(var(--assistant-corner-inset) - 140px);
-  z-index: 30;
-  width: calc(min(var(--assistant-corner-width), 100% - var(--assistant-corner-inset) * 2) + 280px);
-  height: calc(min(var(--assistant-corner-height), 100% - var(--assistant-corner-inset) * 2) + 280px);
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse closest-side,
-    color-mix(in oklab, var(--color-content) var(--assistant-halo-wash), transparent) 30%,
-    transparent 100%
-  );
-  filter: blur(24px);
-  animation: assistant-halo-in var(--duration-moderate) var(--ease-enter) both;
-}
-
-@keyframes assistant-halo-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+/* Before the first message the panel is only as tall as what it holds. */
+.assistant-workspace[data-layout="corner"] .assistant-workspace__chat:has([data-chat-state="empty"]) {
+  height: min(364px, calc(100% - var(--assistant-corner-inset) * 2));
 }
 
 /* ---- closed: mounted, sized like the corner panel, out of every tree ---- */
@@ -182,7 +132,7 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translateY(8px) scale(0.97);
+  transform: translateY(6px) scale(0.94);
   transition:
     opacity var(--duration-normal) var(--ease-exit),
     transform var(--duration-normal) var(--ease-exit),
@@ -295,32 +245,6 @@
   background: var(--color-content);
 }
 
-/* ---- opaque fallbacks ---- */
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .assistant-workspace[data-layout="corner"] .assistant-workspace__chat {
-    background: var(--color-content);
-    border-color: var(--color-border);
-    box-shadow: var(--shadow-pop);
-  }
-  .assistant-workspace[data-layout="corner"][data-open="true"] .assistant-workspace__halo {
-    display: none;
-  }
-}
-
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  .assistant-workspace[data-layout="corner"] .assistant-workspace__chat {
-    background: var(--color-content);
-    border-color: var(--color-border);
-    box-shadow: var(--shadow-pop);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  .assistant-workspace[data-layout="corner"][data-open="true"] .assistant-workspace__halo {
-    display: none;
-  }
-}
-
 @media (prefers-contrast: more) {
   .assistant-workspace[data-layout="corner"] .assistant-workspace__chat,
   .assistant-workspace[data-layout="split"] .assistant-workspace__chat,
@@ -349,41 +273,37 @@
     transition: none;
     transform: none;
   }
-  .assistant-workspace[data-layout="corner"][data-open="true"] .assistant-workspace__halo {
-    animation: none;
-  }
 }
 
 /* ======================================================================
-   The launcher: one floating door for Ask and Hold. The tight bottom-right
-   corner points at where the panel will open; hovering or focusing relaxes
-   it, so the press reads as opening something, not just lighting up.
+   The launcher: the closed chat. The companion waits on it, and the same
+   corner opens into the panel. While Albatross works with the chat closed,
+   the bird glides and the line says what happens.
    ====================================================================== */
 
 .assistant-launcher {
   position: fixed;
   right: 16px;
   z-index: 50;
-  display: inline-grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: inline-flex;
   align-items: center;
-  column-gap: 10px;
-  min-height: 44px;
-  width: max-content;
-  max-width: calc(100vw - 32px);
-  padding: 6px 12px;
+  gap: 9px;
+  height: 48px;
+  max-width: min(340px, calc(100vw - 32px));
+  padding: 0 10px 0 11px;
   border: 1px solid var(--color-control-border);
   border-radius: var(--radius-launcher);
   corner-shape: var(--corner-shape-ui);
-  background: var(--color-surface-float);
+  background: var(--color-content);
   color: var(--color-text);
   box-shadow: var(--shadow-soft);
-  font: inherit;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition:
-    border-radius var(--duration-moderate) var(--ease-enter),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default),
     transform var(--duration-fast) var(--ease-default);
@@ -405,7 +325,6 @@
 
 .assistant-launcher:hover,
 .assistant-launcher:focus-visible {
-  border-radius: var(--radius-launcher);
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-pop);
 }
@@ -420,87 +339,20 @@
 }
 
 .assistant-launcher__copy {
-  display: grid;
-  gap: 1px;
   min-width: 0;
-}
-
-/* A quiet sentence-case label at normal tracking, never a tracked
-   upper-case micro-label. */
-.assistant-launcher__eyebrow {
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 12px;
-  letter-spacing: normal;
-  color: var(--color-text-muted);
-  overflow-wrap: anywhere;
-}
-
-.assistant-launcher__phrases {
-  position: relative;
-  display: grid;
   overflow: hidden;
-  font-family: var(--font-sans);
-  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-launcher[data-working="true"] .assistant-launcher__copy {
+  color: var(--color-text-muted);
   font-weight: 400;
-  font-style: normal;
-  line-height: 18px;
-  letter-spacing: normal;
-  font-kerning: none;
-  font-variant-ligatures: none;
-}
-
-.assistant-launcher__measure {
-  grid-area: 1 / 1;
-  visibility: hidden;
-  overflow-wrap: anywhere;
-}
-
-.assistant-launcher__phrase {
-  position: absolute;
-  inset: 0;
-  overflow-wrap: anywhere;
-  perspective: 400px;
 }
 
 .assistant-launcher__key {
-  margin: 0;
-  background: var(--color-accent-soft);
-  border-color: color-mix(in oklab, var(--color-accent) 35%, var(--color-control-border));
-  color: var(--color-accent);
-}
-
-.assistant-header-actions {
-  overflow: hidden;
-  border: 1px solid var(--color-control-border);
-  background: var(--color-control);
-  box-shadow: var(--shadow-control);
-}
-
-.assistant-header-actions > button {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-}
-
-.assistant-header-actions > button + button {
-  border-inline-start: 1px solid var(--color-control-border);
-}
-
-.assistant-header-actions > button:hover {
-  background: var(--color-control-hover);
-}
-
-.assistant-header-actions > button:focus-visible {
-  outline-offset: -3px;
-}
-
-@media (max-width: 767px) {
-  .assistant-header-actions > button:nth-child(3) {
-    border-inline-start: 0;
-  }
+  margin: 0 0 0 3px;
+  color: var(--color-text-muted);
 }
 
 @media (prefers-contrast: more), (forced-colors: active) {
@@ -516,9 +368,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .assistant-launcher,
-  .assistant-launcher__phrase,
-  .assistant-launcher__phrase[data-active="false"] {
+  .assistant-launcher {
     transition: none;
     transform: none;
   }
@@ -534,11 +384,11 @@
     display: none;
   }
   .assistant-launcher {
-    grid-template-columns: minmax(0, 1fr);
+    padding-right: 16px;
   }
 }
 
-/* The launcher floats over the bottom of each page: 44px tall, 24px up from
+/* The launcher floats over the bottom of each page: 48px tall, 24px up from
    the edge. A page's scroll area ends with this much room, so its last rows
    can scroll clear of the launcher. */
 :root {

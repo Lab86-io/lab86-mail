@@ -63,7 +63,7 @@ struct MacReadyForYouRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Opens the Work")
+            .help("Open work")
             if let next {
                 Button(busy ? "Opening…" : next.label, action: onAct)
                     .buttonStyle(.borderedProminent)
@@ -73,9 +73,9 @@ struct MacReadyForYouRow: View {
             }
         }
         .padding(.vertical, 12)
-        .hoverHighlight(cornerRadius: 10, inset: 10)
+        .hoverHighlight(cornerRadius: MacCorner.control, inset: 10)
         .contextMenu {
-            Button("Open the Work", action: onOpen)
+            Button("Open work", action: onOpen)
             if let next {
                 Button(next.label, action: onAct)
                 Divider()
@@ -83,6 +83,6 @@ struct MacReadyForYouRow: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "Open the Work", onOpen)
+        .accessibilityAction(named: "Open work", onOpen)
     }
 }

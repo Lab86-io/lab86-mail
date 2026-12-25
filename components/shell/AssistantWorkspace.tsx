@@ -13,6 +13,12 @@ import {
   useState,
 } from 'react';
 import { cn } from '@/lib/utils';
+import {
+  ASSISTANT_CHAT_MIN_PX,
+  ASSISTANT_PAGE_MIN_PX,
+  ASSISTANT_SEAM_PX,
+  ASSISTANT_SPLIT_MIN_WIDTH_PX,
+} from './assistant-geometry';
 import './assistant-workspace.css';
 
 export type AssistantPresentation = 'corner' | 'split' | 'full';
@@ -22,12 +28,8 @@ export type AssistantPresentation = 'corner' | 'split' | 'full';
  * presentation unless the phone or a narrow window forces `full`. */
 export type AssistantLayout = 'closed' | 'corner' | 'split' | 'full';
 
-export const ASSISTANT_PAGE_MIN_PX = 280;
-export const ASSISTANT_CHAT_MIN_PX = 360;
-export const ASSISTANT_SEAM_PX = 6;
+export { ASSISTANT_CHAT_MIN_PX, ASSISTANT_PAGE_MIN_PX, ASSISTANT_SEAM_PX, ASSISTANT_SPLIT_MIN_WIDTH_PX };
 export const ASSISTANT_DEFAULT_PAGE_SHARE = 50;
-/** Below this width a split cannot honor both minimums, so it paints full. */
-export const ASSISTANT_SPLIT_MIN_WIDTH_PX = ASSISTANT_PAGE_MIN_PX + ASSISTANT_SEAM_PX + ASSISTANT_CHAT_MIN_PX;
 export const ASSISTANT_SHARE_STEP = 2;
 export const ASSISTANT_SHARE_STEP_LARGE = 10;
 /** Two presses on the seam this close in time and space reset the split. */
@@ -357,8 +359,6 @@ export function AssistantWorkspace({
       >
         {children}
       </div>
-
-      <div className="assistant-workspace__halo" aria-hidden />
 
       {layout === 'split' ? (
         <hr

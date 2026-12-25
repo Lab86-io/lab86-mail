@@ -15,7 +15,7 @@ import { approvalSummary } from '@/lib/ai/approval';
 
 function LoadingCard() {
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-3 py-2.5 text-[12px] text-[var(--color-text-muted)]">
+    <div className="flex items-center gap-2 rounded-field border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-3 py-2.5 text-[12px] text-[var(--color-text-muted)]">
       <Loader variant="typing" />
     </div>
   );
@@ -57,7 +57,7 @@ export function ApprovalPart({ part, onResult }: { part: any; onResult: HitlResu
   const answered = part.state === 'output-available';
   const decision = answered ? part.output?.decision : undefined;
   return (
-    <div className="max-w-[420px]">
+    <div className="max-w-[480px]">
       <ApprovalCard
         id={part.toolCallId || 'approval'}
         title={String(input.title)}
@@ -102,7 +102,7 @@ export function ToolApprovalPart({
   const decided = typeof part.approval?.approved === 'boolean';
   const choice = decided ? (part.approval.approved ? 'approved' : 'denied') : undefined;
   return (
-    <div className="max-w-[420px]" data-tool-approval={toolName}>
+    <div className="max-w-[480px]" data-tool-approval={toolName}>
       <ApprovalCard
         id={part.toolCallId || approvalId}
         title={summary.title}
@@ -132,7 +132,7 @@ export function ParametersPart({ part, onResult }: { part: any; onResult: HitlRe
   if (answered) {
     const values = (part.output?.values ?? {}) as Record<string, number>;
     return (
-      <div className="space-y-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-3 py-2.5 text-[12px]">
+      <div className="space-y-1.5 rounded-field border border-[var(--color-border)] bg-[var(--color-bg-elevated)] px-3 py-2.5 text-[12px]">
         {sliders.map((slider: any) => (
           <div key={slider.id} className="flex items-baseline justify-between gap-3">
             <span className="text-[var(--color-text-muted)]">{slider.label}</span>
@@ -147,7 +147,7 @@ export function ParametersPart({ part, onResult }: { part: any; onResult: HitlRe
   }
 
   return (
-    <div className="max-w-[420px]">
+    <div className="max-w-[480px]">
       <ParameterSlider
         id={part.toolCallId || 'parameters'}
         sliders={sliders.map((slider: any) => ({
@@ -184,7 +184,7 @@ export function PreferencesPart({ part, onResult }: { part: any; onResult: HitlR
   if (answered) {
     const choice = (part.output?.values ?? {}) as Record<string, string | boolean>;
     return (
-      <div className="max-w-[420px]">
+      <div className="max-w-[480px]">
         <PreferencesPanelReceipt
           id={part.toolCallId || 'preferences'}
           title={input.title ? String(input.title) : undefined}
@@ -196,7 +196,7 @@ export function PreferencesPart({ part, onResult }: { part: any; onResult: HitlR
   }
 
   return (
-    <div className="max-w-[420px]">
+    <div className="max-w-[480px]">
       <PreferencesPanel
         id={part.toolCallId || 'preferences'}
         title={input.title ? String(input.title) : undefined}
@@ -241,14 +241,14 @@ export function QuestionFlowPart({ part, onResult }: { part: any; onResult: Hitl
       .map((a: any) => ({ label: String(a.question), value: String(a.response) }));
     if (!summary.length) return null;
     return (
-      <div className="max-w-[420px]">
+      <div className="max-w-[480px]">
         <QuestionFlow id={part.toolCallId || 'flow'} choice={{ title: 'Your choices', summary }} />
       </div>
     );
   }
 
   return (
-    <div className="max-w-[420px]">
+    <div className="max-w-[480px]">
       <QuestionFlow
         id={part.toolCallId || 'flow'}
         steps={steps}

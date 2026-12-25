@@ -6,7 +6,7 @@ import { AskHoldComposer, type DoorRequest } from '@/components/shell/AskHoldCom
 import { HoldLanding } from '@/components/shell/HoldLanding';
 import { HoldThisControl } from '@/components/shell/HoldThisControl';
 import { QueryProvider } from '@/components/shell/QueryProvider';
-import { RouteChip, RouteTabHint } from '@/components/shell/RouteChip';
+import { RouteChip } from '@/components/shell/RouteChip';
 import { useApplyThemeExtras } from '@/components/shell/ThemePanel';
 import { HOLD_ERROR, type HoldCard, type HoldInput, type HoldResult } from '@/lib/albatross/capture-client';
 import type { RouteVerdict } from '@/lib/albatross/route-rules';
@@ -209,7 +209,6 @@ function BarPreviewInner() {
                 <RouteChip route="hold" pending />
                 <RouteChip route="hold" locked />
                 <span className="inline-flex items-center gap-2">
-                  <RouteTabHint visible />
                   <RouteChip route="hold" />
                 </span>
               </div>

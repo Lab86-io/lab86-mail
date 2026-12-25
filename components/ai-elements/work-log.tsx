@@ -14,6 +14,7 @@ import { toolActivityLine } from '@/lib/albatross/teach-ui';
 import {
   settleWorkLogRows,
   shouldCollapseWorkLog,
+  WORK_LOG_FOLD_MIN,
   type WorkLogRow,
   workLogHeader,
 } from '@/lib/chat/work-log';
@@ -31,8 +32,15 @@ export interface WorkLogProps {
   now?: () => number;
 }
 
+/**
+ * While the turn runs, the log lists what is done. The step that runs now is
+ * the companion's line at the end of the conversation, so it is not here too.
+ * After the turn, three or more good steps fold into one line.
+ */
 function WorkLogComponent({ rows: inputRows, finished, renderRich, now = Date.now }: WorkLogProps) {
-  const rows = settleWorkLogRows(inputRows, finished);
+  const settled = settleWorkLogRows(inputRows, finished);
+  const carried = finished ? null : settled.filter((row) => row.state === 'running').at(-1);
+  const rows = carried ? settled.filter((row) => row !== carried) : settled;
   // Timing: a block that mounts mid-turn measures itself; a block restored
   // from history has no start and shows no duration.
   const [startedAt] = useState<number | null>(() => (finished ? null : now()));
@@ -41,8 +49,8 @@ function WorkLogComponent({ rows: inputRows, finished, renderRich, now = Date.no
     if (finished && startedAt != null && durationMs == null) setDurationMs(Math.max(1, now() - startedAt));
   }, [finished, startedAt, durationMs, now]);
 
-  const header = workLogHeader(rows, finished, durationMs);
-  const collapsible = shouldCollapseWorkLog(rows, finished);
+  const header = workLogHeader(settled, finished, durationMs);
+  const collapsible = shouldCollapseWorkLog(settled, finished);
   const [open, setOpen] = useState(!collapsible);
   const touchedRef = useRef(false);
   const wasCollapsibleRef = useRef(collapsible);
@@ -51,10 +59,21 @@ function WorkLogComponent({ rows: inputRows, finished, renderRich, now = Date.no
     wasCollapsibleRef.current = collapsible;
   }, [collapsible]);
 
+  if (!rows.length) return null;
+  // One or two rows say everything themselves. A longer log has a line that folds it.
+  const foldable = settled.length >= WORK_LOG_FOLD_MIN;
+  const chain = (
+    <ThoughtChain>
+      {rows.map((row) => (
+        <WorkLogRowView key={row.toolCallId} row={row} renderRich={renderRich} />
+      ))}
+    </ThoughtChain>
+  );
+
   return (
     <Steps
       data-slot="work-log"
-      className="min-w-0 py-1"
+      className="min-w-0"
       data-work-state={header.running ? 'working' : header.failed ? 'failed' : finished ? 'finished' : 'done'}
       open={open}
       onOpenChange={(next) => {
@@ -62,19 +81,18 @@ function WorkLogComponent({ rows: inputRows, finished, renderRich, now = Date.no
         setOpen(next);
       }}
     >
-      <StepsTrigger
-        active={header.running}
-        className={header.failed ? 'text-[var(--color-danger)]' : undefined}
-      >
-        {header.text}
-      </StepsTrigger>
-      <StepsContent forceMount className="data-[state=closed]:hidden" bar={<span />}>
-        <ThoughtChain>
-          {rows.map((row) => (
-            <WorkLogRowView key={row.toolCallId} row={row} renderRich={renderRich} />
-          ))}
-        </ThoughtChain>
-      </StepsContent>
+      {foldable && !header.running ? (
+        <StepsTrigger className={header.failed ? 'text-[var(--color-danger)]' : undefined}>
+          {header.text}
+        </StepsTrigger>
+      ) : null}
+      {foldable ? (
+        <StepsContent forceMount className="data-[state=closed]:hidden" bar={null}>
+          {chain}
+        </StepsContent>
+      ) : (
+        chain
+      )}
     </Steps>
   );
 }

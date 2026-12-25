@@ -1,11 +1,11 @@
 import SwiftUI
 
 // One row of the Needs you list on the Mac (docs/needs-you.md, phase 5):
-// the lead, the asker in the display face with the source after it, one
-// line about what the user owes, the meta line, and the due word at the
-// trailing edge. On hover the due slot yields to the row's verb ("Copy" on
-// a code, "Done" on the rest) with no layout shift, as the Albatross rows
-// do. The lead, the code line, and the due column are the shared iOS
+// the lead, the asker in the display face, one line about what the user owes,
+// when it came, and the due word at the trailing edge. The source stands
+// after the asker only when it is not mail. On hover the due slot yields to
+// the row's verb ("Copy" on a code, "Done" on the rest) with no layout shift,
+// as the Albatross rows do. The lead, the code line, and the due column are the shared iOS
 // pieces; the words are the shared rules. The selected row carries a soft
 // accent fill while the list has the keyboard, a quiet fill otherwise.
 
@@ -62,10 +62,15 @@ struct MacNeedsYouRow: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(NeedsYouPresentation.metaLine(obligation, now: nowMillis, timezone: timezone))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 10) {
+                    Text(NeedsYouLabels.whenLabel(obligation.createdAt, now: nowMillis, timezone: timezone))
+                    if MacNeedsYouLayout.showsDraftReady(obligation) {
+                        Text("Draft ready")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -77,10 +82,12 @@ struct MacNeedsYouRow: View {
                 .font(environment.theme.displayType.displayFont(size: 15))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-            Text(NeedsYouPresentation.sourceLine(obligation))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if let source = MacNeedsYouLayout.rowSource(obligation) {
+                Text(source)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -111,7 +118,7 @@ struct MacNeedsYouRowFill: View {
     let hovering: Bool
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous)
             .fill(color)
     }
 
@@ -146,38 +153,32 @@ struct MacNeedsYouExtraRow: View {
     }
 }
 
-/// The Later choices beside a row, for the l key: three times, one per
-/// line. Escape closes the popover and changes nothing.
+/// The reminder times beside a row, for the l key: three times at most, one
+/// per line. Escape closes the popover and changes nothing.
 struct MacNeedsYouLaterPopover: View {
     let options: [NeedsYouLaterOption]
     let onPick: (ObligationMillis) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Later")
-                .font(.headline)
-            Text("The item leaves its group and comes back at this time.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(options) { option in
                 Button {
                     onPick(option.until)
                 } label: {
-                    Text(option.label)
+                    Text(MacNeedsYouLayout.remindLabel(option))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.bordered)
             }
         }
-        .padding(16)
-        .frame(width: 260)
+        .padding(12)
+        .frame(width: 220)
     }
 }
 
-/// An Albatross question or approval in the detail pane: the Albatross
-/// title in the display face, the prompt, the kind word, and one button
-/// that opens the thread, or Activity for an approval.
+/// An Albatross question or approval in the detail pane: the kind word, the
+/// title in the display face, the prompt, and one button that opens the
+/// thread, or Activity for an approval.
 struct MacNeedsYouExtraDetail: View {
     @Environment(AppEnvironment.self) private var environment
     let extra: NeedsYouExtra
@@ -187,7 +188,7 @@ struct MacNeedsYouExtraDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Albatross · \(NeedsYouPresentation.extraKindLabel(extra))")
+            Text(NeedsYouPresentation.extraKindLabel(extra))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(extra.title)
@@ -204,9 +205,6 @@ struct MacNeedsYouExtraDetail: View {
             Button(opensThread ? "Open thread" : "Open activity", action: onOpen)
                 .buttonStyle(.borderedProminent)
                 .tint(environment.theme.accentColor)
-            Text(opensThread ? "The thread shows the question with its choices." : "Activity shows the approval with its choices.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
         .padding(.horizontal)

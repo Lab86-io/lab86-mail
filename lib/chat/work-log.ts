@@ -151,14 +151,17 @@ export function workLogHeader(rows: WorkLogRow[], finished: boolean, durationMs?
   if (running) return { text: 'Working', running: true, failed: 0 };
   const did = `Did ${plural(rows.length, 'thing', 'things')}`;
   if (finished && durationMs != null && durationMs > 0) {
-    return { text: `${did} · ${formatDuration(durationMs)}`, running: false, failed: 0 };
+    return { text: `${did} in ${formatDuration(durationMs)}`, running: false, failed: 0 };
   }
   return { text: did, running: false, failed: 0 };
 }
 
+/** Fewer rows than this need no line of their own to fold them. */
+export const WORK_LOG_FOLD_MIN = 3;
+
 /** Collapse to the header: turn finished, three or more rows, none failed. */
 export function shouldCollapseWorkLog(rows: WorkLogRow[], finished: boolean): boolean {
-  if (!finished || rows.length < 3) return false;
+  if (!finished || rows.length < WORK_LOG_FOLD_MIN) return false;
   return rows.every((row) => row.state === 'done');
 }
 

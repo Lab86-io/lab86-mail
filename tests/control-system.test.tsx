@@ -76,14 +76,14 @@ describe('shared control surfaces', () => {
       expect(html).toContain(`data-placement="${placement}"`);
       expect(html).toContain('Ctrl K');
       expect(html).toContain('class="assistant-launcher"');
-      // Copy is decorative; the accessible name above is the only label.
-      expect(html).toContain('class="assistant-launcher__copy" aria-hidden="true"');
+      // At rest it is the companion and one word. Status adds a description.
+      expect(html).toContain('data-pose="rest"');
+      expect(html).not.toContain('aria-describedby');
       expect(html).not.toContain('aria-live');
       expect(html).not.toContain('rounded-xl');
       expect(html).not.toContain('sparkle');
       expect(html).not.toContain('border-beam');
       expect(html).not.toContain('ask-assistant-glow');
-      expect(html).not.toContain('<svg');
       expect(html).not.toContain('assistant-launcher__mark');
     }
   });

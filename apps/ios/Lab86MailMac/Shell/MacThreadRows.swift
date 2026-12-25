@@ -136,8 +136,18 @@ struct MacThreadRows<Header: View>: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            filterMenu
+            // The filter acts on the rows, so it shows with them.
+            if requests.threadsExpanded { filterMenu }
         }
+        // The row inside is one part of this line, so the line itself takes
+        // the selection fill.
+        .listRowBackground(MacSourceRowFill(selected: MacSourceSelection.isPrimarySelected(
+            .work,
+            selectedTab: environment.navigation.selectedTab,
+            areaID: environment.navigation.areaRoute?.areaID,
+            mailLabelID: nil,
+            workOpen: environment.navigation.workRoute != nil
+        )))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(MacThreadRowsCopy.headerLabel(needsYou: count, expanded: requests.threadsExpanded))
     }
@@ -183,10 +193,7 @@ struct MacThreadRows<Header: View>: View {
             onSteerCancel: { closeSteer() }
         )
         .listRowBackground(
-            selected
-                ? RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.08))
-                : nil
+            MacSourceRowFill(selected: selected)
         )
         .contextMenu { rowMenu(row) }
         .popover(isPresented: answerBinding(row), arrowEdge: .trailing) {
