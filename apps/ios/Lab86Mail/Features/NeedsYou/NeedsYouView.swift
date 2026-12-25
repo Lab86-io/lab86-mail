@@ -69,13 +69,7 @@ struct NeedsYouView: View {
     }
 
     private var loadingState: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-            Text("Finding what needs you")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        RowsWaiting(label: "Finding what needs you")
     }
 
     private func errorState(_ message: String) -> some View {

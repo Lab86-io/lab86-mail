@@ -124,7 +124,12 @@ struct NeedsYouStoreTests {
         // The server has not answered: a push target still waits for it.
         #expect(!next.loaded)
         #expect(next.timezone == "America/Los_Angeles")
-        #expect(next.items == first.items)
+        // The link stays out: it can hold a meeting password.
+        #expect(first.items.first?.url != nil)
+        #expect(next.items.first?.url == nil)
+        #expect(next.items.map(\.id) == first.items.map(\.id))
+        #expect(next.items.map(\.why) == first.items.map(\.why))
+        #expect(next.items.map(\.dueAt) == first.items.map(\.dueAt))
         // The stored list is not a fresh read, so the load asks the server.
         await next.load(server.backend, now: at.addingTimeInterval(3_600))
         #expect(next.loaded)
@@ -142,20 +147,23 @@ struct NeedsYouStoreTests {
             Self.row("ob_quote", ["excerpt": .string("Use passcode 771204 to join.")]),
             Self.row("ob_digits", ["why": .string("Enter 650318 to confirm your identity.")]),
             Self.row("ob_letters", ["title": .string("Give X7K9QP at the desk")]),
+            Self.row("ob_lower", ["title": .string("Enter x7k9qp to confirm your identity")]),
+            Self.row("ob_words", ["title": .string("Type wxkqpl to continue")]),
+            Self.row("ob_link", ["why": .string("Join at https://meet.example.com/j/88?pwd=abc")]),
             Self.row("ob_plain", ["excerpt": .string("Can you confirm Thursday?")]),
         ])
         let cache = makeCache()
         let store = NeedsYouStore(defaults: try makeDefaults(), cache: cache)
         store.activate(ownerID: "owner-1", now: at)
         await store.load(server.backend, now: at)
-        #expect(store.items.count == 6)
+        #expect(store.items.count == 9)
 
         let copy = try #require(cache.load(owner: "owner-1", now: at))
         #expect(copy.items.map(\.id) == ["ob_plain"])
         let file = try #require(try FileManager.default.contentsOfDirectory(at: cache.directory, includingPropertiesForKeys: nil).first)
         let text = try String(contentsOf: file, encoding: .utf8)
-        for plain in ["The plan for 2027", "Review #48291", "It costs $1200"] { #expect(!NeedsYouCache.mayHoldSecret(plain)) }
-        for secret in ["482913", "771204", "650318", "X7K9QP", "password", "Thursday"] { #expect(!text.contains(secret)) }
+        for plain in ["The plan for 2027", "Review #48291", "It costs $1200", "Lunch at 10am"] { #expect(!NeedsYouCache.mayHoldSecret(plain)) }
+        for secret in ["482913", "771204", "650318", "X7K9QP", "x7k9qp", "wxkqpl", "pwd", "password", "Thursday"] { #expect(!text.contains(secret)) }
     }
 
     @Test("One owner never sees another owner's list, and sign-out removes it")
