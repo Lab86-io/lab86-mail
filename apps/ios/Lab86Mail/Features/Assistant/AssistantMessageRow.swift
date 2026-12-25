@@ -376,6 +376,15 @@ struct AssistantApprovalCard: View {
                 LabeledContent(row.label, value: row.value)
                     .font(.caption)
             }
+            if let message = approval.message {
+                // All the words, never cut: a yes sends exactly this text.
+                Divider()
+                Text(message)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Divider()
+            }
             if let decision = approval.decision {
                 Text(decision ? "Approved" : "Declined")
                     .font(.footnote.weight(.medium))
