@@ -91,7 +91,8 @@ when they are about one thing:
 
 - the same thread, the same link, or the notices of one sender;
 - a message that names one issue, one pull request, one invitation, or one
-  invoice number of a company. A message that names two of a kind joins none;
+  invoice number of a company. A message that names two pieces of work, such as
+  two issues, or an invoice and an order, joins none;
 - a pull request and its issue, when only one pull request names the issue;
 - a request for a meeting and its preparation, when both name the same thing
   and it is the only request for that meeting;
