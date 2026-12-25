@@ -206,7 +206,7 @@ export function FirstBurden() {
       ) : null}
       <div className="first-burden__below">
         <p className="pl-[12px]">You do not need to organize it first.</p>
-        <Button type="button" variant="ghost" onClick={finish} className="-mr-3">
+        <Button type="button" variant="ghost" onClick={finish} className="-mr-3 text-inherit">
           Do this later
         </Button>
       </div>

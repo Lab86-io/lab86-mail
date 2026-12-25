@@ -266,6 +266,7 @@ export function AppShell({
   // open mail takes all of it, and the list returns when the mail closes.
   const chatBeside = useClientStore((s) => s.aiBarOpen && s.assistantPresentation === 'split');
   const readerSolo = readerSplit && chatBeside;
+  const pageCovered = readerVisible && (isMobile || chatBeside);
   // The assistant has its own stable frame around these page/reader panes.
   const permutation = `i${readerSplit ? 't' : ''}`;
   const panelIds = ['inbox', ...(readerSplit ? ['reader'] : [])];
@@ -376,8 +377,8 @@ export function AppShell({
                           }}
                           transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
                           className="h-full w-full"
-                          aria-hidden={((isMobile || readerSolo) && readerVisible) || undefined}
-                          inert={(isMobile || readerSolo) && readerVisible}
+                          aria-hidden={pageCovered || undefined}
+                          inert={pageCovered}
                         >
                           <PrimarySurface view={visiblePrimaryView} selectedWorkId={selectedWorkId} />
                         </motion.div>
@@ -430,7 +431,10 @@ export function AppShell({
                         animate={{ x: 0, opacity: 1 }}
                         exit={{ x: 32, opacity: 0 }}
                         transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute inset-y-0 right-0 z-30 w-[min(560px,calc(100%-96px))]"
+                        className={cn(
+                          'absolute inset-y-0 right-0 z-30',
+                          chatBeside ? 'w-full' : 'w-[min(560px,calc(100%-96px))]',
+                        )}
                       >
                         <SurfaceErrorBoundary key={readerBoundaryKey} surface="This conversation">
                           <ThreadView variant="sheet" />
@@ -651,7 +655,7 @@ function RailResizeHandle() {
       data-dragging={dragging || undefined}
       onPointerDown={onPointerDown}
       onDoubleClick={() => setRailWidth(RAIL_DEFAULT)}
-      title="Drag to resize · double-click to reset"
+      title="Drag to resize. Double-click to reset."
       className="group absolute inset-y-0 left-[var(--sidebar-width)] z-20 hidden w-[6px] -translate-x-1/2 cursor-col-resize rounded-none bg-[var(--color-transparent)] p-0 outline-none md:block"
     >
       <span className="rail-resize-outline" aria-hidden />

@@ -846,7 +846,7 @@ interface Harness {
   openDoor: (seed: string | null) => Promise<void>;
   press: (
     key: string,
-    mods?: Partial<{ shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }>,
+    mods?: Partial<{ shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; preventDefault: () => void }>,
   ) => Promise<void>;
   chip: () => ReactTestInstance;
 }
@@ -1021,7 +1021,11 @@ describe('the composer', () => {
     const bar = await mountComposer();
     const left = async () => {
       let stayed = false;
-      await bar.press('Tab', { preventDefault: () => (stayed = true) });
+      await bar.press('Tab', {
+        preventDefault: () => {
+          stayed = true;
+        },
+      });
       return !stayed;
     };
     expect([await left(), await left(), await left()]).toEqual([false, false, true]);
@@ -1039,7 +1043,11 @@ describe('the composer', () => {
     expect(hold.props['aria-disabled']).toBe(true);
     expect(hold.props.title).toBe(HOLD_WORDS_ONLY);
     let stayed = false;
-    await bar.press('Tab', { preventDefault: () => (stayed = true) });
+    await bar.press('Tab', {
+      preventDefault: () => {
+        stayed = true;
+      },
+    });
     expect(stayed).toBe(false);
     await bar.press('Enter');
     expect(bar.held).toEqual([]);

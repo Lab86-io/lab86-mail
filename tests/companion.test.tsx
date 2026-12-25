@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { StrictMode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   BIRD_LISTEN_MAX,
   BIRD_PATHS,
@@ -8,7 +10,9 @@ import {
   birdOutline,
   listenTurn,
 } from '../components/companion/bird';
-import { Companion, companionPose } from '../components/companion/Companion';
+import { Companion, companionPose, useCompanionPose } from '../components/companion/Companion';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('the companion drawing', () => {
   test('uses only absolute M, C, L, and Z commands, so SwiftUI can draw the same paths', () => {
@@ -64,5 +68,29 @@ describe('Companion', () => {
     expect(companionPose({ working: false, listening: true, landed: true })).toBe('listen');
     expect(companionPose({ working: false, listening: false, landed: true })).toBe('done');
     expect(companionPose({ working: false, listening: false, landed: false })).toBe('rest');
+  });
+
+  test('it lands after good work, and an error has no landing', () => {
+    function Probe(state: { working: boolean; failed?: boolean }) {
+      return <Companion pose={useCompanionPose(state)} />;
+    }
+    const at = (working: boolean, failed = false) => (
+      <StrictMode>
+        <Probe working={working} failed={failed} />
+      </StrictMode>
+    );
+    let view!: ReactTestRenderer;
+    const pose = () => view.root.findByType('svg').props['data-pose'];
+    act(() => {
+      view = create(at(true));
+    });
+    expect(pose()).toBe('think');
+    act(() => view.update(at(false)));
+    expect(pose()).toBe('done');
+    act(() => view.update(at(true)));
+    expect(pose()).toBe('think');
+    act(() => view.update(at(false, true)));
+    expect(pose()).toBe('rest');
+    act(() => view.unmount());
   });
 });

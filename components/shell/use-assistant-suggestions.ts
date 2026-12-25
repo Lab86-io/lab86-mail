@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 // The rows of an empty chat: two or three things that Albatross can do now.
 // GET /api/capabilities puts them in order and names the user's own items.
@@ -148,9 +148,6 @@ export function useOpenMailSubject(threadId: string | null): string | null {
     }
     return null;
   };
-  return useSyncExternalStore(
-    (notify) => cache.subscribe(notify),
-    read,
-    () => null,
-  );
+  const subscribe = useCallback((notify: () => void) => cache.subscribe(notify), [cache]);
+  return useSyncExternalStore(subscribe, read, () => null);
 }

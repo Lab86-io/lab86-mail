@@ -50,7 +50,7 @@ export function Companion({
   });
   const torso = part(`translate(${px(spec.torso.x)}, ${px(spec.torso.y)}) scale(${spec.torso.scale})`);
   const head = part(`rotate(${headTurn}deg)`, BIRD_PIVOTS.neck);
-  const wings = part(`scale(${spec.open || 0.1}, ${spec.open || 0.5})`, BIRD_PIVOTS.shoulder, spec.open);
+  const wings = part(`scale(${spec.open || 0.4})`, BIRD_PIVOTS.wingRoot, spec.open);
 
   return (
     <svg
@@ -72,20 +72,17 @@ export function Companion({
           '--bird-breath-ms': `${BIRD_MOTION.breath.ms}ms`,
           '--bird-blink-ms': `${BIRD_MOTION.blink.every}ms`,
           '--bird-glance-ms': `${BIRD_MOTION.glance.every}ms`,
-          '--bird-glide-ms': `${BIRD_MOTION.glide.ms}ms`,
+          '--bird-fly-ms': `${BIRD_MOTION.fly.ms}ms`,
           '--bird-land-ms': `${BIRD_MOTION.land.ms}ms`,
         } as CSSProperties
       }
     >
-      <g data-idle="glide">
-        <g data-pose-part="wings" style={wings}>
-          <g data-idle="flex">
-            <path className="companion__coat" d={BIRD_PATHS.wingLeft} />
-            <path className="companion__coat" d={BIRD_PATHS.wingRight} />
-          </g>
-        </g>
+      <g data-idle="fly">
         <g data-idle="land">
           <g data-pose-part="torso" style={torso}>
+            <Wing style={wings}>
+              <path className="companion__far" d={BIRD_PATHS.wingFar} />
+            </Wing>
             <path
               data-pose-part="feet"
               className="companion__feet"
@@ -124,6 +121,9 @@ export function Companion({
                 <path className="companion__coat" d={BIRD_PATHS.wing} />
               </g>
             </Body>
+            <Wing style={wings}>
+              <path className="companion__coat" d={BIRD_PATHS.wingNear} />
+            </Wing>
           </g>
         </g>
       </g>
@@ -133,6 +133,14 @@ export function Companion({
 
 function Body({ children }: { children: React.ReactNode }) {
   return <g data-idle="body">{children}</g>;
+}
+
+function Wing({ style, children }: { style: CSSProperties; children: React.ReactNode }) {
+  return (
+    <g data-pose-part="wing" style={style}>
+      <g data-idle="beat">{children}</g>
+    </g>
+  );
 }
 
 function Head({ style, children }: { style: CSSProperties; children: React.ReactNode }) {
@@ -149,9 +157,12 @@ function Head({ style, children }: { style: CSSProperties; children: React.React
 export function useCompanionPose({
   working,
   listening = false,
+  failed = false,
 }: {
   working: boolean;
   listening?: boolean;
+  /** The work stopped with an error, so there is no landing. */
+  failed?: boolean;
 }): BirdPose {
   const wasWorking = useRef(working);
   const [landed, setLanded] = useState(false);
@@ -163,10 +174,13 @@ export function useCompanionPose({
     }
     if (!wasWorking.current) return;
     wasWorking.current = false;
-    setLanded(true);
+    if (!failed) setLanded(true);
+  }, [working, failed]);
+  useEffect(() => {
+    if (!landed) return;
     const timer = setTimeout(() => setLanded(false), BIRD_MOTION.land.holdMs);
     return () => clearTimeout(timer);
-  }, [working]);
+  }, [landed]);
   return companionPose({ working, listening, landed });
 }
 

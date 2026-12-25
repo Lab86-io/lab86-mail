@@ -18,11 +18,10 @@ export const BIRD_PATHS = {
   eyeShut: 'M40.8 20.2C42 21.8 44.4 21.8 45.6 20.2',
   /** The folded wing, over the body. */
   wing: 'M0 39.5C9 36.5 19 32.5 29 33C38.5 33.5 42 38.5 38.5 43.5C34 50 22.5 50.5 12.5 46C15 45.4 17.4 44.4 19 43C12.5 43.8 5.5 42.6 0 39.5Z',
-  /** The open wings, behind the body. They pass the box by 10 units on each side. */
-  wingLeft:
-    'M34 30C28 19.5 18.5 14.5 8.5 17C0.5 19 -6 25 -9.5 34C-3 28 4.5 25.6 11.5 26.8C20.5 28.4 26 36 34 38.5Z',
-  wingRight:
-    'M32 30C38 19.5 47.5 14.5 57.5 17C65.5 19 72 25 75.5 34C69 28 61.5 25.6 54.5 26.8C45.5 28.4 40 36 32 38.5Z',
+  /** The raised wings of flight, from the side: one over the body, one behind it. */
+  wingNear:
+    'M33 42C31 34 27 27 21 20C13 10.5 1 4 -13 -4C-11 5 -5 13 2 20.5C7 26 8.5 36 14 42.5C20 48.5 31 48 33 42Z',
+  wingFar: 'M36 36C35 26 32 17 27 9C22 1 14 -7 3 -13C5.5 -4 9.5 5 14 13C18 20.5 18 30 24 37Z',
   feet: 'M22.5 56L22.5 61.5L29 61.5M33.5 56L33.5 61.5L40 61.5',
 } as const;
 
@@ -32,6 +31,8 @@ export const BIRD_EYE = { cx: 43.2, cy: 20.4, rx: 2.1, ry: 2.4 } as const;
 export const BIRD_PIVOTS = {
   neck: { x: 34, y: 36 },
   shoulder: { x: 33, y: 33 },
+  /** The raised wings beat about this point. */
+  wingRoot: { x: 24, y: 41 },
   keel: { x: 29, y: 57 },
 } as const;
 
@@ -57,7 +58,7 @@ export interface BirdPoseSpec {
   headTurn: number;
   /** 1 is folded over the body, 0 is gone. */
   folded: number;
-  /** 0 is gone, 1 is fully open. Grows from `shoulder`. */
+  /** 0 is gone, 1 is fully raised. Both wings grow from `wingRoot`. */
   open: number;
   /** Feet show at 1. */
   feet: number;
@@ -67,7 +68,7 @@ export interface BirdPoseSpec {
 export const BIRD_POSES: Record<BirdPose, BirdPoseSpec> = {
   rest: { torso: { x: 0, y: 0, scale: 1 }, headTurn: 0, folded: 1, open: 0, feet: 0, eye: 'open' },
   listen: { torso: { x: 0, y: 0, scale: 1 }, headTurn: 10, folded: 1, open: 0, feet: 0, eye: 'open' },
-  think: { torso: { x: 16.5, y: 15, scale: 0.54 }, headTurn: 0, folded: 0, open: 1, feet: 0, eye: 'open' },
+  think: { torso: { x: 8, y: 13, scale: 0.82 }, headTurn: 0, folded: 0, open: 1, feet: 0, eye: 'open' },
   done: { torso: { x: 0, y: -1, scale: 1 }, headTurn: 0, folded: 1, open: 0, feet: 1, eye: 'shut' },
 };
 
@@ -90,8 +91,10 @@ export const BIRD_MOTION = {
   blink: { every: 6400, ms: 170 },
   /** rest: it lifts its bill by `turn` and looks up one time in each cycle. The head never mirrors. */
   glance: { every: 27000, holdMs: 1100, turn: 11 },
-  /** think: up and down by `rise`, a bank of `turn`, and the wing tips flex by `flex`. */
-  glide: { ms: 3400, rise: 2.2, turn: 2.5, flex: 0.14 },
+  /** think: two beats of the wings, then a glide. `down` and `hold` are heights of
+      the wings, where 1 is fully raised. The body goes up by `rise` on each beat
+      and points its bill up by `turn`. */
+  fly: { ms: 2400, down: -0.55, hold: 0.62, rise: 2.4, turn: 5 },
   /** done: it drops `drop`, flattens by `squash` on the water, and settles. Then the owner goes to rest. */
   land: { ms: 620, drop: 9, squash: 0.09, holdMs: 1900 },
 } as const;

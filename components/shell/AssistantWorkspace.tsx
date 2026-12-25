@@ -377,7 +377,7 @@ export function AssistantWorkspace({
           aria-valuemax={Math.round(clampPageShare(100, width))}
           aria-valuenow={Math.round(share)}
           aria-valuetext={`Page ${Math.round(share)}%, chat ${Math.round(100 - share)}%`}
-          title="Drag to resize · arrow keys to nudge · double-click or Enter to reset"
+          title="Drag to resize. Double-click to reset."
           className="assistant-workspace__seam"
           data-assistant-seam=""
           onKeyDown={onSeamKeyDown}

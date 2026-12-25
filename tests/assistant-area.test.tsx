@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { hasVisibleContent, MessageView } from '../components/shell/AIBar';
 import { AssistantEmptyAbove, AssistantEmptyBelow } from '../components/shell/AssistantEmpty';
 import { AssistantTail, stoppedReason } from '../components/shell/AssistantTail';
 import { frameMoves } from '../components/shell/assistant-frame';
@@ -77,10 +78,12 @@ describe('what Albatross does now', () => {
     expect(at('input-available').phase).toBe('tool');
   });
 
-  test('words that arrive need no line, and between two steps it thinks again', () => {
+  test('words that arrive or just ended need no line, and a new step thinks again', () => {
     const writing = reply({ type: 'step-start' }, { type: 'text', text: 'Maya needs', state: 'streaming' });
     expect(assistantStatus({ messages: writing, streaming: true })).toEqual({ phase: 'writing', text: '' });
-    const between = reply({ type: 'text', text: 'Maya needs two answers.', state: 'done' });
+    const words = { type: 'text', text: 'Maya needs two answers.', state: 'done' };
+    expect(assistantStatus({ messages: reply(words), streaming: true }).phase).toBe('writing');
+    const between = reply(words, { type: 'step-start' });
     expect(assistantStatus({ messages: between, streaming: true }).phase).toBe('thinking');
   });
 
@@ -120,6 +123,38 @@ describe('what Albatross does now', () => {
     publish(at('writing'), true);
     publish(at('idle'), true);
     expect(unread()).toBe(false);
+    // A conversation that leaves the page leaves no work behind on the launcher.
+    publish(at('writing'), false);
+    useAssistantActivity.getState().clear();
+    expect(launcherLine(useAssistantActivity.getState().status, unread())).toBe('');
+  });
+
+  test('the steps fold when the words after them start, and not at the end', () => {
+    const done = (id: string) =>
+      tool(id, 'output-available', 'search_threads', { output: { ok: true, items: [] } });
+    const steps = [done('a'), done('b'), done('c')];
+    const log = (...parts: unknown[]) =>
+      renderToStaticMarkup(<MessageView streaming message={{ id: 'r', role: 'assistant', parts }} />).match(
+        /data-work-state="(\w+)"/,
+      )?.[1];
+    const words = { type: 'text', text: 'Maya needs', state: 'streaming' };
+    expect(log(...steps)).toBe('done');
+    expect(log(...steps, words)).toBe('finished');
+    // A step that still runs keeps the log open, and it is not a failure.
+    expect(log(...steps, tool('d', 'input-available'), words)).toBe('working');
+  });
+
+  test('a reply that only thinks or runs one step has nothing to show yet', () => {
+    const only = (...parts: unknown[]) => ({ role: 'assistant', parts });
+    const running = tool('a', 'input-available', 'search_threads');
+    expect(hasVisibleContent(only(running), true)).toBe(false);
+    expect(hasVisibleContent(only(running))).toBe(true);
+    expect(hasVisibleContent(only({ type: 'reasoning', text: 'First', state: 'streaming' }), true)).toBe(
+      false,
+    );
+    expect(hasVisibleContent(only({ type: 'reasoning', text: 'First', state: 'done' }), true)).toBe(true);
+    const done = tool('b', 'output-available', 'search_threads', { output: { ok: true } });
+    expect(hasVisibleContent(only(done, running), true)).toBe(true);
   });
 });
 

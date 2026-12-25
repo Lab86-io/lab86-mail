@@ -7,7 +7,7 @@ import { type AssistantStatus, assistantWorks } from '@/components/shell/assista
 import { Button } from '@/components/ui/button';
 
 // The end of the conversation. The companion stands here after the last reply.
-// While Albatross works it glides, and the line beside it says what happens
+// While Albatross works it flies, and the line beside it says what happens
 // now. A stopped reply gives its reason here, with the way to go on.
 
 export function stoppedReason(message: string): string {
@@ -35,10 +35,14 @@ export function AssistantTail({
   runWorks?: boolean;
 }) {
   const working = assistantWorks(status);
-  const pose = useCompanionPose({ working: working || runWorks, listening: status.phase === 'asking' });
+  const pose = useCompanionPose({
+    working: working || runWorks,
+    listening: status.phase === 'asking',
+    failed: status.phase === 'error',
+  });
   return (
     <div className="assistant-tail" data-phase={status.phase}>
-      <Companion pose={pose} size={30} className="assistant-tail__bird" />
+      <Companion pose={pose} size={36} className="assistant-tail__bird" />
       {/* Always mounted, so a screen reader hears each change. */}
       <span role="status" className="assistant-tail__line">
         {status.text ? <ShimmerText key={status.text} text={status.text} duration={1.8} /> : null}

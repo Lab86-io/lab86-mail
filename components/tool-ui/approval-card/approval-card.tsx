@@ -105,16 +105,6 @@ export function ApprovalCard({
     [onConfirm, onCancel],
   );
 
-  const handleKeyDown = React.useCallback(
-    (event: React.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCancel?.();
-      }
-    },
-    [onCancel],
-  );
-
   const isDestructive = resolvedVariant === "destructive";
 
   const actions: Action[] = [
@@ -151,10 +141,10 @@ export function ApprovalCard({
           )}
           data-slot="approval-card"
           data-tool-ui-id={id}
-          role="dialog"
+          // The card waits in the conversation. Only its two buttons answer.
+          role="group"
           aria-labelledby={`${id}-title`}
           aria-describedby={description ? `${id}-description` : undefined}
-          onKeyDown={handleKeyDown}
         >
           <div className="flex w-full flex-col gap-3 px-4 pt-3.5 pb-3">
             <div className="flex items-start gap-3">

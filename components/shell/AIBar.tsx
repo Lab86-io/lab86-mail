@@ -72,11 +72,12 @@ import {
 } from '@/components/shell/AskHoldComposer';
 import { AssistantEmptyAbove, AssistantEmptyBelow } from '@/components/shell/AssistantEmpty';
 import { AssistantTail } from '@/components/shell/AssistantTail';
-import { frameMoves, useFrameState } from '@/components/shell/assistant-frame';
+import { type ChatFrame, frameMoves, useFrameState } from '@/components/shell/assistant-frame';
 import {
   assistantStatus,
   assistantWorks,
   launcherLine,
+  runningToolCallId,
   useAssistantActivity,
 } from '@/components/shell/assistant-status';
 import { HoldThisControl } from '@/components/shell/HoldThisControl';
@@ -84,6 +85,7 @@ import {
   conversationSubject,
   showPageBesideChat,
   showReaderBesideChat,
+  showsReader,
 } from '@/components/shell/page-beside';
 import { ALL_ACCOUNTS } from '@/components/shell/Rail';
 import { SecretNotice } from '@/components/shell/SecretNotice';
@@ -204,7 +206,9 @@ export function AIBarTrigger() {
   const setAiBarOpen = useClientStore((s) => s.setAiBarOpen);
   const aiBarOpen = useClientStore((s) => s.aiBarOpen);
   const threadFullscreen = useClientStore((s) => s.threadFullscreen);
-  const readerOpen = useClientStore((s) => !!(s.selectedThreadId || s.compose.mode));
+  const readerOpen = useClientStore(
+    (s) => !!((s.selectedThreadId && showsReader(s.primaryView)) || s.compose.mode),
+  );
   const primaryView = useClientStore((s) => s.primaryView);
   const assistantDocument = useClientStore((s) => s.assistantDocument);
   const workThreadOpen = useClientStore((s) => isWorkThreadOpen(s));
@@ -899,6 +903,12 @@ export function AssistantChat({
     requestAnimationFrame(() => inputWrapRef.current?.querySelector('textarea')?.focus());
   }, []);
 
+  // The button that changes the size can leave the page with it.
+  const moveTo = (frame: ChatFrame) => {
+    setPresentation(frame);
+    focusComposer();
+  };
+
   const startNewChat = useCallback(() => {
     if (busy) return;
     sessionLoadGenerationRef.current += 1;
@@ -1320,7 +1330,8 @@ export function AssistantChat({
   const activity = assistantStatus({ messages, streaming, failed: Boolean(failure) });
   const empty = !thread && messages.length === 0 && !error;
   const [draftLength, setDraftLength] = useState(0);
-  const openMailSubject = useOpenMailSubject(thread ? null : selectedThreadId);
+  // A mail that stays selected behind the calendar or the files is not open.
+  const openMailSubject = useOpenMailSubject(thread || !showsReader(primaryView) ? null : selectedThreadId);
   const contextRows = contextSuggestions({
     scope: chatScopeKind,
     selectedMail: inboxLinkIds?.length,
@@ -1343,6 +1354,7 @@ export function AssistantChat({
     if (!inThread)
       useAssistantActivity.getState().publish({ phase: activity.phase, text: activity.text }, aiBarOpen);
   }, [inThread, activity.phase, activity.text, aiBarOpen]);
+  useEffect(() => (inThread ? undefined : () => useAssistantActivity.getState().clear()), [inThread]);
   const lastMessageId = last?.id;
   const holdFor = (message: any, index: number) =>
     message.role === 'assistant' && sessionIdRef.current
@@ -1399,7 +1411,7 @@ export function AssistantChat({
       data-chat-state={empty ? 'empty' : 'active'}
       data-chat-draft={draftLength > 150 || pendingFiles.length > 0 ? 'long' : undefined}
       data-chat-place={thread ? 'thread' : presentation}
-      aria-label="Chat with attachments"
+      aria-label="Conversation"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes('Files')) event.preventDefault();
       }}
@@ -1462,7 +1474,12 @@ export function AssistantChat({
         <header data-assistant-header className="assistant-header">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="assistant-title" disabled={busy} title="Past chats">
+              <button
+                type="button"
+                className="assistant-title"
+                disabled={busy}
+                title={chatTitle || 'Past chats'}
+              >
                 <span className="truncate">{chatTitle || 'Past chats'}</span>
                 <ChevronDown aria-hidden className="size-3.5 shrink-0" />
               </button>
@@ -1505,12 +1522,12 @@ export function AssistantChat({
               </HeaderAction>
             )}
             {shrink ? (
-              <HeaderAction label={shrink.label} onClick={() => setPresentation(shrink.to)} desktop>
+              <HeaderAction label={shrink.label} onClick={() => moveTo(shrink.to)} desktop>
                 <Minimize2 className="size-[15px]" />
               </HeaderAction>
             ) : null}
             {grow ? (
-              <HeaderAction label={grow.label} onClick={() => setPresentation(grow.to)} desktop>
+              <HeaderAction label={grow.label} onClick={() => moveTo(grow.to)} desktop>
                 <Maximize2 className="size-[15px]" />
               </HeaderAction>
             ) : null}
@@ -1615,7 +1632,7 @@ export function AssistantChat({
               {messages.map((m, i) => {
                 const isLast = i === messages.length - 1;
                 // A reply with no words yet is the companion's line only.
-                if (isLast && !hasVisibleContent(m)) return null;
+                if (isLast && !hasVisibleContent(m, streaming)) return null;
                 return (
                   <ChatContainerMessage key={m.id}>
                     <MessageView
@@ -1711,6 +1728,7 @@ export function AssistantChat({
                       <span className="truncate">{file.name}</span>
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={() => {
                           const next = pendingFilesRef.current.filter((_, i) => i !== index);
                           pendingFilesRef.current = next;
@@ -1724,6 +1742,14 @@ export function AssistantChat({
                       </button>
                     </span>
                   ))}
+                  {uploadingFiles ? (
+                    <span
+                      role="status"
+                      className="self-center px-1 text-[13px] text-[var(--color-text-muted)]"
+                    >
+                      {pendingFiles.length > 1 ? 'Uploading your files…' : 'Uploading your file…'}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </>
@@ -1828,13 +1854,17 @@ function HeaderAction({
   );
 }
 
-function hasVisibleContent(message: any): boolean {
+/** While a reply runs, its thoughts and its running step are the companion's line, not content. */
+export function hasVisibleContent(message: any, streaming = false): boolean {
   if (!message) return false;
   if (message.role === 'user') return true;
+  const carried = streaming ? runningToolCallId(message.parts) : null;
   for (const part of message.parts || []) {
     const type = part?.type;
+    if (carried && part?.toolCallId === carried) continue;
     if (type === 'text' && (part.text || '').trim()) return true;
-    if ((type === 'reasoning' || type === 'thinking') && (part.text || part.reasoning || '').trim())
+    const thought = type === 'reasoning' || type === 'thinking';
+    if (thought && (part.text || part.reasoning || '').trim() && (!streaming || part.state === 'done'))
       return true;
     if (typeof type === 'string' && (type.startsWith('tool-') || type === 'dynamic-tool')) return true;
   }
@@ -1918,16 +1948,24 @@ export const MessageView = memo(
       );
     }
     const replyText = streaming ? '' : replyTextFromMessage(message);
+    const segments = groupMessageParts(message.parts || []);
+    const lastWords = segments.findLastIndex(
+      (segment) => segment.kind === 'part' && segment.part.type === 'text',
+    );
     return (
       <MessageBubble from="assistant">
         <MessageBubbleContent className="flex w-full max-w-full flex-col gap-2.5 bg-transparent px-0 py-0">
           <Thought parts={message.parts || []} streaming={streaming} />
-          {groupMessageParts(message.parts || []).map((segment) =>
+          {segments.map((segment, index) =>
             segment.kind === 'work-log' ? (
               <WorkLog
                 key={segment.key}
                 rows={segment.rows}
-                finished={!streaming}
+                // The steps fold when the words after them start, so a long
+                // answer does not move when it ends.
+                finished={
+                  !streaming || (index < lastWords && segment.rows.every((row) => row.state !== 'running'))
+                }
                 renderRich={renderRichTool}
               />
             ) : segment.part.type === 'reasoning' || segment.part.type === 'thinking' ? null : (

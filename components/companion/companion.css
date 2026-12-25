@@ -31,6 +31,10 @@
 .companion__coat {
   fill: var(--bird-coat);
 }
+/* The wing behind the body is lighter, so the two wings stay two. */
+.companion__far {
+  fill: color-mix(in oklab, var(--bird-coat) 60%, var(--bird-down));
+}
 .companion__bill {
   fill: var(--bird-bill);
 }
@@ -75,11 +79,11 @@
 .companion [data-idle="blink"] {
   transform-origin: 43.2px 20.4px;
 }
-.companion [data-idle="flex"] {
-  transform-origin: 33px 33px;
+.companion [data-idle="beat"] {
+  transform-origin: 24px 41px;
 }
-.companion [data-idle="glide"] {
-  transform-origin: 33px 33px;
+.companion [data-idle="fly"] {
+  transform-origin: 33px 40px;
 }
 
 .companion[data-live][data-pose="rest"] [data-idle="body"],
@@ -95,11 +99,11 @@
 .companion[data-live]:is([data-pose="rest"], [data-pose="listen"]) [data-idle="blink"] {
   animation: companion-blink var(--bird-blink-ms) linear infinite;
 }
-.companion[data-live][data-pose="think"] [data-idle="glide"] {
-  animation: companion-glide var(--bird-glide-ms) ease-in-out infinite;
+.companion[data-live][data-pose="think"] [data-idle="fly"] {
+  animation: companion-fly var(--bird-fly-ms) ease-in-out infinite;
 }
-.companion[data-live][data-pose="think"] [data-idle="flex"] {
-  animation: companion-flex var(--bird-glide-ms) ease-in-out infinite;
+.companion[data-live][data-pose="think"] [data-idle="beat"] {
+  animation: companion-beat var(--bird-fly-ms) ease-in-out infinite;
 }
 .companion[data-live][data-pose="done"] [data-idle="land"] {
   animation: companion-land var(--bird-land-ms) cubic-bezier(0.3, 0, 0.3, 1) both;
@@ -138,22 +142,34 @@
     transform: rotate(-11deg);
   }
 }
-@keyframes companion-glide {
+/* Two beats, then a glide. Each time the wings go down, the body goes up. */
+@keyframes companion-beat {
   0%,
-  100% {
-    transform: translateY(1.1px) rotate(-1.4deg);
-  }
-  50% {
-    transform: translateY(-1.1px) rotate(1.1deg);
-  }
-}
-@keyframes companion-flex {
-  0%,
+  28%,
   100% {
     transform: scaleY(1);
   }
-  50% {
-    transform: scaleY(0.86);
+  14%,
+  42% {
+    transform: scaleY(-0.55);
+  }
+  58%,
+  80% {
+    transform: scaleY(0.62);
+  }
+}
+@keyframes companion-fly {
+  0%,
+  28%,
+  100% {
+    transform: translateY(1.2px) rotate(-3deg);
+  }
+  15%,
+  43% {
+    transform: translateY(-1.2px) rotate(-5deg);
+  }
+  80% {
+    transform: translateY(0.4px) rotate(-2deg);
   }
 }
 @keyframes companion-land {

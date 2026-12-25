@@ -84,12 +84,10 @@ export function assistantStatus({
       ).text,
     };
   }
-  const current = parts.filter(
-    (part) => part.type !== 'step-start' && !String(part.type).startsWith('data-'),
-  );
-  const tail = current[current.length - 1];
-  if (tail?.type === 'text' && tail.text?.trim() && tail.state !== 'done')
-    return { phase: 'writing', text: '' };
+  // Words that just ended are still the last thing on the page. A new step
+  // starts with its own part, and then Albatross thinks again.
+  const tail = parts.filter((part) => !String(part.type).startsWith('data-')).at(-1);
+  if (tail?.type === 'text' && tail.text?.trim()) return { phase: 'writing', text: '' };
   return { phase: 'thinking', text: 'Thinking…' };
 }
 
@@ -116,6 +114,8 @@ interface AssistantActivityState {
   unread: boolean;
   publish: (status: AssistantStatus, open: boolean) => void;
   seen: () => void;
+  /** The conversation left the page, so nothing works and nothing waits. */
+  clear: () => void;
 }
 
 const IDLE: AssistantStatus = { phase: 'idle', text: '' };
@@ -134,6 +134,7 @@ export const useAssistantActivity = create<AssistantActivityState>()((set) => ({
       return { status, unread };
     }),
   seen: () => set((state) => (state.unread ? { unread: false } : state)),
+  clear: () => set({ status: IDLE, unread: false }),
 }));
 
 export function assistantWorks(status: AssistantStatus) {

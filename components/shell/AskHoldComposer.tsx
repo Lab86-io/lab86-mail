@@ -349,7 +349,11 @@ export function AskHoldComposer({
           <PromptInputActions>
             <div className="flex items-center gap-0.5">
               {leading}
-              <VoiceCaptureButton voice={voice} disabled={busy} />
+              <VoiceCaptureButton
+                voice={voice}
+                disabled={busy}
+                className={cn('size-9 rounded-ui', !voice.listening && 'text-[var(--color-text-muted)]')}
+              />
             </div>
             <div className="flex items-center gap-1.5">
               <RouteChip

@@ -333,6 +333,7 @@
 }
 
 .assistant-tail {
+  position: relative;
   display: grid;
   margin-top: -6px;
   padding-inline: var(--chat-inset);
@@ -352,9 +353,14 @@
   grid-column: 2;
 }
 
-/* The words beside a resting bird stand at its waterline, not at its head. */
-.assistant-tail:has(.assistant-tail__action) .assistant-tail__line {
-  display: none;
+/* The line has no words here. It gives its place to the action or the reason,
+   and a screen reader still finds it for the next change. */
+.assistant-tail:has(.assistant-tail__action, .assistant-tail__error) .assistant-tail__line {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .assistant-tail__error {
@@ -368,10 +374,6 @@
 
 .assistant-tail[data-phase="error"] {
   align-items: start;
-}
-
-.assistant-tail[data-phase="error"] .assistant-tail__line {
-  display: none;
 }
 
 .assistant-tail[data-phase="error"] .assistant-tail__error {
