@@ -5,7 +5,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { DelegateDialog } from '../components/item-actions/ItemDialogs';
 import { entryActions } from '../components/needs-you/entryActions';
 import { arrivalSentence, NeedsYouToast, newArrivals } from '../components/needs-you/NeedsYouArrivals';
-import { rowWords } from '../components/needs-you/NeedsYouRow';
+import { dueSentenceWord, rowWords } from '../components/needs-you/NeedsYouRow';
 import { mailThreadOf } from '../components/needs-you/NeedsYouSurface';
 import {
   NEEDS_YOU_ROW_CAP,
@@ -221,6 +221,15 @@ const key = (value: string, extra: Partial<KeyEvent> = {}): KeyEvent => {
   };
   return event;
 };
+
+describe('the due words of a row', () => {
+  test('a row writes a due word in the same form as the page and the toast', () => {
+    expect(dueSentenceWord({ kind: 'action' }, 'Soon')).toBe('Due soon');
+    expect(dueSentenceWord({ kind: 'action' }, 'Later')).toBe('Due later');
+    expect(dueSentenceWord({ kind: 'action' }, 'Fri')).toBe('Due Friday');
+    expect(dueSentenceWord({ kind: 'action' }, 'Today 6:40 PM')).toBe('Due today, 6:40 PM');
+  });
+});
 
 describe('the list', () => {
   const html = renderToStaticMarkup(<NeedsYouView {...harness().props} />);
@@ -714,7 +723,7 @@ describe('the bell and the toast', () => {
       />,
     );
     expect(reply).toContain('asks you to confirm the revised start date');
-    expect(reply).toContain('Mail · Northwind Legal · Reply · Due Friday');
+    expect(reply).toContain('>Northwind Legal, due Friday<');
     expect(reply).toContain('>Open<');
     expect(reply).toContain('>Later<');
     const code = renderToStaticMarkup(

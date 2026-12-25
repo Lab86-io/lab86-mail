@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { useClientStore } from '@/lib/client-state';
 import type { ObligationView } from '@/lib/obligations/contract';
 import { laterOptions } from '@/lib/obligations/groups';
-import { dueSentence, sourceWords, spacedCode } from '@/lib/obligations/labels';
+import { dueSentence, sourceWord, spacedCode } from '@/lib/obligations/labels';
 import { postObligationAction, requestNeedsYouItem, useNeedsYouSnapshot } from './data';
 import { NeedsYouGate } from './NeedsYouGate';
 import { sonnerNeedsYouNotifier } from './NeedsYouView';
@@ -38,7 +38,9 @@ export interface NeedsYouToastProps {
 /** The in-app toast for a new Now item. A code shows the code and Copy code. */
 export function NeedsYouToast({ obligation, now, timezone, onOpen, onLater, onCopy }: NeedsYouToastProps) {
   const code = obligation.kind === 'code' ? obligation.code : null;
-  const source = [sourceWords(obligation), dueSentence(obligation, now, timezone)].filter(Boolean).join(', ');
+  const place = obligation.sourceLabel?.trim() || sourceWord(obligation);
+  const due = dueSentence(obligation, now, timezone);
+  const source = due ? `${place}, ${due.charAt(0).toLowerCase()}${due.slice(1)}` : place;
   return (
     <div
       role="status"

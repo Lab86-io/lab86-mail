@@ -228,7 +228,7 @@ export function dueSentenceWord(obligation: Pick<ObligationView, 'kind'>, text: 
     return text;
   // A change is news about a time. Nobody owes it.
   if (obligation.kind === 'change') return text.replace(/^(Today|Tomorrow) /, '$1, ');
-  const word = /^(Today|Tomorrow|Yesterday)\b/.test(text)
+  const word = /^(Today|Tomorrow|Yesterday|Soon|Later)\b/.test(text)
     ? text.charAt(0).toLowerCase() + text.slice(1)
     : (FULL_DAYS[text] ?? text);
   const when = word.replace(/^(today|tomorrow|yesterday) /, '$1, ');

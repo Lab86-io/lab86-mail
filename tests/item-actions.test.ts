@@ -192,7 +192,11 @@ describe('Needs you items', () => {
 
   test('a recommended step leads when the item can do it', () => {
     const recommend = (step: Record<string, unknown>, patch: Partial<ObligationView> = {}) =>
-      forObligation({ kind: 'action', ...patch, recommendation: { step } } as Partial<ObligationView>)[0];
+      forObligation({
+        kind: 'action',
+        ...patch,
+        recommendation: { step },
+      } as unknown as Partial<ObligationView>)[0];
     expect(recommend({ kind: 'reply', label: 'Answer', prepared: false })).toMatchObject({
       id: 'reply',
       label: 'Answer',
@@ -227,7 +231,7 @@ describe('Needs you items', () => {
 
   test('a step that the item cannot do, or that this version does not know, gives way to the rules', () => {
     const recommend = (step: Record<string, unknown>, patch: Partial<ObligationView> = {}) =>
-      forObligation({ ...patch, recommendation: { step } } as Partial<ObligationView>)[0].id;
+      forObligation({ ...patch, recommendation: { step } } as unknown as Partial<ObligationView>)[0].id;
     expect(recommend({ kind: 'open_link', label: 'Review', url: 'http://plain.example.com' })).toBe('reply');
     expect(recommend({ kind: 'rsvp', label: 'Answer' })).toBe('reply');
     expect(recommend({ kind: 'teleport', label: 'Go' })).toBe('reply');
