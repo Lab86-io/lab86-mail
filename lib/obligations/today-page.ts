@@ -1,5 +1,5 @@
-// The live Today page (docs/research/today-live-2026-11-04.md). Pure: the note
-// at the top, the rows of the list, and the day's schedule. All of it reads
+// The live Today page (docs/research/today-live-2026-11-04.md). Pure: the rows
+// of the list and the day's schedule. All of it reads
 // the ledger and the calendar at this moment, so no sentence goes stale after
 // the morning. No model writes these words.
 
@@ -24,8 +24,6 @@ export interface TodayRows<T extends NeedsYouExtraLike = NeedsYouExtraLike> {
   more: number;
   /** Every open row, shown or not. The notices of one sender count once. */
   open: number;
-  /** The open rows that are due now or today. */
-  dueToday: number;
 }
 
 /**
@@ -102,7 +100,6 @@ export function todayRows<T extends NeedsYouExtraLike>(
     rows: marked.slice(0, cap),
     more: Math.max(0, rows.length - cap),
     open: rows.length,
-    dueToday: marked.filter((row) => row.urgent).length,
   };
 }
 
@@ -223,14 +220,6 @@ export function allDayEvents(events: readonly TodayScheduleEvent[]): TodaySchedu
   return liveEvents(events).filter((event) => event.allDay);
 }
 
-// ---- The note ---------------------------------------------------------------
-
-/** The two lines of the note: what needs the person, and what the day does next. */
-export interface TodayNoteLines {
-  lead: string;
-  day: string;
-}
-
 /** "9:30 AM", "3 PM": as a person says it. */
 export function clockLabel(at: number, timezone: string): string {
   const text = new Intl.DateTimeFormat('en-US', {
@@ -239,67 +228,6 @@ export function clockLabel(at: number, timezone: string): string {
     minute: '2-digit',
   }).format(new Date(at));
   return text.replace(':00', '');
-}
-
-/** Who to start with: the name that the first row leads with. */
-function firstName(row: TodayRow): string {
-  const { entry } = row;
-  if (entry.type === 'albatross') {
-    if (entry.item.kind === 'approval') return 'the approval for an Albatross';
-    if (entry.item.kind === 'checkin') return 'your daily check-in';
-    return 'the question from an Albatross';
-  }
-  const { obligation } = entry;
-  if (obligation.kind === 'prepare') return obligation.sourceLabel?.trim() || obligation.asker.trim();
-  return obligation.asker.trim();
-}
-
-function leadLine(rows: readonly TodayRow[], open: number, dueToday: number): string {
-  const [first] = rows;
-  if (!first) return 'Nothing needs you right now.';
-  const start = `Start with ${firstName(first)}.`;
-  if (open === 1) return `One thing needs you. ${start}`;
-  if (dueToday === open) return `${open} things need you today. ${start}`;
-  if (dueToday > 0) return `${open} things need you, ${dueToday} of them today. ${start}`;
-  return `${open} things need you. ${start}`;
-}
-
-function dayLine(lines: readonly ScheduleLine[], now: number, timezone: string): string {
-  const events = lines.flatMap((line) => (line.type === 'event' ? [line] : []));
-  const current = events.find((line) => line.state === 'now')?.event;
-  const next = events.find((line) => line.state === 'next')?.event;
-  if (current && next)
-    return `${current.title} ends at ${clockLabel(current.endAt, timezone)}. ${next.title} is next, at ${clockLabel(next.startAt, timezone)}.`;
-  if (current)
-    return `${current.title} ends at ${clockLabel(current.endAt, timezone)}. Nothing else is on your calendar today.`;
-  if (next) {
-    const minutes = Math.round((next.startAt - now) / 60_000);
-    if (minutes <= 1) return `${next.title} starts now.`;
-    if (minutes <= 30) return `${next.title} starts in ${minutes} minutes.`;
-    return `No more events until ${next.title} at ${clockLabel(next.startAt, timezone)}.`;
-  }
-  return events.length
-    ? 'Your calendar is clear for the rest of today.'
-    : 'Nothing is on your calendar today.';
-}
-
-/**
- * The note: how much needs the person and where to start, then what the day
- * does next. It reads the same data as the sections under it, so it can never
- * say something that they do not show.
- */
-export function todayNote(input: {
-  rows: readonly TodayRow[];
-  open: number;
-  dueToday: number;
-  lines: readonly ScheduleLine[];
-  now: number;
-  timezone: string;
-}): TodayNoteLines {
-  return {
-    lead: leadLine(input.rows, input.open, input.dueToday),
-    day: dayLine(input.lines, input.now, input.timezone),
-  };
 }
 
 /**

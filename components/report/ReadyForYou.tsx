@@ -22,14 +22,6 @@ import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
 import { cn } from '@/lib/utils';
 
-/** Handoffs count as waiting; runs at work are named apart. */
-export function readyForYouCountLine(rows: readonly ReadyForYouRow[]): string {
-  const waiting = rows.filter((row) => !row.working).length;
-  const working = rows.length - waiting;
-  if (waiting) return waiting === 1 ? 'One step waits for you.' : `${waiting} steps wait for you.`;
-  return working === 1 ? 'Albatross works on one step.' : `Albatross works on ${working} steps.`;
-}
-
 /**
  * The rows, with one change for an allow_secure handoff: its line is the
  * question ("Albatross needs your answer: use your driver's license number
@@ -68,13 +60,9 @@ export function ReadyForYouList({
       data-ready-for-you
       className={cn('mb-6 w-full', className)}
     >
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <h2 id="ready-for-you-heading" className="font-serif text-[15px] font-semibold">
-          Ready for you
-        </h2>
-        <p className="text-[12px] text-[var(--color-text-faint)]">{readyForYouCountLine(rows)}</p>
-        <span aria-hidden className="h-px flex-1 bg-[var(--color-border)]" />
-      </div>
+      <h2 id="ready-for-you-heading" className="font-serif text-[15px] font-semibold">
+        Ready for you
+      </h2>
       <ul className="mt-2 divide-y divide-[var(--color-border)]/70">
         {rows.map((row) => (
           <li
@@ -90,14 +78,13 @@ export function ReadyForYouList({
               >
                 {row.workTitle}
               </button>
-              <p className="mt-0.5 text-[12px] text-[var(--color-text-muted)]">
+              <p className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">
                 {row.working ? (
                   <ShimmerText text={row.stepTitle} duration={1.6} startOnView={false} />
                 ) : (
-                  row.stepTitle
+                  row.line
                 )}
               </p>
-              <p className="mt-0.5 text-[12.5px] leading-relaxed">{row.line}</p>
             </div>
             {row.action ? (
               <Button type="button" size="sm" className="shrink-0" onClick={() => onAct(row)}>

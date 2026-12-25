@@ -70,7 +70,7 @@ describe('room for the launcher at the end of a page', () => {
       "'scrollable assistant-launcher-clearance h-full overflow-y-auto",
     );
     expect(read('components/report/DailyReport.tsx')).toContain(
-      "'scrollable assistant-launcher-clearance px-5 pt-5'",
+      "'@container scrollable assistant-launcher-clearance px-5 pt-5'",
     );
     expect(read('components/inbox/Inbox.tsx')).toMatch(
       /data-mail-results\s+className="scrollable assistant-launcher-clearance /,

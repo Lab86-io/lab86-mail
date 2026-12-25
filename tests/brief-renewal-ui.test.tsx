@@ -43,8 +43,9 @@ interface Harness {
 // can prove that a swap keeps the scroll container.
 async function mount(
   harness: Harness,
-  options: { seed?: BriefViewResponse | null; embedded?: boolean; tools?: Record<string, unknown> } = {},
+  options: { seed?: BriefViewResponse | null; tools?: Record<string, unknown> } = {},
 ) {
+  withWindow();
   const query = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -86,7 +87,7 @@ async function mount(
   await act(async () => {
     view = create(
       <QueryClientProvider client={query}>
-        <DailyReport embedded={options.embedded ?? true} />
+        <DailyReport />
       </QueryClientProvider>,
     );
     await flush();
@@ -166,8 +167,10 @@ test('the vortex shows only with nothing to read', async () => {
     head: { stamp: 'new|partial||', pending },
   });
   expect(page.text()).toContain('Composing your brief');
-  expect(page.text()).toContain('Reading mail');
-  expect(page.text()).toContain('2 of 5');
+  // The wait has one line: what it means for the reader, not the job's own steps.
+  expect(page.text()).toContain('You can leave this page.');
+  expect(page.text()).not.toContain('Reading mail');
+  expect(page.text()).not.toContain('2 of 5');
 });
 
 test('the swap keeps one canvas, so the reader keeps the scroll position', async () => {
@@ -246,9 +249,7 @@ test('a click on Write follows the same rule and stays busy until the page knows
     page
       .root()
       .findAllByType('button')
-      .find(
-        (button) => String(button.props.children).includes('again') || button.props.children === 'Writing…',
-      )!;
+      .find((button) => button.props['aria-label'] === 'Write a new brief')!;
   await act(async () => {
     writer().props.onClick();
     await flush();
@@ -365,7 +366,6 @@ function withWindow() {
 }
 
 test('history loads on open, hides the edition in writing, and picks a past edition', async () => {
-  withWindow();
   const pending: BriefPendingEdition = { reportId: 'new', phase: 'writing' };
   const page = await mount(
     {
@@ -373,7 +373,6 @@ test('history loads on open, hides the edition in writing, and picks a past edit
       head: { stamp: 'new|partial||', pending },
     },
     {
-      embedded: false,
       tools: {
         list_daily_reports: {
           reports: [
@@ -416,10 +415,9 @@ test('history loads on open, hides the edition in writing, and picks a past edit
 });
 
 test('a first edition has no menu of past editions', async () => {
-  withWindow();
   const page = await mount(
     { view: viewOf(edition('first', { first: true })), head: { stamp: 'idle', pending: null } },
-    { embedded: false },
+    {},
   );
   expect(page.root().findAll((node) => node.props['aria-label'] === 'Browse past editions')).toHaveLength(0);
 });
