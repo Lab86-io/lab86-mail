@@ -760,7 +760,12 @@ export const TOOL_SENTENCES: Record<string, SentenceBuilder> = {
     const n = Array.isArray(out.events) ? out.events.length : null;
     return {
       running: 'Checking your calendar',
-      done: n != null ? `Found ${n} calendar event${n === 1 ? '' : 's'}` : 'Listed your calendar events',
+      done:
+        n === 0
+          ? 'Found nothing on your calendar'
+          : n != null
+            ? `Found ${n} calendar event${n === 1 ? '' : 's'}`
+            : 'Listed your calendar events',
       failed: 'Checking the calendar failed',
     };
   },

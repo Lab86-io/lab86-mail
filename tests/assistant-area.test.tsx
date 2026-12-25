@@ -327,6 +327,9 @@ describe('a tool without its own sentence', () => {
       done: 'Searched calendar events — 2 results',
       failed: 'Searching calendar events failed',
     });
+    expect(toolSentences('calendar_list_events', {}, { events: [] }).done).toBe(
+      'Found nothing on your calendar',
+    );
     expect(toolSentences('tasks_rename_board', {}).done).toBe('Renamed tasks board');
     expect(toolSentences('search', {}).running).toBe('Running search');
   });

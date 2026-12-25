@@ -138,11 +138,12 @@ globalThis.fetch = (async (input, init) => {
         subject: row.subject,
         messages: [
           {
-            id: 'message-1',
+            _id: 'message-1',
             from: `${row.from} <maya@example.test>`,
             to: account.email,
             subject: row.subject,
-            body: '<p>Hi Alex,</p><p>The revised studio schedule is ready. Could you look at the photography dates before our planning conversation?</p><p>Thanks,<br>Maya</p><p><small>Fictional message for local review.</small></p>',
+            htmlBody:
+              '<p>Hi Alex,</p><p>The revised studio schedule is ready. Could you look at the photography dates before our planning conversation?</p><p>Thanks,<br>Maya</p><p><small>Fictional message for local review.</small></p>',
             date: row.date,
             unread: false,
           },
