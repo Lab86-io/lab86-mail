@@ -12,7 +12,8 @@
  * --live needs OPENROUTER_API_KEY. It sends invented text only, and it stops at one dollar.
  */
 import { writeFileSync } from 'node:fs';
-import { AnswerBook, runWorld } from '../tests/evals/brief/harness';
+import { AnswerBook } from '../tests/evals/brief/answers';
+import { runWorld } from '../tests/evals/brief/harness';
 import {
   type EvalReport,
   PARTS,

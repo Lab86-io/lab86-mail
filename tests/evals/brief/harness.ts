@@ -1,16 +1,9 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { getFunctionName } from 'convex/server';
 import { convexTest, type TestConvex } from 'convex-test';
 import { api, internal } from '../../../convex/_generated/api';
 import schema from '../../../convex/schema';
 import { briefSteeringCorrection } from '../../../lib/brief/steering';
 import { defaultClassifier } from '../../../lib/classifier/catalog';
-import {
-  type ClassifierRequest,
-  type ClassifierResponse,
-  evaluateClassifier,
-} from '../../../lib/classifier/client';
 import { contentVersion } from '../../../lib/content/cloud-sync';
 import { classifyContent } from '../../../lib/content/intelligence';
 import { runContentCycle } from '../../../lib/content/sync';
@@ -21,7 +14,9 @@ import { normalizeItems } from '../../../lib/mcp/servers';
 import { normalizeSlackMatch } from '../../../lib/mcp/slack';
 import { withOwnerFacts } from '../../../lib/mcp/sync';
 import type { NeedsYouSnapshot, ObligationView } from '../../../lib/obligations/contract';
-import { type EvalItem, type EvalMessage, type EvalSource, type EvalWorld, OWNER, TIMEZONE } from './types';
+import type { AnswerBook } from './answers';
+import { messageTexts, subjectOf, writtenText } from './texts';
+import { type EvalItem, type EvalMessage, type EvalWorld, OWNER, TIMEZONE } from './types';
 
 // Drives one invented world through the real path, in the order of time: the
 // mail and connector writes, the Jev sweep, the content cycle, the calendar
@@ -102,80 +97,6 @@ export function local(text: string): number {
   return guess + 5 * 3_600_000;
 }
 
-// ---- The classifier answers -------------------------------------------------
-
-export class AnswerBook {
-  private answers: Record<string, ClassifierResponse> = {};
-  readonly used = new Set<string>();
-  calls = 0;
-  live = 0;
-  inputTokens = 0;
-  liveCostUsd = 0;
-  /** Each question and answer of the run, to see why a pick is wrong. */
-  readonly trace: Array<{ state: unknown; answers: ClassifierResponse['answers'] }> = [];
-
-  constructor(
-    private file: string,
-    private liveKey?: string,
-    /** The most that live calls may cost. */
-    private budgetUsd = 1,
-  ) {
-    if (existsSync(file))
-      for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
-        const [key, answer] = JSON.parse(line) as [string, ClassifierResponse];
-        this.answers[key] = answer;
-      }
-  }
-
-  static key(request: Pick<ClassifierRequest, 'state' | 'questions'>) {
-    return createHash('sha256')
-      .update(JSON.stringify([request.state, request.questions]))
-      .digest('hex')
-      .slice(0, 24);
-  }
-
-  evaluate = async (request: ClassifierRequest): Promise<ClassifierResponse> => {
-    const key = AnswerBook.key(request);
-    this.used.add(key);
-    this.calls += 1;
-    let answer = this.answers[key];
-    if (!answer) {
-      if (!this.liveKey) throw new Error(`No recorded answer for ${key}. Run the evaluation with --live.`);
-      if (this.liveCostUsd >= this.budgetUsd) throw new Error('The evaluation reached its cost limit.');
-      answer = await evaluateClassifier({ ...request, apiKey: this.liveKey, timeoutMs: 30_000 });
-      this.live += 1;
-      // $0.042 per million input tokens, when the endpoint reports no cost.
-      this.liveCostUsd += answer.usage.cost ?? (answer.usage.input_tokens * 0.042) / 1_000_000;
-      this.answers[key] = answer;
-    }
-    this.inputTokens += answer.usage.input_tokens;
-    this.trace.push({ state: request.state, answers: answer.answers });
-    return structuredClone(answer);
-  };
-
-  /**
-   * Writes the answers that this run used, one on each line, in a stable order.
-   * `keepUnused` also keeps the answers that this run did not ask for.
-   */
-  save({ keepUnused = false } = {}) {
-    const lines = (keepUnused ? Object.keys(this.answers) : [...this.used])
-      .sort()
-      .filter((key) => this.answers[key])
-      .map((key) => JSON.stringify([key, compact(this.answers[key])]));
-    writeFileSync(this.file, `${lines.join('\n')}\n`);
-  }
-}
-
-function round(value: number) {
-  return Math.round(value * 10_000) / 10_000;
-}
-
-function compact(answer: ClassifierResponse): ClassifierResponse {
-  return JSON.parse(
-    JSON.stringify(answer, (_key, value) => (typeof value === 'number' ? round(value) : value)),
-  );
-}
-
 // ---- The world --------------------------------------------------------------
 
 export interface WorldReading {
@@ -192,11 +113,6 @@ export interface WorldReading {
 
 const ownerAddress = (item: EvalItem) =>
   item.source.type === 'mail' && item.source.account === 'home' ? OWNER.home : OWNER.email;
-
-/** The subject that the ledger reads for one message: its own, or the subject of the thread. */
-function subjectOf(source: Extract<EvalSource, { type: 'mail' }>, message: EvalMessage, index: number) {
-  return message.subject ?? (index ? `Re: ${source.subject}` : source.subject);
-}
 
 function mailRow(item: EvalItem, message: EvalMessage, index: number) {
   if (item.source.type !== 'mail') throw new Error('Not a mail item.');
@@ -553,28 +469,9 @@ function urlOf(item: EvalItem): string | undefined {
   return connectorItem(item)?.url;
 }
 
-/** The subject and the words of each mail message, by its id. */
-export function messageTexts(items: readonly EvalItem[]): Map<string, string> {
-  return new Map(
-    items.flatMap(({ id, source }) =>
-      source.type === 'mail'
-        ? source.messages.map((entry, index): [string, string] => [
-            `${id}-m${index + 1}`,
-            `${subjectOf(source, entry, index)}\n${entry.body}`,
-          ])
-        : [],
-    ),
-  );
-}
-
-export function sourceText(item: EvalItem): string {
-  const { source } = item;
-  if (source.type === 'mail')
-    return source.messages
-      .flatMap((entry, index) => [subjectOf(source, entry, index), entry.body])
-      .join('\n');
-  if (source.type === 'event') return [source.title, source.description ?? ''].join('\n');
-  if (source.type === 'drive') return [source.title, source.text].join('\n');
+function sourceText(item: EvalItem): string {
+  const written = writtenText(item);
+  if (written !== undefined) return written;
   const row = connectorItem(item);
   return [row?.title, row?.summary, row?.searchText].filter(Boolean).join('\n');
 }

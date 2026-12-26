@@ -3,8 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ObligationView } from '../lib/obligations/contract';
-import { AnswerBook, messageTexts, sourceText, type WorldReading } from './evals/brief/harness';
+import { AnswerBook } from './evals/brief/answers';
+import type { WorldReading } from './evals/brief/harness';
 import { scoreWorld, totalScore } from './evals/brief/score';
+import { messageTexts, writtenText } from './evals/brief/texts';
 import type { EvalExpectation, EvalItem } from './evals/brief/types';
 
 // The rules of the evaluation itself, on invented readings of Home.
@@ -158,7 +160,7 @@ test('a quote is read in the subject that the message has', () => {
     ['walk-m2', 'Re: Site walk\nYes.'],
     ['walk-m3', 'Moved to Thursday\nSee you.'],
   ]);
-  expect(sourceText(item)).toContain('Moved to Thursday');
+  expect(writtenText(item)).toContain('Moved to Thursday');
 });
 
 describe('the recorded answers', () => {
@@ -216,7 +218,7 @@ describe('the recorded answers', () => {
     writeFileSync(
       standIn,
       `import { readFileSync } from 'node:fs';
-import { AnswerBook } from ${JSON.stringify(join(import.meta.dir, 'evals/brief/harness.ts'))};
+import { AnswerBook } from ${JSON.stringify(join(import.meta.dir, 'evals/brief/answers.ts'))};
 const lines = readFileSync(${JSON.stringify(join(import.meta.dir, 'evals/brief/answers.jsonl'))}, 'utf8');
 const answers = new Map(lines.split('\\n').filter(Boolean).map((line) => JSON.parse(line)));
 globalThis.fetch = async (_url, init) => Response.json(answers.get(AnswerBook.key(JSON.parse(init.body))));`,
