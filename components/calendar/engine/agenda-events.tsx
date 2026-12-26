@@ -41,7 +41,7 @@ export const AgendaEvents: FC = () => {
   return (
     <Command className="py-4 h-[80vh] bg-transparent">
       <div className="mb-4 mx-4">
-        <CommandInput placeholder="Type a command or search..." />
+        <CommandInput placeholder="Search events" />
       </div>
       <CommandList className="max-h-max px-3 border-t">
         {groupedAndSortedEvents.map(([date, groupedEvents]) => (
@@ -108,7 +108,7 @@ export const AgendaEvents: FC = () => {
             ))}
           </CommandGroup>
         ))}
-        <CommandEmpty>No results found.</CommandEmpty>
+        <CommandEmpty>No events.</CommandEmpty>
       </CommandList>
     </Command>
   );

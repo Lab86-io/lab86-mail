@@ -19,7 +19,7 @@ Date: 2026-08-19. Status: full product compiles, links, and runs unit tests on m
   - `Features/Shell/ShellChrome.swift` — `RootDestinationView`, `ShellStatusOverlay`,
     `PendingSendToast`, `shellToolbar`, notification-action consumption, shared by
     `AppShellView` (iOS) and `MacShellView` (macOS).
-- iOS-only by design: sidebar wheel (`SidebarWheel*`, `SidebarScrub`), `BGTaskScheduler`
+- iOS-only by design: sidebar hold gesture (`SidebarLight`, `SidebarScrub`), `BGTaskScheduler`
   refresh, HorizonCalendar month view (Mac falls back to agenda until
   the Mac month grid lands). The Mac stays fresh through Convex live queries, foreground
   activation, and APNs remote wakes (`.lab86RemoteWake`).

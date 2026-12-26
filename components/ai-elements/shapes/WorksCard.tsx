@@ -14,7 +14,7 @@ export function WorksCard({ shape }: { shape: Extract<ToolShape, { kind: 'works'
             rowKey={item.workId}
             primary={item.title}
             meta={formatProgress(item.progress) || item.status}
-            secondary={item.currentStep || [item.shape, item.horizon].filter(Boolean).join(' · ')}
+            secondary={item.currentStep || [item.shape, item.horizon].filter(Boolean).join(', ')}
             actions={item.actions}
           />
         ))}

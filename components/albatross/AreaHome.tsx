@@ -31,7 +31,8 @@ import { toast } from 'sonner';
 import { SelectionAssignment } from '@/components/agents/SelectionAssignment';
 import { groupWork, type WorkListItem } from '@/components/albatross/AlbatrossesSurface';
 import { AlbatrossList, AlbatrossRow } from '@/components/albatross/primitives';
-import { InboxThreadRow, type ThreadRow } from '@/components/inbox/Inbox';
+import { InboxThreadRow, SelectRowItem, type ThreadRow } from '@/components/inbox/Inbox';
+import { ItemMenu, mailRowButtons } from '@/components/item-actions/ItemMenu';
 import { useNeedsYouSnapshot } from '@/components/needs-you/data';
 import { BriefCanvas } from '@/components/report/brief-canvas/BriefCanvas';
 import { OptionList } from '@/components/tool-ui/option-list';
@@ -64,14 +65,13 @@ import {
   areaHasNoLinks,
   areaHomeSections,
   areaIndexStatusSummary,
-  areaIndexStatusTitle,
   areaInitials,
   areaNeedsYouRows,
   areaOverviewBadges,
   areaOverviewPriority,
   areaOverviewStatus,
-  evidenceRollup,
   formatEventTime,
+  hasAreaEvidence,
   mergeNeedsYouRows,
   type NeedsYouRow,
   projectProgress,
@@ -95,6 +95,7 @@ import { isBriefArtifactReadyMessage } from '@/lib/albatross/artifact-ready';
 import { WORK_STATE_HINT, WORK_STATE_LABEL } from '@/lib/albatross/work-state';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { mailSubject } from '@/lib/item-actions/subjects';
 import { createSelectionStarter } from '@/lib/mail/agent-client';
 import { areaChooserSentence, obligationNeedsYouRows, owedByWork } from '@/lib/obligations/surfaces';
 import { withFrameNonce } from '@/lib/security/frame-nonce';
@@ -403,18 +404,7 @@ function AreaChooser() {
         return score || a.name.localeCompare(b.name);
       })
     : undefined;
-  const totals =
-    areas?.reduce(
-      (acc, area) => {
-        const counts = area.workCounts ?? emptyOverviewCounts;
-        acc.needsYou += counts.needsYou;
-        acc.plans += counts.plans;
-        acc.events += counts.events;
-        acc.tasks += counts.tasks;
-        return acc;
-      },
-      { needsYou: 0, plans: 0, events: 0, tasks: 0 },
-    ) ?? null;
+  const needsYou = (areas ?? []).reduce((sum, area) => sum + (area.workCounts?.needsYou ?? 0), 0);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -435,15 +425,11 @@ function AreaChooser() {
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="border-b border-[var(--color-border)]/55 px-4 py-3">
-            <p className="max-w-3xl text-[13px] leading-relaxed text-[var(--color-text-muted)]">
-              {totals && totals.needsYou > 0
-                ? areaChooserSentence(totals.needsYou)
-                : totals && totals.plans + totals.events + totals.tasks > 0
-                  ? `${totals.plans} active ${totals.plans === 1 ? 'plan' : 'plans'} · ${totals.events} ${totals.events === 1 ? 'event' : 'events'} · ${totals.tasks} ${totals.tasks === 1 ? 'task' : 'tasks'} linked to areas.`
-                  : 'Your areas are quiet right now.'}
+          {needsYou > 0 ? (
+            <p className="max-w-3xl border-b border-[var(--color-border)]/55 px-4 py-3 text-[13px] leading-relaxed text-[var(--color-text-muted)]">
+              {areaChooserSentence(needsYou)}
             </p>
-          </div>
+          ) : null}
           <div className="grid auto-rows-min grid-cols-1 gap-3 p-4 sm:grid-cols-2 min-[1200px]:grid-cols-3">
             {(ranked ?? areas).map((area) => (
               <AreaChooserCard key={area._id} area={area} onOpen={() => setSelectedAreaId(area._id)} />
@@ -857,7 +843,7 @@ function AreaHomeContent({
     upcomingBounded: home.counts.evidence.events.hasMore,
   });
   const brief = areaBriefState(home.livingBrief, headline);
-  const evidence = evidenceRollup({
+  const hasEvidence = hasAreaEvidence({
     mail: home.counts.evidence.mail,
     events: home.counts.evidence.events,
     tasks: home.counts.evidence.tasks,
@@ -929,9 +915,9 @@ function AreaHomeContent({
                 <NeedsYouSection rows={needsYou} bounded={needsYouBounded} />
                 <ProjectsSection projects={home.projects} count={home.counts.projects} />
                 <WorkSections rows={workRows} />
-                {shouldShowEvidenceBand(evidence.length, home.counts.places) ? (
+                {shouldShowEvidenceBand(hasEvidence, home.counts.places) ? (
                   <>
-                    <EvidenceHeader segments={evidence} />
+                    <EvidenceHeader />
                     <div className="grid gap-x-9 min-[1180px]:grid-cols-[minmax(0,1fr)_340px]">
                       <div className="min-w-0">
                         <EventsSection events={home.events} count={sectionCount('events')} />
@@ -994,7 +980,7 @@ function AreaInbox({
       kind: 'area',
       areaId: area._id,
       inboxLinkIds: rows.map((row) => row.linkId),
-      label: count ? `${area.name} · ${count} selected` : `${area.name} inbox`,
+      label: count ? `${area.name}, ${count} selected` : `${area.name} inbox`,
     });
     state.setAssistantInvitation(count ? 'Ask about your selection' : 'Ask about this inbox');
     state.setAssistantPresentation('split');
@@ -1094,6 +1080,19 @@ function AreaInbox({
       endPending([key]);
     }
   }
+
+  /** Archive and Trash of the row menu. The Area keeps the mail, so the list hides the row itself. */
+  const setRowHidden = useCallback((row: AreaMailRow, hidden: boolean) => {
+    const key = areaMailRowKey(row);
+    setHiddenVersions((current) => {
+      if (!hidden && !current.has(key)) return current;
+      const next = new Map(current);
+      if (hidden) next.set(key, areaMailRowVersion(row));
+      else next.delete(key);
+      return next;
+    });
+    if (hidden) setSelectedKeys((current) => current.filter((candidate) => candidate !== key));
+  }, []);
 
   const moveRows = useCallback(
     async (rows: AreaMailRow[], destination: AreaOverviewRow) => {
@@ -1273,7 +1272,7 @@ function AreaInbox({
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-accent-soft)] px-3 py-2 text-[12px]">
             <span className="font-semibold text-[var(--color-text)]">
               {selectedVisibleKeys.length} selected
-              {selectedRows.length > 50 ? ' · Limit bulk actions to 50' : ''}
+              {selectedRows.length > 50 ? '. Select 50 or fewer.' : ''}
             </span>
             <Button
               size="sm"
@@ -1393,7 +1392,7 @@ function AreaInbox({
                       senderEmail={emailFromHeader(row.fromAddress) || ''}
                       providerPhotoUrl={null}
                       showAccount={mailboxCount > 1}
-                      activeCategory={null}
+                      dated
                       selected={selectedKeys.includes(key)}
                       active={selectedThreadId === row.providerThreadId && threadAccount === row.accountId}
                       selecting={selectedVisibleKeys.length > 0}
@@ -1412,11 +1411,41 @@ function AreaInbox({
                       onUndoLast={() => undefined}
                       customLabels={[]}
                       actionMenu={
-                        <AreaMoveMenu
-                          areas={destinations}
-                          disabled={pendingKeys.includes(key)}
-                          onMove={(area) => void moveRows([row], area)}
-                        />
+                        <ItemMenu
+                          item={mailSubject('mail_row', {
+                            accountId: row.accountId,
+                            threadId: row.providerThreadId,
+                            subject: row.subject,
+                            from: inboxRow.senderName || shortFrom(row.fromAddress || ''),
+                            preview: inboxRow.snippet,
+                            category: inboxRow.smartCategory?.primary,
+                          })}
+                          exclude={mailRowButtons()}
+                          // Also after Undo and after a failure: the row is back.
+                          onChanged={() => setRowHidden(row, false)}
+                          onDone={(action) => {
+                            if (action.id === 'archive' || action.id === 'trash') setRowHidden(row, true);
+                          }}
+                          className="max-h-96 w-64 overflow-y-auto"
+                          trigger={
+                            <button
+                              type="button"
+                              disabled={pendingKeys.includes(key)}
+                              onClick={(event) => event.stopPropagation()}
+                              className={AREA_MENU_BUTTON}
+                              title="More actions"
+                            >
+                              <MoreHorizontal className="size-3.5" />
+                              <span className="sr-only">More actions</span>
+                            </button>
+                          }
+                        >
+                          <SelectRowItem
+                            selected={selectedKeys.includes(key)}
+                            onToggle={() => toggleSelected(key)}
+                          />
+                          <AreaChoices areas={destinations} onMove={(area) => void moveRows([row], area)} />
+                        </ItemMenu>
                       }
                     />
                   </Fragment>
@@ -1470,6 +1499,9 @@ function AreaInbox({
   );
 }
 
+const AREA_MENU_BUTTON =
+  'grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:bg-transparent pointer-coarse:shadow-none';
+
 function AreaMoveMenu({
   areas,
   disabled,
@@ -1479,7 +1511,7 @@ function AreaMoveMenu({
   areas: AreaOverviewRow[];
   disabled?: boolean;
   onMove: (area: AreaOverviewRow) => void;
-  trigger?: ReactNode;
+  trigger: ReactNode;
 }) {
   return (
     <DropdownMenu>
@@ -1491,39 +1523,44 @@ function AreaMoveMenu({
           if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
         }}
       >
-        {trigger || (
-          <button
-            type="button"
-            className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-45"
-            title="Move to another Area"
-          >
-            <MoreHorizontal className="size-3.5" />
-            <span className="sr-only">Move to another Area</span>
-          </button>
-        )}
+        {trigger}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
         className="max-h-80 w-64 overflow-y-auto"
         onClick={(event) => event.stopPropagation()}
       >
-        <DropdownMenuLabel>Move to Area</DropdownMenuLabel>
-        <p className="px-2 pb-2 text-[10.5px] leading-relaxed text-[var(--color-text-faint)]">
-          This corrects the filing and strengthens future Area matches.
-        </p>
-        <DropdownMenuSeparator />
-        {areas.length ? (
-          areas.map((area) => (
-            <DropdownMenuItem key={area._id} onSelect={() => onMove(area)} className="gap-2.5">
-              <AreaMark area={area} />
-              <span className="min-w-0 flex-1 truncate">{area.name}</span>
-            </DropdownMenuItem>
-          ))
-        ) : (
-          <DropdownMenuItem disabled>No other active Areas</DropdownMenuItem>
-        )}
+        <AreaChoices areas={areas} onMove={onMove} />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function AreaChoices({
+  areas,
+  onMove,
+}: {
+  areas: AreaOverviewRow[];
+  onMove: (area: AreaOverviewRow) => void;
+}) {
+  return (
+    <>
+      <DropdownMenuLabel>Move to Area</DropdownMenuLabel>
+      <p className="px-2 pb-2 text-[10.5px] leading-relaxed text-[var(--color-text-faint)]">
+        This corrects the filing and strengthens future Area matches.
+      </p>
+      <DropdownMenuSeparator />
+      {areas.length ? (
+        areas.map((area) => (
+          <DropdownMenuItem key={area._id} onSelect={() => onMove(area)} className="gap-2.5">
+            <AreaMark area={area} />
+            <span className="min-w-0 flex-1 truncate">{area.name}</span>
+          </DropdownMenuItem>
+        ))
+      ) : (
+        <DropdownMenuItem disabled>No other active Areas</DropdownMenuItem>
+      )}
+    </>
   );
 }
 
@@ -1532,11 +1569,10 @@ function LivingProjectPulse({ pulse, areaName }: { pulse?: AreaPulseData; areaNa
   const projects = pulse?.projects || [];
   if (!projects.length) return null;
   const questions = projects.flatMap((row) => row.pendingQuestions);
-  const routines = projects.reduce((count, row) => count + row.routines.length, 0);
   const steps = projects.slice(0, 5).map((row) => ({
     id: row.project._id,
     label: row.project.title,
-    description: `${row.completedTaskCount}/${row.taskCount} tasks · ${row.routines.length} ${row.routines.length === 1 ? 'routine' : 'routines'}`,
+    description: row.taskCount ? `${row.completedTaskCount} of ${row.taskCount} tasks done` : undefined,
     status: (row.taskCount > 0 && row.completedTaskCount >= row.taskCount
       ? 'completed'
       : row.project.status === 'active'
@@ -1554,11 +1590,10 @@ function LivingProjectPulse({ pulse, areaName }: { pulse?: AreaPulseData; areaNa
         >
           <span className="size-2 rounded-full bg-[var(--color-accent)]" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span className="block text-[10px] text-[var(--color-text-faint)]">Live project pulse</span>
             <span className="block truncate text-[12px] font-medium">
-              {projects.length} {projects.length === 1 ? 'project' : 'projects'} · {routines}{' '}
-              {routines === 1 ? 'routine' : 'routines'}
-              {questions.length ? ` · ${questions.length} question${questions.length === 1 ? '' : 's'}` : ''}
+              {questions.length
+                ? `${questions.length} ${questions.length === 1 ? 'question' : 'questions'} for you`
+                : 'Projects'}
             </span>
           </span>
           <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} aria-hidden />
@@ -2112,14 +2147,11 @@ function BriefLead({
 
 // The header that opens the quieter supporting-evidence band, so mail/events/
 // tasks/context read as source material beneath the brief and work, not as
-// peers of them. The rollup summarizes volume in one line.
-function EvidenceHeader({ segments }: { segments: ReturnType<typeof evidenceRollup> }) {
+// peers of them.
+function EvidenceHeader() {
   return (
     <div className="flex items-baseline gap-2.5 px-3 pb-1 pt-7">
       <span className="font-display text-[13px] italic leading-none text-[var(--color-text)]">Evidence</span>
-      <span className="text-[11px] leading-none text-[var(--color-text-faint)]">
-        {segments.map((s) => s.label).join(' · ')}
-      </span>
       <span className="h-px flex-1 self-center bg-[var(--color-border)]/70" />
     </div>
   );
@@ -2257,7 +2289,7 @@ function WorkSections({ rows }: { rows: AreaWorkRow[] | undefined }) {
   if (rows === undefined) {
     return (
       <section>
-        <SectionHeader label="Work" count={0} />
+        <SectionHeader label="Work" />
         <p className="px-3 py-3 text-[12px] text-[var(--color-text-faint)]">Loading work…</p>
       </section>
     );
@@ -2276,7 +2308,7 @@ function WorkSections({ rows }: { rows: AreaWorkRow[] | undefined }) {
     if (!group.length) return null;
     return (
       <section>
-        <SectionHeader label={label} count={group.length} />
+        <SectionHeader label={label} />
         <div className="divide-y divide-[var(--color-border)]/55">
           {group.map((work) => (
             <button
@@ -2326,11 +2358,8 @@ function WorkSections({ rows }: { rows: AreaWorkRow[] | undefined }) {
   if (!active.length && !waiting.length && !done.length) {
     return (
       <section>
-        <SectionHeader label="Work" count={0} />
-        <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">
-          Nothing in motion here yet. Get something out of your head above and Albatross will start working it
-          through.
-        </p>
+        <SectionHeader label="Work" />
+        <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">No work here yet.</p>
       </section>
     );
   }
@@ -2355,7 +2384,7 @@ function ProjectsSection({ projects, count }: { projects: AreaProjectRow[]; coun
   if (count === 0) return null;
   return (
     <section>
-      <SectionHeader label="Projects & Epics" count={count} />
+      <SectionHeader label="Projects & Epics" />
       <div className="grid grid-cols-1 gap-2 px-3 py-1 min-[880px]:grid-cols-2">
         {rows.visible.map((project) => {
           const progress = projectProgress(project.completedTaskCount, project.taskCount);
@@ -2403,7 +2432,7 @@ function ProjectsSection({ projects, count }: { projects: AreaProjectRow[]; coun
               <div className="mt-0.5 flex items-center gap-2">
                 {project.activeSprint ? (
                   <span className="min-w-0 flex-1 truncate text-[10.5px] text-[var(--color-text-faint)]">
-                    Current sprint · {project.activeSprint.title}
+                    {project.activeSprint.title}
                   </span>
                 ) : (
                   <span className="min-w-0 flex-1" />
@@ -2435,7 +2464,7 @@ function PlacesSection({ places, count }: { places: AreaPlaceRow[]; count: numbe
   if (count === 0) return null;
   return (
     <section>
-      <SectionHeader label="Places" count={count} />
+      <SectionHeader label="Places" />
       <div className="grid grid-cols-1 gap-2 px-3 py-2 sm:grid-cols-2">
         {rows.visible.map((place) => (
           <a
@@ -2472,11 +2501,7 @@ function MailSection({ mail, count }: { mail: AreaMailRow[]; count: number }) {
 
   return (
     <section>
-      <SectionHeader
-        label="Mail"
-        count={count}
-        action={count > 0 ? <ViewLink view="mail">Inbox</ViewLink> : undefined}
-      />
+      <SectionHeader label="Mail" action={count > 0 ? <ViewLink view="mail">Inbox</ViewLink> : undefined} />
       {mail.length === 0 ? (
         <SectionEmpty />
       ) : (
@@ -2552,7 +2577,6 @@ function EventsSection({ events, count }: { events: AreaEventRow[]; count: numbe
     <section>
       <SectionHeader
         label="Events"
-        count={count}
         action={count > 0 ? <ViewLink view="calendar">Calendar</ViewLink> : undefined}
       />
       {events.length === 0 ? (
@@ -2574,7 +2598,7 @@ function EventsSection({ events, count }: { events: AreaEventRow[]; count: numbe
               </div>
               <span className="truncate text-[11.5px] text-[var(--color-text-muted)]">
                 {formatEventTime(event.startAt, event.endAt, event.allDay)}
-                {event.location ? ` · ${event.location}` : ''}
+                {event.location ? `, ${event.location}` : ''}
               </span>
             </div>
           </div>
@@ -2593,11 +2617,7 @@ function TasksSection({ tasks, count, now }: { tasks: AreaTaskRow[]; count: numb
   const rows = splitBriefRows(tasks, BRIEF_LIMITS.tasks);
   return (
     <section>
-      <SectionHeader
-        label="Tasks"
-        count={count}
-        action={count > 0 ? <ViewLink view="tasks">Board</ViewLink> : undefined}
-      />
+      <SectionHeader label="Tasks" action={count > 0 ? <ViewLink view="tasks">Board</ViewLink> : undefined} />
       {tasks.length === 0 ? (
         <SectionEmpty />
       ) : (
@@ -2684,7 +2704,6 @@ function ContextSection({ home, count }: { home: AreaHomeData; count: number }) 
     <section>
       <SectionHeader
         label="Context"
-        count={count}
         action={
           count > 0 ? (
             <a
@@ -2766,15 +2785,12 @@ function ContextSection({ home, count }: { home: AreaHomeData; count: number }) 
 
 // Editorial section rule matching the inbox's date group headers, so the area
 // home reads as the same publication as the rest of the app.
-function SectionHeader({ label, count, action }: { label: string; count: number; action?: ReactNode }) {
+function SectionHeader({ label, action }: { label: string; action?: ReactNode }) {
   return (
     <div className="flex items-baseline gap-2.5 px-3 pb-1 pt-5">
       <span className="font-display text-[12.5px] italic leading-none text-[var(--color-text-muted)]">
         {label}
       </span>
-      {count > 0 ? (
-        <span className="text-[11px] tabular-nums leading-none text-[var(--color-text-faint)]">{count}</span>
-      ) : null}
       <span className="h-px flex-1 self-center bg-[var(--color-border)]/70" />
       {action}
     </div>
@@ -2803,7 +2819,7 @@ function ViewLink({
 }
 
 function SectionEmpty() {
-  return <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">Nothing in this section yet.</p>;
+  return <p className="px-3 py-3 text-[12px] text-[var(--color-text-muted)]">Nothing here yet.</p>;
 }
 
 // The quiet per-row provenance tag for AI-suggested (unverified) links.
@@ -2925,15 +2941,10 @@ function AreaIndexStatusPill({ status }: { status?: AreaIndexStatusData }) {
   const toneClass =
     summary.tone === 'warning'
       ? 'border-[var(--color-danger)]/35 bg-[var(--color-danger)]/10 text-[var(--color-danger)]'
-      : summary.tone === 'active'
-        ? 'border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-        : summary.tone === 'done'
-          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-600'
-          : 'border-[var(--color-border)] text-[var(--color-text-muted)]';
-  const title = areaIndexStatusTitle(status) || summary.label;
+      : 'border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] text-[var(--color-accent)]';
   return (
     <span
-      title={title}
+      title={summary.label}
       className={cn(
         'hidden max-w-[230px] shrink truncate rounded-ui border px-2 py-0.5 text-[11px] leading-5 min-[900px]:inline-flex',
         toneClass,

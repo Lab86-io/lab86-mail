@@ -43,6 +43,7 @@ import {
 import { UserIcon } from '@/components/ui/user';
 import { UsersIcon } from '@/components/ui/users';
 import { api } from '@/convex/_generated/api';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { railAreaRows } from '@/lib/albatross/area-home';
 import { orderedAreaImageSources } from '@/lib/albatross/area-image';
 import { needsYouBadge } from '@/lib/albatross/work-state';
@@ -51,6 +52,7 @@ import { useClientStore } from '@/lib/client-state';
 import { mailSearchShortcutLabel } from '@/lib/mail/search/focus-contract';
 import { categoricalColor } from '@/lib/shared/format';
 import { normalizePrimaryView, type PrimaryView } from '@/lib/shared/types';
+import { accountsForDisk, someForDisk } from '@/lib/shell/last-seen-rules';
 import { primarySurfaces, type RailSurfaceView, railSurfaces } from '@/lib/shell/rail-surfaces';
 import { NotificationCenter } from './NotificationCenter';
 import { RAIL_SURFACE_ICONS } from './navigation-icons';
@@ -132,7 +134,8 @@ export function Rail({
   const setAccount = useClientStore((s) => s.setAccount);
   const chatOpen = useClientStore((s) => s.aiBarOpen);
   const presentation = useClientStore((s) => s.assistantPresentation);
-  const chatActive = chatOpen && presentation !== 'corner';
+  // Beside the chat the page keeps its place in the rail. Only the full chat is a place itself.
+  const chatActive = chatOpen && presentation === 'full';
   const setPrimaryAccount = useClientStore((s) => s.setPrimaryAccount);
   const primaryView = useClientStore((s) => s.primaryView);
   const setPrimaryView = useClientStore((s) => s.setPrimaryView);
@@ -214,7 +217,7 @@ export function Rail({
         ? 15_000
         : 60_000,
   });
-  const accounts = accountsData?.accounts || [];
+  const accounts = useLastSeen('accounts', accountsData, accountsForDisk)?.accounts || [];
   const authedAccounts = accounts.filter((a) => a.authed);
   // Mailboxes whose sign-in expired or was removed (SYNC-2). Sync stops for
   // them until the user reconnects in Settings.
@@ -225,7 +228,7 @@ export function Rail({
     query: api.albatross.railAreas,
     args: convexAuthed ? {} : 'skip',
   });
-  const railAreas =
+  const liveAreas =
     areasResult.status === 'success'
       ? ((areasResult.data as
           | Array<{
@@ -237,6 +240,8 @@ export function Rail({
             }>
           | undefined) ?? [])
       : undefined;
+  // The areas of the last visit hold their place, so the rail does not grow after a load.
+  const railAreas = useLastSeen('rail-areas', liveAreas, someForDisk);
   const { rows: areaRows, overflow: areaOverflow } = railAreaRows(railAreas);
 
   // The Albatrosses badge. Words, never a count of everything being carried.
@@ -370,6 +375,8 @@ export function Rail({
                       tooltip={label}
                       aria-label={label}
                       data-rail-target={view}
+                      onPointerEnter={() => preloadSurface(view)}
+                      onFocus={() => preloadSurface(view)}
                       onClick={() => {
                         setPrimaryView(view);
                         closeMobileSidebar();
@@ -615,8 +622,8 @@ function syncCaption(sync: AccountSync, authed: boolean): string {
   const count =
     typeof sync.messagesSynced === 'number' ? `${sync.messagesSynced.toLocaleString()} indexed` : '';
   if (sync.status === 'error') return sync.error ? `Error — ${sync.error}` : 'Sync error — retrying';
-  if (sync.corpusReady) return count ? `${count} · live` : 'Indexed · live';
-  return count ? `${count} · indexing…` : 'Indexing…';
+  if (sync.corpusReady) return count ? `${count}, up to date` : 'Up to date';
+  return count ? `${count} so far` : 'Indexing…';
 }
 
 // Green = indexed and searchable locally; pulsing accent = actively indexing;
@@ -694,7 +701,7 @@ export function AccountScopePopover({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="bottom" className="w-64">
         <DropdownMenuLabel className="text-[11px] text-[var(--color-text-faint)]">
-          Inbox shows · {label}
+          Inbox shows {label}
         </DropdownMenuLabel>
         <DropdownMenuItem
           onSelect={(event) => {

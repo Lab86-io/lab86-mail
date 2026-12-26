@@ -1,14 +1,64 @@
 # Albatross
 
-Albatross is Lab86's mail and personal-work assistant. This repository contains the Next.js web app, its Convex backend, and native iOS/macOS clients.
+Albatross is a companion that reads the accounts you connect, brings you the few things that need you, and does the work after you say yes.
 
-The web app brings together connected mail, calendar, Areas, Albatross work plans, a Daily Brief, files and document editors, notifications, and an assistant that acts through a shared tool registry. Today opens the Daily Brief; saved navigation links still select their destination.
+It has three main places. **Home** shows what to decide. **Inbox** shows the mail of every connected account. **Ask** is the conversation, and it starts work that continues in the background. The calendar, files, plans, and mail agents are one step away.
+
+![Home, with invented data: the items that need you, each with one button, beside the schedule of the day](docs/images/home.jpg)
+
+<!-- Make this picture only from the synthetic preview, never from a real account. -->
+
+## Why it is more than a chat
+
+A companion that is only a chat can tell you about your day. It cannot show you your day. Albatross has both parts in one app:
+
+- **Your real mail and calendar.** Read, search, reply, and plan in the same place as the conversation.
+- **Items that end in an action.** Each item on the Needs you list has a button: reply, answer, finish, or do it later.
+- **Work that you hand over.** Albatross works on a step in the background and comes back with the result.
+- **Files that you can edit.** It writes documents, spreadsheets, and slide decks, and you change them in the app.
+- **You decide.** Albatross asks before it sends something to another person. Many other changes have an Undo.
+
+To see what works for your account, open Ask and choose **What Albatross can do**. The list comes from [`lib/capabilities/catalog.ts`](lib/capabilities/catalog.ts). A test makes sure that each entry points to a tool that exists.
+
+This repository contains the Next.js web app, its Convex backend, and the native apps for iPhone, iPad, and Mac.
+
+## See it with invented data
+
+You need [Bun 1.3.11](https://bun.sh). You do not need an account or a key.
+
+```bash
+bun install --frozen-lockfile
+bun run build
+bun run dev:preview
+```
+
+Open **http://localhost:18847**. The preview shows the real app with an invented mailbox, calendar, and brief. It sends no mail and it calls no model. The build step makes the fonts that the preview reads. Set `ALBATROSS_PREVIEW_PORT` to use another port.
 
 ## Email and follow-ups
 
-Open an Area to see its mail. Use **Ask about mail** for the whole inbox or select conversations to ask about a specific decision. **Watch for reply** tracks an outgoing message and links you back to the answer. On iPhone, the Inbox widget opens your latest unread conversations. See [Area mail and follow-ups](docs/area-mail-and-follow-ups.md) for the workflow, background checks and privacy boundaries.
+Open an Area to see its mail. Use **Ask about mail** for the whole inbox or select conversations to ask about a specific decision. **Watch for reply** tracks an outgoing message and links you back to the answer. On iPhone, the [Inbox widget](docs/inbox-widget.md) shows who needs a reply and closes a conversation without the app. See [Area mail and follow-ups](docs/area-mail-and-follow-ups.md) for the workflow, background checks and privacy boundaries.
 
-## Local development
+## Run it with your own accounts
+
+To run it with real mail, you need your own accounts for these services:
+
+| Account | Why | Necessary |
+| --- | --- | --- |
+| [Convex](https://convex.dev) | Database, live queries, and scheduled jobs | Yes. A local backend is enough for development. |
+| [Clerk](https://clerk.com) | Sign-in | Yes |
+| [Nylas](https://www.nylas.com) | Connects Google, Microsoft, iCloud, and IMAP mail, and their calendars | Yes, for real mail |
+| [OpenRouter](https://openrouter.ai), OpenAI, or Anthropic | The model that reads, drafts, and plans | One of them |
+| A host for a Node.js server | Runs the web app. Production uses [Railway](https://railway.com). | Yes, to host it |
+| [Browserbase](https://www.browserbase.com) | Web research, and steps on web sites | No |
+| Google Cloud and Microsoft Entra apps | Google Drive and OneDrive files | No |
+| Slack, Atlassian, and Bitbucket apps | Search in those tools | No |
+| [Resend](https://resend.com) | Email notifications | No |
+| Apple Developer Program | Native apps on a device, and push | No |
+| A Collabora server | Full Word, Excel, and PowerPoint editing | No |
+
+These services can cost money. The model is usually the largest cost, because Albatross reads new mail as it arrives.
+
+### Configure
 
 Use **Bun 1.3.11**, matching `package.json` and CI. Node.js is also used by repository tooling.
 
@@ -42,9 +92,7 @@ bun run dev
 
 Open **http://localhost:3000**. To use another port, add `-p`, for example `bun run dev -p 18839`, and update `LAB86_MAIL_PUBLIC_URL` to match. Bind to `localhost`, not `127.0.0.1`: with `127.0.0.1`, Next 16 dev cannot proxy page renders.
 
-### UI preview
-
-`bun run dev:preview` runs the app workspace with synthetic data at **http://127.0.0.1:18847**. It reads compiled fonts from `.next/static/chunks`, so run the Next app or build it first. Preview fixtures and browser verification scripts live in `scripts/`.
+Preview fixtures and browser verification scripts live in `scripts/`.
 
 ## Checks
 
@@ -67,6 +115,7 @@ CI runs these checks and collects coverage with `bun run test:coverage`. Run a f
 | `components/report/` | Daily Brief rendering and its interactive document canvas |
 | `components/` | Mail, calendar, tasks, files, shared controls, and assistant renderers |
 | `lib/tools/` | Typed tool definitions, registration, validation, and invocation |
+| `lib/capabilities/` | The tested catalogue of what Albatross can do, and its order for one user |
 | `lib/ai/`, `lib/albatross/`, `lib/narrative/`, `lib/brief/` | Assistant orchestration, work planning, context, and briefing logic |
 | `lib/nylas/`, `lib/mail/`, `lib/calendar/`, `lib/documents/`, `lib/mcp/` | Provider integrations and domain services |
 | `convex/` | Persistent data, queries, mutations, scheduled jobs, and generated bindings |
@@ -104,6 +153,10 @@ Historical web plans, research notes, and handoffs are available in Git history.
 
 ## Contributing
 
-Follow [`AGENTS.md`](AGENTS.md) and [`CLAUDE.md`](CLAUDE.md) for ownership and testing requirements. Codex owns the web Albatross UI; Claude owns the native Apple clients and mobile v1 contract. Preserve the web design system and density, and include Mobbin plus browser research in PRs that materially change a web surface.
+Follow [`AGENTS.md`](AGENTS.md) and [`CLAUDE.md`](CLAUDE.md) for ownership and testing requirements. Claude owns the native Apple clients and the mobile v1 contract. Claude and Codex share the web UI. Preserve the web design system and density, and include Mobbin plus browser research in PRs that materially change a web surface.
+
+## License
+
+This repository has no license file. You can read the code, but no permission to use, change, or share it is given yet.
 
 The favicon uses the MIT-licensed Iconify Feather `fe:mail` icon by Megumi Hano. Artwork and vendored assets retain their attribution and license files under `public/`.

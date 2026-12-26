@@ -5,7 +5,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, use
 import { useVoiceCapture, VoiceCaptureButton } from '@/components/albatross/IntentCapture';
 import { PromptInput, PromptInputActions } from '@/components/odysseyui/prompt-input';
 import { HoldLanding } from '@/components/shell/HoldLanding';
-import { type ChipRoute, nextChipRoute, RouteChip, RouteTabHint } from '@/components/shell/RouteChip';
+import { type ChipRoute, chipRoutes, nextChipRoute, RouteChip } from '@/components/shell/RouteChip';
 import { type RoutePredictionOptions, useRoutePrediction } from '@/components/shell/useRoutePrediction';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,13 +19,18 @@ import {
 import type { BarRoute } from '@/lib/albatross/route-rules';
 import { cn } from '@/lib/utils';
 
-// One bar for Ask and Hold. The chip at the right edge says where Enter
-// goes. Tab flips it. Cmd+Enter always sends to chat. Enter on Hold turns
+// One bar for Ask and Hold. The switch at the right edge shows both, and
+// marks where Enter goes. A press or Tab moves it. Cmd+Enter always sends to chat. Enter on Hold turns
 // the bar into the parsed Work card, which then moves to the Work rail. A
 // line under the bar then says what was held, with Undo and Ask now, so a
 // Hold never clears the bar with no word.
 
-export const BAR_PLACEHOLDER = 'Find, draft, schedule, label, anything…';
+export const BAR_PLACEHOLDER = 'Ask, or hand something over';
+/** On Hold, Enter keeps the text as work instead of asking for an answer. */
+export const HOLD_PLACEHOLDER = 'What should Albatross keep for you?';
+/** Why Hold is not available while a file waits in the field. */
+export const HOLD_WORDS_ONLY = 'Hold keeps words only. Remove the file to hold them.';
+export const RUN_WORDS_ONLY = 'A run takes words only. Remove the file to send them there.';
 
 /** A request from the sidebar door: open the bar with the chip on Hold. */
 export interface DoorRequest {
@@ -38,12 +43,13 @@ export type BarKeyAction = 'flip' | 'send' | 'hold' | 'clear' | null;
 /** What one key does in the bar. Shift+Tab and Shift+Enter keep their browser meaning. */
 export function barKeyAction(
   event: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; isComposing?: boolean },
-  state: { route: BarRoute; empty: boolean },
+  state: { route: BarRoute; empty: boolean /** Choices that Tab can still offer. */; choices?: number },
 ): BarKeyAction {
   if (event.isComposing) return null;
   if (event.key === 'Tab') {
     if (event.shiftKey || event.metaKey || event.ctrlKey) return null;
-    return 'flip';
+    // Tab goes one time around the choices. The next Tab leaves the field.
+    return (state.choices ?? 1) > 0 ? 'flip' : null;
   }
   if (event.key === 'Enter') {
     if (event.shiftKey) return null;
@@ -63,6 +69,8 @@ export interface AskHoldComposerProps {
   streaming?: boolean;
   /** True when a send has content: text or files. */
   canSend: boolean;
+  /** Files wait in the field. Hold keeps words only, so the message goes to Ask. */
+  hasFiles?: boolean;
   onSend: () => void;
   onStop?: () => void;
   /** Keep the text as Work. Resolves the cards for the landing. Rejects on failure. */
@@ -118,6 +126,7 @@ export function AskHoldComposer({
   busy = false,
   streaming = false,
   canSend,
+  hasFiles = false,
   onSend,
   onStop,
   onHold,
@@ -132,7 +141,7 @@ export function AskHoldComposer({
   now = () => Date.now(),
   before,
   leading,
-  placeholder = BAR_PLACEHOLDER,
+  placeholder,
   className,
 }: AskHoldComposerProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -140,22 +149,34 @@ export function AskHoldComposer({
   valueRef.current = value;
   const prediction = useRoutePrediction({ text: value, predict });
   // The chip's route: Run while the thread holds it, else the bar's own Ask or Hold.
-  const runSelected = Boolean(runRoute?.selected);
-  const chipRoute: ChipRoute = runSelected ? 'run' : prediction.route;
+  const runSelected = Boolean(runRoute?.selected) && (!hasFiles || Boolean(runRoute?.locked));
+  const chipRoute: ChipRoute = runSelected ? 'run' : hasFiles ? 'ask' : prediction.route;
   const barRoute: BarRoute = chipRoute === 'run' ? 'ask' : chipRoute;
-  const cycleRoute = useCallback(() => {
-    if (!runRoute) {
-      prediction.flip();
-      return;
-    }
-    if (runRoute.locked) return;
-    const next = nextChipRoute(chipRoute, true);
-    if (next === 'run') runRoute.onSelect(true);
-    else {
-      runRoute.onSelect(false);
+  const routes = chipRoutes(Boolean(runRoute));
+  // Only the chat takes a file.
+  const offered = hasFiles ? routes.filter((route) => route === 'ask') : routes;
+  const canChoose = !runRoute?.locked && offered.length > 1;
+  // Tab goes one time around the choices, then on to the next control. New
+  // text, or a new visit to the field, starts the count again.
+  const tabsRef = useRef(0);
+  const selectRoute = useCallback(
+    (next: ChipRoute) => {
+      if (runRoute?.locked) return;
+      if (next === 'run') {
+        runRoute?.onSelect(true);
+        return;
+      }
+      runRoute?.onSelect(false);
       prediction.preset(next);
-    }
-  }, [runRoute, chipRoute, prediction.flip, prediction.preset]);
+    },
+    [runRoute, prediction.preset],
+  );
+  const cycleRoute = () => {
+    tabsRef.current += 1;
+    let next = nextChipRoute(chipRoute, Boolean(runRoute));
+    if (!offered.includes(next)) next = nextChipRoute(next, Boolean(runRoute));
+    selectRoute(next);
+  };
   const voice = useVoiceCapture(() => valueRef.current, onValueChange);
   const [landing, setLanding] = useState<Landing | null>(null);
   const [holdError, setHoldError] = useState<string | null>(null);
@@ -247,7 +268,7 @@ export function AskHoldComposer({
       return;
     }
     if (busy) return;
-    if (barRoute === 'hold' && valueRef.current.trim()) {
+    if (barRoute === 'hold') {
       runHold();
       return;
     }
@@ -256,7 +277,11 @@ export function AskHoldComposer({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
-    const action = barKeyAction(event, { route: barRoute, empty: prediction.empty });
+    const action = barKeyAction(event, {
+      route: barRoute,
+      empty: prediction.empty,
+      choices: canChoose ? offered.length - tabsRef.current : 0,
+    });
     if (!action) return;
     if (action === 'flip') {
       event.preventDefault();
@@ -281,16 +306,22 @@ export function AskHoldComposer({
   const sendLabel = streaming ? 'Stop' : holdRoute ? 'Hold' : 'Send';
 
   return (
-    <div ref={wrapRef} className={cn('p-3 pt-1.5', className)}>
+    <div ref={wrapRef} className={className}>
       <PromptInput
         value={value}
-        onValueChange={onValueChange}
-        placeholder={placeholder}
+        onValueChange={(next) => {
+          tabsRef.current = 0;
+          onValueChange(next);
+        }}
+        onFocus={() => {
+          tabsRef.current = 0;
+        }}
+        placeholder={placeholder ?? (holdRoute ? HOLD_PLACEHOLDER : BAR_PLACEHOLDER)}
         onKeyDown={onKeyDown}
         before={before}
         maxHeight={176}
         data-landing={landing ? 'true' : undefined}
-        className={landing ? 'border-[var(--color-accent-2)]/35' : undefined}
+        className={landing ? 'border-[var(--color-accent-2)]/35 pb-2' : undefined}
         field={
           landing ? (
             <div className="flex items-start gap-2 px-2 pt-1">
@@ -317,20 +348,24 @@ export function AskHoldComposer({
         }
       >
         {landing ? null : (
-          <PromptInputActions className="justify-between pt-1">
+          <PromptInputActions>
             <div className="flex items-center gap-0.5">
               {leading}
-              <VoiceCaptureButton voice={voice} disabled={busy} />
+              <VoiceCaptureButton
+                voice={voice}
+                disabled={busy}
+                className={cn('size-9 rounded-ui', !voice.listening && 'text-[var(--color-text-muted)]')}
+              />
             </div>
-            <div className="flex items-center gap-2">
-              <RouteTabHint visible={runRoute ? !runRoute.locked : !prediction.locked} />
+            <div className="flex items-center gap-1.5">
               <RouteChip
                 route={chipRoute}
+                routes={routes}
+                unavailable={hasFiles ? { hold: HOLD_WORDS_ONLY, run: RUN_WORDS_ONLY } : undefined}
                 locked={runSelected ? true : prediction.locked}
                 pending={runSelected ? false : prediction.pending}
                 disabled={runRoute?.locked}
-                reduceMotion={reduceMotion}
-                onFlip={cycleRoute}
+                onSelect={selectRoute}
               />
               <Button
                 type="button"
@@ -339,12 +374,12 @@ export function AskHoldComposer({
                 disabled={!streaming && (busy || !canSend)}
                 title={sendLabel}
                 className={cn(
-                  'rounded-ui',
+                  'size-9 rounded-ui',
                   holdRoute && !streaming && 'bg-[var(--color-accent-2)] hover:bg-[var(--color-accent-2)]/90',
                 )}
                 aria-label={sendLabel}
               >
-                {streaming ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-4" />}
+                {streaming ? <Square className="size-3 fill-current" /> : <ArrowUp className="size-[18px]" />}
               </Button>
             </div>
           </PromptInputActions>
@@ -354,7 +389,7 @@ export function AskHoldComposer({
         <div
           role="status"
           data-held-notice
-          className="flex min-w-0 items-baseline gap-2 px-2 pt-1.5 text-[11.5px] text-[var(--color-text-muted)]"
+          className="flex min-w-0 items-baseline gap-2.5 px-4 pt-2 text-[13px] text-[var(--color-text-muted)]"
         >
           <span className="min-w-0 flex-1 truncate" title={heldNotice(held.cards, held.text)}>
             {heldNotice(held.cards, held.text)}
@@ -380,7 +415,7 @@ export function AskHoldComposer({
         </div>
       ) : null}
       {holdError ? (
-        <p role="alert" className="px-2 pt-1.5 text-[11.5px] text-[var(--color-danger)]">
+        <p role="alert" className="px-4 pt-2 text-[13px] text-[var(--color-danger)]">
           {holdError}
         </p>
       ) : null}

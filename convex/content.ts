@@ -114,11 +114,6 @@ export const settings = query({
       .query('contentSync')
       .withIndex('by_user', (q) => q.eq('userId', args.userId))
       .collect();
-    const recent = await ctx.db
-      .query('contentItems')
-      .withIndex('by_user_updated', (q) => q.eq('userId', args.userId))
-      .order('desc')
-      .take(50);
     const connections = await Promise.all(
       rows.map(async ({ lease: _lease, cursor: _cursor, ...row }) => {
         const id = row.connectionId.replace(/^__history:/, '');
@@ -133,7 +128,7 @@ export const settings = query({
               .withIndex('by_user_connection', (q) => q.eq('userId', args.userId).eq('connectionId', id))
               .unique();
         const displayName = cloud
-          ? `${cloud.provider === 'google_drive' ? 'Google Drive' : 'OneDrive'}${cloud.accountEmail ? ` · ${cloud.accountEmail}` : ''}`
+          ? `${cloud.provider === 'google_drive' ? 'Google Drive' : 'OneDrive'}${cloud.accountEmail ? ` (${cloud.accountEmail})` : ''}`
           : mcp?.displayName || mcp?.server;
         return { ...row, displayName };
       }),
@@ -141,14 +136,6 @@ export const settings = query({
     return {
       preferences: await contentPreferences(ctx, args.userId),
       connections,
-      sampleSize: recent.length,
-      counts: {
-        indexed: recent.filter((r) => !r.deleted).length,
-        classified: recent.filter((r) => !r.deleted && r.labels).length,
-        pending: recent.filter((r) => !r.deleted && r.status === 'pending').length,
-        partial: recent.filter((r) => !r.deleted && r.partial).length,
-        semantic: recent.filter((r) => !r.deleted && r.embeddingVersion === r.version).length,
-      },
     };
   },
 });

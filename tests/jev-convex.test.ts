@@ -151,12 +151,6 @@ describe('Jev persisted state and tenancy', () => {
     });
     expect(own).toHaveLength(2);
     expect(own.every((i: any) => i.jev.obligations[0].kind === 'reply')).toBe(true);
-    expect((await t.query(ref.settings, scope)).counts).toEqual({
-      accepted: 2,
-      uncertain: 0,
-      pending: 0,
-      unavailable: 0,
-    });
     const scoped = await t.query(api.mailCorpus.listSmartCategoryThreads, {
       ...scope,
       accountId: 'b',

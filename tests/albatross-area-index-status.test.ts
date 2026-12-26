@@ -1,63 +1,51 @@
 import { describe, expect, test } from 'bun:test';
 import { areaIndexStatusSummary } from '../lib/albatross/area-home';
 
-// What the Area page says about its own indexing. This is one of the few
-// places the machinery is legitimately visible — a mailbox that failed to
-// sync is a fact about the user's setup, not a score about their life — so it
-// has to be accurate and it has to stay out of the vocabulary of blame.
+// The Area page speaks about its own reading only when an area can miss mail
+// now: a mailbox that stopped, a check that stopped, or a read in progress.
 
 describe('areaIndexStatusSummary', () => {
-  test('says nothing when there is nothing to report', () => {
+  test('a healthy area has no status, and no count of what was read', () => {
     expect(areaIndexStatusSummary(null)).toBeNull();
     expect(areaIndexStatusSummary(undefined)).toBeNull();
+    expect(areaIndexStatusSummary({ mail: { total: 2 } })).toBeNull();
+    expect(areaIndexStatusSummary({ mail: { total: 0 } })).toBeNull();
+    expect(
+      areaIndexStatusSummary({ latestRun: { status: 'done', scanned: 10, matched: 4 }, mail: { total: 1 } }),
+    ).toBeNull();
   });
 
-  test('a run in flight reads as active, with progress when it has any', () => {
-    expect(areaIndexStatusSummary({ latestRun: { status: 'queued' } })).toEqual({
-      label: 'Area check queued',
-      tone: 'active',
-    });
-    expect(areaIndexStatusSummary({ latestRun: { status: 'running' } })?.label).toBe('Checking areas now');
-    expect(areaIndexStatusSummary({ latestRun: { status: 'running', scanned: 1234 } })?.label).toContain(
-      '1,234 scanned',
-    );
+  test('a read in progress says so without numbers', () => {
+    const checking = { label: 'Checking areas now', tone: 'active' } as const;
+    expect(areaIndexStatusSummary({ latestRun: { status: 'queued' } })).toEqual(checking);
+    expect(areaIndexStatusSummary({ latestRun: { status: 'running', scanned: 1234 } })).toEqual(checking);
+    expect(
+      areaIndexStatusSummary({
+        latestRun: { status: 'done', scanned: 500 },
+        mail: { total: 2, indexing: 1, messagesSynced: 1200 },
+      }),
+    ).toEqual({ label: 'Albatross reads your mail now', tone: 'active' });
   });
 
-  test('a failed run offers a retry rather than an apology', () => {
-    const summary = areaIndexStatusSummary({ latestRun: { status: 'error' } });
-    expect(summary).toEqual({ label: 'Area check needs retry', tone: 'warning' });
-    expect(summary?.label.toLowerCase()).not.toContain('failed');
-  });
-
-  test('mailbox trouble is counted plainly, singular and plural', () => {
-    expect(areaIndexStatusSummary({ mail: { errored: 1 } })).toEqual({
-      label: '1 mailbox sync error',
+  test('a check that stopped is a warning', () => {
+    expect(areaIndexStatusSummary({ latestRun: { status: 'error' } })).toEqual({
+      label: 'The last area check stopped',
       tone: 'warning',
     });
-    expect(areaIndexStatusSummary({ mail: { errored: 3 } })?.label).toBe('3 mailbox sync errors');
   });
 
-  test('a mailbox error outranks a healthy index', () => {
-    // Reporting "ready" while a mailbox is broken would mean the Area is
-    // quietly missing mail the user assumes it can see.
-    const summary = areaIndexStatusSummary({ mail: { total: 4, errored: 1 } });
-    expect(summary?.tone).toBe('warning');
-  });
-
-  test('a healthy index says so, and an empty one says it is waiting', () => {
-    expect(areaIndexStatusSummary({ mail: { total: 2 } })).toEqual({
-      label: 'Mail index ready',
-      tone: 'done',
+  test('a mailbox that stopped is a warning, also while a new check runs', () => {
+    expect(areaIndexStatusSummary({ mail: { total: 4, errored: 1 } })).toEqual({
+      label: '1 mailbox has stopped',
+      tone: 'warning',
     });
-    expect(areaIndexStatusSummary({ mail: { total: 0 } })).toEqual({
-      label: 'Waiting for mailbox index',
-      tone: 'quiet',
-    });
+    expect(areaIndexStatusSummary({ mail: { errored: 3 } })?.label).toBe('3 mailboxes have stopped');
+    expect(
+      areaIndexStatusSummary({ latestRun: { status: 'running' }, mail: { total: 2, errored: 1 } })?.tone,
+    ).toBe('warning');
   });
 
-  test('nonsense counts never produce negative or fractional claims', () => {
-    const summary = areaIndexStatusSummary({ mail: { errored: -5, total: 2.7 } });
-    expect(summary?.label).not.toContain('-');
-    expect(summary?.label).not.toContain('.');
+  test('a wrong count makes no claim', () => {
+    expect(areaIndexStatusSummary({ mail: { errored: -5, total: 2.7 } })).toBeNull();
   });
 });

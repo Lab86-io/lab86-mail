@@ -32,14 +32,14 @@
   --color-input: var(--color-control-border);
   --color-ring: var(--color-accent);
   --radius: var(--radius-ui);
-  --radius-xs: var(--radius-ui);
-  --radius-sm: var(--radius-ui);
-  --radius-md: var(--radius-ui);
+  --radius-xs: var(--radius-detail);
+  --radius-sm: var(--radius-item);
+  --radius-md: var(--radius-item);
   --radius-lg: var(--radius-ui);
-  --radius-xl: var(--radius-ui);
-  --radius-2xl: var(--radius-ui);
-  --radius-3xl: var(--radius-ui);
-  --radius-4xl: var(--radius-ui);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-field);
+  --radius-3xl: var(--radius-panel);
+  --radius-4xl: var(--radius-panel);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -108,7 +108,7 @@
   --color-warning: #c27803;
   --color-warning-foreground: #ffffff;
   --color-warning-soft: #fff2cc;
-  --color-danger: #d54848;
+  --color-danger: #c43c3c;
   --color-danger-foreground: #ffffff;
   --color-danger-soft: #ffe4e6;
   --color-neutral-soft: #f1f5f9;
@@ -144,15 +144,28 @@
   /* shadow */
   --shadow-soft: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 24px rgb(15 23 42 / 0.06);
   --shadow-control: none;
-  --radius-ui: 9.5px;
-  --radius-ui-corner: 9.5px;
+  /* Corners are concentric: outer radius = inner radius + the gap between
+     them. Two sizes are chosen (item and control). Each container adds its
+     own inset to the size that it holds, so nested curves stay parallel. */
   --corner-shape-ui: round;
   --radius-detail: 4px;
+  --radius-item: 6px;
+  --radius-ui: 9px;
+  --radius-ui-corner: var(--radius-ui);
   --radius-control: var(--radius-ui);
-  --radius-card: var(--radius-ui);
-  --radius-overlay: var(--radius-ui);
-  --radius-panel: var(--radius-ui);
-  --radius-launcher: var(--radius-ui);
+  --inset-menu: 4px;
+  --inset-card: 6px;
+  --inset-field: 8px;
+  --inset-panel: 10px;
+  /* menu holds rows; card holds controls; field holds its send button;
+     panel holds the field. */
+  --radius-menu: calc(var(--radius-item) + var(--inset-menu));
+  --radius-card: calc(var(--radius-ui) + var(--inset-card));
+  --radius-field: calc(var(--radius-ui) + var(--inset-field));
+  --radius-overlay: calc(var(--radius-ui) + var(--inset-field));
+  --radius-panel: calc(var(--radius-ui) + var(--inset-field));
+  --radius-float: calc(var(--radius-field) + var(--inset-panel));
+  --radius-launcher: var(--radius-field);
   --workspace-gutter: 6px;
   --color-field: var(--color-bg-elevated);
   /* Working surfaces are opaque. Elevation is reserved for floating UI;
@@ -175,23 +188,40 @@
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 }
 
-/* Shared soft-square corners. Fixed radii keep the long edges straight;
-   ordinary round corners provide the fallback without clipping masks. */
+/* Soft-square corners. A superellipse reads tighter than a circle of the same
+   radius, so the two chosen sizes grow with it. The containers follow. */
 @supports (corner-shape: superellipse(1.475)) {
   @layer base {
     :root {
       --corner-shape-ui: superellipse(1.475);
-      --radius-ui: 14px;
-      --radius-ui-corner: 14px;
+      --radius-detail: 5px;
+      --radius-item: 8px;
+      --radius-ui: 12px;
     }
   }
 }
 
-/* One shape for rounded application surfaces, including shadcn size aliases
-   and arbitrary radius utilities. New UI uses rounded-ui. Full circles are
-   reserved for avatars, status dots and progress indicators. */
+/* Name the role of the surface, not a size: item (a row or a small control),
+   ui (a control), menu, card, field (a composer), panel, float (a panel that
+   holds a composer). Full circles are for avatars, status dots and progress. */
 @utility rounded-ui {
   border-radius: var(--radius-ui);
+  corner-shape: var(--corner-shape-ui);
+}
+@utility rounded-item {
+  border-radius: var(--radius-item);
+  corner-shape: var(--corner-shape-ui);
+}
+@utility rounded-menu {
+  border-radius: var(--radius-menu);
+  corner-shape: var(--corner-shape-ui);
+}
+@utility rounded-field {
+  border-radius: var(--radius-field);
+  corner-shape: var(--corner-shape-ui);
+}
+@utility rounded-float {
+  border-radius: var(--radius-float);
   corner-shape: var(--corner-shape-ui);
 }
 @utility rounded-card {
@@ -224,7 +254,7 @@
   --surface-border: color-mix(in oklab, var(--surface-accent) 38%, var(--color-border));
 }
 @utility rounded {
-  border-radius: var(--radius-ui);
+  border-radius: var(--radius-item);
   corner-shape: var(--corner-shape-ui);
 }
 @utility rounded-* {
@@ -269,7 +299,7 @@
 
 @layer base {
   :where(button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="option"]) {
-    border-radius: var(--radius-ui);
+    border-radius: var(--radius-item);
     corner-shape: var(--corner-shape-ui);
   }
 }
@@ -1124,10 +1154,9 @@
    Chat text reveal.
    The word motion is the route chip flip: rise from 6px below with opacity
    0 to its place, 150ms, cubic-bezier(0.165, 0.84, 0.44, 1). Streamdown
-   writes `--sd-animation: sd-rise` and reads this keyframe. The leading
-   indicator is a 6px accent dot after the last revealed word, drawn as a
-   ::after on the last block of the streaming container, and as .reveal-dot
-   where an element is needed (the work log header).
+   writes `--sd-animation: sd-rise` and reads this keyframe. The companion at
+   the end of the conversation shows that the text still comes. .reveal-dot
+   marks one active step in a list.
 --------------------------------------------------------------------------- */
 @keyframes sd-rise {
   from {
@@ -1152,32 +1181,18 @@
   }
 }
 
-.reveal-dot,
-.chat-reveal > :last-child::after,
-.chat-reveal > :is(ul, ol):last-child > li:last-child::after {
-  content: "";
+.reveal-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-left: 0.4em;
   border-radius: 9999px;
   background: var(--color-accent);
   vertical-align: middle;
   animation: reveal-pulse 1.2s ease-in-out infinite;
 }
 
-.reveal-dot {
-  margin-left: 0;
-}
-
-.chat-reveal > :is(ul, ol, pre, table, blockquote, hr):last-child::after {
-  content: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .reveal-dot,
-  .chat-reveal > :last-child::after,
-  .chat-reveal > :is(ul, ol):last-child > li:last-child::after {
+  .reveal-dot {
     animation: none;
   }
 }

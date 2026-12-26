@@ -336,7 +336,6 @@ export function OfficeEditor({
               error={Boolean(error || file.error)}
               recovered={false}
               dirty={changed}
-              revision={file.data?.currentRevision || 1}
               googleBehind={Boolean(
                 googleSync &&
                   file.data?.google &&
@@ -472,23 +471,27 @@ export function OfficeEditor({
               </Button>
             </header>
             <p className="mt-2 text-xs text-[var(--color-text-muted)]">
-              Conflicting saves are kept as recovery copies, never used to overwrite newer work.
+              If two saves conflict, Albatross keeps both.
             </p>
             {file.data?.versions.map((version) => (
               <div key={version.revision} className="border-b border-[var(--color-border)] py-3 text-xs">
-                <p>
-                  Revision {version.revision}
-                  {version.revision === 1
-                    ? ' · Original'
-                    : version.recovery
-                      ? ' · Recovery copy'
-                      : version.revision === file.data.currentRevision
-                        ? ' · Current'
-                        : ''}
+                <p className="flex items-center justify-between gap-2">
+                  <time dateTime={new Date(version.createdAt).toISOString()}>
+                    {new Date(version.createdAt).toLocaleString([], {
+                      dateStyle: 'medium',
+                      timeStyle: 'medium',
+                    })}
+                  </time>
+                  <span className="text-[var(--color-text-muted)]">
+                    {version.revision === 1
+                      ? 'Original'
+                      : version.recovery
+                        ? 'Second copy'
+                        : version.revision === file.data.currentRevision
+                          ? 'Current'
+                          : null}
+                  </span>
                 </p>
-                <time className="mt-1 block text-[11px] text-[var(--color-text-muted)]">
-                  {new Date(version.createdAt).toLocaleString()}
-                </time>
                 <Button asChild className="mt-2" variant="outline" size="xs">
                   <a href={`/api/office/${documentId}/content?revision=${version.revision}`}>
                     Download version

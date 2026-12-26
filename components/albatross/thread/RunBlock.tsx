@@ -231,7 +231,7 @@ export function RunBlock(props: RunBlockProps) {
         ) : (
           <>
             {state.text}
-            <span className="text-[var(--color-text-faint)]"> · {stamp}</span>
+            <span className="text-[var(--color-text-muted)]">, {stamp}</span>
           </>
         )}
       </span>

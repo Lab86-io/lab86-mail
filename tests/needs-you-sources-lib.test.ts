@@ -107,7 +107,21 @@ describe('the rsvp action (phase 4)', () => {
         target: { accountId: 'acct', calendarId: 'cal-1', eventId: 'evt-1', response: 'maybe' },
       },
     ]);
-    expect(calls.act).toEqual([{ userId: 'u1', id: 'ob1', action: 'rsvp' }]);
+    expect(calls.act).toEqual([{ userId: 'u1', id: 'ob1', action: 'rsvp', sourceRevision: '1' }]);
+  });
+
+  test('an answer to an event that changed on the way does not go out', async () => {
+    const seen = view().updatedAt;
+    const answer = (version: number) => ({ action: 'rsvp', response: 'yes', version });
+    const moved = service(rsvpRecord({ updatedAt: seen + 1 }));
+    await expect(runObligationAction(caller, 'ob1', answer(seen), moved.deps)).rejects.toMatchObject({
+      status: 409,
+      message: 'The event changed. Read it again, and then answer.',
+    });
+    expect(moved.calls).toEqual({});
+    const same = service(rsvpRecord());
+    await runObligationAction(caller, 'ob1', answer(seen), same.deps);
+    expect(same.calls.rsvp).toHaveLength(1);
   });
 
   test('a wrong answer, another kind, a missing calendar, or a closed item is refused', async () => {

@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
-  Download,
   File,
   FileArchive,
   FileImage,
@@ -15,10 +14,7 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
-  FolderOpen,
-  Grid2X2,
   HardDrive,
-  List,
   MoreHorizontal,
   Search,
   Upload,
@@ -40,8 +36,10 @@ import {
 } from '@/components/files/DocumentEditor';
 import { DocumentsWaiting } from '@/components/files/DocumentsWaiting';
 import { FileLocationPicker } from '@/components/files/FileLocationPicker';
+import { type FilesLayout, FilesViewMenu } from '@/components/files/FilesViewMenu';
 import { OfficeEditor } from '@/components/files/OfficeEditor';
 import { AppleLogo, GoogleLogo, MicrosoftLogo } from '@/components/icons/provider-logos';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { Ring } from '@/components/loading-ui/ring';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -58,6 +56,8 @@ import { ODOO_SPREADSHEET_ENGINE } from '@/lib/documents/sheet-workbook';
 import { type DriveCapability, driveReconnectMessage } from '@/lib/files/drive-capabilities';
 import { fileMatchesType, mergeFilePages, readFilePage } from '@/lib/files/library-client';
 import type { CloudFileItem, CloudFileProvider } from '@/lib/files/providers';
+import { fileSubject } from '@/lib/item-actions/subjects';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import { cn } from '@/lib/utils';
 import { SavedFilePane } from './SavedFilePane';
 
@@ -169,16 +169,6 @@ function fileIcon(item: CloudFileItem) {
   return File;
 }
 
-function formatBytes(size?: number) {
-  if (size === undefined) return '—';
-  if (size < 1_024) return `${size} B`;
-  if (size < 1_048_576) return `${Math.round(size / 1_024)} KB`;
-  if (size < 1_073_741_824) {
-    return `${(size / 1_048_576).toFixed(size < 10_485_760 ? 1 : 0)} MB`;
-  }
-  return `${(size / 1_073_741_824).toFixed(1)} GB`;
-}
-
 function formatDate(value?: number) {
   if (!value || !Number.isFinite(new Date(value).getTime())) return '—';
   return new Intl.DateTimeFormat('en-US', {
@@ -207,7 +197,7 @@ export function FilesSurface() {
   const pendingFolderRef = useRef<CloudFileItem | null>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [locationId, setLocationId] = useState('all');
-  const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const [layout, setLayout] = useState<FilesLayout>('list');
   const [sort, setSort] = useState('name');
   const [fileType, setFileType] = useState('all');
   const [search, setSearch] = useState('');
@@ -874,7 +864,7 @@ export function FilesSurface() {
 
       <header className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-content)] p-3 @min-[680px]/files:px-4">
         <h1 className="mr-1 font-display text-[22px] font-normal leading-none tracking-[-0.01em] @max-[479px]/files:sr-only">
-          Documents
+          Files
         </h1>
         <label className="relative block min-w-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-text-faint)]" />
@@ -909,7 +899,7 @@ export function FilesSurface() {
                 disabled={importOfficeMutation.isPending}
                 onSelect={() => officeInputRef.current?.click()}
               >
-                Import Office working copy
+                Import an Office file
               </DropdownMenuItem>
             ) : null}
             {officeQuery.data?.enabled ? (
@@ -930,7 +920,7 @@ export function FilesSurface() {
               disabled={importXlsxMutation.isPending}
               onSelect={() => xlsxInputRef.current?.click()}
             >
-              Import Excel workbook
+              Import an Excel file
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => createDocumentMutation.mutate('deck')}>
               Presentation
@@ -1031,61 +1021,14 @@ export function FilesSurface() {
               </span>
             ))}
           </nav>
-          <span className="ml-1 hidden text-[11px] tabular-nums text-[var(--color-text-faint)] sm:inline">
-            {visibleItems.length}
-            {hasMore ? '+' : ''} {visibleItems.length === 1 ? 'item' : 'items'}
-          </span>
-          <div className="ml-auto flex items-center gap-1.5">
-            <select
-              aria-label="File type"
-              value={fileType}
-              onChange={(event) => setFileType(event.target.value)}
-              className="control-field h-8 px-2 text-base sm:text-[12px]"
-            >
-              <option value="all">All types</option>
-              <option value="documents">Documents</option>
-              <option value="pdf">PDFs</option>
-              <option value="images">Images</option>
-              <option value="folders">Folders</option>
-            </select>
-            <select
-              aria-label="Sort files"
-              value={sort}
-              onChange={(event) => setSort(event.target.value)}
-              className="control-field h-8 px-2 text-base sm:text-[12px]"
-            >
-              <option value="name">By name</option>
-              <option value="modified">Recently modified</option>
-            </select>
-          </div>
-          <div className="flex items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] p-0.5">
-            <button
-              type="button"
-              aria-label="List view"
-              aria-pressed={layout === 'list'}
-              onClick={() => setLayout('list')}
-              className={cn(
-                'grid size-9 place-items-center rounded text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:size-7',
-                layout === 'list' &&
-                  'bg-[var(--color-bg-elevated)] text-[var(--color-text)] shadow-[var(--shadow-control)]',
-              )}
-            >
-              <List className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Grid view"
-              aria-pressed={layout === 'grid'}
-              onClick={() => setLayout('grid')}
-              className={cn(
-                'grid size-9 place-items-center rounded text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:size-7',
-                layout === 'grid' &&
-                  'bg-[var(--color-bg-elevated)] text-[var(--color-text)] shadow-[var(--shadow-control)]',
-              )}
-            >
-              <Grid2X2 className="size-3.5" />
-            </button>
-          </div>
+          <FilesViewMenu
+            type={fileType}
+            onType={setFileType}
+            order={sort}
+            onOrder={setSort}
+            layout={layout}
+            onLayout={setLayout}
+          />
         </div>
 
         {location.kind === 'all' && cloudFailures.length ? (
@@ -1097,12 +1040,11 @@ export function FilesSurface() {
             <details className="min-w-0 flex-1">
               <summary className="cursor-pointer">
                 {cloudFailures.length} {cloudFailures.length === 1 ? 'drive needs' : 'drives need'} attention.
-                Your other files are still available.
               </summary>
-              <ul className="mt-2 space-y-1 break-words text-[var(--color-text-muted)]">
+              <ul className={cn('mt-2 space-y-1 break-words', DANGER_TEXT)}>
                 {cloudFailures.map((failure) => (
                   <li key={failure.connection}>
-                    {failure.connection} — {failure.message}
+                    {failure.connection}: {failure.message}
                   </li>
                 ))}
               </ul>
@@ -1165,9 +1107,6 @@ export function FilesSurface() {
           )}
           {hasMore ? (
             <div className="border-t border-[var(--color-border)] p-4 text-center">
-              <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-                More sources remain to check. Sorting and type filters apply to loaded files.
-              </p>
               <Button
                 variant="outline"
                 disabled={libraryQuery.isFetching || cloudQuery.isFetching}
@@ -1228,17 +1167,15 @@ function FileList({
     <div className="min-w-0" data-file-list>
       <div
         className={cn(
-          'sticky top-0 z-10 hidden h-8 items-center gap-3 border-b border-[var(--color-border)] bg-[var(--color-content)]/95 px-4 text-[10px] font-medium text-[var(--color-text-faint)] backdrop-blur md:grid',
+          'sticky top-0 z-10 hidden h-8 items-center gap-3 border-b border-[var(--color-border)] bg-[var(--color-content)]/95 px-4 text-[10px] font-medium text-[var(--color-text-muted)] backdrop-blur md:grid',
           showLocation
-            ? 'grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_120px_90px_70px_28px]'
-            : 'grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_90px_100px_28px]',
+            ? 'grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_120px_90px_28px]'
+            : 'grid-cols-[minmax(0,1fr)_90px_28px]',
         )}
       >
         <span>Name</span>
         {showLocation ? <span className="hidden lg:block">Location</span> : null}
         <span>Modified</span>
-        <span className="hidden lg:block">{showLocation ? 'Size' : 'Owner / size'}</span>
-        <span />
       </div>
       {items.map((item) => {
         const Icon = fileIcon(item);
@@ -1248,8 +1185,8 @@ function FileList({
             className={cn(
               'group grid min-h-14 w-full grid-cols-[minmax(0,1fr)_44px] items-center gap-3 border-b border-[var(--color-border)]/70 px-4 text-left transition-colors hover:bg-[var(--color-bg-muted)] focus-within:bg-[var(--color-bg-muted)] md:min-h-11',
               showLocation
-                ? 'md:grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_120px_90px_70px_28px]'
-                : 'md:grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_90px_100px_28px]',
+                ? 'md:grid-cols-[minmax(0,1fr)_90px_28px] lg:grid-cols-[minmax(0,1fr)_120px_90px_28px]'
+                : 'md:grid-cols-[minmax(0,1fr)_90px_28px]',
             )}
           >
             <button
@@ -1276,7 +1213,8 @@ function FileList({
               <span className="min-w-0">
                 <span className="block truncate text-[12.5px] font-medium">{item.name}</span>
                 <span className="block truncate text-[11px] text-[var(--color-text-muted)] md:hidden">
-                  {providerLabel(item.provider)} · {formatDate(item.modifiedAt)}
+                  {showLocation ? `${providerLabel(item.provider)}, ` : ''}
+                  {formatDate(item.modifiedAt)}
                 </span>
               </span>
             </button>
@@ -1288,13 +1226,6 @@ function FileList({
             ) : null}
             <span className="hidden text-[11.5px] text-[var(--color-text-muted)] md:block">
               {formatDate(item.modifiedAt)}
-            </span>
-            <span className="hidden truncate text-[11.5px] text-[var(--color-text-muted)] lg:block">
-              {showLocation
-                ? item.isFolder
-                  ? '—'
-                  : formatBytes(item.size)
-                : item.owner || (item.isFolder ? '—' : formatBytes(item.size))}
             </span>
             <FileActions item={item} onOpen={onOpen} />
           </div>
@@ -1311,58 +1242,80 @@ function FileGrid({ items, onOpen }: { items: CloudFileItem[]; onOpen: (item: Cl
       {items.map((item) => {
         const Icon = fileIcon(item);
         return (
-          <button
-            type="button"
-            title={item.name}
-            key={`${item.provider}:${item.connectionId || ''}:${item.id}`}
-            onClick={() => void onOpen(item)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              void onOpen(item);
-            }}
-            className="group min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-2.5 text-left transition-colors hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
-          >
-            <span className="relative grid aspect-[1.45] place-items-center overflow-hidden rounded-lg bg-[var(--color-bg-subtle)]">
-              {item.thumbnailUrl && !failedThumbnails.has(item.thumbnailUrl) ? (
-                // biome-ignore lint/performance/noImgElement: provider thumbnail URLs are remote and short-lived.
-                <img
-                  src={item.thumbnailUrl}
-                  alt=""
-                  className="size-full object-cover"
-                  referrerPolicy="no-referrer"
-                  onError={() => setFailedThumbnails((current) => new Set(current).add(item.thumbnailUrl!))}
-                />
-              ) : (
-                <Icon
-                  className={cn(
-                    'size-8',
-                    item.isFolder
-                      ? 'fill-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                      : 'text-[var(--color-text-faint)]',
-                  )}
-                />
-              )}
-              <span className="absolute right-2 top-2 grid size-5 place-items-center rounded-md bg-[var(--color-bg)]/85 shadow-sm backdrop-blur">
-                <ProviderMark provider={item.provider} className="size-3" />
+          <div key={`${item.provider}:${item.connectionId || ''}:${item.id}`} className="relative min-w-0">
+            <button
+              type="button"
+              title={item.name}
+              onClick={() => void onOpen(item)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                void onOpen(item);
+              }}
+              className="w-full min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-2.5 text-left transition-colors hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+            >
+              <span className="relative grid aspect-[1.45] place-items-center overflow-hidden rounded-lg bg-[var(--color-bg-subtle)]">
+                {item.thumbnailUrl && !failedThumbnails.has(item.thumbnailUrl) ? (
+                  // biome-ignore lint/performance/noImgElement: provider thumbnail URLs are remote and short-lived.
+                  <img
+                    src={item.thumbnailUrl}
+                    alt=""
+                    className="size-full object-cover"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedThumbnails((current) => new Set(current).add(item.thumbnailUrl!))}
+                  />
+                ) : (
+                  <Icon
+                    className={cn(
+                      'size-8',
+                      item.isFolder
+                        ? 'fill-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                        : 'text-[var(--color-text-faint)]',
+                    )}
+                  />
+                )}
+                <span className="absolute right-2 top-2 grid size-5 place-items-center rounded-md bg-[var(--color-bg)]/85 shadow-sm backdrop-blur">
+                  <ProviderMark provider={item.provider} className="size-3" />
+                </span>
               </span>
-            </span>
-            <span className="mt-2 block truncate text-[12px] font-medium">{item.name}</span>
-            <span className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--color-text-faint)]">
-              <span>{formatDate(item.modifiedAt)}</span>
-              <span>{item.isFolder ? 'Folder' : formatBytes(item.size)}</span>
-            </span>
-          </button>
+              <span className="mt-2 block truncate text-[12px] font-medium">{item.name}</span>
+              <span className="mt-0.5 block pr-10 text-[10.5px] text-[var(--color-text-muted)] md:pr-7">
+                {formatDate(item.modifiedAt)}
+              </span>
+            </button>
+            <div className="absolute right-0.5 bottom-0.5">
+              <FileActions item={item} onOpen={onOpen} />
+            </div>
+          </div>
         );
       })}
     </div>
   );
 }
 
-function FileActions({ item, onOpen }: { item: CloudFileItem; onOpen: (item: CloudFileItem) => void }) {
+/** "Open" below the item actions opens a file or a folder in its own way. */
+const FILE_LEFT_OUT = ['open_file', 'open_source'] as const;
+const FOLDER_LEFT_OUT = [...FILE_LEFT_OUT, 'ask', 'make_task'] as const;
+/** An iCloud Drive file stays in this browser, so Albatross cannot read it. */
+const DEVICE_FILE_LEFT_OUT = [...FILE_LEFT_OUT, 'ask'] as const;
+
+function menuLeftOut(item: CloudFileItem) {
+  if (item.isFolder) return FOLDER_LEFT_OUT;
+  return item.provider === 'icloud' ? DEVICE_FILE_LEFT_OUT : FILE_LEFT_OUT;
+}
+
+export function FileActions({
+  item,
+  onOpen,
+}: {
+  item: CloudFileItem;
+  onOpen: (item: CloudFileItem) => void;
+}) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <ItemMenu
+      item={fileSubject(item, providerLabel(item.provider))}
+      exclude={menuLeftOut(item)}
+      trigger={
         <button
           type="button"
           aria-label={`Actions for ${item.name}`}
@@ -1372,20 +1325,12 @@ function FileActions({ item, onOpen }: { item: CloudFileItem; onOpen: (item: Clo
         >
           <MoreHorizontal className="size-4" />
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => void onOpen(item)}>
-          {item.isFolder ? (
-            <FolderOpen className="size-3.5" />
-          ) : item.provider === 'albatross' ? (
-            <Download className="size-3.5" />
-          ) : (
-            <File className="size-3.5" />
-          )}
-          {item.isFolder ? 'Open folder' : 'Open'}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      }
+    >
+      <DropdownMenuItem onSelect={() => void onOpen(item)}>
+        {item.isFolder ? 'Open folder' : 'Open'}
+      </DropdownMenuItem>
+    </ItemMenu>
   );
 }
 
@@ -1410,15 +1355,9 @@ function EmptyFiles({
     return (
       <div className={cn('grid min-h-48 place-items-center px-6 py-10 text-center', !hasMore && 'h-full')}>
         <div>
-          <Search className="mx-auto size-6 text-[var(--color-text-faint)]" />
-          <h2 className="mt-3 text-[13.5px] font-medium">
+          <h2 className="text-[13.5px] font-medium">
             {hasMore ? 'No matches in the files checked so far' : 'No files found'}
           </h2>
-          <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">
-            {hasMore
-              ? 'Load more to keep looking through this location.'
-              : 'Try a shorter name, another type, or a different location.'}
-          </p>
         </div>
       </div>
     );
@@ -1430,8 +1369,7 @@ function EmptyFiles({
           <AppleLogo className="mx-auto size-7" />
           <h2 className="mt-3 text-[14px] font-medium">Choose your iCloud Drive folder</h2>
           <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--color-text-muted)]">
-            Albatross reads the folder only in this browser. Nothing is copied to the server until you
-            explicitly add a file.
+            Albatross reads this folder only in this browser.
           </p>
           <Button className="mt-4" size="sm" onClick={onChooseICloud}>
             Choose folder
@@ -1443,23 +1381,13 @@ function EmptyFiles({
   return (
     <div className="grid h-full place-items-center px-6 py-10 text-center">
       <div className="max-w-md">
-        <div className="mx-auto grid size-12 place-items-center rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] text-[var(--color-accent)] shadow-[var(--shadow-soft)]">
-          <FolderOpen className="size-5" />
-        </div>
-        <h2 className="mt-4 text-[15px] font-semibold tracking-tight">
+        <h2 className="text-[15px] font-semibold tracking-tight">
           {location.kind === 'albatross'
             ? 'Add your first file'
             : hasConnections
               ? 'This folder is empty'
               : 'Connect your files'}
         </h2>
-        <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">
-          {location.kind === 'albatross'
-            ? 'Upload documents, images, and project material you want close to your work.'
-            : hasConnections
-              ? 'Add a file here or switch to another connected location.'
-              : 'Browse files where they already live. Connect Google Drive or OneDrive, or open iCloud Drive on this device.'}
-        </p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <Button size="sm" onClick={onUpload}>
             Upload to Albatross
@@ -1513,7 +1441,7 @@ function DriveConnectionsDialog({
         <DialogHeader className="border-b border-[var(--color-border)] px-5 py-4">
           <DialogTitle className="text-[15px]">File locations</DialogTitle>
           <DialogDescription className="text-[11.5px]">
-            Browse connected drives. Edit supported documents or open the original for full fidelity.
+            An edit here changes the original file in your drive.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2 p-3">
@@ -1536,7 +1464,7 @@ function DriveConnectionsDialog({
               <div className="min-w-0 flex-1">
                 <div className="text-[12.5px] font-medium">iCloud Drive</div>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
-                  Choose a synced iCloud folder from Finder or File Explorer. Access stays on this device.
+                  Albatross reads the folder only on this device.
                 </p>
               </div>
               <Button
@@ -1551,16 +1479,12 @@ function DriveConnectionsDialog({
             </div>
           </div>
         </div>
-        <div className="border-t border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-5 py-3 text-[10.5px] leading-relaxed text-[var(--color-text-faint)]">
-          Google Drive and OneDrive remain the source of truth. Supported Google office files edit inline
-          without creating an Albatross copy; uploads are stored in Albatross only when you choose them.
-        </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-function ProviderConnectionRow({
+export function ProviderConnectionRow({
   provider,
   connections,
   onDisconnect,
@@ -1582,28 +1506,12 @@ function ProviderConnectionRow({
           {icon}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="text-[12.5px] font-medium">{provider.label}</span>
-            {connections.length ? (
-              <span className="rounded-ui bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300">
-                Connected
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
-            Browse files and edit supported documents with provider-authorized access.
-          </p>
+          <span className="text-[12.5px] font-medium">{provider.label}</span>
           {connections.map((connection) => (
             <div
               key={connection.connectionId}
               className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--color-bg-subtle)] px-2.5 py-2"
             >
-              <span
-                className={cn(
-                  'size-1.5 rounded-full',
-                  connection.status === 'error' ? 'bg-[var(--color-danger)]' : 'bg-emerald-500',
-                )}
-              />
               <span className="min-w-0 flex-1 truncate text-[11px]">
                 {connection.accountEmail || connection.displayName || provider.label}
               </span>
@@ -1615,12 +1523,15 @@ function ProviderConnectionRow({
               >
                 Disconnect
               </Button>
-              {connection.status === 'error' && connection.error ? (
-                <p className="basis-full text-[10.5px] leading-relaxed text-[var(--color-text-muted)]">
-                  {connection.error}
+              {connection.status === 'error' ? (
+                <p className={cn('basis-full text-[11px] leading-relaxed', DANGER_TEXT)}>
+                  {connection.error || 'Albatross cannot read this drive. Connect it again.'}
                 </p>
               ) : connection.missingCapabilities?.length ? (
-                <p className="basis-full text-[10.5px] leading-relaxed text-[var(--color-text-muted)]">
+                <p
+                  role="status"
+                  className="basis-full text-[10.5px] leading-relaxed text-[var(--color-text-muted)]"
+                >
                   {driveReconnectMessage(connection.missingCapabilities)}
                 </p>
               ) : null}
@@ -1634,7 +1545,9 @@ function ProviderConnectionRow({
           size="sm"
           disabled={!provider.configured}
           title={
-            provider.configured ? `Connect ${provider.label}` : `${provider.label} OAuth is not configured`
+            provider.configured
+              ? `Connect ${provider.label}`
+              : `${provider.label} is not set up on this server`
           }
         >
           {provider.configured ? (
@@ -1650,7 +1563,7 @@ function ProviderConnectionRow({
                   : 'Connect'}
             </a>
           ) : (
-            <>Setup needed</>
+            <>Not available</>
           )}
         </Button>
       </div>

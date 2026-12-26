@@ -15,7 +15,7 @@ export async function contentRequest(view = 'settings', body?: unknown) {
   return data;
 }
 const sourceNames: Record<string, string> = {
-  __mail: 'Mail library',
+  __mail: 'Mail',
   __mcp: 'Connected tools',
   __document: 'Albatross documents',
 };
@@ -27,19 +27,15 @@ export function ContentSettings() {
     refetchInterval: 15_000,
   });
   const change = useMutation({
-    mutationFn: (body: unknown) => contentRequest('settings', body),
+    mutationFn: (body: { operation: 'preferences' | 'sync'; [key: string]: unknown }) =>
+      contentRequest('settings', body),
     onSuccess: () => client.invalidateQueries({ queryKey: ['content-settings'] }),
   });
   return (
     <section aria-labelledby="content-heading" className="space-y-3">
       <h3 id="content-heading" className="text-sm font-medium">
-        Connected content and prepared work
+        Connected tools and drafts
       </h3>
-      <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-        Keep source content searchable, classify changes with the mail classifier, and let your writing model
-        research and prepare drafts in the Brief. Prepared work stays there until you adopt it. History fills
-        in progressively; provider limits and partially read files are shown below.
-      </p>
       {state.error || change.error ? (
         <p role="alert" className="text-sm text-[var(--color-danger)]">
           {(state.error || change.error)?.message}
@@ -47,7 +43,7 @@ export function ContentSettings() {
       ) : null}
       {state.isLoading ? (
         <p role="status" className="text-sm">
-          Loading content coverage…
+          Loading…
         </p>
       ) : null}
       {state.data ? (
@@ -55,8 +51,8 @@ export function ContentSettings() {
           <div className="divide-y divide-[var(--color-border)] rounded-[var(--radius-control)] border border-[var(--color-border)]">
             {(
               [
-                { key: 'enabled', title: 'Sync and index connected content' },
-                { key: 'prepare', title: 'Prepare work in the Brief' },
+                { key: 'enabled', title: 'Search and use what your connected tools contain' },
+                { key: 'prepare', title: 'Prepare drafts for you on Home' },
               ] as const
             ).map(({ key, title }) => (
               <label
@@ -77,25 +73,12 @@ export function ContentSettings() {
               </label>
             ))}
           </div>
-          <p className="text-xs text-[var(--color-text-muted)]">
-            Recent {state.data.sampleSize} sources: {state.data.counts.classified} classified ·{' '}
-            {state.data.counts.pending} pending · {state.data.counts.semantic} searchable by meaning ·{' '}
-            {state.data.counts.partial} partially read.
-          </p>
-          <ul className="divide-y divide-[var(--color-border)] text-xs">
+          <ul className="space-y-1 text-xs">
             {state.data.connections
-              .filter((row: any) => row.connectionId !== '__cycle')
+              .filter((row: any) => row.connectionId !== '__cycle' && row.error)
               .map((row: any) => (
-                <li key={row.connectionId} className="space-y-1 py-2">
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <span>{row.displayName || sourceNames[row.connectionId] || row.connectionId}</span>
-                    <span>{row.status.replaceAll('_', ' ')}</span>
-                  </div>
-                  <p className="text-[var(--color-text-muted)]">
-                    {row.indexed} indexed updates · Last checked {new Date(row.updatedAt).toLocaleString()}
-                    {row.skipped ? ` · ${row.skipped} skipped or partial reads` : ''}
-                  </p>
-                  {row.error ? <p className="text-[var(--color-danger)]">{row.error}</p> : null}
+                <li key={row.connectionId} className="text-[var(--color-danger)]">
+                  {row.displayName || sourceNames[row.connectionId] || 'A connected tool'}: {row.error}
                 </li>
               ))}
           </ul>
@@ -107,11 +90,11 @@ export function ContentSettings() {
         disabled={change.isPending || state.data?.preferences.enabled === false}
         onClick={() => change.mutate({ operation: 'sync' })}
       >
-        Sync now
+        Update now
       </Button>
       {change.isSuccess ? (
         <p role="status" className="text-xs text-[var(--color-text-muted)]">
-          Saved. Background processing is queued.
+          {change.variables?.operation === 'sync' ? 'Albatross reads your connected tools now.' : 'Saved.'}
         </p>
       ) : null}
     </section>

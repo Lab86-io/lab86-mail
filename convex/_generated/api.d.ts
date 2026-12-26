@@ -82,6 +82,7 @@ import type * as standingOrders from "../standingOrders.js";
 import type * as suggestions from "../suggestions.js";
 import type * as userData from "../userData.js";
 import type * as users from "../users.js";
+import type * as widgetSessions from "../widgetSessions.js";
 import type * as workCompletion from "../workCompletion.js";
 
 import type {
@@ -165,6 +166,7 @@ declare const fullApi: ApiFromModules<{
   suggestions: typeof suggestions;
   userData: typeof userData;
   users: typeof users;
+  widgetSessions: typeof widgetSessions;
   workCompletion: typeof workCompletion;
 }>;
 

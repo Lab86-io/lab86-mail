@@ -69,15 +69,10 @@ export function StandingOrdersSection() {
   });
 
   const orders = query.data ?? [];
-  const pausedCount = orders.filter((order) => order.paused).length;
 
   return (
     <section>
-      <SectionHeading
-        title="Standing orders"
-        blurb="Everything Albatross does without a new request from you. Pause any of them here; nothing is deleted."
-        aside={query.isSuccess ? (pausedCount ? `${pausedCount} paused` : 'All on') : undefined}
-      />
+      <SectionHeading title="Standing orders" />
       {query.isError ? (
         <div role="alert" className="text-[13px] text-[var(--color-danger)]">
           Could not load your standing orders.{' '}
@@ -115,7 +110,7 @@ export function StandingOrdersSection() {
                             {busy ? 'Saving…' : standingOrderHint(order)}
                             {order.href ? (
                               <>
-                                {' · '}
+                                {' '}
                                 <Link href={order.href} className="underline">
                                   Details
                                 </Link>
@@ -141,7 +136,7 @@ export function StandingOrdersSection() {
                               <li key={item.id} className="text-[11.5px] leading-snug">
                                 <span className="text-[var(--color-text)]">{item.label}</span>
                                 {item.detail ? (
-                                  <span className="text-[var(--color-text-faint)]"> · {item.detail}</span>
+                                  <span className="text-[var(--color-text-muted)]"> {item.detail}</span>
                                 ) : null}
                               </li>
                             ))}
@@ -160,12 +155,11 @@ export function StandingOrdersSection() {
             );
           })}
           <SettingsNote>
-            Albatross always asks before it reaches another person or makes a change that cannot be undone.
-            Every other change shows in{' '}
+            Albatross asks before it writes to another person.{' '}
             <Link href="/?view=activity" className="underline">
               Activity
-            </Link>
-            , where you can undo it. A paused order stays paused on every device.
+            </Link>{' '}
+            has an Undo button for each change that it can undo.
           </SettingsNote>
         </>
       )}

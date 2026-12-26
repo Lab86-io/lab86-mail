@@ -3439,6 +3439,29 @@ export default defineSchema({
     excerpt: v.optional(v.string()),
     due: v.union(v.literal('today'), v.literal('soon'), v.literal('later'), v.literal('none')),
     dueAt: v.optional(v.number()),
+    // What the source says about time and consequence, word for word
+    // (lib/obligations/rules.ts RowEvidence). The recommendation cites it.
+    evidence: v.optional(
+      v.object({
+        dueText: v.optional(v.string()),
+        dueWholeDay: v.optional(v.boolean()),
+        dueField: v.optional(v.boolean()),
+        dueSaidAt: v.optional(v.number()),
+        dueMessageId: v.optional(v.string()),
+        eventLimit: v.optional(v.string()),
+        eventLimitAt: v.optional(v.number()),
+        reason: v.optional(v.string()),
+        reasonAt: v.optional(v.number()),
+        reasonMessageId: v.optional(v.string()),
+        asks: v.optional(v.number()),
+        promise: v.optional(v.boolean()),
+        named: v.optional(v.boolean()),
+        problem: v.optional(v.string()),
+        state: v.optional(v.union(v.literal('review_requested'), v.literal('checks_failed'))),
+        refs: v.optional(v.array(v.string())),
+        topic: v.optional(v.string()),
+      }),
+    ),
     workId: v.optional(v.string()),
     probability: v.number(),
     pushLevel: v.union(v.literal('none'), v.literal('normal'), v.literal('time_sensitive')),
@@ -3496,6 +3519,8 @@ export default defineSchema({
         previousCorrection: v.optional(v.any()),
         // A reply that waits in the outbox: Undo cancels the send first.
         pendingId: v.optional(v.string()),
+        // This answer changed the count of its sender, so Undo takes one back.
+        counted: v.optional(v.boolean()),
       }),
     ),
     createdAt: v.number(),
@@ -3594,6 +3619,19 @@ export default defineSchema({
     .index('by_user_status', ['userId', 'status'])
     .index('by_user_device', ['userId', 'platform', 'deviceId'])
     .index('by_token', ['token']),
+
+  // One row for each device with the Inbox widget (convex/widgetSessions.ts).
+  // The widget has no Clerk session. The token itself is never stored here.
+  widgetSessions: defineTable({
+    userId: v.string(),
+    deviceId: v.string(),
+    // SHA-256 (hex) of the token.
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index('by_user', ['userId'])
+    .index('by_token', ['tokenHash']),
 
   notificationDeliveries: defineTable({
     userId: v.string(),

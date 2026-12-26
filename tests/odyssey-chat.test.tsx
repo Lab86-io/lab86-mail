@@ -186,7 +186,8 @@ describe('Odyssey chat integration', () => {
     await act(async () => {
       tree = create(<WorkLog rows={segment.rows} finished={false} />);
     });
-    expect(tree.root.findAllByProps({ 'data-status': 'active' }).length).toBeGreaterThan(0);
+    // The step that runs now is the companion's line, so the log does not repeat it.
+    expect(tree.toJSON()).toBeNull();
     await act(async () => {
       tree.update(<WorkLog rows={segment.rows} finished />);
     });
@@ -225,6 +226,35 @@ describe('Odyssey chat integration', () => {
       tree.update(<WorkLog rows={segment.rows} finished />);
     });
     expect(tree.root.findAllByType('button')[0].props['aria-expanded']).toBe(true);
+    await act(async () => tree.unmount());
+  });
+
+  test('a log that the reader closed can open again while the next step runs', async () => {
+    const part = (toolCallId: string, state: string) => ({
+      type: 'tool-search_threads',
+      toolCallId,
+      state,
+      ...(state === 'output-available' ? { output: { ok: true } } : {}),
+      input: {},
+    });
+    const done = ['a', 'b', 'c'].map((id) => part(id, 'output-available'));
+    const before = groupMessageParts(done)[0];
+    const during = groupMessageParts([...done, part('d', 'input-available')])[0];
+    if (before.kind !== 'work-log' || during.kind !== 'work-log') throw Error('Expected work log');
+    let tree!: ReactTestRenderer;
+    await act(async () => {
+      tree = create(<WorkLog rows={before.rows} finished={false} />);
+    });
+    await act(async () => tree.root.findAllByType('button')[0].props.onClick({ ...click }));
+    await act(async () => {
+      tree.update(<WorkLog rows={during.rows} finished={false} />);
+    });
+    const toggle = () => tree.root.findAllByType('button').find((node) => 'aria-expanded' in node.props);
+    expect(toggle()?.props['aria-expanded']).toBe(false);
+    await act(async () => toggle()?.props.onClick({ ...click }));
+    expect(
+      tree.root.findAllByProps({ 'data-slot': 'work-log' }).some((node) => node.props.open === true),
+    ).toBe(true);
     await act(async () => tree.unmount());
   });
 

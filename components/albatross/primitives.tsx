@@ -194,7 +194,7 @@ export function AlbatrossRow({ item, onOpen }: { item: AlbatrossRowData; onOpen:
         </span>
         <span className="mt-0.5 block text-[12px] text-[var(--color-text-muted)]">
           {nextMoveLine(item)}
-          {item.areaName ? ` · ${item.areaName}` : ''}
+          {item.areaName ? `, ${item.areaName}` : ''}
         </span>
       </span>
       <StateChip state={state} />

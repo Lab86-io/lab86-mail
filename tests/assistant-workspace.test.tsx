@@ -98,8 +98,7 @@ if (process.env.ALBATROSS_WORKSPACE_DOM_TEST !== '1') {
     resolveAssistantLayout,
     stepPageShare,
   } = await import('../components/shell/AssistantWorkspace');
-  const { ASSISTANT_LAUNCHER_NAME, ASSISTANT_LAUNCHER_PHRASES, AssistantLauncher, nextLauncherPhrase } =
-    await import('../components/shell/ShellActions');
+  const { ASSISTANT_LAUNCHER_NAME, AssistantLauncher } = await import('../components/shell/ShellActions');
 
   afterAll(() => {
     dom.window.close();
@@ -126,8 +125,6 @@ if (process.env.ALBATROSS_WORKSPACE_DOM_TEST !== '1') {
     await act(async () => root.render(element));
     return { host, render: (next: ReactNode) => act(async () => root.render(next)) };
   }
-
-  const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   // jsdom has no PointerEvent; React reads the pointer fields off whatever
   // event arrives, so a MouseEvent with the pointer's name is enough. The
@@ -273,76 +270,65 @@ if (process.env.ALBATROSS_WORKSPACE_DOM_TEST !== '1') {
   /* ------------------------------------------------------------------ */
 
   describe('assistant launcher', () => {
-    test('phrases invite the next action and never describe the person or their mail', () => {
-      expect(ASSISTANT_LAUNCHER_PHRASES.length).toBeGreaterThan(1);
-      expect(ASSISTANT_LAUNCHER_PHRASES[0]).toBe('Get this off my mind');
-      for (const phrase of ASSISTANT_LAUNCHER_PHRASES) {
-        expect(phrase).not.toMatch(
-          /\b(you'?re|you are|feel|stress|overwhelm|busy|anxious|inbox|email|unread)\b/i,
-        );
-        expect(phrase).not.toMatch(/[✨⭐★☆]/u);
-        expect(phrase.length).toBeLessThanOrEqual(24);
-      }
-    });
-
-    test('the phrase index advances only while idle and motion is allowed', () => {
-      expect(nextLauncherPhrase(0, { idle: true, reduceMotion: false, count: 3 })).toBe(1);
-      expect(nextLauncherPhrase(2, { idle: true, reduceMotion: false, count: 3 })).toBe(0);
-      expect(nextLauncherPhrase(1, { idle: false, reduceMotion: false, count: 3 })).toBe(1);
-      expect(nextLauncherPhrase(1, { idle: true, reduceMotion: true, count: 3 })).toBe(1);
-      expect(nextLauncherPhrase(0, { idle: true, reduceMotion: false, count: 1 })).toBe(0);
-    });
-
-    test('sizes to the active phrase, keeps the shortcut first, and pauses rotation on focus', async () => {
+    test('the companion and one word stand still, with the shortcut last', async () => {
       let opened = 0;
-      // 250ms is the floor the launcher enforces on any requested cadence.
       const { host } = await mount(
-        <AssistantLauncher placement="corner" shortcut="⌘K" onOpen={() => opened++} rotateMs={250} />,
+        <AssistantLauncher placement="corner" shortcut="⌘K" onOpen={() => opened++} />,
       );
       const button = host.querySelector('button') as HTMLButtonElement;
       expect(button.getAttribute('aria-label')).toBe(ASSISTANT_LAUNCHER_NAME);
       expect(button.getAttribute('aria-keyshortcuts')).toBe('Meta+K Control+K');
-      expect(button.dataset.rotating).toBe('true');
-      expect(button.dataset.phrase).toBe('0');
-      expect(button.firstElementChild?.tagName).toBe('KBD');
-      expect(host.querySelectorAll('.assistant-launcher__measure').length).toBe(1);
-      expect(host.querySelector('.assistant-launcher__measure')?.textContent).toBe(
-        ASSISTANT_LAUNCHER_PHRASES[0],
-      );
-      expect(host.querySelector('.assistant-launcher__measure')?.children.length).toBe(
-        Array.from(ASSISTANT_LAUNCHER_PHRASES[0]).length,
-      );
+      expect(button.getAttribute('aria-describedby')).toBeNull();
+      expect(host.querySelector('.assistant-launcher__copy')?.textContent).toBe('Ask');
+      expect(button.lastElementChild?.tagName).toBe('KBD');
       expect(host.querySelector('[aria-live]')).toBeNull();
-      await wait(320);
-      expect(button.dataset.phrase).toBe('1');
-      expect(host.querySelector('.assistant-launcher__measure')?.textContent).toBe(
-        ASSISTANT_LAUNCHER_PHRASES[1],
-      );
-      expect(button.getAttribute('aria-label')).toBe(ASSISTANT_LAUNCHER_NAME);
-      expect(host.querySelectorAll('.assistant-launcher__phrase[data-active="true"]').length).toBe(1);
-
-      act(() => button.focus());
-      expect(button.dataset.rotating).toBe('false');
-      const held = button.dataset.phrase;
-      await wait(320);
-      expect(button.dataset.phrase).toBe(held);
-
       act(() => button.click());
       expect(opened).toBe(1);
-      act(() => button.blur());
-      expect(button.dataset.rotating).toBe('true');
     });
 
-    test('honors prefers-reduced-motion by never rotating', async () => {
-      reduceMotion = true;
-      const { host } = await mount(
-        <AssistantLauncher placement="stacked" shortcut="Ctrl K" onOpen={() => {}} rotateMs={250} />,
+    test('the companion looks up on focus and glides while Albatross works', async () => {
+      const { host, render } = await mount(
+        <AssistantLauncher placement="corner" shortcut="⌘K" onOpen={() => {}} />,
       );
       const button = host.querySelector('button') as HTMLButtonElement;
-      expect(button.dataset.rotating).toBe('false');
-      await wait(320);
-      expect(button.dataset.phrase).toBe('0');
-      expect(button.dataset.placement).toBe('stacked');
+      const pose = () => host.querySelector('[data-pose]')?.getAttribute('data-pose');
+      expect(pose()).toBe('rest');
+      act(() => button.focus());
+      expect(pose()).toBe('listen');
+      act(() => button.blur());
+      expect(pose()).toBe('rest');
+      await render(
+        <AssistantLauncher
+          placement="corner"
+          shortcut="⌘K"
+          line="Searching your mail…"
+          working
+          onOpen={() => {}}
+        />,
+      );
+      expect(pose()).toBe('think');
+      expect(button.dataset.working).toBe('true');
+      // A screen reader hears the news, not each step.
+      expect(host.querySelector('[role="status"]')?.textContent).toBe('');
+      // The status describes the button. The name stays the same, and the key hint steps aside.
+      expect(button.getAttribute('aria-label')).toBe(ASSISTANT_LAUNCHER_NAME);
+      const line = host.querySelector(`#${button.getAttribute('aria-describedby')}`);
+      expect(line?.textContent).toBe('Searching your mail…');
+      expect(host.querySelector('kbd')).toBeNull();
+      await render(
+        <AssistantLauncher placement="corner" shortcut="⌘K" line="Answer ready" onOpen={() => {}} />,
+      );
+      expect(host.querySelector('[role="status"]')?.textContent).toBe('Answer ready');
+      expect(pose()).toBe('done');
+    });
+
+    test('the companion does not celebrate a reply that stopped early', async () => {
+      const show = (extra: { line?: string; working?: boolean; failed?: boolean }) => (
+        <AssistantLauncher placement="corner" shortcut="⌘K" onOpen={() => {}} {...extra} />
+      );
+      const { host, render } = await mount(show({ line: 'Writing…', working: true }));
+      await render(show({ line: 'Stopped early', failed: true }));
+      expect(host.querySelector('[data-pose]')?.getAttribute('data-pose')).toBe('rest');
     });
   });
 

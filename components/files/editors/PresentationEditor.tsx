@@ -713,7 +713,7 @@ export function PresentationEditor({
                 <SlideCanvas slide={item} theme={model.theme} />
               </div>
               <span className="mt-1 block truncate px-1 text-[10px] text-[var(--color-text-muted)]">
-                {index + 1} · {item.title}
+                {index + 1}. {item.title}
               </span>
             </button>
           ))}

@@ -50,16 +50,16 @@ describe('key hints on a touch screen', () => {
   test('a coarse pointer hides the hints and closes the gap in the launcher', () => {
     const coarse = mediaBlock('(pointer: coarse)');
     expect(coarse).toMatch(/\.shell-key-hint\s*\{\s*display:\s*none;/);
-    expect(coarse).toMatch(/\.assistant-launcher\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
-    // The override comes after the launcher's own grid, so it wins.
+    expect(coarse).toMatch(/\.assistant-launcher\s*\{\s*padding-right:\s*16px;/);
+    // The override comes after the launcher's own rule, so it wins.
     expect(css.indexOf('@media (pointer: coarse)')).toBeGreaterThan(css.indexOf('.assistant-launcher {'));
   });
 });
 
 describe('room for the launcher at the end of a page', () => {
-  test('the clearance covers the launcher: 24px up, 44px tall, with room to spare', () => {
+  test('the clearance covers the launcher: 24px up, 48px tall, with room to spare', () => {
     const value = Number(css.match(/--assistant-launcher-clearance:\s*(\d+)px/)?.[1]);
-    expect(value).toBeGreaterThanOrEqual(24 + 44);
+    expect(value).toBeGreaterThanOrEqual(24 + 48);
     expect(css).toMatch(
       /\.assistant-launcher-clearance\s*\{\s*padding-bottom:\s*var\(--assistant-launcher-clearance\);/,
     );
@@ -70,7 +70,7 @@ describe('room for the launcher at the end of a page', () => {
       "'scrollable assistant-launcher-clearance h-full overflow-y-auto",
     );
     expect(read('components/report/DailyReport.tsx')).toContain(
-      "'scrollable assistant-launcher-clearance px-5 pt-5'",
+      "'@container scrollable assistant-launcher-clearance px-5 pt-5'",
     );
     expect(read('components/inbox/Inbox.tsx')).toMatch(
       /data-mail-results\s+className="scrollable assistant-launcher-clearance /,

@@ -111,12 +111,13 @@ export const closedSinceFor = query({
 
 export type LinkWorkResult =
   | { ok: true; obligation: ObligationView; workTitle: string }
-  | { ok: false; error: 'not_found' | 'work_missing' | 'work_closed' };
+  | { ok: false; error: 'not_found' | 'changed' | 'work_missing' | 'work_closed' };
 
 /**
  * "Start in Albatross" (server secret): sets the `workId` and the
  * `workTitle` of one row of the user. The Albatross must be the user's and
- * must be open.
+ * must be open. With a `version`, the row must still be that version: the run
+ * gets the text of the item as the caller read it.
  */
 export const linkWork = mutation({
   args: {
@@ -124,12 +125,14 @@ export const linkWork = mutation({
     userId: v.string(),
     id: v.string(),
     workId: v.string(),
+    version: v.optional(v.number()),
   },
   handler: async (ctx, args): Promise<LinkWorkResult> => {
     requireInternalSecret(args.internalSecret);
     const obligationId = ctx.db.normalizeId('obligations', args.id);
     const row = obligationId ? await ctx.db.get(obligationId) : null;
     if (!row || row.userId !== args.userId) return { ok: false, error: 'not_found' };
+    if (args.version !== undefined && row.updatedAt !== args.version) return { ok: false, error: 'changed' };
     const workRowId = ctx.db.normalizeId('albatrossIntents', args.workId);
     const work = workRowId ? await ctx.db.get(workRowId) : null;
     if (!work || work.userId !== args.userId) return { ok: false, error: 'work_missing' };

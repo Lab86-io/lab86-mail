@@ -6,6 +6,8 @@ import {
   BAR_PLACEHOLDER,
   barKeyAction,
   type DoorRequest,
+  HOLD_WORDS_ONLY,
+  RUN_WORDS_ONLY,
 } from '../components/shell/AskHoldComposer';
 import {
   HOLD_CARD_MS,
@@ -18,7 +20,7 @@ import {
   holdTitleFromText,
 } from '../components/shell/HoldLanding';
 import { HOLD_THIS_KEPT, HOLD_THIS_LABEL, HoldThisControl } from '../components/shell/HoldThisControl';
-import { nextChipRoute, RouteChip, routeChipLabel } from '../components/shell/RouteChip';
+import { chipRoutes, nextChipRoute, RouteChip, routeChipLabel } from '../components/shell/RouteChip';
 import { type RoutePrediction, useRoutePrediction } from '../components/shell/useRoutePrediction';
 import {
   HOLD_ERROR,
@@ -456,44 +458,63 @@ describe('the route prediction', () => {
 /* ------------------------------------------------------------------ */
 
 describe('the route chip', () => {
-  test('one word, the route color, a border when locked, dim when pending or blank', () => {
-    const ask = renderToStaticMarkup(<RouteChip route="ask" />);
-    expect(ask).toContain('>Ask<');
-    expect(ask).toContain('--color-accent-soft');
-    expect(ask).toContain('border-transparent');
+  test('both words show, and the mark stands under the current one', () => {
+    const ask = renderToStaticMarkup(<RouteChip route="ask" routes={chipRoutes(false)} />);
+    expect(ask).toContain('data-route="ask"');
+    expect(ask).toContain('--route-count:2;--route-index:0');
+    expect(ask).toMatch(/data-on="true"[^>]*>Ask</);
+    expect(ask).toMatch(/aria-pressed="true"[^>]*>Ask</);
+    expect(ask).toMatch(/aria-pressed="false"[^>]*>Hold</);
     expect(ask).not.toContain('<svg');
 
-    const hold = renderToStaticMarkup(<RouteChip route="hold" locked pending />);
-    expect(hold).toContain('>Hold<');
-    expect(hold).toContain('--color-accent-2-soft');
-    expect(hold).toContain('border-[var(--color-accent-2)]');
-    expect(hold).toContain('opacity-70');
+    const hold = renderToStaticMarkup(<RouteChip route="hold" routes={chipRoutes(false)} locked pending />);
+    expect(hold).toContain('--route-index:1');
+    expect(hold).toMatch(/data-on="true"[^>]*>Hold</);
+    expect(hold).toContain('data-pending="true"');
     expect(hold).toContain('data-locked="true"');
 
     const blank = renderToStaticMarkup(<RouteChip route="ask" disabled />);
-    expect(blank).toContain('opacity-55');
+    expect(blank).toContain('--route-count:1');
     expect(blank).toContain('aria-disabled="true"');
-    expect(routeChipLabel('hold', false)).toBe('Route: Hold. Press Tab to change it.');
-    expect(routeChipLabel('ask', true)).toBe('Route: Ask');
+    expect(routeChipLabel(false)).toBe('Where Enter goes. Press Tab in the message to change it.');
+    expect(routeChipLabel(true)).toBe('Where Enter goes');
   });
 
-  test('a click flips, unless the field is blank', async () => {
-    let flips = 0;
+  test('the switch says what Enter does, in the order of Tab', () => {
+    expect(chipRoutes(true)).toEqual(['run', 'ask', 'hold']);
+    for (const hasRun of [true, false]) {
+      const order = chipRoutes(hasRun);
+      for (const [index, route] of order.entries())
+        expect(nextChipRoute(route, hasRun)).toBe(order[(index + 1) % order.length]);
+    }
+    expect(renderToStaticMarkup(<RouteChip route="hold" />)).toContain(
+      'title="Hold: Albatross keeps this as work"',
+    );
+  });
+
+  test('a click picks the choice under the pointer, and only that one', async () => {
+    const picked: string[] = [];
     let renderer!: ReactTestRenderer;
+    const show = (extra: Partial<Parameters<typeof RouteChip>[0]>) => (
+      <RouteChip route="ask" routes={chipRoutes(true)} onSelect={(next) => picked.push(next)} {...extra} />
+    );
+    const press = async (index: number) =>
+      act(async () => renderer.root.findAllByType('button')[index].props.onClick());
     await act(async () => {
-      renderer = create(<RouteChip route="ask" onFlip={() => flips++} />);
+      renderer = create(show({}));
     });
-    await act(async () => {
-      renderer.root.findByType('button').props.onClick();
-    });
-    expect(flips).toBe(1);
-    await act(async () => {
-      renderer.update(<RouteChip route="ask" disabled onFlip={() => flips++} />);
-    });
-    await act(async () => {
-      renderer.root.findByType('button').props.onClick();
-    });
-    expect(flips).toBe(1);
+    await press(1); // Ask is the current choice.
+    expect(picked).toEqual([]);
+    await press(2);
+    await press(0);
+    expect(picked).toEqual(['hold', 'run']);
+    await act(async () => renderer.update(show({ unavailable: { hold: HOLD_WORDS_ONLY } })));
+    await press(2);
+    expect(renderer.root.findAllByType('button')[2].props.title).toBe(HOLD_WORDS_ONLY);
+    await act(async () => renderer.update(show({ disabled: true })));
+    await press(0);
+    expect(picked).toEqual(['hold', 'run']);
+    await act(async () => renderer.unmount());
   });
 });
 
@@ -527,6 +548,9 @@ describe('the bar keys', () => {
     expect(barKeyAction(key('Tab'), { route: 'ask', empty: true })).toBe('flip');
     expect(barKeyAction({ ...key('Tab'), isComposing: true }, { route: 'ask', empty: true })).toBeNull();
     expect(barKeyAction(key('Tab', { ctrlKey: true }), { route: 'ask', empty: true })).toBeNull();
+    // One time around the choices, then Tab leaves the field.
+    expect(barKeyAction(key('Tab'), { route: 'ask', empty: true, choices: 1 })).toBe('flip');
+    expect(barKeyAction(key('Tab'), { route: 'ask', empty: true, choices: 0 })).toBeNull();
   });
 
   test('Escape clears a field with text and does nothing on a blank one', () => {
@@ -823,7 +847,7 @@ interface Harness {
   openDoor: (seed: string | null) => Promise<void>;
   press: (
     key: string,
-    mods?: Partial<{ shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }>,
+    mods?: Partial<{ shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; preventDefault: () => void }>,
   ) => Promise<void>;
   chip: () => ReactTestInstance;
 }
@@ -834,6 +858,8 @@ async function mountComposer(
   extra: {
     onUndoHold?: (cards: HoldCard[]) => Promise<void>;
     onAsk?: (text: string) => Promise<boolean> | boolean;
+    hasFiles?: boolean;
+    runRoute?: Parameters<typeof AskHoldComposer>[0]['runRoute'];
   } = {},
 ): Promise<Harness> {
   let value = '';
@@ -849,7 +875,9 @@ async function mountComposer(
         value = next;
         renderer.update(element());
       }}
-      canSend={Boolean(value.trim())}
+      canSend={Boolean(value.trim()) || Boolean(extra.hasFiles)}
+      hasFiles={extra.hasFiles}
+      runRoute={extra.runRoute}
       onSend={() => {
         sent.push(value);
         value = '';
@@ -902,7 +930,7 @@ async function mountComposer(
         });
       });
     },
-    chip: () => renderer.root.find((node) => node.type === 'button' && 'data-route' in node.props),
+    chip: () => renderer.root.find((node) => node.type === 'div' && 'data-route' in node.props),
   };
 }
 
@@ -990,6 +1018,54 @@ describe('the composer', () => {
     expect(bar.chip().props['data-route']).toBe('hold');
     await bar.press('Enter');
     expect(bar.held).toEqual(['what is the next step?']);
+  });
+
+  test('Tab goes one time around the choices, then leaves the field', async () => {
+    const bar = await mountComposer();
+    const left = async () => {
+      let stayed = false;
+      await bar.press('Tab', {
+        preventDefault: () => {
+          stayed = true;
+        },
+      });
+      return !stayed;
+    };
+    expect([await left(), await left(), await left()]).toEqual([false, false, true]);
+    expect(bar.chip().props['data-route']).toBe('ask');
+    // New words start the count again.
+    await bar.set('book the dentist');
+    expect(await left()).toBe(false);
+  });
+
+  test('a file goes to chat, so Hold steps aside and Tab leaves the field', async () => {
+    const bar = await mountComposer(undefined, undefined, { hasFiles: true });
+    await bar.set('book the dentist');
+    expect(bar.chip().props['data-route']).toBe('ask');
+    const hold = bar.renderer.root.find((node) => node.type === 'button' && node.props.children === 'Hold');
+    expect(hold.props['aria-disabled']).toBe(true);
+    expect(hold.props.title).toBe(HOLD_WORDS_ONLY);
+    let stayed = false;
+    await bar.press('Tab', {
+      preventDefault: () => {
+        stayed = true;
+      },
+    });
+    expect(stayed).toBe(false);
+    await bar.press('Enter');
+    expect(bar.held).toEqual([]);
+    expect(bar.sent).toEqual(['book the dentist']);
+  });
+
+  test('a file goes to the chat also while a run works', async () => {
+    const bar = await mountComposer(undefined, undefined, {
+      hasFiles: true,
+      runRoute: { selected: true, onSelect: () => {} },
+    });
+    expect(bar.chip().props['data-route']).toBe('ask');
+    const run = bar.renderer.root.find((node) => node.type === 'button' && node.props.children === 'Run');
+    expect(run.props['aria-disabled']).toBe(true);
+    expect(run.props.title).toBe(RUN_WORDS_ONLY);
   });
 
   test('the sidebar door presets Hold and seeds the field', async () => {
@@ -1273,10 +1349,9 @@ describe('the Run route in a thread (docs/albatross-threads.md, one control in t
   });
 
   test('the chip reads Run in the run voice, with the same lock and label rules', () => {
-    const run = renderToStaticMarkup(<RouteChip route="run" locked />);
-    expect(run).toContain('>Run<');
+    const run = renderToStaticMarkup(<RouteChip route="run" routes={chipRoutes(true)} locked />);
+    expect(run).toMatch(/data-on="true"[^>]*>Run</);
     expect(run).toContain('data-route="run"');
-    expect(run).toContain('var(--color-accent-2)');
-    expect(routeChipLabel('run', false)).toBe('Route: Run. Press Tab to change it.');
+    expect(run).toContain('--route-count:3;--route-index:0');
   });
 });

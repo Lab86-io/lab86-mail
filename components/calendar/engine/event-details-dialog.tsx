@@ -58,7 +58,6 @@ const RSVP_LABEL: Record<string, string> = {
   yes: 'Going',
   no: 'Declined',
   maybe: 'Maybe',
-  noreply: 'No reply',
 };
 
 /** Observing an uncontrolled dialog must not accidentally make it controlled. */
@@ -133,11 +132,11 @@ export function EventDetailsDialog({ event, children, open: controlledOpen, onOp
                 {event.allDay ? (
                   <span>
                     {format(startDate, 'EEEE, MMMM d')}
-                    {sameDay ? '' : ` – ${format(endDate, 'EEEE, MMMM d')}`} · All day
+                    {sameDay ? '' : ` – ${format(endDate, 'EEEE, MMMM d')}`}, all day
                   </span>
                 ) : sameDay ? (
                   <span>
-                    {format(startDate, 'EEEE, MMMM d')} · {formatTime(startDate, use24HourFormat)} –{' '}
+                    {format(startDate, 'EEEE, MMMM d')}, {formatTime(startDate, use24HourFormat)} –{' '}
                     {formatTime(endDate, use24HourFormat)}
                   </span>
                 ) : (
@@ -249,7 +248,7 @@ export function EventDetailsDialog({ event, children, open: controlledOpen, onOp
                       className="flex items-center gap-2 text-[12.5px] text-[var(--color-text)]"
                     >
                       <span className="min-w-0 truncate">{person.name || person.email}</span>
-                      {person.status ? (
+                      {person.status && person.status !== 'noreply' ? (
                         <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[9.5px]">
                           {RSVP_LABEL[person.status] || person.status}
                         </Badge>

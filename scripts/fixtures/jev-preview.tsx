@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MailNavView } from '../../components/inbox/MailNav';
 import { BriefMailBacklog } from '../../components/report/BriefMailBacklog';
 import { JevSection, JevSettingsPanel } from '../../components/settings/JevSection';
-import { JevMailDetails } from '../../components/thread/JevMailDetails';
+import { MailReason } from '../../components/thread/JevMailDetails';
 import { DEFAULT_JEV_PREFERENCES } from '../../lib/jev/contract';
 import { assessment } from '../../tests/fixtures/jev';
 
@@ -71,10 +71,6 @@ createRoot(document.getElementById('root')!).render(
                 },
               ],
             },
-            counts: { accepted: 0, uncertain: 0, pending: 0, unavailable: 0 },
-            sampledThreads: 0,
-            sampleLimit: 500,
-            lastEvaluatedAt: null,
           }}
           busy={false}
           onSave={() => undefined}
@@ -86,7 +82,7 @@ createRoot(document.getElementById('root')!).render(
       )}
       <section className="mt-10 border-t border-[var(--color-border)] pt-6" aria-label="Reader preview">
         <h2 className="mb-4 text-sm font-semibold">Budget approval</h2>
-        <JevMailDetails assessment={assessment()} />
+        <MailReason assessment={assessment()} />
       </section>
       <BriefMailBacklog
         items={[

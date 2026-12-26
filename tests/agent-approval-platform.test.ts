@@ -347,6 +347,69 @@ describe('server-enforced approval for tools that reach another person', () => {
     );
   });
 
+  test('the card of a scheduled mail holds the words that go out, and the files', () => {
+    const card = approvalSummary('schedule_send', {
+      account: 'work@example.test',
+      to: 'maya@example.test',
+      subject: 'Dates',
+      body: 'Old words',
+      html: '<style>p{}</style><p>Hi Maya,</p><p>Thursday &amp; Friday work.<br>Alex</p>',
+      attachments: [
+        { name: 'Dates.pdf' },
+        { url: 'https://example.test/files/map.png?x=1' },
+        { account: 'a', messageId: 'm', attachmentId: 'f' },
+      ],
+    });
+    // HTML goes out in place of the plain body.
+    expect(card.message).toBe('Hi Maya,\nThursday & Friday work.\nAlex');
+    expect(card.metadata).toContainEqual({ label: 'Files', value: 'Dates.pdf, map.png, One file' });
+    expect(approvalSummary('schedule_send', { to: 'a', body: 'Plain words' }).message).toBe('Plain words');
+    expect(approvalSummary('schedule_send', { to: 'a' }).message).toBeUndefined();
+  });
+
+  test('the card reads each HTML reference one time, as the mail of the recipient does', () => {
+    const message = (args: Record<string, unknown>) =>
+      approvalSummary('schedule_send', { to: 'maya@example.test', ...args }).message;
+    expect(message({ html: 'Pay &#36;100 or &#x20AC;90 &mdash; it&rsquo;s your choice&#46;' })).toBe(
+      'Pay $100 or €90 — it’s your choice.',
+    );
+    // The writer shows a reference as text, so it stays text.
+    expect(message({ html: 'Write &amp;#36; and &amp;lt;' })).toBe('Write &#36; and &lt;');
+    // The card hides nothing: a name that it does not know, and a character that turns the text around.
+    expect(message({ html: 'Pay &curren;100 &#8238;001 &#128;5' })).toBe(
+      'Pay &curren;100 &#8238;001 &#128;5',
+    );
+    // Plain words go out as they are.
+    expect(message({ body: 'Pay &#36;100' })).toBe('Pay &#36;100');
+  });
+
+  test('the card never shows words that the sender leaves out', () => {
+    const card = (args: Record<string, unknown>) =>
+      approvalSummary('schedule_send', { to: 'maya@example.test', ...args });
+    const noWords = { label: 'Message', value: 'It has no words' };
+    // The sender takes the HTML, so the plain words do not go out.
+    for (const html of [' ', '<p></p>', '<style>p{}</style>']) {
+      const empty = card({ body: 'These words stay behind', html });
+      expect(empty.message).toBeUndefined();
+      expect(empty.metadata).toContainEqual(noWords);
+    }
+    expect(card({ body: 'Plain', html: '' }).message).toBe('Plain');
+    // A link shows where it goes, and a picture is not silent.
+    expect(
+      card({
+        html: '<p>See <a class="x" href="https://example.test/pay">the invoice</a></p><img src="x.png">',
+      }).message,
+    ).toBe('See the invoice (https://example.test/pay)\n[picture]');
+    expect(card({ html: '<a href="mailto:lee@example.test">lee@example.test</a>' }).message).toBe(
+      'lee@example.test',
+    );
+    const signature = (args: Record<string, unknown>) =>
+      card({ body: 'Hi', ...args }).metadata.find((entry) => entry.label === 'Signature')?.value;
+    expect(signature({})).toBe('Added below, if this mailbox has one');
+    expect(signature({ includeSignature: false })).toBe('Left off');
+    expect(card({ body: 'Hi' }).metadata).not.toContainEqual(noWords);
+  });
+
   test('each gated call has a plain approval card', () => {
     const invite = approvalSummary(
       'calendar_create_event',
@@ -361,7 +424,7 @@ describe('server-enforced approval for tools that reach another person', () => {
     expect(invite.title).toBe('Send invitations for “Review”');
     expect(invite.metadata).toContainEqual({
       label: 'Invitees',
-      value: 'p1@example.test, p2@example.test, p3@example.test, p4@example.test, and 1 more',
+      value: 'p1@example.test, p2@example.test, p3@example.test, p4@example.test, p5@example.test',
     });
     expect(invite.metadata).toContainEqual({ label: 'Starts', value: '2031-01-02 10:00' });
     const update = approvalSummary(
@@ -384,6 +447,62 @@ describe('server-enforced approval for tools that reach another person', () => {
     expect(approvalSummary('unknown_tool', {}).title).toBe('Approve this action');
     for (const summary of [invite, update, cancel])
       expect(`${summary.title} ${summary.description}`).not.toMatch(/\bAI\b/);
+  });
+
+  test('the card of an invitation says all that goes out', () => {
+    const base = {
+      account: 'work@example.test',
+      title: 'Review',
+      startIso: '2031-01-02T10:00',
+      attendees: [{ email: 'sam@example.test' }],
+    };
+    const card = approvalSummary('calendar_create_event', {
+      ...base,
+      recurrence: ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=10'],
+      location: 'Room 4',
+      conferencing: 'google_meet',
+      description: 'Bring the plan.',
+    });
+    expect(card.metadata).toContainEqual({
+      label: 'Repeats',
+      value: 'Every 2 weeks on Monday, Wednesday, 10 times',
+    });
+    expect(card.metadata).toContainEqual({ label: 'Where', value: 'Room 4' });
+    expect(card.metadata).toContainEqual({ label: 'Video call', value: 'Google Meet' });
+    expect(card.message).toBe('Bring the plan.');
+    const plain = approvalSummary('calendar_create_event', base);
+    expect(plain.metadata.map((entry) => entry.label)).toEqual(['Event', 'Starts', 'Invitees', 'Calendar']);
+    expect(plain).not.toHaveProperty('message');
+
+    const repeats = (toolArgs: Record<string, unknown>) =>
+      approvalSummary('calendar_update_event', { matchTitle: 'Review', ...toolArgs }).metadata.find(
+        (entry) => entry.label === 'Repeats',
+      )?.value;
+    expect(repeats({ recurrence: ['RRULE:FREQ=DAILY;UNTIL=20310301T000000Z'] })).toBe(
+      'Every day, until 2031-03-01',
+    );
+    expect(repeats({ clearRecurrence: true })).toBe('Never');
+    // A rule that the words cannot say in full shows as it is.
+    const second = 'RRULE:FREQ=MONTHLY;BYDAY=2TU';
+    expect(repeats({ recurrence: [second] })).toBe(second);
+    expect(repeats({ recurrence: ['EXDATE:20310301'] })).toBe('EXDATE:20310301');
+    // The first day of the week changes the dates of "every 2 weeks", and no dates of "every week".
+    const weeks = (last: string) =>
+      repeats({ recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=TU,SU;COUNT=4;${last}`] });
+    expect(weeks('INTERVAL=2;WKST=MO')).toBe(
+      'Every 2 weeks on Tuesday, Sunday, 4 times. A week starts on Monday',
+    );
+    expect(weeks('INTERVAL=2;WKST=SU')).toBe(
+      'Every 2 weeks on Tuesday, Sunday, 4 times. A week starts on Sunday',
+    );
+    expect(weeks('WKST=SU')).toBe('Every week on Tuesday, Sunday, 4 times');
+    expect(weeks('INTERVAL=2;WKST=XX')).toBe('RRULE:FREQ=WEEKLY;BYDAY=TU,SU;COUNT=4;INTERVAL=2;WKST=XX');
+    expect(
+      approvalSummary('calendar_update_event', { matchTitle: 'Review', location: '' }).metadata,
+    ).toContainEqual({ label: 'Where', value: 'No place' });
+    expect(
+      approvalRecipientLine('calendar_create_event', { ...base, recurrence: ['RRULE:FREQ=WEEKLY'] }),
+    ).toBe('To sam@example.test. Repeats: Every week.');
   });
 
   test('history keeps answered approvals and drops unanswered ones', () => {
@@ -544,14 +663,26 @@ describe('approvalRecipientLine', () => {
     );
   });
 
-  test('a long list names twelve people and counts the rest, where the card names four', () => {
+  test('an invite that repeats says so, and a zone that nobody knows shows the exact time', () => {
+    const args = {
+      title: 'Standup',
+      startIso: '2031-01-02T18:00:00Z',
+      recurrence: ['RRULE:FREQ=WEEKLY'],
+      attendees: people(1),
+    };
+    expect(approvalRecipientLine('calendar_create_event', args, { timeZone: 'Not/AZone' })).toBe(
+      'To person0@example.com. Starts 2031-01-02T18:00:00.000Z. Repeats: Every week.',
+    );
+  });
+
+  test('a long list names twelve people and counts the rest, where the card names all of them', () => {
     const args = { attendees: people(14) };
     const line = approvalRecipientLine('calendar_create_event', args);
     expect(line).toContain('person11@example.com');
     expect(line).not.toContain('person12@example.com');
     expect(line).toContain('and 2 more');
     const card = approvalSummary('calendar_create_event', args);
-    expect(card.metadata.find((row) => row.label === 'Invitees')?.value).toContain('and 10 more');
+    expect(card.metadata.find((row) => row.label === 'Invitees')?.value).toContain('person13@example.com');
   });
 
   test('an answer to an invite says who gets it', () => {

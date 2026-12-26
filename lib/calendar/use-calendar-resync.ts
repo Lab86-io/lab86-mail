@@ -1,12 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   anyAccountSyncing,
   type CalendarSyncError,
   type CalendarSyncStateView,
   oldestSyncedAt,
-  syncStatusLine,
 } from './sync-copy';
 
 // The client side of `POST /api/calendar/resync`. One hook owns three
@@ -99,12 +98,16 @@ export function takeSyncBaseline(
   return { syncedAt, errorMarks };
 }
 
+/** True when an account reported an error after the request started. */
+export function syncFailed(states: readonly CalendarSyncStateView[], baseline: SyncBaseline): boolean {
+  return states.some(
+    (state) =>
+      state.status === 'error' && (Number(state.updatedAt) || 0) !== baseline.errorMarks[state.accountId],
+  );
+}
+
 export function syncSettled(states: readonly CalendarSyncStateView[], baseline: SyncBaseline): boolean {
-  for (const state of states) {
-    if (state.status !== 'error') continue;
-    const mark = baseline.errorMarks[state.accountId];
-    if (mark === undefined || (Number(state.updatedAt) || 0) !== mark) return true;
-  }
+  if (syncFailed(states, baseline)) return true;
   const oldest = oldestSyncedAt(states);
   if (oldest === null) return false;
   return baseline.syncedAt === null || oldest > baseline.syncedAt;
@@ -151,7 +154,6 @@ export interface UseCalendarResyncInput {
 
 export interface UseCalendarResync {
   // The header sentence.
-  line: string;
   // True while a kicked or server-started sync runs. Drives the sync status.
   active: boolean;
   // True while a request is in flight.
@@ -160,6 +162,8 @@ export interface UseCalendarResync {
   lastSyncedAt: number | null;
   resync: (reason: 'pull' | 'manual_http') => Promise<void>;
 }
+
+const FAILED: CalendarSyncError = { kind: 'failed' };
 
 interface Kick {
   baseline: SyncBaseline;
@@ -180,8 +184,9 @@ export function useCalendarResync({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CalendarSyncError | null>(null);
   const [responseSyncedAt, setResponseSyncedAt] = useState<number | null>(null);
-  // The baseline of a kick that hit the hold cap. A slow sync can still end
-  // well after the cap; the failure sentence then goes away (CAL-9).
+  // The point that the failure sentence started from: a kick that hit the hold
+  // cap or ended in an error, or a request that failed. A sync can still end
+  // well later; the sentence then goes away (CAL-9).
   const [timedOut, setTimedOut] = useState<SyncBaseline | null>(null);
 
   const statesRef = useRef(syncStates);
@@ -203,8 +208,12 @@ export function useCalendarResync({
       if (busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
-      if (reason !== 'view_open') setError(null);
-      setTimedOut(null);
+      // A view-open request can start nothing. The last failure and its baseline
+      // then stay together, so a later sync can still clear the sentence.
+      if (reason !== 'view_open') {
+        setError(null);
+        setTimedOut(null);
+      }
       const result = await postCalendarResync(h.fetch, { reason });
       busyRef.current = false;
       if (!mounted.current) return;
@@ -213,6 +222,7 @@ export function useCalendarResync({
         setResponseSyncedAt(result.lastSyncedAt);
         if (result.started) {
           setError(null);
+          setTimedOut(null);
           setKick({ baseline: takeSyncBaseline(statesRef.current, result.lastSyncedAt), reason });
         }
         return;
@@ -222,7 +232,10 @@ export function useCalendarResync({
         return;
       }
       // A failed view-open kick stays quiet. The user did not ask for it.
-      if (reason !== 'view_open') setError({ kind: 'failed' });
+      if (reason === 'view_open') return;
+      // The next sync that ends well clears this sentence too, also when another page started it.
+      setTimedOut(takeSyncBaseline(statesRef.current, null));
+      setError({ kind: 'failed' });
     },
     [h],
   );
@@ -246,8 +259,14 @@ export function useCalendarResync({
   // Settle the kick from the live query.
   const settled = kick !== null && syncSettled(syncStates, kick.baseline);
   useEffect(() => {
-    if (settled) setKick(null);
-  }, [settled]);
+    if (!settled || !kick) return;
+    // A started request that ends in an account error is a failure, not a success.
+    if (syncFailed(statesRef.current, kick.baseline)) {
+      setTimedOut(kick.baseline);
+      setError({ kind: 'failed' });
+    }
+    setKick(null);
+  }, [settled, kick]);
 
   // Cap the hold.
   useEffect(() => {
@@ -284,14 +303,11 @@ export function useCalendarResync({
   const active = kick !== null || anyAccountSyncing(syncStates);
   // A later completed sync clears a stale failure sentence.
   const failedStale = error?.kind === 'failed' && active;
-  const shownError = failedStale ? null : error;
-
-  const line = useMemo(
-    () => syncStatusLine({ lastSyncedAt, nowMs, syncing: active, error: shownError }),
-    [lastSyncedAt, nowMs, active, shownError],
-  );
+  // An account whose last update failed is a problem, also when this page asked for nothing.
+  const accountFailed = !active && syncStates.some((state) => state.status === 'error');
+  const shownError = failedStale ? null : (error ?? (accountFailed ? FAILED : null));
 
   const resync = useCallback((reason: 'pull' | 'manual_http') => post(reason), [post]);
 
-  return { line, active, busy, error: shownError, lastSyncedAt, resync };
+  return { active, busy, error: shownError, lastSyncedAt, resync };
 }

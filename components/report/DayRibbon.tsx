@@ -121,7 +121,7 @@ export function DayRibbon({
                 )}
               >
                 {block.label}
-                {block.location && !block.compact ? ` · ${block.location}` : ''}
+                {block.location && !block.compact ? `, ${block.location}` : ''}
               </p>
             </div>
           ))}

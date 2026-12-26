@@ -139,7 +139,7 @@ function ProductUpdateFlow() {
                     setOpen(true);
                   }}
                 >
-                  Update available
+                  See what changed
                 </Button>
               </DialogTrigger>
             </aside>,
@@ -159,22 +159,15 @@ function ProductUpdateFlow() {
           </DialogTitle>
           <DialogDescription>
             {installed
-              ? 'You’re using the latest version. Here’s what changed since your last version.'
-              : 'Review the changes, then update when you’re ready.'}
+              ? 'You have this version now.'
+              : 'The update reloads this page. Save your work first, or you can lose it.'}
           </DialogDescription>
         </DialogHeader>
         {changes.length ? (
           <UpdateFeed updates={changes} />
         ) : (
-          <p className="text-[13px] text-[var(--color-text-muted)]">
-            This version includes maintenance updates. There are no new feature notes.
-          </p>
+          <p className="text-[13px] text-[var(--color-text-muted)]">Small fixes only.</p>
         )}
-        {!installed ? (
-          <p className="text-[12.5px] text-[var(--color-text-muted)]">
-            Save your work first. Updating reloads this page; unsaved changes may be lost.
-          </p>
-        ) : null}
         {error ? (
           <p role="alert" className="text-[12.5px] text-[var(--color-danger)]">
             {error}
@@ -189,7 +182,7 @@ function ProductUpdateFlow() {
                 Later
               </Button>
               <Button disabled={checking} aria-busy={checking} onClick={applyUpdate}>
-                {checking ? 'Checking update…' : 'Update now'}
+                {checking ? 'Updating…' : 'Update now'}
               </Button>
             </>
           )}

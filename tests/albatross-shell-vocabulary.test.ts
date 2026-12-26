@@ -93,8 +93,7 @@ describe('the product names itself', () => {
     const rail = read('components/shell/Rail.tsx');
     expect(rail).not.toContain('captureLabel={');
     const actions = read('components/shell/ShellActions.tsx');
-    expect(actions).toContain("import { CAPTURE_BUTTON_LABEL } from '@/components/albatross/IntentCapture'");
-    expect(actions).toMatch(/ASSISTANT_LAUNCHER_PHRASES[^=]*=\s*\[\s*CAPTURE_BUTTON_LABEL/);
+    expect(actions).toContain("ASSISTANT_LAUNCHER_NAME = 'Ask Albatross or get this off my mind'");
     expect(actions).toContain('aria-label={ASSISTANT_LAUNCHER_NAME}');
     const capture = read('components/albatross/IntentCapture.tsx');
     expect(capture).toContain("CAPTURE_BUTTON_LABEL = 'Get this off my mind'");
@@ -147,7 +146,7 @@ describe('Mail tells the truth when nothing is connected', () => {
     expect(inbox).toContain('NoMailboxState');
     // The no-mailbox branch must come before the loading branch, or the
     // skeletons win and the surface looks like it is still loading forever.
-    expect(inbox.indexOf('<NoMailboxState />')).toBeLessThan(inbox.indexOf('<SkeletonRows />'));
+    expect(inbox.indexOf('<NoMailboxState />')).toBeLessThan(inbox.indexOf('<MailRowsWaiting />'));
   });
 });
 
@@ -198,16 +197,13 @@ describe('the Albatross is one conversation', () => {
     const chat = read('components/shell/AIBar.tsx');
     expect(chat).toMatch(/title=\{`Detach \$\{chatScopeKind\}`\}[\s\S]*?disabled=\{busy\}/);
     expect(chat).toMatch(/aria-label=\{`Detach \$\{chatScopeKind\}`\}[\s\S]*?disabled:cursor-not-allowed/);
-    expect(chat).toMatch(
-      /title=\{[\s\S]*?'Return to global conversation'[\s\S]*?disabled=\{busy \|\| chatScopeKind === 'global'\}/,
-    );
   });
 
   test('active requests cannot replace the conversation from history controls', () => {
     const chat = read('components/shell/AIBar.tsx');
     expect(chat).toMatch(/const loadSession = useCallback\([\s\S]*?if \(busy\) return false;/);
     expect(chat).toMatch(/const startNewChat = useCallback\(\(\) => \{\s*if \(busy\) return;/);
-    expect(chat).toMatch(/onClick=\{startNewChat\}\s*disabled=\{busy\}\s*title="New chat"/);
+    expect(chat).toMatch(/<HeaderAction label="New chat" onClick=\{startNewChat\} disabled=\{busy\}/);
     expect(chat).toMatch(/onSelect=\{\(\) => void loadSession\(session\._id\)\}\s*disabled=\{busy\}/);
   });
 

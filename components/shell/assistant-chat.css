@@ -1,0 +1,449 @@
+/* The agent area: one reading column, one companion, one composer.
+   The same parts show in the corner, beside the page, and in the full window;
+   only the measures below change. */
+
+.assistant-chat {
+  --chat-column: 680px;
+  --chat-gutter: 24px;
+  /* How far the words stand inside the composer's edge. */
+  --chat-inset: 0px;
+  --chat-text: 15px;
+  --chat-leading: 1.62;
+  --chat-paper: var(--color-content);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.assistant-workspace__chat:is([data-layout="corner"], [data-layout="closed"]) .assistant-chat {
+  /* The composer's corners follow the panel's: panel = field + this gutter. */
+  --chat-gutter: var(--inset-panel);
+  --chat-inset: 8px;
+  --chat-text: 14px;
+  --chat-leading: 1.55;
+}
+
+.assistant-chat[data-chat-place="thread"] {
+  --chat-gutter: 16px;
+  --chat-text: 14px;
+}
+
+@media (max-width: 767px) {
+  .assistant-chat {
+    --chat-gutter: 12px;
+    --chat-inset: 6px;
+    --chat-text: 16px;
+    --chat-leading: 1.5;
+  }
+}
+
+/* Everything that belongs to the conversation stands in this column. */
+.assistant-column {
+  width: 100%;
+  max-width: calc(var(--chat-column) + var(--chat-gutter) * 2);
+  margin-inline: auto;
+  padding-inline: var(--chat-gutter);
+}
+
+/* ---- header ---- */
+
+.assistant-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 6px;
+}
+
+.assistant-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 10px 8px;
+  border-radius: var(--radius-item);
+  corner-shape: var(--corner-shape-ui);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color var(--duration-fast),
+    color var(--duration-fast);
+}
+
+.assistant-title:hover:not(:disabled),
+.assistant-title[data-state="open"] {
+  background: var(--color-control);
+  color: var(--color-text);
+}
+
+.assistant-chat[data-chat-state="active"] .assistant-title {
+  color: var(--color-text);
+}
+
+.assistant-title > svg {
+  color: var(--color-text-faint);
+}
+
+.assistant-title:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.assistant-header__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.assistant-header__action {
+  color: var(--color-text-muted);
+}
+
+.assistant-header__action:hover {
+  color: var(--color-text);
+}
+
+@media (max-width: 767px) {
+  .assistant-title {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .assistant-header__action {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* ---- before the first message ---- */
+
+.assistant-empty {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  /* A tall composer takes the room of the rows below, never of the bird. */
+  min-height: 92px;
+  overflow: hidden;
+}
+
+.assistant-empty__line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: 14px;
+  padding-inline: calc(var(--chat-gutter) + 17px);
+}
+
+/* The bird floats on the composer: the edge covers the waterline of its body. */
+.assistant-empty__bird {
+  position: relative;
+  margin-bottom: -9px;
+}
+
+.assistant-greeting {
+  max-width: 24em;
+  margin: 0;
+  padding-bottom: 15px;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1.16;
+  letter-spacing: -0.012em;
+  color: var(--color-text);
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.assistant-workspace__chat:is([data-layout="corner"], [data-layout="closed"])
+  .assistant-chat
+  .assistant-greeting {
+  font-size: 22px;
+  line-height: 1.2;
+  padding-bottom: 13px;
+}
+
+.assistant-workspace__chat:is([data-layout="corner"], [data-layout="closed"])
+  .assistant-chat
+  .assistant-empty__bird {
+  width: 62px;
+  height: auto;
+}
+
+@media (max-width: 767px) {
+  .assistant-composer :is([data-slot="button"], .route-switch) {
+    min-height: 44px;
+  }
+  .assistant-composer [data-slot="button"] {
+    width: 44px;
+  }
+  .assistant-greeting {
+    font-size: 25px;
+  }
+  .assistant-empty__bird {
+    width: 66px;
+    height: auto;
+  }
+}
+
+/* The room under the composer. It closes when the conversation starts, so the
+   composer glides to the bottom. */
+.assistant-below {
+  flex: 1.25 1 0;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.assistant-below[data-show="false"] {
+  flex-grow: 0.0001;
+}
+
+.assistant-workspace__chat:is([data-layout="corner"], [data-layout="closed"])
+  .assistant-chat
+  .assistant-below[data-show="true"] {
+  flex: 0 1 auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-below {
+    transition: flex-grow 420ms var(--ease-enter);
+  }
+}
+
+.assistant-starts {
+  margin-block: 10px 20px;
+  list-style: none;
+}
+
+.assistant-workspace__chat:is([data-layout="corner"], [data-layout="closed"])
+  .assistant-chat
+  .assistant-starts {
+  margin-block: 2px 10px;
+}
+
+/* A request of your own is in the field: the rows keep their place and step back. */
+.assistant-starts {
+  transition: opacity var(--duration-moderate) var(--ease-enter);
+}
+
+.assistant-starts[data-quiet] {
+  opacity: 0;
+}
+
+.assistant-starts > li + li {
+  border-top: 1px solid var(--color-list-divider);
+}
+
+.assistant-start {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 12px 17px;
+  color: var(--color-text-muted);
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: left;
+  text-wrap: pretty;
+  transition: color var(--duration-fast);
+}
+
+.assistant-workspace__chat:is([data-layout="corner"], [data-layout="closed"])
+  .assistant-chat
+  .assistant-start {
+  padding-block: 10px;
+  font-size: 13.5px;
+}
+
+.assistant-start::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  z-index: -1;
+  border-radius: var(--radius-ui);
+  corner-shape: var(--corner-shape-ui);
+  background: transparent;
+  transition: background-color var(--duration-fast);
+}
+
+.assistant-starts {
+  isolation: isolate;
+}
+
+/* The way to the full list has the shape of a row, in the accent. */
+.assistant-starts__more > button {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 12px 17px;
+  color: var(--color-accent);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.assistant-start:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.assistant-start:hover:not(:disabled)::before {
+  background: var(--color-control);
+}
+
+.assistant-start:focus-visible {
+  outline: none;
+  color: var(--color-text);
+}
+
+.assistant-start:focus-visible::before {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+/* ---- the conversation ---- */
+
+.assistant-prose {
+  font-size: var(--chat-text, 14px);
+  line-height: var(--chat-leading, 1.55);
+}
+
+.assistant-chat [data-message-role="user"] [data-slot="message-bubble-content"] {
+  max-width: min(88%, 34em);
+  font-size: var(--chat-text);
+  line-height: 1.5;
+}
+
+.assistant-chat [data-message-role="assistant"] {
+  padding-inline: var(--chat-inset);
+}
+
+/* One family: each card in a reply has the same corners and the same paper. */
+.assistant-chat [data-message-role="assistant"] [data-slot="approval-card"] {
+  max-width: none;
+}
+
+.assistant-tail {
+  position: relative;
+  display: grid;
+  margin-top: -6px;
+  padding-inline: var(--chat-inset);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 34px;
+  color: var(--color-text-muted);
+  font-size: 13.5px;
+}
+
+.assistant-tail__bird {
+  margin-left: -2px;
+}
+
+.assistant-tail__action {
+  grid-column: 2;
+}
+
+/* The line has no words here. It gives its place to the action or the reason,
+   and a screen reader still finds it for the next change. */
+.assistant-tail:has(.assistant-tail__action, .assistant-tail__error) .assistant-tail__line {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.assistant-tail__error {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  color: var(--color-text);
+}
+
+.assistant-tail[data-phase="error"] {
+  align-items: start;
+}
+
+.assistant-tail[data-phase="error"] .assistant-tail__error {
+  min-height: 34px;
+}
+
+/* ---- the composer ---- */
+
+.assistant-composer {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 100%;
+  max-width: calc(var(--chat-column) + var(--chat-gutter) * 2);
+  margin-inline: auto;
+  padding: 0 var(--chat-gutter);
+}
+
+.assistant-chat[data-chat-state="active"] .assistant-composer {
+  padding-bottom: max(var(--chat-gutter), env(safe-area-inset-bottom));
+}
+
+/* The last lines of a long reply fade under the composer. */
+.assistant-chat[data-chat-state="active"]:not([data-chat-place="thread"]) .assistant-composer::before {
+  content: "";
+  position: absolute;
+  inset: -28px 0 auto;
+  height: 28px;
+  background: linear-gradient(to top, var(--chat-paper), transparent);
+  pointer-events: none;
+}
+
+/* Two rows of files and the top of the third, which shows that the rest scrolls. */
+.assistant-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 82px;
+  overflow-y: auto;
+  padding: 8px 8px 0;
+}
+
+.assistant-chat[data-chat-place="corner"] textarea {
+  /* Over the inline height limit of the field. */
+  max-height: 132px !important;
+}
+
+.assistant-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px 4px 10px;
+  border-radius: var(--radius-ui);
+  corner-shape: var(--corner-shape-ui);
+  background: color-mix(in oklab, var(--color-text) 7%, transparent);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.assistant-chip[data-tone="scope"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+@media (forced-colors: active) {
+  .assistant-chip,
+  .assistant-start::before {
+    border: 1px solid;
+  }
+}

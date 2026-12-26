@@ -9,6 +9,7 @@ import {
   fromInitials,
   gmailUrlFor,
   inboxDateGroupLabel,
+  inboxRowTime,
   shortFrom,
   stripEmoji,
   TABLEAU10,
@@ -128,7 +129,7 @@ describe('inboxDateGroupLabel', () => {
     const date = daysFromRef(-3);
     const weekday = date.toLocaleDateString(undefined, { weekday: 'long' });
     const day = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    expect(inboxDateGroupLabel(date.getTime(), ref)).toBe(`${weekday} · ${day}`);
+    expect(inboxDateGroupLabel(date.getTime(), ref)).toBe(`${weekday}, ${day}`);
   });
   test('returns Undated for a missing timestamp', () => {
     expect(inboxDateGroupLabel(0, ref)).toBe('Undated');
@@ -150,6 +151,39 @@ describe('inboxDateGroupLabel', () => {
     expect(inboxDateGroupLabel(lastYear.getTime(), ref)).toBe(
       lastYear.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }),
     );
+  });
+});
+
+describe('inboxRowTime', () => {
+  const ref = new Date(2026, 6, 15, 12, 0, 0);
+  test('a row under a day header shows only the time', () => {
+    const time = (date: Date) =>
+      new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
+    for (const offset of [0, -1, -4]) {
+      const date = new Date(ref);
+      date.setDate(date.getDate() + offset);
+      expect(inboxRowTime(date.getTime(), ref)).toBe(time(date));
+    }
+  });
+  test('a row under a month header shows the date', () => {
+    const may = new Date(2026, 4, 9, 12);
+    expect(inboxRowTime(may.getTime(), ref)).toBe(formatDate(may.getTime(), ref));
+    const lastYear = new Date(2025, 4, 9, 12);
+    expect(inboxRowTime(lastYear.toISOString(), ref)).toBe(formatDate(lastYear.getTime(), ref));
+  });
+  test('a row under a month header shows its date against the same clock as the header', () => {
+    // A mail of today by the clock of the computer, read against a day two months later.
+    const today = new Date();
+    const later = new Date(today.getFullYear(), today.getMonth() + 2, 15, 12);
+    const row = inboxRowTime(today.getTime(), later);
+    expect(inboxDateGroupLabel(today.getTime(), later)).toContain(
+      today.toLocaleDateString(undefined, { month: 'long' }),
+    );
+    expect(row).toContain(today.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
+  });
+  test('a row with no date shows nothing', () => {
+    expect(inboxRowTime(0, ref)).toBe('');
+    expect(inboxRowTime('not a date', ref)).toBe('');
   });
 });
 

@@ -1,4 +1,5 @@
 /** Fictional local review data. Never written to an account or backend. */
+import { type CapabilityItem, rankCapabilities } from '../../lib/capabilities';
 import type { NarrativeWorkspace } from '../../lib/narrative/workspace';
 import { letterBriefDocumentFixture } from '../../lib/shared/brief-document-fixtures';
 
@@ -167,3 +168,59 @@ export const previewFiles: (CloudFileItem & { documentId: string; documentKind: 
   modifiedAt: Date.now() - index * 86_400_000,
   owner: 'Local preview',
 }));
+
+/** The capability list of the fictional account: mail, a calendar, and Slack are connected. */
+export function previewCapabilities() {
+  const item = (id: string, over: Partial<CapabilityItem>): CapabilityItem => ({
+    id,
+    kind: 'reply',
+    state: 'open',
+    source: 'mail',
+    title: 'Confirm the photography dates',
+    asker: 'Maya Reed',
+    due: 'today',
+    ...over,
+  });
+  return rankCapabilities({
+    now: previewNow,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    connected: ['mailbox', 'calendar', 'slack'],
+    flags: ['needsYou', 'web', 'stepRuns'],
+    items: [
+      item('reply', {}),
+      item('quotes', {
+        kind: 'action',
+        title: 'Collect three quotes for the printer',
+        asker: 'Studio North',
+        due: 'soon',
+      }),
+      item('waiting', {
+        kind: 'waiting',
+        title: 'The signed lease',
+        asker: 'Harbor Lane Rentals',
+        due: 'none',
+      }),
+      item('slack', {
+        source: 'slack',
+        title: 'Which logo goes on the sign?',
+        asker: 'Theo Park',
+        due: 'soon',
+      }),
+      item('invite', {
+        kind: 'rsvp',
+        source: 'calendar',
+        title: 'Copy review',
+        asker: 'Maya Reed',
+        due: 'soon',
+      }),
+    ],
+    events: [
+      {
+        id: 'review',
+        title: 'Studio design review',
+        startAt: todayAt(14),
+        endAt: todayAt(15),
+      },
+    ],
+  });
+}

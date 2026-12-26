@@ -2,9 +2,18 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { callTool } from '@/lib/api-client';
+import type { SmartRule } from '@/lib/shared/types';
+
+/** What a rule looks at. Two rules can have the same name and the same words, and differ only here. */
+const RULE_SCOPES: Record<SmartRule['scope'], string> = {
+  sender: 'Sender',
+  domain: 'Domain',
+  thread: 'Conversation',
+  subject_pattern: 'Subject',
+  header: 'Header',
+};
 
 // Moved out of the navigation rail: configuring smart labels is settings work,
 // not a place to navigate to. The dialog itself is unchanged.
@@ -27,7 +36,7 @@ export function SmartLabelsSettings({
   const { data: rulesData } = useQuery({
     queryKey: ['smart-rules', open],
     queryFn: async () =>
-      callTool<{ rules: any[]; corrections: any[] }>('list_smart_rules', { correctionLimit: 20 }),
+      callTool<{ rules: SmartRule[]; corrections: any[] }>('list_smart_rules', { correctionLimit: 20 }),
     enabled: open,
   });
   const createLabel = useMutation({
@@ -75,13 +84,12 @@ export function SmartLabelsSettings({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[84vh] !max-w-5xl overflow-y-auto">
-        <DialogTitle>Smart Labels</DialogTitle>
+        <DialogTitle>Labels</DialogTitle>
         <div className="grid gap-6 md:grid-cols-2">
           <section className="space-y-2">
-            <h3 className="text-[13px] font-semibold">Create custom label</h3>
+            <h3 className="text-[13px] font-semibold">New label</h3>
             <p className="text-[12px] text-[var(--color-text-muted)]">
-              A label matches mail that contains whole words from its name or its words to match, and skips
-              mail with its words to exclude. The note is for you and is not matched.
+              A label matches whole words from its name and from the words to match.
             </p>
             <div className="grid gap-2">
               <label htmlFor="smart-label-name" className="sr-only">
@@ -101,7 +109,7 @@ export function SmartLabelsSettings({
                 id="smart-label-description"
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
-                placeholder="A short note about this label (not used for matching)"
+                placeholder="A note for you (not used for matching)"
                 className="min-h-20 rounded-md border bg-background px-2 py-2 text-[13px]"
               />
               <label htmlFor="smart-label-positive" className="sr-only">
@@ -144,9 +152,6 @@ export function SmartLabelsSettings({
               </div>
               {previewItems.length ? (
                 <div className="space-y-1 rounded-md border border-[var(--color-border)] p-2">
-                  <div className="text-[11px] font-medium text-[var(--color-text-muted)]">
-                    Preview matches
-                  </div>
                   {previewItems.map((item) => (
                     <div key={`${item.account}:${item._id}`} className="text-[12px]">
                       <div className="line-clamp-1 font-medium">{item.subject || '(no subject)'}</div>
@@ -162,13 +167,12 @@ export function SmartLabelsSettings({
 
           <div className="space-y-5">
             <section className="space-y-2">
-              <h3 className="text-[13px] font-semibold">Custom labels</h3>
+              <h3 className="text-[13px] font-semibold">Your labels</h3>
               <div className="space-y-2">
                 {labels.map((label) => (
                   <div key={label._id} className="rounded-md border p-2">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-[13px]">{label.name}</span>
-                      <Badge variant="outline">{label.enabled ? 'enabled' : 'disabled'}</Badge>
                       <button
                         type="button"
                         onClick={() => toggleLabel.mutate({ id: label._id, enabled: !label.enabled })}
@@ -193,13 +197,13 @@ export function SmartLabelsSettings({
             </section>
 
             <section className="space-y-2">
-              <h3 className="text-[13px] font-semibold">Recent rules</h3>
+              <h3 className="text-[13px] font-semibold">Rules</h3>
               <div className="space-y-2">
                 {(rulesData?.rules || []).slice(0, 12).map((rule) => (
                   <div key={rule._id} className="flex items-center gap-2 rounded-md border p-2 text-[12px]">
                     <span className="font-medium">{rule.name}</span>
-                    <span className="text-[var(--color-text-muted)]">
-                      {rule.scope}: {rule.match}
+                    <span className="min-w-0 break-words text-[var(--color-text-muted)]">
+                      {RULE_SCOPES[rule.scope]}: {rule.match}
                     </span>
                     <button
                       type="button"

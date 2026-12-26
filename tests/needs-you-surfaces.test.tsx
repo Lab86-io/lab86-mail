@@ -2,14 +2,21 @@ import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test }
 import { readFileSync } from 'node:fs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
+import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { appItemActionDeps } from '../components/item-actions/deps';
+import { ItemActionBar } from '../components/item-actions/ItemActionBar';
+import { ItemActions } from '../components/item-actions/ItemActions';
+import { answerNote, ConfirmItemDialog, DelegateDialog } from '../components/item-actions/ItemDialogs';
 import {
   CALENDAR_NEEDS_YOU_COPY,
   CalendarNeedsYouItems,
   EventNeedsYou,
   EventNeedsYouMark,
 } from '../components/needs-you/CalendarNeedsYou';
+import { RequestRefused } from '../components/needs-you/data';
+import { entryActions } from '../components/needs-you/entryActions';
 import { homeHandoffs } from '../components/needs-you/HomeActions';
 import { NeedsYouRow } from '../components/needs-you/NeedsYouRow';
 import { THREAD_STRIP_COPY, ThreadNeedsYouStrip } from '../components/needs-you/ThreadNeedsYouStrip';
@@ -20,14 +27,14 @@ import { projectNotifications } from '../components/notifications/model';
 import { BriefCanvas } from '../components/report/brief-canvas/BriefCanvas';
 import { BriefLiveLayer } from '../components/report/live-layer';
 import { SHORTCUTS } from '../components/shell/ShortcutsSheet';
-import { DropdownMenuContent, DropdownMenuItem } from '../components/ui/dropdown-menu';
 import { stepRunFixtures } from '../lib/albatross/step-run-fixtures';
 import { interleaveThreadExtras, type ThreadTimelineItem } from '../lib/albatross/thread-contract';
 import { applyObligationsToThreadRows, THREAD_ROW_ITEM_WORD } from '../lib/albatross/thread-list-view';
 import type { ThreadRow } from '../lib/albatross/threads';
+import type { ItemActionId } from '../lib/item-actions/contract';
 import { NEEDS_YOU_LANE_ID, withoutNeedsYouLane } from '../lib/obligations/brief-region';
 import type { ObligationAction, ObligationView } from '../lib/obligations/contract';
-import { UNDO_WINDOW_MS } from '../lib/obligations/contract';
+import { NEWER_MAIL, NEWER_MAIL_TO_CLOSE, UNDO_WINDOW_MS } from '../lib/obligations/contract';
 import {
   NEEDS_YOU_FIXTURE_NOW,
   NEEDS_YOU_FIXTURE_TIMEZONE,
@@ -37,6 +44,7 @@ import {
   needsYouLetterFixture,
 } from '../lib/obligations/fixtures';
 import { groupNeedsYou, laterOptions } from '../lib/obligations/groups';
+import { SERIES_NOTE } from '../lib/obligations/labels';
 import {
   areaChooserSentence,
   calendarEventKey,
@@ -203,7 +211,7 @@ describe('the areas', () => {
     expect(areaChooserSentence(1)).toBe('1 plan or task needs you across your areas.');
     expect(areaChooserSentence(3)).toBe('3 plans and tasks need you across your areas.');
     const source = readFileSync('components/albatross/AreaHome.tsx', 'utf8');
-    expect(source).toContain('areaChooserSentence(totals.needsYou)');
+    expect(source).toContain('areaChooserSentence(needsYou)');
     expect(source).toContain('obligationNeedsYouRows(');
     expect(source).toContain("row.kind === 'obligation' && row.workId");
   });
@@ -518,12 +526,16 @@ describe('the Today list', () => {
     expect(head).toBe('Needs you');
     expect(page.querySelectorAll('[data-needs-you-row]').length).toBe(TODAY_NEEDS_YOU_CAP);
     const texts = [...page.querySelectorAll('[data-needs-you-row] button')].map((node) => node.textContent);
-    expect(texts).not.toContain('Done');
-    expect(texts).not.toContain('Later');
-    expect(page.querySelector('[data-needs-you-later]')?.getAttribute('aria-label')).toContain(
-      'More actions',
-    );
-    expect(texts).toContain('Copy');
+    expect(texts).toContain('Copy code');
+    // Every row has one action in view and a menu for the rest. No row is only information.
+    for (const row of page.querySelectorAll('[data-needs-you-row]')) {
+      const id = row.getAttribute('data-needs-you-row');
+      expect(`${id}: ${row.querySelectorAll('[data-item-action]').length}`).toBe(`${id}: 1`);
+    }
+    // The code never goes into a label that a screen reader keeps.
+    expect(
+      page.querySelector('[data-needs-you-row="ob_code_now"] [data-item-more]')?.getAttribute('aria-label'),
+    ).toBe('More actions for sign-in code');
     expect(page.querySelector('[data-today-more]')?.textContent).toBe('View all');
     // No group labels, no code value outside the code row.
     expect(page.querySelector('h2 + ul h2')).toBeNull();
@@ -541,7 +553,9 @@ describe('the Today list', () => {
     expect(result.querySelector('[data-today-note]')).toBeNull();
     const buttons = [...result.querySelectorAll('[data-needs-you-row] button')];
     expect(buttons[0].textContent).toContain('Send estimate');
-    expect(buttons.slice(1).map((node) => node.textContent)).toEqual(['Approve', 'Decline']);
+    // The two decisions, then the menu with the rest.
+    expect(buttons.slice(1).map((node) => node.textContent)).toEqual(['Approve', 'Decline', '']);
+    expect(buttons.at(-1)?.hasAttribute('data-item-more')).toBe(true);
     expect(buttons.some((node) => node.getAttribute('tabindex') === '-1')).toBe(false);
   });
 
@@ -596,17 +610,38 @@ describe('the Today list acts in place', () => {
   });
   const rowOf = (renderer: ReactTestRenderer, id: string) =>
     renderer.root.findAll((node) => node.type === 'li' && node.props['data-needs-you-row'] === id)[0];
+  const textOf = (node: ReactTestInstance | string): string =>
+    typeof node === 'string' ? node : node.children.map(textOf).join('');
   const button = (renderer: ReactTestRenderer, id: string, label: string) =>
-    rowOf(renderer, id).findAll((node) => node.type === 'button' && node.props.children === label)[0];
+    rowOf(renderer, id).findAll((node) => node.type === 'button' && textOf(node) === label)[0];
+  const undoOf = (renderer: ReactTestRenderer, id: string) =>
+    rowOf(renderer, id).findAll(
+      (node) => node.type === 'button' && node.props['data-item-result-action'] !== undefined,
+    );
+  const wordOf = (renderer: ReactTestRenderer, id: string) =>
+    rowOf(renderer, id)
+      .findAll((node) => node.type === 'span' && node.props.role === 'status')
+      .map(textOf);
 
-  // Radix portals are closed under the test renderer. Exercise the actual
-  // menu entries supplied by the row, including their selection handlers.
-  const menuAction = (renderer: ReactTestRenderer, id: string, label: string) => {
-    const content = rowOf(renderer, id).findByType(DropdownMenuContent);
-    return content.props.children
-      .flat(Infinity)
-      .find((item: any) => item?.type === DropdownMenuItem && item.props.children === label)?.props.onSelect;
+  // Radix portals are closed under the test renderer, so the tests call the
+  // handler that the menu of the row calls, with the action that it shows.
+  const menuAction = (renderer: ReactTestRenderer, id: string, actionId: ItemActionId, option = 0) => {
+    const row = renderer.root.findAll((node) => node.type === NeedsYouRow && node.props.entry.id === id)[0];
+    const action = row.props.actions.find((item: { id: string }) => item.id === actionId);
+    return action ? () => row.props.onAction(action, action.options?.[option]) : undefined;
   };
+  /** The whole path of "Ask Albatross to handle it": the menu, then the press in the dialog. */
+  const delegate = async (renderer: ReactTestRenderer, id: string) => {
+    await act(async () => menuAction(renderer, id, 'ask')?.());
+    await act(async () => {
+      await renderer.root.findByType(DelegateDialog).props.onStart('Handle it.');
+    });
+  };
+  const press = async (run: (() => void) | undefined) =>
+    act(async () => {
+      run?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
 
   test('one prepared reply replaces the duplicate action and leaves manual reply and the source available', async () => {
     let opened = 0;
@@ -635,8 +670,8 @@ describe('the Today list acts in place', () => {
     ).toHaveLength(0);
     button(renderer, 'ob_sow', 'Review reply').props.onClick({ stopPropagation() {} });
     expect(opened).toBe(1);
-    expect(menuAction(renderer, 'ob_sow', 'Open draft')).toBeFunction();
-    expect(menuAction(renderer, 'ob_sow', 'Prepare in background')).toBeFunction();
+    expect(menuAction(renderer, 'ob_sow', 'open_draft')).toBeFunction();
+    expect(menuAction(renderer, 'ob_sow', 'ask')).toBeFunction();
   });
 
   test('Check impact stays on Home after queuing and opens the existing Work on the next tap', async () => {
@@ -691,15 +726,13 @@ describe('the Today list acts in place', () => {
       button(renderer, 'ob_flight', 'Check impact').props.onClick({ stopPropagation() {} });
     });
     expect(button(renderer, 'ob_flight', 'Check impact').props.disabled).toBe(true);
-    await act(async () => {
-      menuAction(renderer, 'ob_sow', 'Prepare in background')();
-    });
+    await delegate(renderer, 'ob_sow');
     expect(started).toEqual(['ob_flight', 'ob_sow']);
     await act(async () => pending.reject(new Error('Could not queue the flight')));
     const alerts = renderer.root.findAll((node) => node.type === 'p' && node.props.role === 'alert');
     expect(alerts).toHaveLength(1);
     expect(alerts[0].parent?.findByProps({ 'data-needs-you-row': 'ob_flight' })).toBeDefined();
-    expect(menuAction(renderer, 'ob_sow', 'Open work')).toBeFunction();
+    expect(menuAction(renderer, 'ob_sow', 'open_work')).toBeFunction();
   });
 
   test('a later action replaces only its own preparation failure and leaves Undo clean', async () => {
@@ -724,34 +757,94 @@ describe('the Today list acts in place', () => {
         .findAll((node) => node.type === 'p' && node.props.role === 'alert')
         .map((node) => node.props.children);
     const check = () => button(renderer, 'ob_flight', 'Check impact').props.onClick({ stopPropagation() {} });
-    await act(async () => {
-      check();
-      menuAction(renderer, 'ob_sow', 'Prepare in background')();
-    });
+    await act(async () => check());
+    await delegate(renderer, 'ob_sow');
     const failed = 'Couldn’t start work. Try again.';
     expect(alerts()).toEqual([failed, failed]);
-    await act(async () => menuAction(renderer, 'ob_flight', 'Done')());
+    await act(async () => menuAction(renderer, 'ob_flight', 'done')?.());
     expect(alerts()).toContain('Could not mark done.');
     expect(alerts()).toContain(failed);
     await act(async () => check());
     shouldFail = false;
-    await act(async () => menuAction(renderer, 'ob_flight', 'Done')());
+    await act(async () => menuAction(renderer, 'ob_flight', 'done')?.());
     expect(alerts()).toEqual([failed]);
-    expect(
-      rowOf(renderer, 'ob_flight').findAll((node) => node.props['data-needs-you-undo'] !== undefined),
-    ).toHaveLength(1);
+    expect(undoOf(renderer, 'ob_flight')).toHaveLength(1);
   });
 
-  test('an answer to an invitation closes with no Undo', async () => {
-    const { props } = todayProps({ items: [byId('ob_rsvp')], extras: [] });
+  test('an answer to an invitation shows the exact event first, then closes with no Undo', async () => {
+    const { props, actions } = todayProps({ items: [byId('ob_rsvp')], extras: [] });
+    const renderer = await mount(props);
+    await press(() => button(renderer, 'ob_rsvp', 'Accept').props.onClick({ stopPropagation() {} }));
+    // The press asks. Nothing went to the calendar yet.
+    expect(actions).toEqual([]);
+    const dialog = renderer.root.findByType(ConfirmItemDialog);
+    expect(dialog.props.item.title).toBe(byId('ob_rsvp').title);
+    // The item of a series stands for each date, and it does not say if there is a series.
+    expect(answerNote(dialog.props.item)).toEndWith(SERIES_NOTE);
+    expect(answerNote({ from: 'Dana Osei', email: 'dana@northwind.example' })).toBe(
+      'Dana Osei (dana@northwind.example) and the calendar get your answer at once. It has no Undo.',
+    );
+    await press(() => dialog.props.onConfirm());
+    expect(renderer.root.findAllByType(ConfirmItemDialog)).toHaveLength(0);
+    expect(actions).toEqual([{ id: 'ob_rsvp', action: { action: 'rsvp', response: 'yes' } }]);
+    expect(wordOf(renderer, 'ob_rsvp')).toEqual(['Accepted']);
+    expect(undoOf(renderer, 'ob_rsvp')).toHaveLength(0);
+  });
+
+  test('an answer that fails keeps the dialog open with the reason and the row in place', async () => {
+    const { props } = todayProps({
+      items: [byId('ob_rsvp')],
+      extras: [],
+      post: async () => {
+        throw new Error('The calendar is offline.');
+      },
+    });
+    const renderer = await mount(props);
+    await press(menuAction(renderer, 'ob_rsvp', 'decline'));
+    await press(() => renderer.root.findByType(ConfirmItemDialog).props.onConfirm());
+    const dialog = renderer.root.findByType(ConfirmItemDialog);
+    expect(dialog.props).toMatchObject({ busy: false, error: 'The calendar is offline.' });
+    expect(menuAction(renderer, 'ob_rsvp', 'accept')).toBeFunction();
+  });
+
+  test('Ask Albatross proposes one instruction and starts only after the press', async () => {
+    const started: [string, string | undefined][] = [];
+    const { props } = todayProps({
+      items: [byId('ob_flight')],
+      extras: [],
+      startAlbatross: async (item, instruction) => {
+        started.push([item.id, instruction]);
+        return {
+          workId: 'w',
+          created: true,
+          runId: 'run',
+          obligation: { ...item, workId: 'w', updatedAt: NOW + 1000 },
+        };
+      },
+    });
+    const renderer = await mount(props);
+    await press(menuAction(renderer, 'ob_flight', 'ask'));
+    expect(started).toEqual([]);
+    await act(async () => {
+      await renderer.root.findByType(DelegateDialog).props.onStart('Find a later train.');
+    });
+    expect(started).toEqual([['ob_flight', 'Find a later train.']]);
+    expect(menuAction(renderer, 'ob_flight', 'open_work')).toBeFunction();
+  });
+
+  test('a change that fails puts the row back with the reason, although Done showed at once', async () => {
+    const answer = Promise.withResolvers<never>();
+    const { props } = todayProps({ items: [byId('ob_flight')], extras: [], post: () => answer.promise });
     const renderer = await mount(props);
     await act(async () => {
-      button(renderer, 'ob_rsvp', 'Accept').props.onClick({ stopPropagation() {} });
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      menuAction(renderer, 'ob_flight', 'done')?.();
     });
-    expect(
-      rowOf(renderer, 'ob_rsvp').findAll((node) => node.props['data-needs-you-undo'] !== undefined),
-    ).toHaveLength(0);
+    expect(wordOf(renderer, 'ob_flight')).toEqual(['Done']);
+    await act(async () => answer.reject(new Error('The server said no.')));
+    expect(wordOf(renderer, 'ob_flight')).toEqual([]);
+    expect(menuAction(renderer, 'ob_flight', 'done')).toBeFunction();
+    const alert = renderer.root.findAll((node) => node.type === 'p' && node.props.role === 'alert')[0];
+    expect(alert?.props.children).toBe('The server said no.');
   });
 
   test('a failed copy does not say Copied', async () => {
@@ -763,7 +856,7 @@ describe('the Today list acts in place', () => {
       },
     });
     await act(async () => {
-      button(renderer, 'ob_code_now', 'Copy').props.onClick({ stopPropagation() {} });
+      button(renderer, 'ob_code_now', 'Copy code').props.onClick({ stopPropagation() {} });
       await Promise.resolve();
     });
     expect(button(renderer, 'ob_code_now', 'Copied')).toBeUndefined();
@@ -821,11 +914,11 @@ describe('the Today list acts in place', () => {
       renderer.root.findAll((node) => node.type === 'li' && node.props['data-needs-you-row']),
     ).toHaveLength(1);
     await act(async () => {
-      menuAction(renderer, 'n1', 'Done')();
+      menuAction(renderer, 'n1', 'done')?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(logged.sort()).toEqual(['done:n1', 'done:n2', 'done:n3']);
-    const undo = rowOf(renderer, 'n1').findAll((node) => node.props['data-needs-you-undo'] !== undefined)[0];
+    const undo = undoOf(renderer, 'n1')[0];
     await act(async () => {
       undo.props.onClick({ stopPropagation() {} });
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -835,6 +928,45 @@ describe('the Today list acts in place', () => {
       'undo:n2',
       'undo:n3',
     ]);
+  });
+
+  test('an Undo before the first answer leaves the other notices of the sender alone', async () => {
+    const notice = (id: string, createdAt: number): ObligationView => ({
+      ...byId('ob_card'),
+      id,
+      kind: 'change',
+      asker: 'Lumen Hosting',
+      sourceKey: `mail:acct:${id}`,
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const first = Promise.withResolvers<void>();
+    const logged: string[] = [];
+    const { props } = todayProps({
+      items: [notice('n1', NOW - 1000), notice('n2', NOW - 2000), notice('n3', NOW - 3000)],
+      extras: [],
+      post: async (obligation, action) => {
+        logged.push(`${action.action}:${obligation.id}`);
+        if (action.action === 'undo')
+          return { obligation: { ...obligation, state: 'open', updatedAt: NOW + 120_000 } };
+        await first.promise;
+        return {
+          obligation: { ...obligation, state: 'done', closedAt: NOW, updatedAt: NOW + 60_000 },
+          undoUntil: Date.now() + UNDO_WINDOW_MS,
+        };
+      },
+    });
+    const renderer = await mount(props);
+    await act(async () => menuAction(renderer, 'n1', 'done')?.());
+    await act(async () => undoOf(renderer, 'n1')[0].props.onClick({ stopPropagation() {} }));
+    expect(logged).toEqual(['done:n1']);
+    await act(async () => {
+      first.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // The lead comes back. The other two never closed, so nothing asks to undo them.
+    expect(logged).toEqual(['done:n1', 'undo:n1']);
+    expect(undoOf(renderer, 'n1')).toHaveLength(0);
   });
 
   test('a lead notice that fails leaves the other notices of its sender open', async () => {
@@ -858,7 +990,7 @@ describe('the Today list acts in place', () => {
     });
     const renderer = await mount(props);
     await act(async () => {
-      menuAction(renderer, 'n1', 'Done')();
+      menuAction(renderer, 'n1', 'done')?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(logged).toEqual(['n1']);
@@ -870,45 +1002,109 @@ describe('the Today list acts in place', () => {
     const { props, actions } = todayProps({ items: few, extras: [] });
     const renderer = await mount(props);
     await act(async () => {
-      menuAction(renderer, 'ob_review', 'Done')();
+      menuAction(renderer, 'ob_review', 'done')?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(actions).toEqual([{ id: 'ob_review', action: { action: 'done' } }]);
-    const undo = rowOf(renderer, 'ob_review').findAll(
-      (node) => node.props['data-needs-you-undo'] !== undefined,
-    )[0];
+    const undo = undoOf(renderer, 'ob_review')[0];
     expect(undo).toBeDefined();
-    expect(
-      rowOf(renderer, 'ob_review').findAll((node) => node.type === 'span' && node.props.children === 'Done')
-        .length,
-    ).toBe(1);
+    expect(wordOf(renderer, 'ob_review')).toEqual(['Done']);
     await act(async () => {
       undo.props.onClick({ stopPropagation() {} });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(actions.at(-1)).toEqual({ id: 'ob_review', action: { action: 'undo' } });
-    expect(menuAction(renderer, 'ob_review', 'Done')).toBeDefined();
+    expect(menuAction(renderer, 'ob_review', 'done')).toBeDefined();
   });
 
-  test('Later puts the row off through the row menu and says Later with Undo', async () => {
+  test('Undo of a sent reply reaches the server, also after a Done that failed', async () => {
+    const asked: string[] = [];
+    const { props } = todayProps({
+      items: few,
+      extras: [],
+      post: async (obligation, action) => {
+        asked.push(action.action);
+        if (action.action === 'done') throw new Error('down');
+        return { obligation: { ...obligation, state: 'open', updatedAt: NOW + 120_000 } };
+      },
+      sendReply: async (obligation) => ({
+        obligation: { ...obligation, state: 'done', closeReason: 'sent_reply', updatedAt: NOW + 60_000 },
+        undoUntil: Date.now() + UNDO_WINDOW_MS,
+      }),
+    });
+    const renderer = await mount(props);
+    await press(menuAction(renderer, 'ob_sow', 'done'));
+    await press(() => button(renderer, 'ob_sow', 'Reply').props.onClick({ stopPropagation() {} }));
+    const send = renderer.root.find((node) => node.type === 'button' && node.props.children === 'Send reply');
+    await press(() => send.props.onClick());
+    await press(() => undoOf(renderer, 'ob_sow')[0].props.onClick({ stopPropagation() {} }));
+    expect(asked).toEqual(['done', 'undo']);
+  });
+
+  test('Undo after a lost answer reaches the server; after a refusal there is nothing to undo', async () => {
+    for (const [failure, expected] of [
+      [new Error('Could not save this change.'), ['done', 'undo']],
+      [new RequestRefused('This item is already closed.'), ['done']],
+    ] as const) {
+      const asked: string[] = [];
+      let answer!: () => void;
+      const waits = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const { props } = todayProps({
+        items: few,
+        extras: [],
+        post: async (obligation, action) => {
+          asked.push(action.action);
+          if (action.action === 'undo')
+            return { obligation: { ...obligation, state: 'open', updatedAt: NOW + 120_000 } };
+          await waits;
+          throw failure;
+        },
+      });
+      const renderer = await mount(props);
+      await press(menuAction(renderer, 'ob_review', 'done'));
+      await press(() => undoOf(renderer, 'ob_review')[0].props.onClick({ stopPropagation() {} }));
+      expect(asked).toEqual(['done']);
+      await press(answer);
+      expect(asked).toEqual([...expected]);
+      expect(menuAction(renderer, 'ob_review', 'done')).toBeDefined();
+    }
+  });
+
+  test('when neither answer arrives, the row says that the change is not certain', async () => {
+    let answer!: () => void;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { props } = todayProps({
+      items: few,
+      extras: [],
+      post: async (_obligation, action) => {
+        if (action.action === 'done') await waits;
+        throw new Error('Could not save this change.');
+      },
+    });
+    const renderer = await mount(props);
+    await press(menuAction(renderer, 'ob_review', 'done'));
+    await press(() => undoOf(renderer, 'ob_review')[0].props.onClick({ stopPropagation() {} }));
+    await press(answer);
+    const alerts = renderer.root.findAll((node) => node.type === 'p' && node.props.role === 'alert');
+    expect(alerts.map((node) => node.props.children)).toEqual([
+      'The connection failed, so this change is not certain. Check the item again.',
+    ]);
+  });
+
+  test('Remind me puts the row off through the row menu and says so with Undo', async () => {
     const { props, actions } = todayProps({ items: few, extras: [] });
     const renderer = await mount(props);
-    const options = laterOptions(NOW, TZ);
-    const row = rowOf(renderer, 'ob_flight');
-    expect(row.findAll((node) => node.props['data-needs-you-later'] !== undefined).length).toBe(1);
-    // The menu item calls the row's onLater; Radix does not open its content under the test renderer.
-    const rowNode = renderer.root.findAll(
-      (node) => node.type === NeedsYouRow && node.props.entry.id === 'ob_flight',
-    )[0];
-    await act(async () => {
-      rowNode.props.onLater(options[0]);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await press(menuAction(renderer, 'ob_flight', 'remind'));
+    expect(actions[0]).toEqual({
+      id: 'ob_flight',
+      action: { action: 'later', until: laterOptions(NOW, TZ)[0].until },
     });
-    expect(actions[0]).toEqual({ id: 'ob_flight', action: { action: 'later', until: options[0].until } });
-    expect(
-      rowOf(renderer, 'ob_flight').findAll((node) => node.type === 'span' && node.props.children === 'Later')
-        .length,
-    ).toBe(1);
+    expect(wordOf(renderer, 'ob_flight')).toEqual(['Put off']);
+    expect(undoOf(renderer, 'ob_flight')).toHaveLength(1);
   });
 
   test('the source opens the addressed thread while the reply draft stays editable across collapse', async () => {
@@ -970,9 +1166,33 @@ describe('the Today list acts in place', () => {
     });
     expect(replies.length).toBe(1);
     expect(renderer.root.findAll((node) => node.props['data-today-reply'] === 'ob_sow').length).toBe(0);
-    expect(
-      rowOf(renderer, 'ob_sow').findAll((node) => node.props['data-needs-you-undo'] !== undefined).length,
-    ).toBe(1);
+    expect(undoOf(renderer, 'ob_sow')).toHaveLength(1);
+  });
+
+  test('a reply names the mail that was on the screen when it opened, and a newer mail stops it once', async () => {
+    const sent: (string | undefined)[] = [];
+    const list = (messageId: string) => few.map((item) => ({ ...item, messageId }));
+    const { props } = todayProps({
+      items: list('m_1'),
+      extras: [],
+      sendReply: async (obligation) => {
+        sent.push(obligation.messageId);
+        if (obligation.messageId !== 'm_2') throw new Error(NEWER_MAIL);
+        return { obligation: { ...obligation, state: 'done', closeReason: 'sent_reply' } };
+      },
+    });
+    const renderer = await mount(props);
+    await act(async () => {
+      button(renderer, 'ob_sow', 'Reply').props.onClick({ stopPropagation() {} });
+    });
+    await act(async () => renderer.update(<TodayNeedsYou {...props} items={list('m_2')} />));
+    const send = () =>
+      renderer.root.find((node) => node.type === 'button' && node.props.children === 'Send reply');
+    await act(async () => send().props.onClick());
+    expect(sent).toEqual(['m_1']);
+    expect(renderer.root.findAll((node) => node.children.includes(NEWER_MAIL)).length).toBeGreaterThan(0);
+    await act(async () => send().props.onClick());
+    expect(sent).toEqual(['m_1', 'm_2']);
   });
 
   test('the row opens its item and View all expands the queue in place', async () => {
@@ -1047,15 +1267,15 @@ describe('the Today list acts in place', () => {
       act(async () => {
         buttons()
           .find((node) => node.props['aria-label'] === label)
-          ?.props.onClick();
+          ?.props.onClick({ stopPropagation() {} });
       });
-    await click('Open files · Invoice');
-    await click('Review reply · Quote 7');
+    await click('Open files: Invoice');
+    await click('Review reply: Quote 7');
     expect(calls).toEqual(['files']);
     await act(async () => {
       buttons()[0].props.onClick();
     });
-    await click('Review reply · Quote 7');
+    await click('Review reply: Quote 7');
     expect(calls).toEqual(['files', 'review:7']);
   });
 });
@@ -1063,31 +1283,29 @@ describe('the Today list acts in place', () => {
 describe('the reader strip', () => {
   const dana = [byId('ob_sow')];
   const html = renderToStaticMarkup(
-    <ThreadNeedsYouStrip items={dana} now={NOW} timezone={TZ} onDraftReply={() => {}} onOpen={() => {}} />,
+    <ThreadNeedsYouStrip items={dana} now={NOW} timezone={TZ} onDraftReply={() => {}} />,
   );
   const page = doc(html);
 
-  test('it says what the user owes, why, and offers Draft reply, Done, Later as text', () => {
+  test('it says what the user owes, why, and offers its best action and a menu', () => {
     const strip = page.querySelector('[data-thread-needs-you="ob_sow"]');
     expect(strip).not.toBeNull();
     expect(strip?.textContent).toContain(THREAD_STRIP_COPY.kicker);
     expect(strip?.textContent).toContain(byId('ob_sow').title);
     expect(strip?.textContent).toContain(byId('ob_sow').why as string);
     const labels = [...(strip?.querySelectorAll('button') ?? [])].map((node) => node.textContent);
-    expect(labels).toEqual([THREAD_STRIP_COPY.draftReply, THREAD_STRIP_COPY.done, THREAD_STRIP_COPY.later]);
-    expect(strip?.querySelector('button svg')).toBeNull();
+    expect(labels).toEqual(['Reply', '']);
+    expect(strip?.querySelector('[data-item-more]')?.getAttribute('aria-label')).toBe(
+      `More actions for ${byId('ob_sow').title}`,
+    );
+    // No icon before the words of a button.
+    expect(strip?.querySelector('[data-item-action] svg')).toBeNull();
   });
 
   test('a thread without an open item has no strip; a closed item does not count', () => {
     expect(
       renderToStaticMarkup(
-        <ThreadNeedsYouStrip
-          items={[byId('ob_kickoff')]}
-          now={NOW}
-          timezone={TZ}
-          onDraftReply={() => {}}
-          onOpen={() => {}}
-        />,
+        <ThreadNeedsYouStrip items={[byId('ob_kickoff')]} now={NOW} timezone={TZ} onDraftReply={() => {}} />,
       ),
     ).toBe('');
   });
@@ -1099,6 +1317,104 @@ describe('the reader strip', () => {
     expect(inbox).toContain('const needsYouMarks = useNeedsYouThreadMarks();');
     expect(inbox).toContain('needsYou={needsYouMarks.get(mailThreadKey(rowAccount, it._id))}');
     expect(inbox).toContain('data-needs-you-mark');
+  });
+});
+
+describe('a change that fails outside the lists', () => {
+  useBrowserGlobals();
+  const mounted: ReactTestRenderer[] = [];
+  const mount = async (element: ReactElement) => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(element);
+    });
+    mounted.push(renderer);
+    return renderer;
+  };
+  afterEach(async () => {
+    await act(async () => {
+      for (const renderer of mounted.splice(0)) renderer.unmount();
+    });
+  });
+  const alerts = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => node.type === 'p' && node.props.role === 'alert')
+      .map((node) => node.props.children);
+  const controls = (renderer: ReactTestRenderer) => renderer.root.findAllByType(ItemActions);
+  const refuse = async () => {
+    throw new RequestRefused(NEWER_MAIL_TO_CLOSE);
+  };
+
+  test('the strip goes at once, comes back, and says why', async () => {
+    let answer!: () => void;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const renderer = await mount(
+      <ThreadNeedsYouStrip
+        items={[byId('ob_sow')]}
+        now={NOW}
+        timezone={TZ}
+        onDraftReply={() => {}}
+        post={async () => {
+          await waits;
+          return refuse();
+        }}
+      />,
+    );
+    let done: unknown;
+    await act(async () => {
+      done = controls(renderer)[0].props.handlers.done({});
+    });
+    // The prediction takes the strip away, and its controls with it.
+    expect(renderer.toJSON()).toBeNull();
+    await act(async () => {
+      answer();
+      await done;
+    });
+    expect(controls(renderer)).toHaveLength(1);
+    expect(alerts(renderer)).toEqual([NEWER_MAIL_TO_CLOSE]);
+  });
+
+  test('the event dialog says why for each kind of item, one time', async () => {
+    const item = { ...byId('ob_prepare'), workId: undefined };
+    const renderer = await mount(
+      <CalendarNeedsYouItems items={[item]} now={NOW} timezone={TZ} post={refuse}>
+        <EventNeedsYou event={{ accountId: String(item.accountId), id: String(item.eventId) }} />
+      </CalendarNeedsYouItems>,
+    );
+    await act(async () => {
+      await controls(renderer)[0].props.handlers.done({});
+    });
+    expect(controls(renderer)).toHaveLength(1);
+    expect(alerts(renderer)).toEqual([NEWER_MAIL_TO_CLOSE]);
+  });
+
+  test('the result of an action goes with its mail: a newer mail of the same item gets its own actions', async () => {
+    const deps = { ...appItemActionDeps, now: () => NOW, startObligation: async () => ({ workId: 'w1' }) };
+    const strip = (patch: Partial<ObligationView>) => (
+      <ThreadNeedsYouStrip
+        items={[{ ...byId('ob_sow'), ...patch }]}
+        now={NOW}
+        timezone={TZ}
+        onDraftReply={() => {}}
+        deps={deps}
+      />
+    );
+    const renderer = await mount(strip({ messageId: 'm1' }));
+    const bars = () => renderer.root.findAllByType(ItemActionBar);
+    const { actions, onRun } = bars()[0].props;
+    await act(async () => onRun(actions.find((action: { id: string }) => action.id === 'ask')));
+    await act(async () => {
+      await renderer.root.findByType(DelegateDialog).props.onStart('Handle it.');
+    });
+    // The word of the start and the way to its work take the place of the buttons.
+    expect(bars()).toHaveLength(0);
+    // A change that is not a new mail, for example a prepared draft, keeps them.
+    await act(async () => renderer.update(strip({ messageId: 'm1', updatedAt: NOW + 1 })));
+    expect(bars()).toHaveLength(0);
+    await act(async () => renderer.update(strip({ messageId: 'm2', updatedAt: NOW + 2 })));
+    expect(bars()).toHaveLength(1);
   });
 });
 
@@ -1114,21 +1430,17 @@ describe('the calendar', () => {
   );
   const page = doc(html);
 
-  test('an event with an item gets one mark; the dialog shows Yes No Maybe for an invitation and Done for preparation', () => {
+  test('an event with an item gets one mark; the dialog shows the three answers for an invitation and the best action for preparation', () => {
     expect(page.querySelectorAll('[data-needs-you-event-mark]').length).toBe(1);
     const rsvp = page.querySelector('[data-event-obligation="ob_rsvp"]');
     const labels = [...(rsvp?.querySelectorAll('button') ?? [])].map((node) => node.textContent);
-    expect(labels).toEqual([
-      CALENDAR_NEEDS_YOU_COPY.yes,
-      CALENDAR_NEEDS_YOU_COPY.no,
-      CALENDAR_NEEDS_YOU_COPY.maybe,
-      CALENDAR_NEEDS_YOU_COPY.later,
-    ]);
+    expect(labels).toEqual(['Accept', 'Maybe', 'Decline', '']);
     expect(rsvp?.textContent).toContain(CALENDAR_NEEDS_YOU_COPY.rsvpNote);
     const prepare = page.querySelector('[data-event-obligation="ob_prepare"]');
+    // This meeting already has an Albatross that prepares it.
     expect([...(prepare?.querySelectorAll('button') ?? [])].map((node) => node.textContent)).toEqual([
-      CALENDAR_NEEDS_YOU_COPY.done,
-      CALENDAR_NEEDS_YOU_COPY.later,
+      'Open work',
+      '',
     ]);
   });
 
@@ -1154,7 +1466,7 @@ describe('the palette', () => {
 });
 
 describe('the row grammar', () => {
-  test('the page row gains a Later pill when it gets options, and keeps the hover rule', () => {
+  test('the page row shows its best action and its menu at once, and the due day stays in view', () => {
     const entry = { type: 'obligation' as const, id: 'ob_sow', obligation: byId('ob_sow') };
     const html = renderToStaticMarkup(
       <ul>
@@ -1166,15 +1478,17 @@ describe('the row grammar', () => {
           focusable
           onOpen={() => {}}
           onKeyDown={() => {}}
-          onDone={() => {}}
-          laterOptions={laterOptions(NOW, TZ)}
-          onLater={() => {}}
+          actions={entryActions(entry, { now: NOW, timezone: TZ })}
+          onAction={() => {}}
           registerRef={() => {}}
         />
       </ul>,
     );
     const page = doc(html);
-    expect(page.querySelector('[data-needs-you-later]')).not.toBeNull();
-    expect(page.querySelector('[data-needs-you-due]')?.className).toContain('group-hover:invisible');
+    expect(page.querySelector('[data-item-action]')?.textContent).toBe('Reply');
+    expect(page.querySelector('[data-item-more]')).not.toBeNull();
+    expect(page.querySelector('[data-needs-you-due]')?.textContent).toBe('Due Friday');
+    expect(html).not.toContain('group-hover:invisible');
+    expect(html).not.toContain(' · ');
   });
 });

@@ -1,12 +1,14 @@
 'use client';
 
 import { type UseQueryResult, useConvexAuth, useQuery_experimental as useQuery } from 'convex/react';
-import { ArrowUpRight, Check, ChevronRight, Search, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Ellipsis, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import { ItemMenu } from '@/components/item-actions/ItemMenu';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { useClientStore } from '@/lib/client-state';
+import { agentItemSubject } from '@/lib/item-actions/subjects';
 import { sendAgentCommand } from '@/lib/mail/agent-client';
 import {
   type AgentCommand,
@@ -19,6 +21,7 @@ import {
   type MailAgent,
   needsReview,
 } from '@/lib/mail/agents';
+import { formatDate } from '@/lib/shared/format';
 
 export { sendAgentCommand } from '@/lib/mail/agent-client';
 
@@ -123,26 +126,6 @@ function Setup({
   }));
   const [columns, setColumns] = useState(rule.fields.join(', '));
   const [error, report] = useState('');
-  const exampleValues = new Map(
-    Object.entries({
-      vendor: 'North Print',
-      price: '$450',
-      'lead time': '7 days',
-      total: '$450',
-      'due date': 'May 25',
-      'requested by': 'Sam',
-      deliverable: 'Print proofs',
-      deadline: 'May 25',
-    }),
-  );
-  const preview = [
-    ...new Set(
-      columns
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean),
-    ),
-  ].slice(0, 4);
   function update(patch: Partial<AgentDefinition>) {
     set({ ...rule, ...patch });
     report('');
@@ -151,7 +134,6 @@ function Setup({
     <div className={styles.setup}>
       <section>
         <h2>What should I watch?</h2>
-        <p>Choose a starting point or describe a job in chat.</p>
         <div className={styles.templates}>
           {templates.map((t) => {
             return (
@@ -176,28 +158,6 @@ function Setup({
         <button type="button" onClick={() => ask()}>
           Set up in chat
         </button>
-        {preview.length > 0 && (
-          <div className={styles.preview}>
-            <small>Example row</small>
-            <dl>
-              {preview.map((name) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{exampleValues.get(name.toLowerCase()) ?? '—'}</dd>
-                </div>
-              ))}
-            </dl>
-            <small>
-              {rule.action === 'track'
-                ? 'Added to your tracker'
-                : rule.action === 'task'
-                  ? 'Task waits for approval'
-                  : rule.action === 'research'
-                    ? 'Investigation waits for approval'
-                    : 'Reply waits for approval'}
-            </small>
-          </div>
-        )}
       </section>
       {accounts.length === 0 ? (
         <p>Connect a mailbox in Settings to start an agent.</p>
@@ -262,7 +222,7 @@ function Setup({
               />
             </label>
           </div>
-          <small>Set at least one filter. When both are set, both must match.</small>
+          <small>Fill in at least one. If you fill in both, both must match.</small>
           <label>
             Instructions
             <textarea
@@ -297,9 +257,7 @@ function Setup({
               </button>
             ))}
           </div>
-          <p>
-            Matching new messages go to the model provider. You approve each reply, task or investigation.
-          </p>
+          <p>An outside service reads the matching mail. Nothing goes out until you approve it.</p>
           {error && <p role="alert">{error}</p>}
           <button className={styles.primary} disabled={busy} type="submit">
             Start agent
@@ -309,6 +267,9 @@ function Setup({
     </div>
   );
 }
+
+/** The decision has its own buttons for these. */
+const DECISION_BUTTONS = ['review', 'retry', 'dismiss', 'open_work'] as const;
 
 export function Decision({
   item,
@@ -338,15 +299,27 @@ export function Decision({
     <article className={styles.detail}>
       <div className={styles.bar}>
         <span className={styles.state}>
-          {agent.name} · {agentStatusLabels[item.status]}
+          {agent.name}
+          {ready ? null : <em>{agentStatusLabels[item.status]}</em>}
         </span>
-        <button type="button" onClick={close} aria-label="Close details">
-          <X size={16} />
-        </button>
+        <span className="inline-flex items-center gap-1">
+          <ItemMenu
+            item={agentItemSubject(item)}
+            exclude={DECISION_BUTTONS}
+            trigger={
+              <button type="button" aria-label={`More actions for ${item.subject || item.sender}`}>
+                <Ellipsis size={16} />
+              </button>
+            }
+          />
+          <button type="button" onClick={close} aria-label="Close details">
+            <X size={16} />
+          </button>
+        </span>
       </div>
       <h2>{item.subject || '(no subject)'}</h2>
       <p>
-        {item.sender} · {new Date(item.receivedAt).toLocaleString()}
+        {item.sender}, {formatDate(item.receivedAt)}
       </p>
       {item.summary && <div className={styles.summary}>{item.summary}</div>}
       {(item.values || item.previous) && (
@@ -394,12 +367,7 @@ export function Decision({
               disabled={busy}
             />
           </label>
-          {research && (
-            <small>
-              Reads this thread and connected sources in the background. Open Work to follow progress, ask
-              questions and see the findings.
-            </small>
-          )}
+          {research && <small>The findings go to Work.</small>}
           {paused && <p>Resume this agent and background checks to approve.</p>}
           <div className={styles.strip}>
             <button
@@ -412,7 +380,7 @@ export function Decision({
                 )
               }
             >
-              {research ? 'Approve & investigate' : reply ? 'Approve & send' : 'Approve & create task'}
+              {research ? 'Approve & investigate' : reply ? 'Send reply' : 'Create task'}
             </button>
             <button type="button" disabled={busy} onClick={() => void run({ op: 'dismiss', ...target })}>
               Dismiss
@@ -457,6 +425,10 @@ export function Decision({
     </article>
   );
 }
+/** A watch that failed or has a result says so. A watch that works says when it ends. */
+function wantsUser(status?: string) {
+  return status === 'Needs retry' || status === 'Ready for you' ? status : undefined;
+}
 function group(row: AgentItem) {
   if (needsReview(row.status)) return 'Needs review';
   if (['queued', 'reading', 'executing', 'tracked'].includes(row.status)) return 'In progress';
@@ -486,14 +458,18 @@ function Tracker({
       aria-pressed={selected === row._id}
     >
       <span>
-        <b>{agents.find((a) => a._id === row.agentId)?.name}</b>
+        {agent ? (
+          <strong>{row.subject || '(no subject)'}</strong>
+        ) : (
+          <b>{agents.find((a) => a._id === row.agentId)?.name}</b>
+        )}
         <time>
           {new Date(row.receivedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
         </time>
       </span>
-      <strong>{row.subject || '(no subject)'}</strong>
+      {agent ? null : <strong>{row.subject || '(no subject)'}</strong>}
       <small>{row.summary || row.sender}</small>
-      <em>{agentStatusLabels[row.status]}</em>
+      {row.status === 'ready' ? null : <em>{agentStatusLabels[row.status]}</em>}
     </button>
   );
   if (mode === 'Board')
@@ -503,9 +479,7 @@ function Tracker({
           const items = rows.filter((r) => group(r) === label);
           return (
             <section key={label}>
-              <h3>
-                {label} · {items.length}
-              </h3>
+              <h3>{label}</h3>
               {items.map(card)}
             </section>
           );
@@ -583,7 +557,6 @@ export function AgentWorkspace({
   const recent = (all.recentWork ?? []).filter((w) => !watched.has(w.workId));
   const hasWork = !!(recent.length || watched.size);
   const creating = !!setup || (!agents.length && !hasWork);
-  const activeCount = data.paused ? 0 : agents.filter((a) => a.status === 'active').length;
   const visible = (waiting ? [] : items).filter(
     (i) =>
       (!agent || i.agentId === agent._id) &&
@@ -619,7 +592,9 @@ export function AgentWorkspace({
       if (result.workId) openAgentWork(result.workId);
       tell(
         result.queued !== undefined
-          ? `${result.queued} new matches queued from the last 20 messages.`
+          ? result.queued
+            ? `${result.queued} new ${result.queued === 1 ? 'match' : 'matches'} found. The results appear here soon.`
+            : 'No new matches in the last 20 messages.'
           : (result.receipt ?? (cmd.op === 'create' ? 'Agent started.' : '')),
       );
       return true;
@@ -633,18 +608,7 @@ export function AgentWorkspace({
   return (
     <main className={styles.desk} data-reading={!!detail && !creating}>
       <header className={styles.bar}>
-        <div>
-          <h1>Agents</h1>
-          <p>
-            {creating
-              ? 'Turn incoming mail into decisions and live trackers.'
-              : !agents.length
-                ? null
-                : waiting
-                  ? 'Review and track incoming mail.'
-                  : `${review.length} to review · ${activeCount} active ${activeCount === 1 ? 'agent' : 'agents'}`}
-          </p>
-        </div>
+        <h1>Agents</h1>
         {(!!agents.length || hasWork) && (
           <button
             type="button"
@@ -679,8 +643,8 @@ export function AgentWorkspace({
             <div key={m.workId} className={styles.watch}>
               <button type="button" onClick={() => openAgentWork(m.workId)}>
                 <small>
-                  {all.recentWork?.find((w) => w.workId === m.workId)?.status ?? 'Watching'} · {m.remaining}{' '}
-                  left · until {new Date(m.until).toLocaleDateString()}
+                  {wantsUser(m.status) ??
+                    `Until ${new Date(m.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}
                 </small>
                 <span>{m.title}</span>
               </button>
@@ -768,20 +732,16 @@ export function AgentWorkspace({
               <p>{agent.instruction}</p>
               <small>
                 {[
-                  email(agent) ?? 'Disconnected',
-                  agent.sender && `From ${agent.sender}`,
-                  agent.subject && `Subject contains “${agent.subject}”`,
-                  actions[agent.action],
-                  agent.fields.join(' · '),
+                  email(agent) ?? 'Disconnected mailbox',
+                  agent.sender && `mail from ${agent.sender}`,
+                  agent.subject && `subject contains “${agent.subject}”`,
                 ]
                   .filter(Boolean)
-                  .join('  /  ')}
+                  .join(', ')}
+                {`. ${actions[agent.action]}.`}
               </small>
               {agent.status === 'proposed' && (
-                <p>
-                  Starting sends matching new mail to the model provider. Each reply, task or investigation
-                  needs your approval.
-                </p>
+                <p>An outside service reads the matching mail. Nothing goes out until you approve it.</p>
               )}
               {removing && (
                 <div className={styles.strip}>
@@ -829,16 +789,10 @@ export function AgentWorkspace({
               />
             </label>
           </div>
-          {!waiting && data.more && (
-            <small>
-              Showing up to 100 recent reviews and 100 other updates. Select an agent to narrow results.
-            </small>
-          )}
           <div className={styles.work} data-detail={!!detail}>
             {scoped?.status === 'error' ? (
               <div className={styles.empty} role="alert">
                 <h2>Could not load this agent’s decisions</h2>
-                <p>Open all agents and select this agent again to retry.</p>
                 <button type="button" onClick={() => switchAgent('')}>
                   Open all agents
                 </button>
@@ -849,21 +803,15 @@ export function AgentWorkspace({
               <Tracker {...{ rows, agent, agents, select, mode, selected }} />
             ) : (
               <div className={styles.empty}>
-                <Check size={20} />
                 <h2>
                   {search ? 'No results' : mode === 'Review' ? 'No decisions waiting' : 'No tracker rows yet'}
                 </h2>
-                <p>
-                  {search
-                    ? 'Try another sender or value.'
-                    : agent?.status === 'active'
-                      ? 'Matching mail will appear here. You can also check the last 20 messages.'
-                      : 'Choose an agent to see its instructions and controls.'}
-                </p>
+                {search && data.more ? (
+                  <p>Only the newest rows were searched.{agent ? '' : ' Select an agent to search more.'}</p>
+                ) : null}
                 {mode === 'Review' && visible.length > 0 && (
                   <button type="button" onClick={() => view('Table')}>
-                    See {visible.length} tracker updates
-                    <ChevronRight size={14} />
+                    See the table
                   </button>
                 )}
               </div>

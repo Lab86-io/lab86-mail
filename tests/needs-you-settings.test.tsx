@@ -2,7 +2,12 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { postObligationAction, postObligationDraft, postObligationReply } from '../components/needs-you/data';
+import {
+  postObligationAction,
+  postObligationDraft,
+  postObligationReply,
+  RequestRefused,
+} from '../components/needs-you/data';
 import {
   BrowserAlertsRow,
   browserAlertsDescription,
@@ -47,12 +52,11 @@ describe('the Needs you rows', () => {
     });
     expect(html).toContain('Needs you');
     expect(html).toContain('Push me when something needs me');
-    expect(html).toContain('At most 4 pushes an hour, codes not included.');
+    expect(html).toContain('At most 4 an hour, plus codes. Never one for each new mail.');
     expect(html).toContain('Codes and time-sensitive changes do not wait.');
-    expect(html).toContain('A VIP mail that needs nothing from you does not push.');
+    expect(html).toContain('When they need something from you, the push goes in quiet hours too.');
     expect(html).toContain('dana@northwindlegal.example.com');
     expect(html).toContain('Verification codes');
-    expect(html).toContain('There is no setting for each new mail.');
     expect(html).not.toContain('Push for');
     expect(html).not.toContain('Every new email');
     expect(html).not.toContain('Priority only');
@@ -103,7 +107,7 @@ describe('the Needs you rows', () => {
   test('everyone else keeps the mail alerts as they were', () => {
     const html = render();
     expect(html).toContain('Mail alerts');
-    expect(html).toContain('Priority only');
+    expect(html).toContain('Push for');
     expect(html).not.toContain('Push me when something needs me');
     expect(html).not.toContain('Verification codes');
   });
@@ -125,8 +129,10 @@ describe('the requests', () => {
   const fetchSpy = spyOn(globalThis, 'fetch');
   afterEach(() => fetchSpy.mockReset());
   afterAll(() => fetchSpy.mockRestore());
+  // A list of offers that a different test file left open also reads again after a change.
   const call = (index = 0) => {
-    const [url, init] = fetchSpy.mock.calls[index] as [string, RequestInit];
+    const own = fetchSpy.mock.calls.filter(([url]) => url !== '/api/capabilities');
+    const [url, init] = own[index] as [string, RequestInit];
     return { url, method: init.method, body: init.body ? JSON.parse(String(init.body)) : null };
   };
 
@@ -148,6 +154,8 @@ describe('the requests', () => {
     fetchSpy.mockResolvedValue(Response.json({ obligation: { id: 'ob' } }));
     await postObligationReply('ob', 'Thanks');
     expect(call(1)).toEqual({ url: '/api/obligations/ob/reply', method: 'POST', body: { body: 'Thanks' } });
+    await postObligationReply('ob', 'Thanks', fetch, 'm1');
+    expect(call(2).body).toEqual({ body: 'Thanks', messageId: 'm1' });
   });
 
   test('a failed request throws the server message, or a plain one', async () => {
@@ -155,6 +163,16 @@ describe('the requests', () => {
     await expect(postObligationAction('ob', { action: 'undo' })).rejects.toThrow('Too late to undo.');
     fetchSpy.mockResolvedValue(new Response('nope', { status: 500 }));
     await expect(postObligationDraft('ob')).rejects.toThrow('Could not prepare a draft.');
+  });
+
+  test('only an answer of the server is a refusal; a lost answer leaves the result open', async () => {
+    const failure = () => postObligationAction('ob', { action: 'done' }).catch((error: unknown) => error);
+    fetchSpy.mockResolvedValue(Response.json({ error: 'This item is already closed.' }, { status: 409 }));
+    expect(await failure()).toBeInstanceOf(RequestRefused);
+    fetchSpy.mockResolvedValue(new Response('bad gateway', { status: 502 }));
+    expect(await failure()).not.toBeInstanceOf(RequestRefused);
+    fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await failure()).not.toBeInstanceOf(RequestRefused);
   });
 
   test('the codes switch reads the mobile preferences, changes one flag, and writes them back', async () => {

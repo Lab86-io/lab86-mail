@@ -170,20 +170,6 @@ export function markWeekdays(text: string): WeekdaySegment[] {
   return segments;
 }
 
-// ---- Footer count ------------------------------------------------------------
-
-/**
- * The one footer line of the daily letter. Null when there is nothing to
- * count. The count comes from `stats.noise` of the stored edition.
- */
-export function noiseFooterCopy(noise: number | null | undefined): string | null {
-  if (typeof noise !== 'number' || !Number.isFinite(noise) || noise <= 0) return null;
-  const count = Math.floor(noise);
-  return count === 1
-    ? '1 other message did not need you today.'
-    : `${count} other messages did not need you today.`;
-}
-
 // ---- Fallback letter from a stored edition ----------------------------------
 
 // The fields of a stored item the letter reads. Web payload types carry a

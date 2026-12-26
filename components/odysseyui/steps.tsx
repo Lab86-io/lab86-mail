@@ -37,7 +37,7 @@ export const StepsTrigger = ({
 }: StepsTriggerProps) => (
   <CollapsibleTrigger
     className={cn(
-      'group text-muted-foreground hover:text-[var(--color-accent)] flex w-full cursor-pointer items-center justify-start gap-1 text-[12px] transition-colors duration-200 motion-reduce:transition-none',
+      'group text-muted-foreground hover:text-foreground flex w-fit cursor-pointer items-baseline justify-start gap-1 rounded-item text-left text-[13px] leading-snug text-pretty transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
       className,
     )}
     {...props}
@@ -61,12 +61,13 @@ export const StepsTrigger = ({
       <span>{active && typeof children === 'string' ? <ShimmerText text={children} /> : children}</span>
     </span>
     {!leftIcon && (
-      <ChevronDown className="size-4 transition-transform motion-reduce:transition-none group-hover:text-[var(--color-accent)] group-data-[state=open]:rotate-180" />
+      <ChevronDown className="size-3.5 shrink-0 translate-y-[2px] transition-transform motion-reduce:transition-none group-data-[state=open]:rotate-180" />
     )}
   </CollapsibleTrigger>
 );
 
 export type StepsContentProps = React.ComponentProps<typeof CollapsibleContent> & {
+  /** The line at the left of the content. `null` gives the content the whole width. */
   bar?: React.ReactNode;
 };
 
@@ -79,10 +80,14 @@ export const StepsContent = ({ children, className, bar, ...props }: StepsConten
       )}
       {...props}
     >
-      <div className="group mt-3 grid max-w-full min-w-0 grid-cols-[min-content_minmax(0,1fr)] items-start gap-x-3">
-        <div className="min-w-0 self-stretch">{bar ?? <StepsBar />}</div>
-        <div className="min-w-0 space-y-2">{children}</div>
-      </div>
+      {bar === null ? (
+        <div className="min-w-0 pt-2">{children}</div>
+      ) : (
+        <div className="group mt-3 grid max-w-full min-w-0 grid-cols-[min-content_minmax(0,1fr)] items-start gap-x-3">
+          <div className="min-w-0 self-stretch">{bar ?? <StepsBar />}</div>
+          <div className="min-w-0 space-y-2">{children}</div>
+        </div>
+      )}
     </CollapsibleContent>
   );
 };

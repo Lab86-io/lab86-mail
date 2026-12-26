@@ -921,7 +921,9 @@ function BriefEntityRow({
   const completed = context.completedRefs.get(briefRefKey(item.ref)) ?? entity?.completed ?? false;
   const gone = entity?.gone === true;
   const detail =
-    [item.reason, item.prep, entity?.subtitle].filter(Boolean).join(' · ') ||
+    item.reason ||
+    item.prep ||
+    entity?.subtitle ||
     (gone ? 'This item is no longer available.' : entity?.status);
 
   return (

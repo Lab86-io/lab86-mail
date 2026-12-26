@@ -123,7 +123,7 @@ function Preview() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Synthetic account · interaction preview</p>
         <h1 className="mb-8 font-display text-3xl">Wednesday, September 9</h1>
         {workId ? <p role="status">Opened work: {workId}</p> : null}
-        <BriefCanvas value={letterBriefDocumentFixture} embedded noiseCount={42} />
+        <BriefCanvas value={letterBriefDocumentFixture} embedded />
       </main>
     </QueryClientProvider>
   );

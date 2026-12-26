@@ -151,18 +151,29 @@ describe('phase 1.1 change rules (invented equivalents of the production fill)',
       'The certificate for Harbor Labs is revoked. Apps signed with it will not install.',
     ],
     [
-      'a cancelled calendar event',
+      'a moved flight',
       'booking',
-      'Event cancelled: Design review',
-      'Rosa Diaz cancelled this event.',
-    ],
-    [
-      'a moved meeting time',
-      'booking',
-      'Updated invitation: Planning call',
-      'The planning call is rescheduled to 3 pm on Thursday.',
+      'Schedule change for booking HX4K2',
+      'Your flight HB 220 now departs at 7:05 AM.',
     ],
   ];
+  // The calendar carries a change of its own events, and Home shows the
+  // calendar of the day, so the mail about it is no item.
+  test('the mail of a calendar service about its own event opens nothing', () => {
+    for (const [subject, body] of [
+      ['Event cancelled: Design review', 'Rosa Diaz cancelled this event.'],
+      ['Updated invitation: Planning call', 'The planning call is rescheduled to 3 pm on Thursday.'],
+      ['Cancelled event: Standup @ Mon Sep 21', 'This event has been cancelled.'],
+    ])
+      expect(
+        mailObligations(change('booking', body, 0.04), facts(subject, body, fresh), settings, at),
+      ).toEqual([]);
+    // A person who writes about a meeting is not a calendar notice.
+    const body = 'I have to cancel our call today, sorry.';
+    expect(
+      mailObligations(change('booking', body, 0.04), facts('Our call', body, fresh), settings, at),
+    ).toHaveLength(1);
+  });
   for (const [name, kind, subject, body] of realProblems)
     test(`keeps ${name} as a new, time-sensitive change`, () => {
       const [item] = mailObligations(change(kind, body, 0.04), facts(subject, body, fresh), settings, at);
@@ -239,6 +250,23 @@ describe('phase 1.1 change rules (invented equivalents of the production fill)',
       at,
     );
     expect(item.pushLevel).toBe('none');
+  });
+
+  test('the 30-day fill keeps the normal level of a reply, so a later check of the same mail is no rise', () => {
+    const body = 'Could you confirm the date today?';
+    const verdict = change('general', body, 0, {
+      purpose: 'conversation',
+      due: 'today',
+      meaningfulChange: false,
+      obligations: [{ kind: 'reply', evidence: { messageId: 'm1', text: body }, probability: 0.97 }],
+    });
+    const level = (fill: boolean) =>
+      mailObligations(verdict, facts('Dates', body, fresh), { ...settings, fill }, at).map(
+        (item) => item.pushLevel,
+      );
+    expect(level(false)).toEqual(['normal']);
+    // The caller of the fill does not push. A lower level here makes the next live check push old mail.
+    expect(level(true)).toEqual(['normal']);
   });
 
   test('a routine notice drops its action, and keeps a reply that a person asked', () => {
@@ -406,7 +434,7 @@ describe('connected sources (phase 2)', () => {
       workId: 'w1',
       pushLevel: 'normal',
       asker: 'Jira',
-      title: 'Action needed: LAB-212: Ship the export',
+      title: 'LAB-212: Ship the export',
     });
     expect(
       contentObligation(facts, { ...labels, workId: 'proposal:p1' }, settings, NOW)?.workId,

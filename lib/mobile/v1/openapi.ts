@@ -320,7 +320,21 @@ export function mobileOpenAPIV1() {
                       minimum: 0,
                       maximum: Number.MAX_SAFE_INTEGER,
                       description:
-                        'Set to the displayed updatedAt when preparing a new item from Home. Stale or linked items return 409.',
+                        'Set to the displayed updatedAt, so that the start is for the version that the user saw. An older version returns 409. Without an instruction, an item that already has an Albatross also returns 409.',
+                    },
+                    messageId: {
+                      type: 'string',
+                      minLength: 1,
+                      maxLength: 512,
+                      description:
+                        'The messageId of the displayed item. When the item has a newer mail, the start returns 409 and nothing changes.',
+                    },
+                    instruction: {
+                      type: 'string',
+                      minLength: 1,
+                      maxLength: 600,
+                      description:
+                        'What the user asks Albatross to do with the item. When the item already has an Albatross and homeVersion is current, the instruction goes to that Albatross. The safety rules of the run stay the same.',
                     },
                   },
                 },
@@ -336,6 +350,18 @@ export function mobileOpenAPIV1() {
               content: jsonContent('ObligationAlbatrossResponse'),
             },
             '404': notFoundResponse,
+            ...errorResponses,
+          },
+        },
+      },
+      '/api/mobile/v1/capabilities': {
+        get: {
+          operationId: 'getMobileCapabilities',
+          responses: {
+            '200': {
+              description: 'What Albatross can do for this user now, the most useful first',
+              content: jsonContent('CapabilityList'),
+            },
             ...errorResponses,
           },
         },

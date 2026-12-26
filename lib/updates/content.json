@@ -112,5 +112,37 @@
         "description": "A quiet dot marks updates you haven’t opened yet. Visiting What’s new clears it in this browser."
       }
     ]
+  },
+  {
+    "id": "2026-12-25-what-needs-you",
+    "publishedAt": "2026-12-25",
+    "title": "Home starts with what needs you",
+    "preview": {
+      "image": "/updates/home-needs-you.jpg",
+      "alt": "Home with a painting, a list with the title Needs you where each row ends in one button, and the schedule of the day beside it.",
+      "caption": "Each row says who asks, when it is due, and what to do. The names are invented.",
+      "width": 1280,
+      "height": 860
+    },
+    "changes": [
+      {
+        "id": "due-first",
+        "kind": "improved",
+        "title": "The first thing to do is at the top",
+        "description": "Items with a deadline or a consequence come first. Each row says why it is there and has one button for the next step. The menu beside it has the rest."
+      },
+      {
+        "id": "ask-from-your-day",
+        "kind": "new",
+        "title": "Ask starts from your own day",
+        "description": "An empty chat offers three things that Albatross can do now with your mail, calendar, and tasks. Choose What Albatross can do to see the full list."
+      },
+      {
+        "id": "last-content-first",
+        "kind": "improved",
+        "title": "Your last content shows first",
+        "description": "Home, Inbox, and Calendar open on what you saw last. New mail and events then appear in place."
+      }
+    ]
   }
 ]

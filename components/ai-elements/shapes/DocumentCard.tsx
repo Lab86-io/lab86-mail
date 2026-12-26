@@ -18,7 +18,7 @@ export function DocumentCard({ shape }: { shape: Extract<ToolShape, { kind: 'doc
           shape.revision != null ? `Revision ${shape.revision}` : undefined,
         ]
           .filter(Boolean)
-          .join(' · ')}
+          .join(', ')}
         documentId={previewDocumentId(shape.path, shape.documentId)}
         kind={shape.docKind}
         actions={<ActionBar rowKey={shape.documentId} actions={shape.actions} />}

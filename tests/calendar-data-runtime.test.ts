@@ -198,6 +198,7 @@ describe('the live Today schedule', () => {
         eventInput({
           description: 'A private agenda',
           location: 'Studio',
+          conferencing: { provider: 'Meet', details: { url: 'https://meet.example.test/zebra' } },
           participants: [{ email: 'a@example.test' }],
         }),
         eventInput({ providerEventId: 'event_next_day', startAt: BASE + 30 * HOUR, endAt: BASE + 31 * HOUR }),
@@ -209,10 +210,12 @@ describe('the live Today schedule', () => {
       {
         id: 'account_1:event_1',
         accountId: 'account_1',
+        calendarId: 'cal_1',
         title: 'Quarterly planning zebra',
         startAt: BASE,
         endAt: BASE + HOUR,
         location: 'Studio',
+        joinUrl: 'https://meet.example.test/zebra',
       },
     ]);
     expect(

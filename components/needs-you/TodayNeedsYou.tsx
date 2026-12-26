@@ -10,11 +10,18 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentReviewLink, openAgents, openHomeThread } from '@/components/agents/AgentReviewLink';
 import { DailyCheckin } from '@/components/albatross/DailyCheckin';
+import { appItemActionDeps } from '@/components/item-actions/deps';
+import { ItemDialogHost, type ItemDialogRequest } from '@/components/item-actions/ItemDialogs';
+import { HomeListWaiting } from '@/components/loading-ui/waiting';
 import type { NotificationAction, NotificationItem } from '@/components/notifications/model';
 import { useNotificationActions } from '@/components/notifications/NotificationsSurface';
 import { BriefLiveLayer } from '@/components/report/live-layer';
 import { Button } from '@/components/ui/button';
+import { useFrameRows } from '@/hooks/use-frame-rows';
 import { useClientStore } from '@/lib/client-state';
+import { ITEM_ACTIONS } from '@/lib/item-actions/catalog';
+import type { ItemAction, RemindOption } from '@/lib/item-actions/contract';
+import { failureText, type ItemActionDeps, runItemAction } from '@/lib/item-actions/run';
 import type {
   ObligationAlbatrossResponse,
   ObligationDraftResponse,
@@ -22,28 +29,34 @@ import type {
   ObligationView,
 } from '@/lib/obligations/contract';
 import { UNDO_WINDOW_MS } from '@/lib/obligations/contract';
-import { groupNeedsYou, isClosedObligation, type LaterOption, laterOptions } from '@/lib/obligations/groups';
-import { canSendReply, closeReasonLabel } from '@/lib/obligations/labels';
+import { groupNeedsYou, isClosedObligation } from '@/lib/obligations/groups';
+import { canSendReply, closedLabel } from '@/lib/obligations/labels';
 import { TODAY_NEEDS_YOU_CAP } from '@/lib/obligations/surfaces';
-import { homeQueue, type TodayRow, type TodayScheduleEvent, todayRows } from '@/lib/obligations/today-page';
+import { homeQueue, type TodayRow, todayRowLine, todayRows } from '@/lib/obligations/today-page';
+import type { FrameRow } from '@/lib/shell/frame-rows';
 import {
-  postObligationAlbatross,
   postObligationDraft,
   postObligationReply,
+  postSeenObligationAlbatross,
   requestNeedsYouItem,
+  useNeedsYouIsLive,
   useNeedsYouSnapshot,
+  useReadMail,
 } from './data';
+import { entryActions, entrySubject } from './entryActions';
 import { type HomeAction, HomeActionRow, HomeActions } from './HomeActions';
 import { NeedsYouGate } from './NeedsYouGate';
-import { NeedsYouRow } from './NeedsYouRow';
+import { type NeedsYouListEntry, NeedsYouRow, rowWords } from './NeedsYouRow';
 import { COPIED_MS, sonnerNeedsYouNotifier } from './NeedsYouView';
-import { TodaySchedule, useDayEvents } from './TodaySchedule';
+import { type ScheduleEvent, TodaySchedule, useDayEvents } from './TodaySchedule';
 import { useNeedsYou } from './useNeedsYou';
 import { type ObligationPost, useObligationActions } from './useObligationActions';
 import { TodayWorthKnowing, WorthKnowing } from './WorthKnowing';
 
 /** A row that the user closed stays this long without an Undo window (an answer to an invitation). */
 const LEAVE_WITHOUT_UNDO_MS = 1_200;
+const PUT_OFF = ITEM_ACTIONS.remind.done;
+const STARTS: ReadonlySet<ItemAction['id']> = new Set(['prepare', 'check_impact']);
 
 interface DraftState {
   status: 'loading' | 'ready' | 'error';
@@ -58,13 +71,17 @@ export interface TodayNeedsYouProps {
   post?: ObligationPost;
   loadDraft: (obligation: ObligationView) => Promise<ObligationDraftResponse>;
   sendReply: (obligation: ObligationView, body: string) => Promise<ObligationReplyResponse>;
-  startAlbatross: (obligation: ObligationView) => Promise<ObligationAlbatrossResponse>;
+  startAlbatross: (obligation: ObligationView, instruction?: string) => Promise<ObligationAlbatrossResponse>;
+  /** The app behind the actions that this list does not do itself: open, join, add a task. */
+  deps?: ItemActionDeps;
   copyText?: (text: string) => Promise<void>;
   /** Mail rows can go straight to their thread. Other items retain the detail view. */
   onOpenMail?: (accountId: string, threadId: string) => void;
   onOpenItem: (id: string) => void;
   homeActions?: readonly HomeAction[];
   moreDecisions?: boolean;
+  /** The server answered in this visit, so the rows are the last content. */
+  live?: boolean;
   footer?: ReactNode;
   onOpenWork: (workId: string) => void;
   onAlbatrossAction: (item: NotificationItem, action: NotificationAction) => void;
@@ -85,8 +102,10 @@ export function TodayNeedsYou({
   onOpenMail,
   homeActions = [],
   moreDecisions = false,
+  live = false,
   onOpenWork,
   onAlbatrossAction,
+  deps = appItemActionDeps,
 }: TodayNeedsYouProps) {
   const actions = useObligationActions({ post, notify: null });
   const reduceMotion = useReducedMotion() ?? false;
@@ -111,6 +130,7 @@ export function TodayNeedsYou({
   }, []);
   const [replyId, setReplyId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<string, DraftState>>(() => new Map());
+  const readMail = useReadMail(items);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const orderRef = useRef<string[]>([]);
@@ -119,7 +139,7 @@ export function TodayNeedsYou({
   const groups = useMemo(() => groupNeedsYou(merged, extras, now, timezone), [merged, extras, now, timezone]);
   const [expanded, setExpanded] = useState(false);
   const list = useMemo(() => todayRows(groups, Infinity), [groups]);
-  const later = useMemo(() => laterOptions(now, timezone), [now, timezone]);
+  const [asking, setAsking] = useState<(ItemDialogRequest & { entry: NeedsYouListEntry }) | null>(null);
 
   // Each leaving row leaves at its time.
   useEffect(() => {
@@ -153,6 +173,20 @@ export function TodayNeedsYou({
     },
     [],
   );
+  /** The row is back in its place: Undo, or a change that failed. */
+  const stay = useCallback(
+    (id: string) =>
+      setLeaving((current) => {
+        if (!current.has(id)) return current;
+        const next = new Map(current);
+        next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  // The last close of each row. An Undo before the lead answers stops the
+  // other notices, because their requests did not start yet.
+  const closing = useRef(new Map<string, { undone: boolean; followed: boolean }>());
   // A bundled row acts on all of its notices. It leaves only when the lead
   // closes, so a failed notice stays on the list under its own row.
   const close = useCallback(
@@ -163,45 +197,56 @@ export function TodayNeedsYou({
       others: ObligationView[] = [],
     ) => {
       clearPreparationFailure(obligation.id);
-      // The server starts the Undo window when the lead closes, so the row's window
-      // starts no later than that, however long the other notices take.
       const index = orderRef.current.indexOf(obligation.id);
-      const until = action.action === 'rsvp' ? undefined : Date.now() + UNDO_WINDOW_MS;
+      const answer = action.action === 'rsvp';
+      const run = { undone: false, followed: false };
+      closing.current.set(obligation.id, run);
+      // A private change shows at once, with its Undo. The row's window starts no
+      // later than the one of the server, however long the other notices take.
+      if (!answer) leave(obligation.id, index, Date.now() + UNDO_WINDOW_MS, word, others);
       // The other notices follow only after the lead closes: a failed lead leaves all of them open.
-      if (!(await actions.act(obligation, action))) return;
-      const results = [true, ...(await Promise.all(others.map((member) => actions.act(member, action))))];
-      leave(
-        obligation.id,
-        index,
-        until,
-        word,
-        others.filter((_, index) => results[index + 1]),
-      );
+      if (!(await actions.act(obligation, action))) {
+        stay(obligation.id);
+        return false;
+      }
+      if (run.undone) return true;
+      run.followed = true;
+      const results = await Promise.all(others.map((member) => actions.act(member, action)));
+      if (answer) leave(obligation.id, index, undefined, word);
+      else if (results.includes(false))
+        setLeaving((current) => {
+          const row = current.get(obligation.id);
+          if (!row) return current;
+          return new Map(current).set(obligation.id, {
+            ...row,
+            others: others.filter((_, at) => results[at]),
+          });
+        });
       if (replyId === obligation.id) setReplyId(null);
+      return true;
     },
-    [actions, leave, replyId, clearPreparationFailure],
+    [actions, leave, stay, replyId, clearPreparationFailure],
   );
   const undo = useCallback(
     async (obligation: ObligationView) => {
       clearPreparationFailure(obligation.id);
-      const others = leaving.get(obligation.id)?.others ?? [];
+      const run = closing.current.get(obligation.id);
+      if (run) run.undone = true;
+      const others = run && !run.followed ? [] : (leaving.get(obligation.id)?.others ?? []);
       const results = await Promise.all([obligation, ...others].map((member) => actions.undo(member)));
       if (!results[0]) return;
+      const put = leaving.get(obligation.id)?.word === PUT_OFF;
       // A notice that stays closed leaves this list, so say where it is.
       if (results.includes(false))
         sonnerNeedsYouNotifier.info(
           'A notice could not come back.',
-          leaving.get(obligation.id)?.word === 'Later'
+          put
             ? 'It stays put off. See the Needs you page.'
             : 'It is under Closed today on the Needs you page.',
         );
-      setLeaving((current) => {
-        const next = new Map(current);
-        next.delete(obligation.id);
-        return next;
-      });
+      stay(obligation.id);
     },
-    [actions, leaving, clearPreparationFailure],
+    [actions, leaving, stay, clearPreparationFailure],
   );
   const copy = useCallback(
     (obligation: ObligationView) => {
@@ -226,6 +271,7 @@ export function TodayNeedsYou({
       clearPreparationFailure(obligation.id);
       setReplyId((current) => (current === obligation.id ? null : obligation.id));
       if (drafts.has(obligation.id)) return;
+      readMail.open(obligation);
       setDrafts((current) => new Map(current).set(obligation.id, { status: 'loading', body: '' }));
       loadDraft(obligation).then(
         (response) =>
@@ -235,7 +281,7 @@ export function TodayNeedsYou({
         () => setDrafts((current) => new Map(current).set(obligation.id, { status: 'error', body: '' })),
       );
     },
-    [drafts, loadDraft, clearPreparationFailure],
+    [drafts, loadDraft, readMail, clearPreparationFailure],
   );
   const [sending, setSending] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -248,7 +294,7 @@ export function TodayNeedsYou({
       setSending(obligation.id);
       setSendError(null);
       try {
-        const response = await sendReply(obligation, body);
+        const response = await readMail.send(obligation, (item) => sendReply(item, body));
         actions.override(response.obligation);
         leave(obligation.id, index, response.undoUntil);
         setReplyId(null);
@@ -260,32 +306,109 @@ export function TodayNeedsYou({
         setSending(null);
       }
     },
-    [drafts, sendReply, actions, leave, clearPreparationFailure],
+    [drafts, sendReply, readMail, actions, leave, clearPreparationFailure],
   );
+  /** Starts private work on the item. False when it did not start. */
   const start = useCallback(
-    async (obligation: ObligationView) => {
-      if (obligation.workId) {
-        clearPreparationFailure(obligation.id);
-        return onOpenWork(obligation.workId);
-      }
+    async (obligation: ObligationView, instruction?: string): Promise<boolean> => {
       const { id } = obligation;
-      if (preparations.get(id) === 'pending') return;
+      if (preparations.get(id) === 'pending') return true;
       actions.clearError(id);
       setPreparations((current) => new Map(current).set(id, 'pending'));
-      const response = await startAlbatross(obligation).catch(() => null);
+      const response = await startAlbatross(obligation, instruction).catch(() => null);
       setPreparations((current) => {
         const next = new Map(current);
         if (response) next.delete(id);
         else next.set(id, 'failed');
         return next;
       });
-      if (!response) return;
+      if (!response) return false;
       actions.override(response.obligation);
       if (!response.runId) onOpenWork(response.workId);
+      return true;
     },
-    [startAlbatross, actions, onOpenWork, preparations, clearPreparationFailure],
+    [startAlbatross, actions, onOpenWork, preparations],
   );
 
+  const openEntry = (entry: NeedsYouListEntry) => {
+    if (entry.type === 'albatross') {
+      if (entry.item.action) onAlbatrossAction(entry.item, entry.item.action);
+      return;
+    }
+    const { source, accountId, threadId } = entry.obligation;
+    if (onOpenMail && source === 'mail' && accountId && threadId) onOpenMail(accountId, threadId);
+    else onOpenItem(entry.id);
+  };
+
+  /** One action of one row. The approval of an answer and the instruction come from the dialog. */
+  const run = (
+    entry: NeedsYouListEntry,
+    others: ObligationView[],
+    action: ItemAction,
+    option?: RemindOption,
+  ) => {
+    const item = entrySubject(entry);
+    if (action.approval === 'confirm' && item) {
+      setAsking({ entry, item, action });
+      return;
+    }
+    if (entry.type === 'albatross' && action.id === 'answer') return openEntry(entry);
+    if (entry.type === 'obligation') {
+      const { obligation } = entry;
+      clearPreparationFailure(obligation.id);
+      switch (action.id) {
+        case 'reply':
+        case 'open_draft':
+          return canSendReply(obligation) ? openReply(obligation) : openEntry(entry);
+        case 'copy_code':
+          return copy(obligation);
+        case 'done':
+        case 'not_mine':
+          return void close(obligation, { action: action.id }, undefined, others);
+        case 'remind':
+          return option
+            ? void close(obligation, { action: 'later', until: option.until }, PUT_OFF, others)
+            : undefined;
+        case 'prepare':
+        case 'check_impact':
+          return void start(obligation);
+        case 'open_work':
+          return obligation.workId ? onOpenWork(obligation.workId) : openEntry(entry);
+        case 'open_mail':
+          return openEntry(entry);
+      }
+    }
+    if (item)
+      runItemAction(item, action, deps, option ? { option } : {}).catch((error: unknown) =>
+        sonnerNeedsYouNotifier.error(failureText(action, error)),
+      );
+  };
+
+  const answers = { accept: 'yes', maybe: 'maybe', decline: 'no' } as const;
+  /** The press on the button of the dialog. The answer is the reason of a failure, or null. */
+  const confirm = async (instruction?: string): Promise<string | null> => {
+    if (!asking) return null;
+    const { entry, action, item } = asking;
+    if (entry.type === 'obligation') {
+      const { obligation } = entry;
+      if (action.id === 'ask')
+        return (await start(obligation, instruction)) ? null : 'Couldn’t start the work. Try again.';
+      const response = answers[action.id as keyof typeof answers];
+      if (response)
+        return (await close(obligation, { action: 'rsvp', response }, action.done))
+          ? null
+          : actions.reason.current;
+    }
+    try {
+      await runItemAction(item, action, deps, { confirmed: true, instruction });
+      return null;
+    } catch (error) {
+      return failureText(action, error);
+    }
+  };
+
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const clock = useMemo(() => ({ now: minute, timezone }), [minute, timezone]);
   const queue = homeQueue(list.rows, homeActions);
   const openCount = queue.length;
   const visible = queue.filter(
@@ -305,6 +428,26 @@ export function TodayNeedsYou({
   useEffect(() => {
     orderRef.current = visible.map((row) => ('entry' in row ? row.entry.id : row.id));
   }, [visible]);
+  // The same words at the first paint of the next page load. A code never stays.
+  useFrameRows(
+    'today',
+    live
+      ? queue.slice(0, TODAY_NEEDS_YOU_CAP).flatMap((row, index): FrameRow[] => {
+          if (!('entry' in row)) return [{ lead: '', text: row.title, more: row.detail }];
+          const item = row.entry.type === 'obligation' ? row.entry.obligation : null;
+          if (item?.kind === 'code') return [];
+          const { name, line } = rowWords(row.entry, now, timezone);
+          return [
+            {
+              lead: name,
+              text: todayRowLine(line),
+              more: index === 0 ? item?.why?.trim() : undefined,
+              ...(item?.source === 'mail' && { account: item.accountId, threadId: item.threadId }),
+            },
+          ];
+        })
+      : undefined,
+  );
   if (!visible.length && !moreDecisions) return null;
   // A row answers for all of its notices, so a failure of any of them shows on it.
   const errorFor = (row: TodayRow<NotificationItem>) =>
@@ -321,12 +464,6 @@ export function TodayNeedsYou({
           Needs you
         </h2>
         <span className="flex items-baseline gap-3 text-[13px] tabular-nums text-[var(--color-text-muted)]">
-          {openCount > 0 ? (
-            <span>
-              {openCount}
-              {moreDecisions ? '+' : ''} open
-            </span>
-          ) : null}
           {openCount > TODAY_NEEDS_YOU_CAP ? (
             <button
               type="button"
@@ -346,7 +483,7 @@ export function TodayNeedsYou({
             if (!('entry' in row))
               return (
                 <motion.li key={row.id} layout={!reduceMotion} initial={false}>
-                  <HomeActionRow action={row} />
+                  <HomeActionRow action={row} now={now} />
                 </motion.li>
               );
             const { entry, others } = row;
@@ -355,14 +492,22 @@ export function TodayNeedsYou({
             const closed = obligation ? isClosedObligation(obligation) : false;
             const open = obligation && !closed && !leavingEntry ? obligation : null;
             const undoWord =
-              leavingEntry && obligation && !closed
-                ? (leavingEntry.word ?? 'Later')
+              leavingEntry && obligation
+                ? (leavingEntry.word ?? closedLabel(obligation))
                 : closed
-                  ? closeReasonLabel(obligation?.closeReason)
+                  ? closedLabel(obligation)
                   : undefined;
             const canUndo = Boolean(
               leavingEntry?.undoable && obligation && leavingEntry.until > now - 100 && undoWord,
             );
+            // An agent wrote a reply for this thread: its review comes before the rest.
+            const review =
+              open && row.review && replyId !== entry.id
+                ? { id: 'review' as const, ...ITEM_ACTIONS.review, label: 'Review reply' }
+                : null;
+            const list = (open || entry.type === 'albatross' ? entryActions(entry, clock) : [])
+              // One start cannot cover the notices of a whole row.
+              .filter((action) => !others.length || !STARTS.has(action.id));
             return (
               <motion.li
                 key={entry.id}
@@ -380,75 +525,37 @@ export function TodayNeedsYou({
                     selected={false}
                     focusable
                     flush
-                    pillsAlways
-                    actionsInline
+                    home
                     bundled={others.length}
                     lead={rowIndex === 0}
+                    undivided={Boolean(errorFor(row))}
                     quiet={rowIndex > 0 && !row.urgent}
-                    draftReady={obligation ? obligation.draftReady === true : false}
                     copied={copiedId === entry.id}
                     busy={
-                      actions.busyId === entry.id ||
+                      (actions.busyId === entry.id && !leavingEntry) ||
                       sending === entry.id ||
                       preparations.get(entry.id) === 'pending' ||
                       row.review?.disabled
                     }
-                    onOpen={() =>
-                      entry.type === 'albatross'
-                        ? entry.item.action && onAlbatrossAction(entry.item, entry.item.action)
-                        : onOpenMail &&
-                            entry.obligation.source === 'mail' &&
-                            entry.obligation.accountId &&
-                            entry.obligation.threadId
-                          ? onOpenMail(entry.obligation.accountId, entry.obligation.threadId)
-                          : onOpenItem(entry.id)
-                    }
+                    onOpen={() => openEntry(entry)}
                     onKeyDown={() => undefined}
-                    onDone={open ? () => void close(open, { action: 'done' }, undefined, others) : undefined}
-                    onCopy={open?.kind === 'code' ? () => copy(open) : undefined}
-                    onRsvp={
-                      open?.kind === 'rsvp'
-                        ? (response) => void close(open, { action: 'rsvp', response }, `Answered ${response}`)
-                        : undefined
-                    }
-                    onStartAlbatross={open && open.kind !== 'code' ? () => void start(open) : undefined}
-                    onReview={
-                      open && row.review && replyId !== entry.id
-                        ? () => {
-                            clearPreparationFailure(entry.id);
-                            row.review?.act();
-                          }
-                        : undefined
-                    }
-                    onReply={open && canSendReply(open) ? () => openReply(open) : undefined}
-                    laterOptions={later}
-                    onLater={
-                      open
-                        ? (option: LaterOption) =>
-                            void close(open, { action: 'later', until: option.until }, 'Later', others)
-                        : undefined
-                    }
-                    onAlbatrossAction={
-                      entry.type === 'albatross' && entry.item.action
-                        ? () => onAlbatrossAction(entry.item, entry.item.action as NotificationAction)
-                        : undefined
-                    }
-                    albatrossActionLabel={
-                      entry.type !== 'albatross'
-                        ? undefined
-                        : entry.item.kind === 'approval'
-                          ? 'Review'
-                          : entry.item.kind === 'checkin'
-                            ? 'Check in'
-                            : 'Answer'
-                    }
+                    actions={review ? [review, ...list] : list}
+                    onAction={(action, option) => {
+                      if (action.id === 'review' && row.review) {
+                        clearPreparationFailure(entry.id);
+                        row.review.act();
+                      } else run(entry, others, action, option);
+                    }}
                     onUndo={canUndo && obligation ? () => void undo(obligation) : undefined}
-                    undoWord={canUndo ? undoWord : undefined}
+                    resultWord={leavingEntry ? undoWord : undefined}
                     registerRef={() => undefined}
                   />
                 </ul>
                 {errorFor(row) ? (
-                  <p role="alert" className="px-0 pb-2 text-[12px] text-[var(--color-danger)]">
+                  <p
+                    role="alert"
+                    className="border-b border-[var(--color-list-divider,var(--color-border))] pb-2.5 pl-[44px] text-[13px] text-[var(--color-danger)]"
+                  >
                     {errorFor(row)}
                   </p>
                 ) : null}
@@ -475,6 +582,12 @@ export function TodayNeedsYou({
           More decisions in Agents
         </button>
       ) : null}
+      <ItemDialogHost
+        request={asking}
+        timezone={timezone}
+        onConfirm={(_, instruction) => confirm(instruction)}
+        onClose={() => setAsking(null)}
+      />
     </section>
   );
 }
@@ -496,7 +609,7 @@ export function TodayLive({
   onOpenCalendar,
   ...list
 }: TodayNeedsYouProps & {
-  events: readonly TodayScheduleEvent[] | undefined;
+  events: readonly ScheduleEvent[] | undefined;
   onOpenCalendar: () => void;
 }) {
   const { timezone, now } = list;
@@ -506,8 +619,14 @@ export function TodayLive({
       <div data-today-grid className="grid gap-x-12 gap-y-8 @[860px]/today:grid-cols-[minmax(0,1fr)_288px]">
         <TodayColumn {...list} />
         <div data-today-aside className="flex min-w-0 flex-col gap-8">
-          <TodaySchedule events={events} now={now} timezone={timezone} onOpen={onOpenCalendar} />
-          <WorthKnowing items={worthKnowing} />
+          <TodaySchedule
+            events={events}
+            now={now}
+            timezone={timezone}
+            onOpen={onOpenCalendar}
+            deps={list.deps}
+          />
+          <WorthKnowing items={worthKnowing} now={now} timezone={timezone} deps={list.deps} />
         </div>
       </div>
     </div>
@@ -577,9 +696,7 @@ function ReplyInPlace({
           <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
-          <span className="ml-auto text-[11.5px] text-[var(--color-text-faint)]">
-            Sends in the thread. Undo for 10 seconds.
-          </span>
+          <span className="ml-auto text-[11.5px] text-[var(--color-text-faint)]">Sends in the thread.</span>
         </div>
       </div>
     </div>
@@ -607,6 +724,7 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
   );
   const onOpenCalendar = useCallback(() => setPrimaryView('calendar'), [setPrimaryView]);
   const snapshot = data.snapshot;
+  const live = useNeedsYouIsLive();
   const events = useDayEvents(data.nowMs, snapshot?.enabled ? snapshot.timezone : undefined);
   if (!snapshot) return null;
   const Page = snapshot.enabled ? TodayLive : TodayColumn;
@@ -618,6 +736,7 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
             homeActions={homeActions}
             footer={footer}
             moreDecisions={moreDecisions}
+            live={live}
             items={snapshot.enabled ? snapshot.items : []}
             extras={data.extras}
             timezone={snapshot.timezone}
@@ -625,10 +744,10 @@ function ConnectedTodayNeedsYou({ data }: { data: ReturnType<typeof useNeedsYou>
             events={events}
             onOpenCalendar={onOpenCalendar}
             loadDraft={(obligation) => postObligationDraft(obligation.id)}
-            sendReply={(obligation, body) => postObligationReply(obligation.id, body)}
-            startAlbatross={(obligation) =>
-              postObligationAlbatross(obligation.id, fetch, obligation.updatedAt)
+            sendReply={(obligation, body) =>
+              postObligationReply(obligation.id, body, fetch, obligation.messageId)
             }
+            startAlbatross={(obligation, instruction) => postSeenObligationAlbatross(obligation, instruction)}
             onOpenItem={onOpenItem}
             onOpenMail={openHomeThread}
             onOpenWork={onOpenWork}
@@ -655,7 +774,7 @@ function LayerChooser({ children }: { children: ReactNode }) {
   const enabled = snapshot?.enabled === true;
   const value = useMemo(
     () => ({
-      node: loading ? null : <LiveTodayNeedsYou />,
+      node: loading ? <HomeListWaiting /> : <LiveTodayNeedsYou />,
       // A user outside the flag has no live list, so a stored lane stays: an edition
       // moved its threads out of the other lanes. A user in the flag sees no lane flash.
       hideNeedsYou: loading || enabled,

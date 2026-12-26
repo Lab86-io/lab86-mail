@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireCurrentUser } from '@/lib/auth/current-user';
 import {
   type ObligationAlbatrossDependencies,
-  preparationVersion,
+  preparationRequest,
   startObligationInAlbatross,
 } from '@/lib/obligations/albatross';
 import { enforceUserRateLimit } from '@/lib/rate-limit';
@@ -43,7 +43,7 @@ export function createObligationAlbatrossPost(overrides: Partial<ObligationAlbat
       const caller = { userId: user.userId, email: user.email, name: user.name };
       const { id } = await context.params;
       return NextResponse.json(
-        await startObligationInAlbatross(caller, id, deps.albatross, await preparationVersion(request)),
+        await startObligationInAlbatross(caller, id, deps.albatross, await preparationRequest(request)),
       );
     } catch (error) {
       return obligationErrorResponse(error, '[obligations] start in Albatross failed');

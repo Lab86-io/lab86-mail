@@ -12,7 +12,7 @@ import type { z } from 'zod';
 import type { requireCurrentUser } from '@/lib/auth/current-user';
 import {
   type ObligationAlbatrossDependencies,
-  preparationVersion,
+  preparationRequest,
   startObligationInAlbatross,
 } from '@/lib/obligations/albatross';
 import type { NeedsYouSnapshot } from '@/lib/obligations/contract';
@@ -177,6 +177,6 @@ export function createMobileNeedsYouAlbatrossPost(deps: MobileNeedsYouDependenci
       label: 'albatross',
     },
     async (caller, id, request) =>
-      startObligationInAlbatross(caller, id, deps.albatross, await preparationVersion(request)),
+      startObligationInAlbatross(caller, id, deps.albatross, await preparationRequest(request)),
   );
 }

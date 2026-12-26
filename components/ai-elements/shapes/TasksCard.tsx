@@ -15,7 +15,7 @@ export function TasksCard({ shape }: { shape: Extract<ToolShape, { kind: 'tasks'
             primary={item.title}
             meta={formatDue(item.dueIso)}
             done={item.completed}
-            secondary={[item.column, item.priority].filter(Boolean).join(' · ')}
+            secondary={[item.column, item.priority].filter(Boolean).join(', ')}
             actions={item.actions}
           />
         ))}

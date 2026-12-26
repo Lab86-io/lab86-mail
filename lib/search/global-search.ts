@@ -71,7 +71,7 @@ export async function searchIndexedContent(
             : `content:${item._id}`,
         contentSource: item.source,
         title: item.title,
-        detail: `${item.source.replaceAll('_', ' ')} · ${truncateText(item.text, 200)}${item.partial ? ' · Partial content' : ''}`,
+        detail: `${item.source.replaceAll('_', ' ')}: ${truncateText(item.text, 200)}${item.partial ? ' (part of the file)' : ''}`,
         timestamp: item.modifiedAt,
         target,
       },
@@ -102,7 +102,12 @@ export const SEARCH_PAGES: SearchResult[] = [
     detail: 'Your history, ongoing threads and source evidence',
     target: { kind: 'narrative' },
   },
-  { id: 'page:today', title: 'Today', detail: 'Daily Brief · home', target: { kind: 'page', view: 'today' } },
+  {
+    id: 'page:today',
+    title: 'Home',
+    detail: 'What needs you today, and your schedule',
+    target: { kind: 'page', view: 'today' },
+  },
   {
     id: 'page:agents',
     title: 'Agents',
@@ -115,17 +120,17 @@ export const SEARCH_PAGES: SearchResult[] = [
     detail: 'Work and plans',
     target: { kind: 'page', view: 'albatrosses' },
   },
-  { id: 'page:mail', title: 'Mail', detail: 'Inbox and messages', target: { kind: 'page', view: 'mail' } },
+  { id: 'page:mail', title: 'Inbox', detail: 'Your mail', target: { kind: 'page', view: 'mail' } },
   {
     id: 'page:chat',
-    title: 'Chat',
-    detail: 'Ask Albatross · beside your current page',
+    title: 'Ask',
+    detail: 'Chat with Albatross beside your page',
     target: { kind: 'page', view: 'chat' },
   },
   {
     id: 'page:notifications',
     title: 'Notifications',
-    detail: 'Needs your attention · updates',
+    detail: 'What needs you, and updates',
     target: { kind: 'page', view: 'notifications' },
   },
   {
@@ -212,7 +217,7 @@ export async function searchMail(
         (item, index): SearchResult => ({
           id: `mail:${account.accountId}:${item._id}`,
           title: item.subject || '(no subject)',
-          detail: [item.fromAddress, account.email, item.snippet].filter(Boolean).join(' · '),
+          detail: [item.fromAddress, account.email, item.snippet].filter(Boolean).join(', '),
           target: { kind: 'mail', account: account.accountId, threadId: item._id },
           timestamp: item.lastDate,
           searchRank: item.searchRank ?? index,
@@ -303,7 +308,7 @@ export function cloudFileResult(file: SearchCloudFile): SearchResult | null {
   return {
     id: `cloud:${file.connectionId || file.provider}:${file.id}`,
     title: file.name,
-    detail: `${file.provider === 'google_drive' ? 'Google Drive' : 'OneDrive'}${file.isFolder ? ' · Folder' : ''}`,
+    detail: `${file.provider === 'google_drive' ? 'Google Drive' : 'OneDrive'}${file.isFolder ? ' folder' : ''}`,
     target: googleNative
       ? { kind: 'google', connectionId: file.connectionId!, fileId: file.id, mimeType: file.mimeType! }
       : { kind: 'external', url: url! },

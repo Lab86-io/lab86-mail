@@ -9,7 +9,7 @@ const ROOT = join(import.meta.dir, '..');
 // A handler with one of these marks authenticates its caller with something
 // other than a Clerk session, so Clerk must not redirect it to sign-in.
 const NON_CLERK_AUTH =
-  /isInternalCronRequest\(|x-lab86-internal-secret|verifyConsumeToken|verifyWebhook\(|consume\w*OAuthState|x-nylas-signature|handle(?:Gmail|Channel)Push\(/;
+  /isInternalCronRequest\(|x-lab86-internal-secret|verifyConsumeToken|requireWidgetContext\(|verifyWebhook\(|consume\w*OAuthState|x-nylas-signature|handle(?:Gmail|Channel)Push\(/;
 
 function routeFiles(dir: string): string[] {
   const out: string[] = [];
@@ -45,6 +45,8 @@ describe('Clerk public routes', () => {
   test('the routes from the audit are public', () => {
     for (const pathname of [
       '/api/mobile/one-time-codes/consume',
+      '/api/mobile/widget/inbox',
+      '/api/mobile/widget/inbox/action',
       '/api/mcp/oauth/callback',
       '/api/files/oauth/callback',
       '/api/mail/corpus/backfill',
@@ -76,5 +78,7 @@ describe('Clerk public routes', () => {
     // Only the push routes under /api/google are public; the connect flow needs a session.
     expect(isPublic('/api/google/connect')).toBe(false);
     expect(isPublic('/api/mobile/one-time-codes')).toBe(false);
+    // The widget token is made for the signed-in app only.
+    expect(isPublic('/api/mobile/widget/session')).toBe(false);
   });
 });

@@ -13,7 +13,8 @@ export class SurfaceErrorBoundary extends Component<
 > {
   state = { error: null as Error | null };
 
-  // A thrown value can be anything. The message below reads an Error.
+  // A thrown value can be anything. The check for an old chunk reads an Error.
+  // The text of the error is for a developer: React writes it to the console.
   static getDerivedStateFromError(error: unknown) {
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
@@ -32,11 +33,9 @@ export class SurfaceErrorBoundary extends Component<
     return (
       <div className="flex h-full items-center justify-center p-8">
         <div className="max-w-md rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-5 text-center">
-          <p className="text-[14px] font-medium">
-            {this.props.surface} {stale ? 'did not load.' : 'hit an error.'}
-          </p>
+          <p className="text-[14px] font-medium">{this.props.surface} did not load.</p>
           <p className="mt-1 text-[12.5px] text-[var(--color-text-muted)]">
-            {stale ? 'The app has a new version.' : this.state.error.message.slice(0, 300)}
+            {stale ? 'The app has a new version.' : 'If it fails again, load the page again.'}
           </p>
           <button
             type="button"

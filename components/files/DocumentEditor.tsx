@@ -47,6 +47,7 @@ import {
   exportXlsxBlob,
   type SpreadsheetSession,
 } from '@/lib/documents/odoo-spreadsheet-engine';
+import { revisionLine } from '@/lib/documents/revision-line';
 import { newestDocumentAnswer } from '@/lib/documents/revision-order';
 import { cn } from '@/lib/utils';
 
@@ -617,7 +618,6 @@ export function DocumentEditor({
             error={Boolean(saveError)}
             recovered={Boolean(recovered)}
             dirty={dirty}
-            revision={revisionRef.current}
             googleBehind={googleBehind}
           />
         </div>
@@ -1237,7 +1237,7 @@ function SemanticGoogleDocumentEditor({
           {model.kind === 'doc' ? (
             <div className="mx-auto max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed">
               <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-                Text excerpt · tables, images and formatting may not appear here
+                This is the text only. Tables and images do not show here.
               </p>
               {model.blocks.map((block) => (
                 <p key={block.id} className="mb-3">
@@ -1600,7 +1600,7 @@ function columnName(index: number) {
   return out;
 }
 
-function DocumentHistory({
+export function DocumentHistory({
   documentId,
   currentRevision,
   blocked,
@@ -1659,9 +1659,6 @@ function DocumentHistory({
         </Button>
       </header>
       <div className="min-h-0 overflow-auto p-3">
-        <p className="mb-4 text-xs leading-relaxed text-[var(--color-text-muted)]">
-          Restoring creates a new revision. Your earlier versions remain available.
-        </p>
         {blocked ? (
           <p role="status" className="mb-3 text-xs">
             Save or recover your current edits before restoring.
@@ -1683,27 +1680,33 @@ function DocumentHistory({
         {history.data?.revisions.map((revision) => (
           <article key={revision.revision} className="border-b border-[var(--color-border)] py-3">
             <div className="flex items-center justify-between gap-2 text-xs font-medium">
-              <span>Revision {revision.revision}</span>
-              {revision.revision === currentRevision ? (
-                <span className="text-[var(--color-text-muted)]">Current</span>
-              ) : null}
+              <time dateTime={new Date(revision.createdAt).toISOString()}>
+                {new Date(revision.createdAt).toLocaleString([], {
+                  dateStyle: 'medium',
+                  timeStyle: 'medium',
+                })}
+              </time>
+              {/* Two saves in one second have the same time and the same words. The number tells them apart. */}
+              <span className="shrink-0 text-[var(--color-text-muted)]">
+                {revision.revision === currentRevision ? 'Current' : `Version ${revision.revision}`}
+              </span>
             </div>
-            <p className="mt-1 text-xs">{revision.title}</p>
-            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{revision.reason}</p>
-            <time
-              className="mt-1 block text-[10px] text-[var(--color-text-faint)]"
-              dateTime={new Date(revision.createdAt).toISOString()}
-            >
-              {new Date(revision.createdAt).toLocaleString()} · {revision.actor}
-            </time>
+            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+              {revisionLine(revision.actor, revision.reason)}
+            </p>
             {revision.revision !== currentRevision ? (
               <Button
                 className="mt-2"
                 variant="outline"
                 size="xs"
                 disabled={blocked || restore.isPending}
+                aria-label={`Restore version ${revision.revision}`}
                 onClick={() => {
-                  if (window.confirm(`Restore revision ${revision.revision} as a new revision?`))
+                  if (
+                    window.confirm(
+                      `Restore version ${revision.revision}? Your current version stays in this list.`,
+                    )
+                  )
                     restore.mutate(revision.revision);
                 }}
               >

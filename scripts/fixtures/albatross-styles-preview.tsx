@@ -81,15 +81,7 @@ export function AlbatrossStylesPreview() {
         )}
       </div>
       <DailyCheckin checkin={checkin} open={open} onOpenChange={setOpen} />
-      {!open && (
-        <AssistantLauncher
-          placement="corner"
-          shortcut="⌘K"
-          onOpen={() => setOpen(true)}
-          phrases={['Ask', 'Get this off my mind', 'Talk through my brief']}
-          rotateMs={600}
-        />
-      )}
+      {!open && <AssistantLauncher placement="corner" shortcut="⌘K" onOpen={() => setOpen(true)} />}
     </main>
   );
 }

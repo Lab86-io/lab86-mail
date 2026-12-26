@@ -103,6 +103,8 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
   const { MailNavView } = await import('../components/inbox/MailNav');
   const { FileLocationPicker } = await import('../components/files/FileLocationPicker');
   const { Dialog, DialogContent, DialogDescription, DialogTitle } = await import('../components/ui/dialog');
+  const { ItemMenu } = await import('../components/item-actions/ItemMenu');
+  const { SAMPLE_ITEMS, SAMPLE_NOW } = await import('../lib/item-actions/samples');
   const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = await import(
     '../components/ui/dropdown-menu'
   );
@@ -190,7 +192,7 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
           onCompose={() => {}}
           onSettings={() => {
             opened.push(`settings:${document.querySelector('[role="menu"]') ? 'menu open' : 'menu closed'}`);
-            setOpen('Category settings');
+            setOpen('Labels');
           }}
           onList={(id) => {
             opened.push(`${id}:${document.querySelector('[role="menu"]') ? 'menu open' : 'menu closed'}`);
@@ -223,10 +225,10 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
       expect(menu.className).toContain('max-h-(--radix-dropdown-menu-content-available-height)');
       expect(menu.className).toContain('overflow-y-auto');
       expect(menu.className).not.toMatch(/max-h-\[\d+vh\]/);
-      expect(menu.textContent).toContain('Category settings');
+      expect(menu.textContent).toContain('Labels');
     });
 
-    for (const label of ['Scheduled', 'Snoozed', 'Sender cleanup', 'Category settings']) {
+    for (const label of ['Scheduled', 'Snoozed', 'Sender cleanup', 'Labels']) {
       test(`${label} opens after the menu closes, and the page takes clicks after the dialog closes`, async () => {
         const opened: string[] = [];
         await mount(<MailNavHarness opened={opened} />);
@@ -306,6 +308,40 @@ if (process.env.ALBATROSS_MENU_DIALOG_DOM_TEST !== '1') {
       await act(async () => menuItem('Archive').click());
       expect(calls).toEqual(['select']);
       await wait();
+      expect(pageTakesClicks()).toBe(true);
+    });
+  });
+
+  describe('the menu of a row that opens when the user presses it', () => {
+    test('a click, a key, or Escape in the dialog does not reach the row', async () => {
+      const reached: string[] = [];
+      await mount(
+        // biome-ignore lint/a11y/noStaticElementInteractions: the row of a list, as in the inbox
+        <div
+          onClick={() => reached.push('click')}
+          onKeyDown={(event) => reached.push(event.key)}
+          onPointerUp={() => reached.push('pointer')}
+        >
+          <ItemMenu
+            item={SAMPLE_ITEMS.mail_row}
+            now={SAMPLE_NOW}
+            trigger={<button type="button">More</button>}
+          />
+        </div>,
+      );
+      await openMenu(q<HTMLElement>('button'));
+      await choose('Ask Albatross to handle it');
+      const field = q<HTMLElement>('[role="dialog"] textarea');
+      reached.length = 0;
+      await act(async () => {
+        field.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true }));
+        field.click();
+        field.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'e', bubbles: true }));
+      });
+      expect(reached).toEqual([]);
+      await closeDialog();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(reached).toEqual([]);
       expect(pageTakesClicks()).toBe(true);
     });
   });

@@ -9,22 +9,29 @@
 // `workId`. The routes give the dependencies, so the tests run this without a
 // network.
 
+import { z } from 'zod';
 import { redactSecretShapes } from '../secure/redact';
 import { truncateText } from '../shared/text';
-import { OBLIGATION_SOURCE_LABELS, type ObligationAlbatrossResponse, type ObligationView } from './contract';
+import {
+  NEWER_MAIL_TO_CLOSE,
+  OBLIGATION_SOURCE_LABELS,
+  type ObligationAlbatrossResponse,
+  type ObligationView,
+} from './contract';
 import { ObligationApiError, type ObligationCaller, type ObligationRecord } from './service';
 import { isOpenObligation } from './views';
 
 /** What `api.obligationViews.linkWork` gives. */
 export type ObligationLinkResult =
   | { ok: true; obligation: ObligationView; workTitle: string }
-  | { ok: false; error: 'not_found' | 'work_missing' | 'work_closed' };
+  | { ok: false; error: 'not_found' | 'changed' | 'work_missing' | 'work_closed' };
 
 export interface ObligationAlbatrossDependencies {
   /** LAB86_NEEDS_YOU for the caller. */
   flag(userId: string): boolean;
   get(userId: string, id: string): Promise<ObligationRecord | null>;
-  link(input: { userId: string; id: string; workId: string }): Promise<ObligationLinkResult>;
+  /** Links the item to its Albatross, while the item is still this version. */
+  link(input: { userId: string; id: string; workId: string; version: number }): Promise<ObligationLinkResult>;
   /** The runs of an Albatross, oldest first (`albatrossStepRuns.runsForWorkHistory`). */
   runs(userId: string, workId: string): Promise<Array<{ id: string; state: string }>>;
   /** A note to a run that works now. False when the run is no longer open. */
@@ -42,6 +49,8 @@ export interface ObligationAlbatrossDependencies {
 
 /** The longest note a run reads (the steer cap). */
 export const OBLIGATION_RUN_NOTE_MAX = 2_000;
+/** The longest instruction that the user can give with one item. */
+export const OBLIGATION_INSTRUCTION_MAX = 600;
 
 function oneLine(value: string | undefined, max: number) {
   return truncateText(
@@ -56,12 +65,18 @@ function oneLine(value: string | undefined, max: number) {
  * The text that the Albatross gets: the item, who asked, where, why, and a
  * link. A secret shape in the source text never reaches a run or a capture.
  */
-export function obligationAlbatrossText(view: ObligationView): { title: string; note: string } {
+export function obligationAlbatrossText(
+  view: ObligationView,
+  instruction?: string,
+): { title: string; note: string } {
   const title = oneLine(view.title, 180) || 'Needs you';
   const place = [OBLIGATION_SOURCE_LABELS[view.source], oneLine(view.sourceLabel, 120)]
     .filter(Boolean)
     .join(', ');
+  // The user's own words go first and never replace the rules after them.
+  const asked = oneLine(instruction, OBLIGATION_INSTRUCTION_MAX);
   const lines = [
+    asked ? `The user asks: ${asked}` : '',
     'Prepare a recommendation for review. Verify the latest source and deadlines first. Do not send, book, pay, publish or change records.',
     view.kind === 'change' || view.source === 'calendar'
       ? 'Check the calendar for conflicts. Propose the exact change and flag anyone affected.'
@@ -111,28 +126,56 @@ async function runWithItem(
   }
 }
 
-/** Older callers send an empty body. Home binds new work to the visible item version. */
-export async function preparationVersion(request: Request): Promise<number | undefined> {
-  const body = await request.text();
-  if (!body.trim()) return undefined;
-  try {
-    const data = JSON.parse(body);
-    if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
-      if (Object.keys(data).length === 0) return undefined;
-      if (Object.keys(data).length === 1 && Number.isSafeInteger(data.homeVersion) && data.homeVersion >= 0)
-        return data.homeVersion;
-    }
-  } catch {
-    // Invalid JSON and invalid versions both fail before any writes.
-  }
-  throw new ObligationApiError('Invalid item version.', 400);
+/** What a caller can send with the start: the item version and the mail it showed, and the user's instruction. */
+export interface ObligationPreparation {
+  homeVersion?: number;
+  messageId?: string;
+  instruction?: string;
 }
+
+const preparationSchema = z
+  .object({
+    homeVersion: z.number().int().nonnegative().optional(),
+    messageId: z.string().min(1).max(512).optional(),
+    instruction: z.string().max(OBLIGATION_INSTRUCTION_MAX).trim().min(1).optional(),
+  })
+  .strict();
+
+/** The first wrong field says what to correct. */
+const PREPARATION_ERRORS: Record<string, string> = {
+  homeVersion: 'Invalid item version.',
+  messageId: 'Invalid mail.',
+  instruction: `Write an instruction of 1 to ${OBLIGATION_INSTRUCTION_MAX} characters.`,
+};
+
+/**
+ * Older callers send an empty body. Home binds new work to the visible item
+ * version. "Handle it" on started work names the mail on the screen. "Ask
+ * Albatross to handle it" adds the instruction that the user read and could
+ * change. A wrong field fails before any write.
+ */
+export async function preparationRequest(request: Request): Promise<ObligationPreparation> {
+  const body = await request.text();
+  if (!body.trim()) return {};
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    // The schema refuses it.
+  }
+  const parsed = preparationSchema.safeParse(data);
+  if (parsed.success) return parsed.data;
+  const field = String(parsed.error.issues[0]?.path[0] ?? '');
+  throw new ObligationApiError(PREPARATION_ERRORS[field] ?? 'This request is not valid.', 400);
+}
+
+const ITEM_CHANGED = 'This item changed. Refresh before starting work.';
 
 export async function startObligationInAlbatross(
   caller: ObligationCaller,
   id: string,
   deps: ObligationAlbatrossDependencies,
-  homeVersion?: number,
+  { homeVersion, messageId, instruction }: ObligationPreparation = {},
 ): Promise<ObligationAlbatrossResponse> {
   if (!deps.flag(caller.userId)) throw new ObligationApiError('Not found.', 404);
   const record = await deps.get(caller.userId, id);
@@ -140,14 +183,24 @@ export async function startObligationInAlbatross(
   const view = record.obligation;
   if (view.kind === 'code') throw new ObligationApiError('A sign-in code cannot start an Albatross.', 400);
   if (!isOpenObligation(view)) throw new ObligationApiError('This item is already closed.', 409);
+  // The user gave Albatross the mail on the screen. A newer one has a new question.
+  if (messageId && view.messageId && messageId !== view.messageId)
+    throw new ObligationApiError(NEWER_MAIL_TO_CLOSE, 409);
   // A retry from Home must not accidentally steer a run that the first tap
-  // already started. Other entry points explicitly ask to continue existing work.
-  if (homeVersion !== undefined && (view.updatedAt !== homeVersion || view.workId))
-    throw new ObligationApiError('This item changed. Refresh before starting work.', 409);
-  const text = obligationAlbatrossText(view);
+  // already started. An instruction is different: the user wrote it for the item
+  // that they saw, and its work can already exist.
+  if (homeVersion !== undefined && (view.updatedAt !== homeVersion || (view.workId && !instruction)))
+    throw new ObligationApiError(ITEM_CHANGED, 409);
+  const text = obligationAlbatrossText(view, instruction);
 
   if (view.workId) {
-    const linked = await deps.link({ userId: caller.userId, id, workId: view.workId });
+    // The run reads the text of this version, so the link holds only for this version.
+    const linked = await deps.link({
+      userId: caller.userId,
+      id,
+      workId: view.workId,
+      version: view.updatedAt,
+    });
     if (linked.ok) {
       const runId = await runWithItem(caller.userId, view.workId, text.note, deps);
       return {
@@ -158,10 +211,11 @@ export async function startObligationInAlbatross(
       };
     }
     if (linked.error === 'not_found') throw new ObligationApiError('Not found.', 404);
+    if (linked.error === 'changed') throw new ObligationApiError(ITEM_CHANGED, 409);
     // The Albatross is gone or closed: a new one starts from the item.
   }
 
   const result = await deps.prepare({ userId: caller.userId, id, version: view.updatedAt, note: text.note });
-  if (!result) throw new ObligationApiError('This item changed. Refresh before starting work.', 409);
+  if (!result) throw new ObligationApiError(ITEM_CHANGED, 409);
   return result;
 }

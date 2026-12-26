@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from 'bun:test';
 import './tools/harness';
-import { learnResultMessage, voiceSourceLine } from '../components/settings/VoiceProfileSettings';
+import { learnResultMessage } from '../components/settings/VoiceProfileSettings';
 import { saveSignature } from '../lib/mail/signature';
 import {
   analyzeSentMail,
@@ -288,13 +288,7 @@ describe('drafts in the user voice', () => {
 });
 
 describe('Settings copy', () => {
-  test('source line and learn results read plainly', () => {
-    expect(voiceSourceLine(null)).toBe('Not learned yet');
-    expect(voiceSourceLine(profile({ learnedAt: NOW, sampleCount: 1 }))).toBe(
-      'Learned from 1 sent email on Sep 26',
-    );
-    expect(voiceSourceLine(profile({ source: 'edited', editedAt: NOW }))).toBe('Edited Sep 26');
-    expect(voiceSourceLine(profile({ learnedAt: null }))).toBe('Set by you');
+  test('learn results read plainly', () => {
     expect(learnResultMessage({ status: 'learned', profile: null })).toEqual({
       kind: 'success',
       text: 'Albatross learned how you write',

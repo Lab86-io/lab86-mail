@@ -9,6 +9,7 @@ import { truncateText } from '../shared/text';
 // ---------------------------------------------------------------------------
 
 export type SettingsTabId =
+  | 'abilities'
   | 'jev'
   | 'appearance'
   | 'mailboxes'
@@ -27,7 +28,7 @@ export type SettingsTabId =
   | 'account';
 
 export const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> = [
-  { id: 'jev', label: 'Classification' },
+  { id: 'jev', label: 'Mail sorting' },
   { id: 'appearance', label: 'Appearance' },
   { id: 'mailboxes', label: 'Mailboxes' },
   { id: 'connections', label: 'Connections' },
@@ -38,6 +39,7 @@ export const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> 
   { id: 'brief', label: 'Daily Brief' },
   { id: 'ai', label: 'Intelligence' },
   { id: 'narrative', label: 'Narrative' },
+  { id: 'abilities', label: 'What it can do' },
   { id: 'shortcuts', label: 'Shortcuts' },
   { id: 'advanced', label: 'Advanced' },
   { id: 'personal', label: 'Personal details' },
@@ -760,7 +762,15 @@ export const TOOL_SENTENCES: Record<string, SentenceBuilder> = {
     const n = Array.isArray(out.events) ? out.events.length : null;
     return {
       running: 'Checking your calendar',
-      done: n != null ? `Found ${n} calendar event${n === 1 ? '' : 's'}` : 'Listed your calendar events',
+      done:
+        n === 0
+          ? // A cut list with no match says nothing about the rest of that time.
+            out.truncated === true
+            ? 'Checked part of your calendar'
+            : 'Checked your calendar — no events in that time'
+          : n != null
+            ? `Found ${n} calendar event${n === 1 ? '' : 's'}`
+            : 'Listed your calendar events',
       failed: 'Checking the calendar failed',
     };
   },
@@ -937,10 +947,47 @@ function composeSentences(running: string): SentenceBuilder {
   };
 }
 
+/** The verbs in tool names, so a tool without its own sentence still reads as one. */
+const TOOL_VERBS: Record<string, readonly [running: string, done: string]> = {
+  get: ['Reading', 'Read'],
+  read: ['Reading', 'Read'],
+  list: ['Reading', 'Read'],
+  search: ['Searching', 'Searched'],
+  count: ['Counting', 'Counted'],
+  find: ['Finding', 'Found'],
+  create: ['Creating', 'Created'],
+  add: ['Adding', 'Added'],
+  update: ['Updating', 'Updated'],
+  edit: ['Editing', 'Edited'],
+  rename: ['Renaming', 'Renamed'],
+  save: ['Saving', 'Saved'],
+  delete: ['Deleting', 'Deleted'],
+  remove: ['Removing', 'Removed'],
+  restore: ['Restoring', 'Restored'],
+  resolve: ['Closing', 'Closed'],
+  dismiss: ['Dismissing', 'Dismissed'],
+  apply: ['Applying', 'Applied'],
+  move: ['Moving', 'Moved'],
+  record: ['Recording', 'Recorded'],
+  open: ['Opening', 'Opened'],
+  preview: ['Preparing', 'Prepared'],
+};
+
 function genericSentences(toolName: string, output: Record<string, unknown>): ToolSentences {
   const human = humanToolName(toolName);
   const n = resultCount(output);
   const capitalized = human.charAt(0).toUpperCase() + human.slice(1);
+  const words = human.split(' ');
+  const at = words.findIndex((word) => Object.hasOwn(TOOL_VERBS, word));
+  const object = words.filter((_, index) => index !== at).join(' ');
+  if (at >= 0 && object) {
+    const [running, done] = TOOL_VERBS[words[at]];
+    return {
+      running: `${running} ${object}`,
+      done: n != null ? `${done} ${object} — ${n} result${n === 1 ? '' : 's'}` : `${done} ${object}`,
+      failed: `${running} ${object} failed`,
+    };
+  }
   return {
     running: `Running ${human}`,
     done: n != null ? `Finished ${human} — ${n} result${n === 1 ? '' : 's'}` : `Finished ${human}`,

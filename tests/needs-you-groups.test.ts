@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { horizonClock } from '../lib/albatross/horizon';
 import {
   mailSourceKey,
   NEEDS_YOU_GROUP_ORDER,
@@ -271,6 +272,20 @@ describe('the Later menu', () => {
     expect(options[1].until).toBe(Date.UTC(2026, 9, 29, 16, 0, 0));
     // November 2 is the next Monday; PST starts November 1, so 9 AM is 17:00 UTC.
     expect(options[2].until).toBe(Date.UTC(2026, 10, 2, 17, 0, 0));
+  });
+
+  test('a clock change in the night keeps nine on the clock', () => {
+    // October 31 in Los Angeles. The clocks go back in the night.
+    const before = Date.UTC(2026, 9, 31, 18, 0, 0);
+    const autumn = laterOptions(before, TZ).find((option) => option.id === 'tomorrow_morning');
+    expect(autumn?.until).toBe(Date.UTC(2026, 10, 1, 17, 0, 0));
+    // March 13, 2027. The clocks go forward in the night.
+    const spring = laterOptions(Date.UTC(2027, 2, 13, 18, 0, 0), TZ);
+    expect(spring.find((option) => option.id === 'tomorrow_morning')?.until).toBe(
+      Date.UTC(2027, 2, 14, 16, 0, 0),
+    );
+    // A zone that nobody knows reads the clock of the device.
+    expect(horizonClock('Not/AZone').morning(2026, 9, 31)).toBe(new Date(2026, 9, 31, 9).getTime());
   });
 
   test('late in the evening, "later today" would be tomorrow, so it goes', () => {

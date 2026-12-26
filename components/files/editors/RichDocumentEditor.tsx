@@ -452,7 +452,7 @@ export function RichDocumentEditor({
             .split(/\s+/)
             .filter(Boolean).length
         }{' '}
-        words · {model.blocks.length} blocks
+        words
       </div>
     </fieldset>
   );

@@ -20,7 +20,7 @@ export function AgentReviewLink() {
   if (result.status === 'error')
     return (
       <button type="button" className="text-sm" onClick={openAgents}>
-        Decisions unavailable · Open Agents
+        Could not load your mail decisions. Open Agents
       </button>
     );
   return result.status === 'success' ? <HomeDecisions desk={result.data} /> : null;

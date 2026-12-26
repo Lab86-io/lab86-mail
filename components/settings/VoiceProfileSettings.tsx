@@ -30,15 +30,6 @@ function dayLabel(ms: number) {
   return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-/** The line under the heading: where the card came from. */
-export function voiceSourceLine(profile: VoiceProfile | null) {
-  if (!profile) return 'Not learned yet';
-  if (profile.source === 'edited' && profile.editedAt) return `Edited ${dayLabel(profile.editedAt)}`;
-  if (profile.learnedAt)
-    return `Learned from ${profile.sampleCount} sent ${profile.sampleCount === 1 ? 'email' : 'emails'} on ${dayLabel(profile.learnedAt)}`;
-  return 'Set by you';
-}
-
 /** What a learn attempt says back to the user. */
 export function learnResultMessage(result: LearnResult): { kind: 'success' | 'info'; text: string } {
   switch (result.status) {
@@ -120,9 +111,7 @@ export function VoiceProfileSettings() {
 
   return (
     <section>
-      <MailSettingsGroupTitle aside={voice.isLoading ? undefined : voiceSourceLine(profile)}>
-        How you write
-      </MailSettingsGroupTitle>
+      <MailSettingsGroupTitle>How you write</MailSettingsGroupTitle>
       {voice.error ? (
         <p className="text-[12.5px] text-[var(--color-danger)]">
           This card could not load. Reload to try again.
@@ -132,7 +121,7 @@ export function VoiceProfileSettings() {
           <MailSettingsRow
             id="voice-greeting"
             label="Greeting"
-            description="How you open. {name} becomes the recipient's first name."
+            description="{name} becomes the first name of the person you write to."
           >
             <Input
               id="voice-greeting"
@@ -143,11 +132,7 @@ export function VoiceProfileSettings() {
               className="h-8 max-w-80 text-[13px]"
             />
           </MailSettingsRow>
-          <MailSettingsRow
-            id="voice-signoff"
-            label="Sign-off"
-            description="How you close. When a mailbox signature is on, drafts leave your name to the signature."
-          >
+          <MailSettingsRow id="voice-signoff" label="Sign-off">
             <Textarea
               id="voice-signoff"
               value={form.signOff}
@@ -160,11 +145,6 @@ export function VoiceProfileSettings() {
           </MailSettingsRow>
           <MailSettingsRow
             label="Length"
-            description={
-              profile?.typicalWords
-                ? `Your sent mail runs about ${profile.typicalWords} words.`
-                : 'How long your replies usually are.'
-            }
             control={
               <Select
                 value={form.length}
@@ -181,7 +161,7 @@ export function VoiceProfileSettings() {
               </Select>
             }
           />
-          <MailSettingsRow id="voice-tone" label="Tone" description="A few words on how you sound.">
+          <MailSettingsRow id="voice-tone" label="Tone">
             <Input
               id="voice-tone"
               value={form.tone}
@@ -191,11 +171,7 @@ export function VoiceProfileSettings() {
               className="h-8 text-[13px]"
             />
           </MailSettingsRow>
-          <MailSettingsRow
-            id="voice-notes"
-            label="Anything else"
-            description="Albatross keeps this when it learns again."
-          >
+          <MailSettingsRow id="voice-notes" label="Anything else">
             <Textarea
               id="voice-notes"
               value={form.notes}
@@ -247,7 +223,6 @@ export function VoiceProfileSettings() {
       )}
       <MailSettingsNote>
         Albatross reads up to 50 of your recent sent emails, at most once a week, and keeps only this card.
-        Drafts from the Draft a reply button and from the assistant use it.
       </MailSettingsNote>
     </section>
   );

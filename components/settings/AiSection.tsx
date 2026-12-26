@@ -10,7 +10,6 @@ import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { Ring } from '@/components/loading-ui/ring';
 import { ModelPicker } from '@/components/settings/ModelPicker';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -212,23 +211,21 @@ export function AiSection({ heading }: { heading: ReactNode }) {
               active={aiMode === 'lab86'}
               disabled={requireOpenRouter}
               title="Hosted models"
-              description="Included with Pro. Curated models, no setup, and no usage limit."
+              description="Included with Pro."
               onClick={() => setAiMode('lab86')}
             />
             <ModeCard
               active={aiMode === 'byok'}
               title="My own API key"
-              description="Bring an OpenRouter, OpenAI, or Anthropic key. You pay your provider directly."
+              description="You pay your provider directly."
               onClick={() => setAiMode('byok')}
             />
           </div>
 
           <div className="grid gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-4 shadow-[var(--shadow-soft)] sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label>Provider</Label>
-              {aiMode === 'lab86' ? (
-                <Input value="OpenRouter (hosted by Lab86)" readOnly />
-              ) : (
+            {aiMode === 'byok' ? (
+              <div className="space-y-1.5">
+                <Label>Provider</Label>
                 <Select
                   value={provider}
                   onValueChange={(value) => switchProvider(value as Provider)}
@@ -243,13 +240,9 @@ export function AiSection({ heading }: { heading: ReactNode }) {
                     {!requireOpenRouter ? <SelectItem value="anthropic">Anthropic</SelectItem> : null}
                   </SelectContent>
                 </Select>
-              )}
-            </div>
-            {aiMode === 'lab86' ? (
-              <div className="self-end rounded-md bg-[var(--color-bg-muted)] px-3 py-2 text-[11.5px] text-[var(--color-text-muted)]">
-                Hosted models run through OpenRouter. Normal handles deep work; fast handles quick tasks.
               </div>
-            ) : (
+            ) : null}
+            {aiMode === 'byok' ? (
               <div className="space-y-1.5">
                 <Label>API key</Label>
                 <div className="flex gap-2">
@@ -276,7 +269,7 @@ export function AiSection({ heading }: { heading: ReactNode }) {
                   ) : null}
                 </div>
               </div>
-            )}
+            ) : null}
             <div className="min-w-0 space-y-1.5 sm:col-span-2">
               <Label htmlFor="ai-normal-model">Normal model</Label>
               <ModelPicker
@@ -390,20 +383,14 @@ function ModeCard({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={active}
       className={`rounded-xl border p-4 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
         active
           ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] shadow-[var(--shadow-soft)]'
           : 'border-[var(--color-border)] bg-[var(--color-bg-elevated)] hover:border-[var(--color-text-faint)]'
       }`}
     >
-      <div className="flex items-center gap-2">
-        <span className="text-[13.5px] font-semibold">{title}</span>
-        {active ? (
-          <Badge className="ml-auto bg-[var(--color-accent)] text-[10px] text-[var(--color-accent-foreground)]">
-            Active
-          </Badge>
-        ) : null}
-      </div>
+      <span className="text-[13.5px] font-semibold">{title}</span>
       <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--color-text-muted)]">{description}</p>
     </button>
   );

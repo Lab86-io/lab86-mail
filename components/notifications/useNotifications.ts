@@ -1,7 +1,6 @@
 'use client';
 
 import { useConvexAuth, useQuery } from 'convex/react';
-import { useEffect, useState } from 'react';
 import type { DailyCheckinData } from '@/components/albatross/DailyCheckin';
 import { api } from '@/convex/_generated/api';
 import {
@@ -12,22 +11,13 @@ import {
   projectNotifications,
 } from './model';
 
-export interface CurrentMove {
-  workId: string;
-  workTitle: string;
-  stepTitle: string;
-  phase: 'active' | 'upcoming' | 'unscheduled';
-}
-
 /**
- * Both the footer and page subscribe to these exact owners and bounds.
- * `execution: false` skips the current-move read (up to 200 work rows, again
- * every 30 seconds) for callers that show only counts.
+ * Both the footer and page subscribe to these exact owners and bounds. The
+ * option has no effect now: nothing here reads the current move. It stays so
+ * that the Needs you callers compile.
  */
-export function useNotifications(options: { execution?: boolean } = {}) {
-  const withExecution = options.execution !== false;
+export function useNotifications(_options: { execution?: boolean } = {}) {
   const { isAuthenticated, isLoading: authLoading } = useConvexAuth();
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const center = useQuery(
     api.albatrossNotifications.liveCenter,
     isAuthenticated ? { limit: 100, types: [...CENTER_NOTIFICATION_TYPES] } : 'skip',
@@ -43,15 +33,6 @@ export function useNotifications(options: { execution?: boolean } = {}) {
     | (DailyCheckinData & { createdAt?: number })
     | null
     | undefined;
-  const execution = useQuery(
-    api.albatrossWorkV2.executionSnapshot,
-    isAuthenticated && withExecution ? { nowMs } : 'skip',
-  ) as { currentMove: CurrentMove | null } | undefined;
-  useEffect(() => {
-    if (!isAuthenticated || !withExecution) return;
-    const timer = globalThis.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => globalThis.clearInterval(timer);
-  }, [isAuthenticated, withExecution]);
   const isLoading =
     authLoading ||
     (isAuthenticated && [center, questions, approvals, checkin].some((value) => value === undefined));
@@ -64,8 +45,6 @@ export function useNotifications(options: { execution?: boolean } = {}) {
       approvals: approvals || [],
       checkin: checkin || null,
     }),
-    currentMove: execution?.currentMove || null,
     checkin: checkin || null,
-    recentLimitReached: (center?.notifications.length || 0) >= 100,
   };
 }

@@ -7,11 +7,18 @@ import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { useClientStore } from '@/lib/client-state';
 import type { ObligationView } from '@/lib/obligations/contract';
-import { laterOptions } from '@/lib/obligations/groups';
-import { dueSentence, kindLabel, sourceWords, spacedCode } from '@/lib/obligations/labels';
-import { postObligationAction, requestNeedsYouItem, useNeedsYouSnapshot } from './data';
+import type { LaterOption } from '@/lib/obligations/groups';
+import { dueSentence, sourceWord, spacedCode } from '@/lib/obligations/labels';
+import {
+  postObligationAction,
+  postSeenObligationAction,
+  requestNeedsYouItem,
+  useNeedsYouIsLive,
+  useNeedsYouSnapshot,
+} from './data';
+import { laterFor } from './entryActions';
 import { NeedsYouGate } from './NeedsYouGate';
-import { sonnerNeedsYouNotifier } from './NeedsYouView';
+import { type NeedsYouNotifier, sonnerNeedsYouNotifier } from './NeedsYouView';
 import { useNeedsYou } from './useNeedsYou';
 
 /** The toast stays this long. */
@@ -38,9 +45,9 @@ export interface NeedsYouToastProps {
 /** The in-app toast for a new Now item. A code shows the code and Copy code. */
 export function NeedsYouToast({ obligation, now, timezone, onOpen, onLater, onCopy }: NeedsYouToastProps) {
   const code = obligation.kind === 'code' ? obligation.code : null;
-  const source = [sourceWords(obligation), kindLabel(obligation), dueSentence(obligation, now, timezone)]
-    .filter(Boolean)
-    .join(' · ');
+  const place = obligation.sourceLabel?.trim() || sourceWord(obligation);
+  const due = dueSentence(obligation, now, timezone);
+  const source = due ? `${place}, ${due.charAt(0).toLowerCase()}${due.slice(1)}` : place;
   return (
     <div
       role="status"
@@ -83,9 +90,11 @@ export function NeedsYouToast({ obligation, now, timezone, onOpen, onLater, onCo
             <Button variant="outline" size="sm" onClick={onOpen}>
               Open
             </Button>
-            <Button variant="ghost" size="sm" onClick={onLater}>
-              Later
-            </Button>
+            {laterFor(obligation, { now, timezone }).length ? (
+              <Button variant="ghost" size="sm" onClick={onLater}>
+                Later
+              </Button>
+            ) : null}
           </>
         )}
       </span>
@@ -134,15 +143,46 @@ export function newArrivals(
   return nowEntries.filter((item) => !seen.has(item.id) && item.createdAt >= nowMs - ARRIVAL_WINDOW_MS);
 }
 
+/**
+ * Later on the toast. It is for the mail that the toast shows: when a newer one
+ * came, the server refuses it, and the user reads why.
+ */
+export async function putOffArrival(
+  item: ObligationView,
+  option: LaterOption,
+  notify: NeedsYouNotifier = sonnerNeedsYouNotifier,
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  try {
+    const { undoUntil } = await postSeenObligationAction(
+      item,
+      { action: 'later', until: option.until },
+      fetcher,
+    );
+    if (!undoUntil) return;
+    notify.undo({
+      title: 'Later',
+      description: `Back ${option.label.toLowerCase()}.`,
+      until: undoUntil,
+      onUndo: async () => {
+        await postObligationAction(item.id, { action: 'undo' }, fetcher);
+      },
+    });
+  } catch (caught) {
+    notify.error(caught instanceof Error && caught.message ? caught.message : 'Could not save this change.');
+  }
+}
+
 function ArrivalsInner() {
   // Groups only: no current-move read.
   const { enabled, isLoading, groups, nowMs, snapshot } = useNeedsYou({ execution: false });
+  const live = useNeedsYouIsLive();
   const setPrimaryView = useClientStore((state) => state.setPrimaryView);
   const seen = useRef<Set<string> | null>(null);
   const timezone = snapshot?.timezone ?? 'UTC';
 
   useEffect(() => {
-    if (!enabled || isLoading) return;
+    if (!enabled || isLoading || !live) return;
     const current = (groups.find((group) => group.id === 'now')?.entries ?? []).flatMap((entry) =>
       entry.type === 'obligation' ? [entry.obligation] : [],
     );
@@ -159,22 +199,8 @@ function ArrivalsInner() {
           setPrimaryView('notifications');
         },
         onLater: () => {
-          const option = laterOptions(Date.now(), timezone)[0];
-          void postObligationAction(item.id, { action: 'later', until: option.until }).then(
-            (response) => {
-              if (response.undoUntil) {
-                sonnerNeedsYouNotifier.undo({
-                  title: 'Later',
-                  description: `Back ${option.label.toLowerCase()}.`,
-                  until: response.undoUntil,
-                  onUndo: async () => {
-                    await postObligationAction(item.id, { action: 'undo' });
-                  },
-                });
-              }
-            },
-            () => sonnerNeedsYouNotifier.error('Could not save this change.'),
-          );
+          const option = laterFor(item, { now: Date.now(), timezone })[0];
+          if (option) void putOffArrival(item, option);
         },
         onCopy: () => {
           const value = item.code?.value.replace(/\s+/g, '');
@@ -187,7 +213,7 @@ function ArrivalsInner() {
         },
       });
     }
-  }, [enabled, isLoading, groups, nowMs, timezone, setPrimaryView]);
+  }, [enabled, isLoading, live, groups, nowMs, timezone, setPrimaryView]);
 
   return null;
 }

@@ -10,7 +10,6 @@ import {
   Flag,
   Inbox as InboxIcon,
   MoreHorizontal,
-  Search,
   Square,
   Trash2,
   X,
@@ -39,9 +38,11 @@ import {
 } from '@/components/ai-elements/confirmation';
 import { MailNav } from '@/components/inbox/MailNav';
 import { toastWithUndo, undoMailOperation } from '@/components/inbox/mail-undo-toast';
+import { ItemMenu, isTouchScreen, mailRowButtons } from '@/components/item-actions/ItemMenu';
 import { OrbitRing } from '@/components/loading-ui/orbit-ring';
 import { Ring } from '@/components/loading-ui/ring';
-import { TextShimmer } from '@/components/loading-ui/text-shimmer';
+import { threadHeadKey } from '@/components/loading-ui/thread-opening';
+import { MailRowsWaiting } from '@/components/loading-ui/waiting';
 import { useNeedsYouThreadMarks } from '@/components/needs-you/ThreadNeedsYouStrip';
 import { AccountScopePopover, ALL_ACCOUNTS } from '@/components/shell/Rail';
 import { Avatar } from '@/components/ui/avatar';
@@ -49,15 +50,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
@@ -66,11 +64,15 @@ import { RefreshCWIcon } from '@/components/ui/refresh-cw';
 import { RowIcon } from '@/components/ui/row-icon';
 import { SearchIcon } from '@/components/ui/search';
 import { api } from '@/convex/_generated/api';
+import { useFrameRows } from '@/hooks/use-frame-rows';
+import { useLastSeen } from '@/hooks/use-last-seen';
 import { useSurfaceReady } from '@/hooks/use-surface-ready';
 import { callTool } from '@/lib/api-client';
 import { useClientStore } from '@/lib/client-state';
+import { mailSubject } from '@/lib/item-actions/subjects';
 import { isAttentionView } from '@/lib/jev/contract';
 import { LIST_PREFETCH_MARGIN_PX, shouldRequestNextPage } from '@/lib/mail/list-pagination';
+import { takeRowsOut } from '@/lib/mail/optimistic-move';
 import { resolveAccountScopedQuery } from '@/lib/mail/search/account-scope';
 import { DEFAULT_MAIL_QUERY } from '@/lib/mail/search/constants';
 import { focusMailResult, registerMailSearchFocus } from '@/lib/mail/search/focus-contract';
@@ -80,6 +82,7 @@ import { peekSenderLogo, resolveSenderLogo, senderLogoDomain } from '@/lib/mail/
 import { groupSenderEmailsByAccount } from '@/lib/mail/sender-photo-groups';
 import { labelsForSmartCategory, SMART_CATEGORY_LABELS } from '@/lib/mail/smart-categories';
 import { mailThreadKey } from '@/lib/obligations/surfaces';
+import { DANGER_TEXT } from '@/lib/problem-text';
 import {
   categoricalColor,
   decodeMailText,
@@ -87,17 +90,20 @@ import {
   emailFromHeader,
   formatDate,
   inboxDateGroupLabel,
+  inboxRowTime,
   shortFrom,
 } from '@/lib/shared/format';
 import { type BulkMoveResponse, bulkMailMessages, runBulkMove } from '@/lib/shell/bulk-mail';
 import { type BulkTriageResponse, bulkTriageMessage, runBulkTriage } from '@/lib/shell/bulk-triage';
+import { type FrameRow, mailFrameList } from '@/lib/shell/frame-rows';
+import { rememberSeen } from '@/lib/shell/last-seen';
+import { accountsForDisk, mailRowsForDisk } from '@/lib/shell/last-seen-rules';
 import { cn } from '@/lib/utils';
 
 // An empty search (or the clear button / Esc) returns to the default unified
 // inbox view across all mailboxes.
 const DEFAULT_QUERY = DEFAULT_MAIL_QUERY;
 const INBOX_PAGE_SIZE = 50;
-const SKELETON_ROW_KEYS = Array.from({ length: 12 }, (_, index) => `skeleton-row-${index + 1}`);
 
 export interface ThreadRow {
   searchRank?: number;
@@ -127,8 +133,51 @@ interface SearchThreadsResult {
 }
 
 interface InboxPage {
+  /** The list that these rows belong to. */
+  list: string;
   items: ThreadRow[];
   nextPageTokens: Record<string, string>;
+}
+
+const LIVE_ROW_LIMIT = INBOX_PAGE_SIZE * 3;
+const dateOf = (row: ThreadRow) => Number(row.lastDate ?? row.date) || 0;
+
+/** The oldest date that a live answer covers: all dates, when it has no more rows to give. */
+export function liveReach(live: ThreadRow[] | undefined, more = false): number {
+  if (!live?.length) return 0;
+  return more || live.length >= LIVE_ROW_LIMIT ? Math.min(...live.map(dateOf)) : 0;
+}
+
+/**
+ * Has a row that was in the live list, and is not there now, left the list? Yes
+ * when the live list still covers its date. A full list can cut between two rows
+ * of its last date, and then nobody can tell. Such a row stays: an archived row
+ * that shows until the next refresh is better than a mail that nobody sees.
+ */
+export const leftLiveList = (row: ThreadRow, reaches: number) => !reaches || dateOf(row) > reaches;
+
+/**
+ * The live rows, then the rows of the HTTP pages that the live answer does not
+ * have. A row that `left` the live list was archived or moved, so a page cannot
+ * bring it back. While another list loads, the pages of the list before it stand
+ * in. Those pages never mix with a live answer, and they are not this list's `own` rows.
+ */
+export function mailListRows(
+  live: ThreadRow[] | undefined,
+  pages: InboxPage[] | undefined,
+  list: string,
+  rowKey: (row: ThreadRow) => string,
+  ranked: boolean,
+  left: (row: ThreadRow) => boolean = () => false,
+): { rows: ThreadRow[] | undefined; own: boolean } {
+  if (!live && !pages) return { rows: undefined, own: false };
+  const ownPages = (pages ?? []).filter((page) => page.list === list);
+  const byKey = new Map((live ?? []).map((row) => [rowKey(row), row]));
+  for (const row of (live ? ownPages : (pages ?? [])).flatMap((page) => page.items)) {
+    const key = rowKey(row);
+    if (byKey.has(key) ? ranked && row.searchRank !== undefined : !(live && left(row))) byKey.set(key, row);
+  }
+  return { rows: [...byKey.values()], own: Boolean(live) || ownPages.length === pages?.length };
 }
 
 interface AccountRow {
@@ -228,6 +277,16 @@ export function Inbox() {
     setSmartCategory('main');
   };
 
+  /** Put the filter that ran in the search field, ready for a change. */
+  const editSearch = () => {
+    const editable = translatedQuery || query;
+    setQuery(editable);
+    setSearchInput(editable);
+    setSearchDraft(editable);
+    setTranslatedSearch(null, editable, 'typed');
+    searchInputRef.current?.focus();
+  };
+
   // Heuristic: a typed mail query has at least one operator. Natural language doesn't.
   const looksLikeTypedQuery = (s: string) =>
     /\b(from|to|cc|bcc|subject|is|in|has|label|larger|smaller|newer_than|older_than|after|before|filename|deliveredto|list)\s*:/i.test(
@@ -260,7 +319,6 @@ export function Inbox() {
       setQuery(finalQuery);
       setSearchDraft(raw);
       setTranslatedSearch(raw, finalQuery, 'natural_language');
-      toast.success(`Searching · ${finalQuery}`);
     } catch (err: any) {
       toast.error(`Could not translate: ${err?.message || 'unknown error'}`);
       setQueryError(err?.message || 'Could not translate search');
@@ -273,14 +331,23 @@ export function Inbox() {
   // When account is the synthetic ALL_ACCOUNTS marker, fan out across every
   // authed mail account and merge by date. Otherwise just hit one.
   const liveAccounts = useConvexQuery({ query: api.liveMail.listAccounts, args: {} });
-  const { data: fallbackAccountsData } = useQuery({
+  const {
+    data: fallbackAccountsData,
+    isError: accountsFailed,
+    refetch: refetchAccounts,
+  } = useQuery({
     queryKey: ['accounts'],
     queryFn: async () => callTool<AccountsResult>('list_accounts'),
     enabled: liveAccounts.status !== 'success',
     staleTime: 60_000,
   });
-  const accountsData =
-    liveAccounts.status === 'success' ? (liveAccounts.data as AccountsResult) : fallbackAccountsData;
+  // The mailboxes of the last visit start the list at once. Without them, each
+  // reload waits for the account answer before it can ask for mail.
+  const accountsData = useLastSeen<AccountsResult>(
+    'accounts',
+    liveAccounts.status === 'success' ? (liveAccounts.data as AccountsResult) : fallbackAccountsData,
+    accountsForDisk,
+  );
   const accountAliasById = useMemo(
     () =>
       Object.fromEntries(
@@ -312,11 +379,6 @@ export function Inbox() {
   // Stable reference: this feeds every memoized row, so a fresh [] each render
   // would defeat the row memo entirely.
   const customLabels = useMemo(() => smartLabelsData?.custom || [], [smartLabelsData]);
-  const activeSmartLabel = smartCategory?.startsWith('custom:')
-    ? customLabels.find((label) => label._id === smartCategory.slice('custom:'.length))?.name || smartCategory
-    : smartCategory
-      ? SMART_CATEGORY_LABELS[smartCategory as keyof typeof SMART_CATEGORY_LABELS] || smartCategory
-      : '';
 
   const liveInboxArgs =
     account && (account !== ALL_ACCOUNTS || authedAccountIds.length > 0)
@@ -329,7 +391,7 @@ export function Inbox() {
                 : [account],
           category: smartCategory || undefined,
           query: smartCategory || scopedQuery.query === DEFAULT_QUERY ? undefined : scopedQuery.query,
-          limit: INBOX_PAGE_SIZE * 3,
+          limit: LIVE_ROW_LIMIT,
         }
       : 'skip';
   const liveInbox = useConvexQuery({
@@ -337,6 +399,7 @@ export function Inbox() {
     args: liveInboxArgs,
   });
 
+  const pageList = [account, query, smartCategory, accountFilter.join(',')].join('|');
   const {
     data,
     isLoading,
@@ -349,7 +412,7 @@ export function Inbox() {
     refetch,
   } = useInfiniteQuery({
     // Key layout matters to the placeholderData guard below: [1] = account,
-    // [5] = smartCategory.
+    // [5] = smartCategory, [6] = accountFilter.
     queryKey: [
       'search',
       account,
@@ -406,10 +469,10 @@ export function Inbox() {
             .filter((result) => result.nextPageToken)
             .map((result) => [result.accountId, result.nextPageToken as string]),
         );
-        return { items: merged, nextPageTokens };
+        return { list: pageList, items: merged, nextPageTokens };
       }
       if (scopedQuery.accountIds && !scopedQuery.accountIds.includes(account)) {
-        return { items: [], nextPageTokens: {} };
+        return { list: pageList, items: [], nextPageTokens: {} };
       }
       const result = await callTool<SearchThreadsResult>(
         smartCategory ? 'list_smart_category' : 'search_threads',
@@ -422,6 +485,7 @@ export function Inbox() {
         },
       );
       return {
+        list: pageList,
         items: result.items.map((it) => ({ ...it, account, accountAlias: accountAliasById[account] })),
         nextPageTokens: result.nextPageToken ? { [account]: result.nextPageToken } : {},
       };
@@ -434,12 +498,13 @@ export function Inbox() {
     staleTime: 45_000,
     gcTime: 30 * 60_000,
     // Show the previous list (marked fetching) while a refined query loads —
-    // but NEVER carry one category's (or account's) rows into another view:
+    // but NEVER carry one category's (or mailbox's) rows into another view:
     // that reads as "wrong emails in my category", not as a loading state.
     placeholderData: (previousData: any, previousQuery: any) => {
       const prevKey = previousQuery?.queryKey as unknown[] | undefined;
       if (!prevKey) return undefined;
       if (prevKey[1] !== account || prevKey[5] !== smartCategory) return undefined;
+      if (prevKey[6] !== accountFilter.join(',')) return undefined;
       return previousData;
     },
     refetchOnMount: false,
@@ -478,20 +543,40 @@ export function Inbox() {
     liveInbox.status === 'success' && (smartCategory || query === DEFAULT_QUERY)
       ? (liveInbox.data?.items as ThreadRow[] | undefined)
       : undefined;
+  const liveHasMore = liveInbox.status === 'success' && Boolean(liveInbox.data?.nextPageToken);
   // Each item knows its own account (set by the fan-out above), so row ids remain
   // stable in ALL_ACCOUNTS view and bulk operations can dispatch per mailbox.
   const rowKey = useCallback((item: ThreadRow) => `${item.account || account}:${item._id}`, [account]);
+  // The live list shows its newest rows only. A row that was there and is not
+  // there now has left the list, when the live list still reaches its date.
+  const seenLive = useRef({ list: pageList, keys: new Set<string>() });
+  const { rows: loadedRows, own } = useMemo(() => {
+    if (seenLive.current.list !== pageList) seenLive.current = { list: pageList, keys: new Set() };
+    const { keys } = seenLive.current;
+    for (const row of liveItems ?? []) keys.add(rowKey(row));
+    const reaches = liveReach(liveItems, liveHasMore);
+    return mailListRows(
+      liveItems,
+      data?.pages,
+      pageList,
+      rowKey,
+      !smartCategory,
+      (row) => keys.has(rowKey(row)) && leftLiveList(row, reaches),
+    );
+  }, [data, liveItems, liveHasMore, pageList, rowKey, smartCategory]);
+  // The same list as last time stays readable while the new one loads. A
+  // search has no such copy: its old rows would answer another question. The
+  // Codes list stays in memory only, because each row is there for its code.
+  const listKey =
+    (smartCategory || query === DEFAULT_QUERY) && !scopedQuery.accountIds
+      ? `mail-list:${account}:${smartCategory || 'inbox'}:${accountFilter.join(',')}`
+      : null;
+  const listToDisk = smartCategory === 'codes' ? undefined : mailRowsForDisk<ThreadRow>;
+  const ownRows = own ? loadedRows : undefined;
+  const listRows = useLastSeen(listKey, ownRows, listToDisk) ?? loadedRows;
   const { items, relevanceOrdered } = useMemo(() => {
-    const byKey = new Map<string, ThreadRow>();
-    for (const item of liveItems || []) {
-      byKey.set(`${item.account || account}:${item._id}`, item);
-    }
-    for (const item of data?.pages.flatMap((page) => page.items) || []) {
-      const key = `${item.account || account}:${item._id}`;
-      if (!byKey.has(key) || (!smartCategory && item.searchRank !== undefined)) byKey.set(key, item);
-    }
     const active = suppressions.filter((s) => suppressionHides(s, smartCategory));
-    const rows = [...byKey.values()].filter((item) => {
+    const rows = (listRows || []).filter((item) => {
       if (!active.length) return true;
       const email = (emailFromHeader(item.from || item.fromAddress) || '').toLowerCase();
       return !email || !active.some((s) => s.senderEmail === email);
@@ -503,10 +588,20 @@ export function Inbox() {
         : (Number(b.lastDate ?? b.date) || 0) - (Number(a.lastDate ?? a.date) || 0),
     );
     return { items: rows, relevanceOrdered };
-  }, [account, data?.pages, liveItems, suppressions, smartCategory]);
+  }, [listRows, suppressions, smartCategory]);
+  useFrameRows(
+    'mail',
+    useMemo(() => {
+      // A reload opens the list without the mailbox filter, so only that list has a copy.
+      if (!listKey || !ownRows || accountFilter.length) return undefined;
+      return listToDisk ? mailFrameRows(items, account, !relevanceOrdered) : [];
+    }, [account, accountFilter, items, listKey, listToDisk, ownRows, relevanceOrdered]),
+    mailFrameList({ account, smartCategory, query }),
+  );
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   useEmptyPageContinuation(items.length, Boolean(hasNextPage), isFetching, isError, fetchNextPage);
   const visibleRowKeys = useMemo(() => items.map((item) => rowKey(item)), [items, rowKey]);
-  const smartCategoryBadge = smartCategory && smartCategory !== 'main' ? activeSmartLabel : '';
   const selectVisible = useCallback(() => {
     selectMany(visibleRowKeys);
     setLastSelectionKey(visibleRowKeys[0] || null);
@@ -536,7 +631,11 @@ export function Inbox() {
   // Skeleton while either source is still on its first load for this view —
   // an empty live result alone must not flash "Nothing here" while the HTTP
   // page (which can still backfill brand-new accounts) is in flight.
-  const showInitialLoading = !items.length && (isLoading || liveInbox.status === 'pending');
+  // Before the accounts arrive nobody knows whether a mailbox is connected.
+  // A search that failed says so at once: the live answer can still be far away.
+  const showInitialLoading =
+    !items.length &&
+    (!accountsData || isLoading || (!isError && authedAccounts.length > 0 && liveInbox.status === 'pending'));
   useSurfaceReady('mail', !showInitialLoading);
 
   // --- Infinite scroll: prefetch ahead + pipelined batches -----------------
@@ -571,7 +670,7 @@ export function Inbox() {
   // The observer stays attached while pages load (tearing it down on every
   // isFetching flip is what used to stall fast scrolls); it only triggers the
   // shared decision helper. Re-attach when the list (and its sentinel) remounts.
-  const listMounted = !showInitialLoading && !isError && items.length > 0;
+  const listMounted = !showInitialLoading && items.length > 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: account/smartCategory key the list's motion.div, so a view switch remounts the sentinel node and the observer must re-attach to it.
   useEffect(() => {
     if (!listMounted) return;
@@ -659,21 +758,17 @@ export function Inbox() {
   const accountOfRow = (id: string) => rowForKey(id)?.account || parseRowKey(id)?.account || account;
   const threadIdOfRow = (id: string) => rowForKey(id)?._id || parseRowKey(id)?.threadId || id;
 
-  // Optimistically drop rows from every cached search page so archive/trash
-  // feel instant; a failure invalidates and refetches the truth.
-  const removeRowsFromSearchCache = (ids: string[]) => {
-    const keys = new Set(ids);
-    queryClient.setQueriesData({ queryKey: ['search'] }, (old: any) => {
-      if (!old?.pages) return old;
-      return {
-        ...old,
-        pages: old.pages.map((page: any) => ({
-          ...page,
-          items: (page.items || []).filter((it: any) => !keys.has(`${it.account || account}:${it._id}`)),
-        })),
-      };
+  // Archive and trash feel instant: the rows leave before the server answers.
+  // The answer puts back the rows that did not move.
+  const removeRows = (ids: string[]) =>
+    takeRowsOut<ThreadRow>({
+      client: queryClient,
+      keys: ids,
+      rowKey,
+      // The rows of the last visit are on the screen until the live answer arrives.
+      seen:
+        listKey && !ownRows && listRows ? { key: listKey, rows: listRows, toDisk: listToDisk } : undefined,
     });
-  };
 
   // One bulk_move_threads call per 100 rows: one Activity entry and one Undo
   // for the whole selection instead of one per thread.
@@ -692,20 +787,23 @@ export function Inbox() {
   const bulkArchive = useMutation({
     mutationFn: async (ids: string[]) => moveRows(ids, 'archive'),
     onMutate: (ids) => {
-      removeRowsFromSearchCache(ids);
+      const putBack = removeRows(ids);
       clearSelected();
+      return { putBack };
     },
-    onSuccess: (outcome) => {
+    onSuccess: (outcome, _ids, { putBack }) => {
       const messages = bulkMailMessages('archive', outcome);
       if (messages.success)
         toastWithUndo(messages.success, outcome.operationIds, { onUndone: refetchSearch });
       if (messages.error) {
         toast.error(messages.error);
         // Bring back only the rows that did not move.
+        putBack(outcome.failed);
         queryClient.invalidateQueries({ queryKey: ['search'] });
       }
     },
-    onError: () => {
+    onError: (_error, ids, context) => {
+      context?.putBack(ids);
       toast.error('Archive failed. The threads are back in the list.');
       queryClient.invalidateQueries({ queryKey: ['search'] });
     },
@@ -714,20 +812,23 @@ export function Inbox() {
   const bulkTrash = useMutation({
     mutationFn: async (ids: string[]) => moveRows(ids, 'trash'),
     onMutate: (ids) => {
-      removeRowsFromSearchCache(ids);
+      const putBack = removeRows(ids);
       clearSelected();
+      return { putBack };
     },
-    onSuccess: (outcome) => {
+    onSuccess: (outcome, _ids, { putBack }) => {
       const messages = bulkMailMessages('trash', outcome);
       if (messages.success)
         toastWithUndo(messages.success, outcome.operationIds, { onUndone: refetchSearch });
       if (messages.error) {
         toast.error(messages.error);
         // Bring back only the rows that did not move.
+        putBack(outcome.failed);
         queryClient.invalidateQueries({ queryKey: ['search'] });
       }
     },
-    onError: () => {
+    onError: (_error, ids, context) => {
+      context?.putBack(ids);
       toast.error('Trash failed. The threads are back in the list.');
       queryClient.invalidateQueries({ queryKey: ['search'] });
     },
@@ -759,18 +860,18 @@ export function Inbox() {
   const applyLabels = useMutation({
     mutationFn: async (item: ThreadRow) => {
       const labels = labelsForSmartCategory((item as any).smartCategory, customLabels);
-      if (!labels.length) throw new Error('No smart labels available');
+      if (!labels.length) throw new Error('There are no labels to add');
       return callTool('apply_smart_labels', {
         account: item.account || account,
         items: [{ threadId: item._id, labels }],
       });
     },
     onSuccess: (result: any) => {
-      toastWithUndo('Smart labels applied', result?.operationId, { onUndone: refetchSearch });
+      toastWithUndo('Labels added', result?.operationId, { onUndone: refetchSearch });
       setLabelPreview(null);
       queryClient.invalidateQueries({ queryKey: ['search'] });
     },
-    onError: (err: any) => toast.error(`Could not apply labels: ${err?.message || 'unknown error'}`),
+    onError: (err: any) => toast.error(`Could not add labels: ${err?.message || 'unknown error'}`),
   });
   const applyCorrection = useMutation({
     mutationFn: async (input: any) => callTool('apply_smart_correction', input),
@@ -792,7 +893,7 @@ export function Inbox() {
       return { suppressionId: suppression.id };
     },
     onSuccess: (result: any) => {
-      toastWithUndo('Smart rule saved', result?.operationId, {
+      toastWithUndo('Rule saved', result?.operationId, {
         description: result?.rule ? 'It applies to new and existing mail.' : undefined,
         onUndone: () => {
           setSuppressions([]);
@@ -806,7 +907,7 @@ export function Inbox() {
       if (context?.suppressionId) {
         setSuppressions((prev) => prev.filter((s) => s.id !== context.suppressionId));
       }
-      toast.error(`Could not save correction: ${err?.message || 'unknown error'}`);
+      toast.error(`Could not save this rule: ${err?.message || 'unknown error'}`);
     },
   });
   const undoLastRule = useMutation({
@@ -824,7 +925,7 @@ export function Inbox() {
       return callTool('set_smart_rule_enabled', { id: latest._id, enabled: false });
     },
     onSuccess: () => {
-      toast.success('Last smart rule disabled');
+      toast.success('Last rule undone');
       setSuppressions([]);
       queryClient.invalidateQueries({ queryKey: ['search'] });
     },
@@ -838,12 +939,17 @@ export function Inbox() {
     (rowAccount: string, threadId: string) => {
       // Unified inbox stays put; just remember which mailbox this thread
       // belongs to so the reader can load/reply correctly.
+      // The reader shows the subject and the sender at once from this row.
+      const row = itemsRef.current.find(
+        (it) => it._id === threadId && (it.account || account) === rowAccount,
+      );
+      if (row) rememberSeen(threadHeadKey(rowAccount, threadId), row);
       startTransition(() => {
         setThreadAccount(rowAccount);
         setSelectedThread(threadId);
       });
     },
-    [setSelectedThread, setThreadAccount],
+    [account, setSelectedThread, setThreadAccount],
   );
   const archiveRow = useCallback((key: string) => bulkArchive.mutate([key]), [bulkArchive.mutate]);
   const trashRow = useCallback((key: string) => bulkTrash.mutate([key]), [bulkTrash.mutate]);
@@ -953,44 +1059,14 @@ export function Inbox() {
             </Button>
           </div>
         </div>
-        {/* Status chips live in their own transparent row BELOW the bordered bar,
-          so the search bar's bottom border lines up with the assistant header.
-          Rendered only when there's something to show, so it adds no height
-          otherwise. */}
-        {smartCategoryBadge ||
-        nlSearchIntent ||
-        translatedQuery ||
-        query !== DEFAULT_QUERY ||
-        translating ||
-        queryError ? (
-          <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5">
-            {smartCategoryBadge ? (
-              <Badge variant="secondary" className="gap-1">
-                {smartCategoryBadge}
-              </Badge>
-            ) : null}
-            {nlSearchIntent ? <Badge variant="outline">Asked: {nlSearchIntent}</Badge> : null}
-            {translatedQuery && !smartCategory ? (
-              <Badge variant="outline" className="gap-1">
-                Filter: <span className="font-mono">{translatedQuery}</span>
-                <button type="button" onClick={clearSearch} title="Clear filter" aria-label="Clear filter">
-                  <X className="size-3" />
-                </button>
-              </Badge>
-            ) : null}
-            {!translatedQuery && !smartCategory && query !== DEFAULT_QUERY ? (
-              <Badge variant="outline" className="gap-1">
-                Filter: <span className="font-mono">{query}</span>
-                <button type="button" onClick={clearSearch} title="Clear filter" aria-label="Clear filter">
-                  <X className="size-3" />
-                </button>
-              </Badge>
-            ) : null}
-            {translating ? (
-              <TextShimmer className="text-[11px] text-[var(--color-accent)]">Translating filter</TextShimmer>
-            ) : null}
-            {queryError ? <span className="text-[11px] text-[var(--color-danger)]">{queryError}</span> : null}
-          </div>
+        {queryError ? (
+          <p role="alert" className="px-3 py-1.5 text-[12px] text-[var(--color-danger)]">
+            {queryError}
+          </p>
+        ) : null}
+
+        {nlSearchIntent && translatedQuery && items.length > 0 ? (
+          <SearchFilterLine filter={translatedQuery} onEdit={editSearch} />
         ) : null}
 
         <AnimatePresence>
@@ -1058,11 +1134,16 @@ export function Inbox() {
           >
             {/* No mailbox connected means no mail is coming. Skeleton rows here
               read as "still loading" forever, which is a lie. */}
-            {!authedAccounts.length ? (
+            {accountsData && !authedAccounts.length ? (
               <NoMailboxState />
+            ) : !accountsData && accountsFailed ? (
+              <SearchErrorState
+                message="Your mailboxes did not load."
+                onRetry={() => void refetchAccounts()}
+              />
             ) : showInitialLoading ? (
-              <SkeletonRows />
-            ) : isError ? (
+              <MailRowsWaiting />
+            ) : isError && !items.length ? (
               <SearchErrorState
                 message={(searchError as Error | null)?.message || 'Mail search failed.'}
                 onRetry={() => refetch()}
@@ -1071,29 +1152,16 @@ export function Inbox() {
               nlSearchIntent ? (
                 <SearchEmptyState
                   onClear={clearSearch}
-                  onEditGenerated={() => {
-                    const editable = translatedQuery || query;
-                    setQuery(editable);
-                    setSearchInput(editable);
-                    setSearchDraft(editable);
-                    setTranslatedSearch(null, editable, 'typed');
-                  }}
-                  onRetryOriginal={() => {
-                    if (!nlSearchIntent) return;
+                  onEdit={editSearch}
+                  onExact={() => {
+                    setQuery(nlSearchIntent);
                     setSearchInput(nlSearchIntent);
-                    runSearch(nlSearchIntent);
-                  }}
-                  onUseRaw={() => {
-                    if (nlSearchIntent) {
-                      setQuery(nlSearchIntent);
-                      setSearchInput(nlSearchIntent);
-                      setSearchDraft(nlSearchIntent);
-                      setTranslatedSearch(null, nlSearchIntent, 'typed');
-                    }
+                    setSearchDraft(nlSearchIntent);
+                    setTranslatedSearch(null, nlSearchIntent, 'typed');
                   }}
                 />
               ) : (
-                <EmptyState account={account} searching={!smartCategory && query !== DEFAULT_QUERY} />
+                <EmptyState searching={!smartCategory && query !== DEFAULT_QUERY} />
               )
             ) : (
               <motion.div
@@ -1130,8 +1198,8 @@ export function Inbox() {
                         providerPhotoUrl={providerPhotoUrl}
                         showAccount={account === ALL_ACCOUNTS}
                         accountLabel={accountAliasById[rowAccount] || ''}
-                        activeCategory={smartCategory}
                         needsYou={needsYouMarks.get(mailThreadKey(rowAccount, it._id))}
+                        dated={!relevanceOrdered}
                         selected={selectedIds.includes(key)}
                         active={selectedThreadId === it._id && threadAccount === rowAccount}
                         selecting={selectedIds.length > 0}
@@ -1152,7 +1220,15 @@ export function Inbox() {
                 <div ref={loadMoreRef} className="min-h-1" aria-hidden />
                 {/* Lightweight placeholders keep the list alive (and scrollable)
                   while the next batch is in flight instead of a dead stop. */}
-                {isFetchingNextPage ? <SkeletonRows count={6} /> : null}
+                {isFetchingNextPage ? <MailRowsWaiting count={6} group={false} /> : null}
+                {isError && !isFetchingNextPage ? (
+                  <div role="status" className="flex items-center gap-3 px-3 py-2.5 text-[12.5px]">
+                    <span className={DANGER_TEXT}>Some mail did not load.</span>
+                    <Button size="xs" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : null}
               </motion.div>
             )}
           </div>
@@ -1200,6 +1276,28 @@ function useSenderLogo(email: string): string | null {
   return logo;
 }
 
+/** The first rows as plain words, for the first paint of the next page load. */
+export function mailFrameRows(rows: readonly ThreadRow[], account: string, dated: boolean): FrameRow[] {
+  let above = '';
+  return rows.slice(0, 12).map((row) => {
+    // The date and the words of the row in the list, so the first paint never says another day.
+    const date = row.lastDate ?? row.date ?? 0;
+    const head = dated ? inboxDateGroupLabel(date) : '';
+    const first = head !== above;
+    above = head;
+    return {
+      lead: row.senderName || shortFrom(row.from || row.fromAddress || '') || row.account || '',
+      text: decodeMailText(row.subject) || '(no subject)',
+      more: dedupeSnippet(row.subject, row.snippet),
+      side: dated ? inboxRowTime(date) : formatDate(date),
+      ...(first && { head }),
+      unread: Boolean(row.unread),
+      account: row.account || account,
+      threadId: row._id,
+    };
+  });
+}
+
 export function InboxDateGroup({ label }: { label: string }) {
   return (
     <div data-mail-date-group className="flex items-baseline gap-2.5 bg-[var(--color-content)] px-3 py-2.5">
@@ -1232,16 +1330,18 @@ export const InboxThreadRow = memo(function InboxThreadRow({
   customLabels,
   showAccount,
   accountLabel,
-  activeCategory,
   actionMenu,
   actionsDisabled = false,
   needsYou,
+  dated = false,
 }: {
   item: ThreadRow;
   rowId: string;
   rowAccount: string;
   senderEmail: string;
   providerPhotoUrl: string | null;
+  /** The list has day headers, so a recent row shows only its time. */
+  dated?: boolean;
   selected: boolean;
   active: boolean;
   selecting: boolean;
@@ -1257,7 +1357,6 @@ export const InboxThreadRow = memo(function InboxThreadRow({
   customLabels: any[];
   showAccount?: boolean;
   accountLabel?: string;
-  activeCategory?: string | null;
   actionMenu?: ReactNode;
   actionsDisabled?: boolean;
   /** The first open Needs you item of this thread, for the one quiet mark on the row. */
@@ -1275,7 +1374,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
   const senderLabel = item.senderName || shortFrom(item.from || item.fromAddress || '');
   const displaySenderLabel = senderLabel || item.account || '';
   const preview = dedupeSnippet(item.subject, item.snippet);
-  const date = (item.date as any) || item.lastDate || 0;
+  // The same date the day header reads, so a row never disagrees with it.
+  const date = item.lastDate ?? item.date ?? 0;
   // Unified-inbox rows carry their mailbox; a 3px colour rail lets the eye scan
   // account membership without reading the same alias text on every row. Colour
   // comes from the shared Tableau-10 set the calendar uses, so the palette is
@@ -1326,6 +1426,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
       }}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
+      onPointerDown={() => onPrefetch(item)}
       onFocus={() => onPrefetch(item)}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (event.target !== event.currentTarget) return;
@@ -1371,8 +1472,14 @@ export const InboxThreadRow = memo(function InboxThreadRow({
       )}
       style={active ? { boxShadow: 'inset 3px 0 var(--color-accent)' } : undefined}
     >
-      {priorityClass ? (
-        <span className={cn('absolute left-0 inset-y-1.5 w-0.5 rounded-r-full', priorityClass)} />
+      {/* One mark for each row: Needs you, then the priority, then unread. */}
+      {priorityClass && !needsYou ? (
+        <span
+          role="img"
+          aria-label={triage.priority === 1 ? 'High priority' : 'Medium priority'}
+          title={triage.priority === 1 ? 'High priority' : 'Medium priority'}
+          className={cn('absolute left-0 inset-y-1.5 w-0.5 rounded-r-full', priorityClass)}
+        />
       ) : null}
 
       {/* The mailbox affordance lives on the sender mark, which nothing ever
@@ -1406,7 +1513,6 @@ export const InboxThreadRow = memo(function InboxThreadRow({
                 {accountLabel || item.accountAlias || item.account}
               </span>
             </div>
-            <p className="mt-1 text-[var(--color-text-muted)]">Mailbox this thread arrived in</p>
           </PopoverContent>
         </Popover>
       ) : (
@@ -1423,14 +1529,27 @@ export const InboxThreadRow = memo(function InboxThreadRow({
         <div className="flex items-center gap-1.5">
           {/* The slot always renders so unread dots form a scannable column
               instead of trailing each name at a different x. Highlight voice
-              (accent-3): unread is a status pop, not an action. */}
-          <span
-            aria-hidden
-            className={cn(
-              'size-1.5 shrink-0 rounded-full',
-              item.unread ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
-            )}
-          />
+              (accent-3): unread is a status pop, not an action. Needs you takes
+              the slot when both are true, and a priority bar leaves it empty. The
+              bold words still say unread, and a screen reader hears it. */}
+          {item.unread ? <span className="sr-only">Unread</span> : null}
+          {needsYou ? (
+            <span
+              role="img"
+              aria-label={`Needs you: ${needsYou}`}
+              title={`Needs you: ${needsYou}`}
+              data-needs-you-mark
+              className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                item.unread && !priorityClass ? 'bg-[var(--color-accent-3)]' : 'bg-transparent',
+              )}
+            />
+          )}
           {item.starred ? (
             <Flag
               role="img"
@@ -1446,27 +1565,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
           >
             {displaySenderLabel}
           </span>
-          {(item.messageCount || 0) > 1 ? (
-            <span
-              title={`${item.messageCount} messages in this thread`}
-              className="shrink-0 rounded-full bg-[var(--color-bg-subtle)] px-1.5 text-[10px] font-medium leading-[1.45] tabular-nums text-[var(--color-text-muted)]"
-            >
-              {item.messageCount}
-            </span>
-          ) : null}
         </div>
         <span className="relative truncate pl-3 text-[12.5px] leading-tight">
-          {/* Needs you: one accent dot in the indent, under the unread dot. Two
-              statuses share the column; the row keeps its height. */}
-          {needsYou ? (
-            <span
-              role="img"
-              aria-label={`Needs you: ${needsYou}`}
-              title={`Needs you: ${needsYou}`}
-              data-needs-you-mark
-              className="absolute left-0 top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-[var(--color-accent)]"
-            />
-          ) : null}
           <span className={item.unread ? 'font-medium text-[var(--color-text)]' : 'text-[var(--color-text)]'}>
             {decodeMailText(item.subject) || '(no subject)'}
           </span>
@@ -1474,8 +1574,6 @@ export const InboxThreadRow = memo(function InboxThreadRow({
         </span>
       </div>
 
-      {/* Compact meta: date, then a single category chip (its reason lives in the
-          popover) + an Important dot + the account chip in all-accounts mode. */}
       <div className="flex min-h-[40px] flex-col items-end justify-center gap-1 self-center">
         <div className="relative flex h-7 items-center justify-end gap-1.5">
           {/* The action strip floats over the date on reveal instead of
@@ -1486,6 +1584,8 @@ export const InboxThreadRow = memo(function InboxThreadRow({
           <div
             className={cn(
               'pointer-events-none absolute inset-y-0 right-0 z-10 flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-75 ease-out group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100',
+              // A finger has no hover: only the menu shows then, beside the date, and it has every action.
+              'pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:order-last pointer-coarse:opacity-100 pointer-coarse:before:hidden pointer-coarse:after:hidden',
               "before:absolute before:-inset-x-1 before:-inset-y-0.5 before:-z-10 before:rounded-md before:bg-[var(--color-bg-elevated)] before:content-['']",
               "after:absolute after:-inset-x-1 after:-inset-y-0.5 after:-z-10 after:rounded-md after:content-['']",
               selected || active
@@ -1504,6 +1604,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
               aria-pressed={selected}
               className={cn(
                 'grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-accent)]',
+                selected ? '' : 'pointer-coarse:hidden',
                 selected && 'border-[var(--color-accent)] text-[var(--color-accent)]',
               )}
             >
@@ -1518,7 +1619,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
                 onArchive(rowId);
               }}
               title="Archive"
-              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-accent)] disabled:cursor-wait disabled:opacity-45"
+              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-accent)] disabled:cursor-wait disabled:opacity-45 pointer-coarse:hidden"
             >
               <Archive className="size-3.5" />
               <span className="sr-only">Archive</span>
@@ -1531,7 +1632,7 @@ export const InboxThreadRow = memo(function InboxThreadRow({
                 onTrash(rowId);
               }}
               title="Delete"
-              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-danger)] disabled:cursor-wait disabled:opacity-45"
+              className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-danger)] disabled:cursor-wait disabled:opacity-45 pointer-coarse:hidden"
             >
               <Trash2 className="size-3.5" />
               <span className="sr-only">Delete</span>
@@ -1540,11 +1641,16 @@ export const InboxThreadRow = memo(function InboxThreadRow({
               actionMenu
             ) : (
               <QuickFixMenu
+                item={item}
+                account={rowAccount}
                 customLabels={customLabels}
+                filedBecause={smart?.filedUnder ? undefined : smart?.reason}
                 onApplyLabels={() => onApplyLabels(item)}
                 onCorrect={correct}
                 onCreateLabel={() => createLabelFromThread(item, correct)}
                 onUndoLast={onUndoLast}
+                selected={selected}
+                onToggleSelect={() => onToggleSelect(rowId)}
               />
             )}
           </div>
@@ -1552,113 +1658,112 @@ export const InboxThreadRow = memo(function InboxThreadRow({
               the date must carry no interaction of its own. The mailbox
               popover lives on the avatar. */}
           <span className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--color-text-muted)]">
-            {formatDate(date)}
+            {dated ? inboxRowTime(date) : formatDate(date)}
           </span>
-        </div>
-        <div className="flex items-center gap-1">
-          {(item.labels || []).includes('IMPORTANT') ? (
-            <span
-              title="Important"
-              className="size-1.5 shrink-0 rounded-full bg-[var(--color-warning)]"
-              aria-hidden
-            />
-          ) : null}
-          {/* The category chip only earns its place when it says something the
-              view doesn't already — inside a category view every row would
-              repeat the view's own name. Filed mail is not in its primary
-              category, so that chip would be wrong. */}
-          {smart?.primary && smart.primary !== activeCategory && !smart.filedUnder ? (
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="inline-flex cursor-help"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <Badge variant="secondary" className="max-w-24 truncate text-[9px]">
-                    {SMART_CATEGORY_LABELS[smart.primary as keyof typeof SMART_CATEGORY_LABELS] ||
-                      smart.primary}
-                  </Badge>
-                </button>
-              </PopoverTrigger>
-              <PopoverContent className="w-72 text-[12px]">
-                <div className="space-y-2">
-                  <div className="font-medium text-[var(--color-text)]">Why this is here</div>
-                  <p className="text-[var(--color-text-muted)]">{smart.reason}</p>
-                  <div className="flex flex-wrap gap-1">
-                    {smart.needsAttention ? <Badge variant="outline">needs attention</Badge> : null}
-                    {smart.isHumanLike ? <Badge variant="outline">human-like</Badge> : null}
-                  </div>
-                </div>
-              </PopoverContent>
-            </Popover>
-          ) : null}
-          {/* Mailbox identity now rides the date's colour wash (above) — no
-              repeated alias text down every row. */}
         </div>
       </div>
     </div>
   );
 });
 
+/**
+ * The select choice of a row menu on a touch screen. The select button of the
+ * row shows under a pointer only, so without this a finger cannot start a
+ * selection. After the first row, a tap on another row adds it.
+ */
+export function SelectRowItem({ selected, onToggle }: { selected: boolean; onToggle: () => void }) {
+  if (!isTouchScreen()) return null;
+  return (
+    <>
+      <DropdownMenuItem onSelect={onToggle}>{selected ? 'Deselect' : 'Select'}</DropdownMenuItem>
+      <DropdownMenuSeparator />
+    </>
+  );
+}
+
 function QuickFixMenu({
+  item,
+  account,
   customLabels,
+  filedBecause,
   onApplyLabels,
   onCorrect,
   onCreateLabel,
   onUndoLast,
+  selected,
+  onToggleSelect,
 }: {
+  item: ThreadRow;
+  account: string;
   customLabels: any[];
+  /** Why the mail is in its category: the fact that decides a move. */
+  filedBecause?: string;
   onApplyLabels: () => void;
   onCorrect: (action: string, payload?: Record<string, unknown>) => void;
   onCreateLabel: () => void;
   onUndoLast: () => void;
+  selected: boolean;
+  onToggleSelect: () => void;
 }) {
+  const queryClient = useQueryClient();
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <ItemMenu
+      item={mailSubject('mail_row', {
+        accountId: account,
+        threadId: item._id,
+        subject: item.subject,
+        from: item.senderName || shortFrom(item.from || item.fromAddress || ''),
+        preview: item.snippet,
+        category: item.smartCategory?.primary,
+      })}
+      exclude={mailRowButtons()}
+      onChanged={() => void queryClient.invalidateQueries({ queryKey: ['search'] })}
+      trigger={
         <button
           type="button"
           onClick={(event) => event.stopPropagation()}
-          className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)]"
+          className="grid size-6 place-items-center rounded-md border border-[var(--color-control-border)] bg-[var(--color-control)] text-[var(--color-text-muted)] shadow-[var(--shadow-control)] transition-colors hover:bg-[var(--color-control-hover)] hover:text-[var(--color-text)] pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:bg-transparent pointer-coarse:shadow-none"
           title="More actions"
         >
           <MoreHorizontal className="size-3.5" />
-          <span className="sr-only">Fix classification</span>
+          <span className="sr-only">More actions</span>
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
-        <DropdownMenuItem onSelectAfterClose={onApplyLabels}>Apply smart labels</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Fix classification</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => onCorrect('never_main')}>Never Main</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onCorrect('always_noise')}>Always Noise</DropdownMenuItem>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>Move to...</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            {/* Needs reply is an attention view, not a place mail can be moved to:
+      }
+    >
+      <SelectRowItem selected={selected} onToggle={onToggleSelect} />
+      <DropdownMenuItem onSelectAfterClose={onApplyLabels}>Add labels in Gmail</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Mail from this sender</DropdownMenuLabel>
+      {filedBecause ? (
+        <p className="max-w-60 px-2 pb-1.5 text-[12px] text-[var(--color-text-muted)]">{filedBecause}</p>
+      ) : null}
+      <DropdownMenuItem onSelect={() => onCorrect('never_main')}>Keep out of Main</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onCorrect('always_noise')}>Always put in Noise</DropdownMenuItem>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>Move to...</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent>
+          {/* Needs reply is an attention view, not a place mail can be moved to:
                 a rule with that primary hid the sender's mail from every view. */}
-            {(['main', 'codes', 'orders', 'finance_admin', 'review', 'noise'] as const).map((category) => (
-              <DropdownMenuItem key={category} onSelect={() => onCorrect('move_to', { category })}>
-                {SMART_CATEGORY_LABELS[category]}
-              </DropdownMenuItem>
-            ))}
-            {customLabels.length ? <DropdownMenuSeparator /> : null}
-            {customLabels.map((label) => (
-              <DropdownMenuItem
-                key={label._id}
-                onSelect={() => onCorrect('move_to', { customLabelId: label._id })}
-              >
-                {label.name}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuItem onSelect={onCreateLabel}>Create label from this</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onUndoLast}>Undo last smart rule</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {(['main', 'codes', 'orders', 'finance_admin', 'review', 'noise'] as const).map((category) => (
+            <DropdownMenuItem key={category} onSelect={() => onCorrect('move_to', { category })}>
+              {SMART_CATEGORY_LABELS[category]}
+            </DropdownMenuItem>
+          ))}
+          {customLabels.length ? <DropdownMenuSeparator /> : null}
+          {customLabels.map((label) => (
+            <DropdownMenuItem
+              key={label._id}
+              onSelect={() => onCorrect('move_to', { customLabelId: label._id })}
+            >
+              {label.name}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuItem onSelect={onCreateLabel}>Create label from this</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={onUndoLast}>Undo the last rule</DropdownMenuItem>
+    </ItemMenu>
   );
 }
 
@@ -1687,43 +1792,11 @@ function createLabelFromThread(
   });
 }
 
-// Placeholder rows mirror the real ThreadRowCard geometry (same grid, padding,
-// 28px avatar, 40px meta column) so appending them during a fetch never shifts
-// scroll position. The shimmer is theme-neutral and pauses for reduced motion.
-function SkeletonRows({ count = 8 }: { count?: number }) {
-  return (
-    <div className="flex flex-col" aria-hidden>
-      {SKELETON_ROW_KEYS.slice(0, count).map((key) => (
-        <div
-          key={key}
-          className="grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-[var(--color-border)]/45 px-3 py-2"
-        >
-          <div className="size-7 rounded-full shimmer motion-reduce:animate-none" />
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="h-3 w-2/5 rounded shimmer motion-reduce:animate-none" />
-            <div className="h-3 w-3/4 rounded shimmer motion-reduce:animate-none" />
-          </div>
-          <div className="flex min-h-[40px] flex-col items-end justify-center">
-            <div className="h-3 w-12 rounded shimmer motion-reduce:animate-none" />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function NoMailboxState() {
   return (
     <Empty className="grid flex-1 place-items-center px-6 py-12 text-center">
       <EmptyHeader>
-        <EmptyMedia>
-          <InboxIcon className="h-4 w-4 text-[var(--color-text-faint)]" />
-        </EmptyMedia>
         <EmptyTitle className="font-display">No mailbox connected</EmptyTitle>
-        <EmptyDescription>
-          Connect a mailbox and Albatross reads it for the things you are already carrying — requests,
-          receipts, confirmations, and replies you are waiting on.
-        </EmptyDescription>
       </EmptyHeader>
       {/* A client navigation, so the query cache and the live subscriptions
           survive the trip to an internal route. */}
@@ -1734,22 +1807,12 @@ function NoMailboxState() {
   );
 }
 
-function EmptyState({ account, searching }: { account: string; searching: boolean }) {
+function EmptyState({ searching }: { searching: boolean }) {
   return (
     <Empty className="grid flex-1 place-items-center px-6 py-12 text-center">
-      <EmptyHeader>
-        <EmptyMedia>
-          <InboxIcon className="h-4 w-4 text-[var(--color-text-faint)]" />
-        </EmptyMedia>
-        <EmptyTitle className="font-display italic">
-          {searching ? 'No mail matched your search' : 'Nothing here yet'}
-        </EmptyTitle>
-        <EmptyDescription>
-          {account
-            ? 'Try a different search, smart category, or mailbox.'
-            : 'Connect a mail account in settings.'}
-        </EmptyDescription>
-      </EmptyHeader>
+      <EmptyTitle className="font-display italic">
+        {searching ? 'No mail matched your search' : 'Nothing here'}
+      </EmptyTitle>
     </Empty>
   );
 }
@@ -1773,58 +1836,46 @@ function SearchErrorState({ message, onRetry }: { message: string; onRetry: () =
   );
 }
 
-function SearchEmptyState({
+/** The mail filter that Albatross made from the words, so a wrong one is easy to see. Exported for tests. */
+export function SearchFilterLine({ filter, onEdit }: { filter: string; onEdit: () => void }) {
+  return (
+    <p
+      data-search-filter
+      className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-3 py-1.5 text-[12px] text-[var(--color-text-muted)]"
+    >
+      <span className="min-w-0 break-words">
+        Results for <span className="font-mono text-[11.5px] text-[var(--color-text)]">{filter}</span>
+      </span>
+      <button type="button" onClick={onEdit} className="font-medium underline underline-offset-2">
+        Edit the search
+      </button>
+    </p>
+  );
+}
+
+/** Albatross turned the words into a mail search and found nothing. Exported for tests. */
+export function SearchEmptyState({
   onClear,
-  onEditGenerated,
-  onRetryOriginal,
-  onUseRaw,
+  onEdit,
+  onExact,
 }: {
   onClear: () => void;
-  onEditGenerated: () => void;
-  onRetryOriginal: () => void;
-  onUseRaw: () => void;
+  onEdit: () => void;
+  onExact: () => void;
 }) {
   return (
     <Empty className="grid flex-1 place-items-center px-6 py-12 text-center">
-      <EmptyHeader>
-        <EmptyMedia>
-          <Search className="h-4 w-4 text-[var(--color-text-faint)]" />
-        </EmptyMedia>
-        <EmptyTitle>No mail matched that generated filter</EmptyTitle>
-        <EmptyDescription>
-          The original wording is still preserved. Edit the generated pill, retry from the same wording, or
-          clear it.
-        </EmptyDescription>
-      </EmptyHeader>
+      <EmptyTitle className="font-display italic">No mail matched your search</EmptyTitle>
       <div className="flex flex-wrap justify-center gap-2">
-        <button
-          type="button"
-          onClick={onEditGenerated}
-          className="h-8 rounded-md border px-2.5 text-[12px] hover:bg-[var(--color-bg-subtle)]"
-        >
-          Edit generated filter
-        </button>
-        <button
-          type="button"
-          onClick={onRetryOriginal}
-          className="h-8 rounded-md border px-2.5 text-[12px] hover:bg-[var(--color-bg-subtle)]"
-        >
-          Retry original wording
-        </button>
-        <button
-          type="button"
-          onClick={onUseRaw}
-          className="h-8 rounded-md border px-2.5 text-[12px] hover:bg-[var(--color-bg-subtle)]"
-        >
-          Use original as typed query
-        </button>
-        <button
-          type="button"
-          onClick={onClear}
-          className="h-8 rounded-md bg-[var(--color-accent)] px-2.5 text-[12px] text-[var(--color-accent-foreground)]"
-        >
-          Clear
-        </button>
+        <Button size="sm" variant="outline" onClick={onEdit}>
+          Edit the search
+        </Button>
+        <Button size="sm" variant="outline" onClick={onExact}>
+          Search these exact words
+        </Button>
+        <Button size="sm" onClick={onClear}>
+          Clear the search
+        </Button>
       </div>
     </Empty>
   );
@@ -1848,16 +1899,13 @@ function LabelConfirmDialog({
   return (
     <Dialog open={!!item} onOpenChange={(open) => (!open ? onClose() : undefined)}>
       <DialogContent className="overflow-hidden border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-4 shadow-[var(--shadow-pop)]">
-        <DialogTitle className="sr-only">Apply smart Gmail labels</DialogTitle>
+        <DialogTitle className="sr-only">Add labels in Gmail</DialogTitle>
         <Confirmation approval={{ id: item._id }} state={'approval-requested' as any}>
-          <ConfirmationTitle>Apply smart Gmail labels?</ConfirmationTitle>
+          <ConfirmationTitle>Add these labels in Gmail?</ConfirmationTitle>
           <ConfirmationRequest>
             <div className="mt-3 space-y-3">
               <div>
                 <div className="line-clamp-1 text-[13px] font-semibold">{item.subject || '(no subject)'}</div>
-                <div className="mt-1 text-[12px] text-[var(--color-text-muted)]">
-                  {(item as any).smartCategory?.reason || 'Smart category label preview.'}
-                </div>
               </div>
               <div className="flex flex-wrap gap-1">
                 {labels.map((label) => (
@@ -1871,7 +1919,7 @@ function LabelConfirmDialog({
                   Cancel
                 </ConfirmationAction>
                 <ConfirmationAction onClick={() => onApply(item)} disabled={applying || labels.length === 0}>
-                  {applying ? 'Applying…' : 'Apply'}
+                  {applying ? 'Adding…' : 'Add labels'}
                 </ConfirmationAction>
               </ConfirmationActions>
             </div>

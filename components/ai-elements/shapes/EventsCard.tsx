@@ -15,7 +15,7 @@ export function EventsCard({ shape }: { shape: Extract<ToolShape, { kind: 'event
             rowKey={`${item.account}:${item.eventId}`}
             primary={item.title || '(untitled)'}
             meta={formatEventSpan(item.startIso, item.endIso, item.allDay)}
-            secondary={[item.location, item.calendarName].filter(Boolean).join(' · ')}
+            secondary={[item.location, item.calendarName].filter(Boolean).join(', ')}
             actions={item.actions}
           />
         ))}

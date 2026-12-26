@@ -74,10 +74,10 @@ function list(over: Partial<SecureDetailsListProps> = {}) {
 }
 
 describe('the Passwords and IDs list', () => {
-  test('three groups, the rows with masked hints, the count, and the add row', () => {
+  test('three groups, the rows with masked hints, and the add row', () => {
     const html = list();
     expect(html).toContain('Passwords and IDs');
-    expect(html).toContain('4 saved');
+    expect(html).not.toContain('4 saved');
     for (const title of ['Sign-ins', 'IDs', 'Keys']) expect(html).toContain(title);
     expect(html).toContain('chase.com · s•••@example.com · ');
     expect(html).toContain('sr-only">saved<');
@@ -96,9 +96,8 @@ describe('the Passwords and IDs list', () => {
 
   test('the empty store shows the date of birth slot and the add row', () => {
     const html = list({ items: [] });
-    expect(html).toContain('Nothing saved yet');
     expect(html).toContain('Date of birth');
-    expect(html).toContain('Not saved');
+    expect(html).not.toContain('Not saved');
     expect(html).not.toContain('Sign-ins');
     expect(html).not.toContain('Keys');
     expect(buttons(html).filter((label) => label === 'Add')).toHaveLength(1);

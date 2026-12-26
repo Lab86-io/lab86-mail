@@ -126,6 +126,7 @@ function MastheadArtwork({
                 src={src}
                 alt=""
                 onError={() => setSourceIndex((index) => (index === sourceIndex ? index + 1 : index))}
+                style={{ objectPosition: `50% ${displayed?.focus ?? 50}%` }}
                 className={cn(
                   'absolute inset-0 h-full w-full object-cover',
                   // A scan often ends in a bright edge. The frame opening hides it.
@@ -169,7 +170,7 @@ function MastheadArtwork({
         <figcaption className="brief-masthead__label">
           <span>
             {displayed?.credit}
-            {displayed?.source ? ` · ${displayed.source}` : ''}
+            {displayed?.source ? `, ${displayed.source}` : ''}
           </span>
           {/* The live page keeps the credit that a source is owed, and drops the one that is ours. */}
           <span

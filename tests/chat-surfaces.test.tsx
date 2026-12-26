@@ -52,6 +52,7 @@ describe('chat surfaces', () => {
     expect(markup).toContain('data-status="failed"');
     expect(markup).toContain('data-work-state="failed"');
     expect(markup).toContain('The file changed. Read it again.');
-    expect(markup).toContain('1 step failed');
+    // One step says it itself. The count is for a longer log.
+    expect(markup).not.toContain('1 step failed');
   });
 });

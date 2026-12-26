@@ -4,8 +4,6 @@ import { useQuery as useHTTPQuery } from '@tanstack/react-query';
 import { useMutation as useConvexMutation, useQuery_experimental as useConvexQuery } from 'convex/react';
 import {
   CalendarClock,
-  Circle,
-  CircleCheck,
   Download,
   ExternalLink,
   FileArchive,
@@ -29,6 +27,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   type CSSProperties,
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -79,6 +78,14 @@ import { taskSourceColor } from '@/lib/shared/task-colors';
 import { normalizeUrl } from '@/lib/shared/url';
 import { cn } from '@/lib/utils';
 import { ProjectsLens } from './ProjectsLens';
+import {
+  type MoveTask,
+  type SaveTask,
+  TaskActions,
+  toggleTask,
+  toLocalInputValue,
+  useDueField,
+} from './TaskActions';
 
 const boardsApi = api.boards;
 
@@ -423,11 +430,7 @@ function EmptyState({ loading, error, onRetry }: { loading: boolean; error?: str
           <SquareKanban size={22} strokeWidth={1.75} />
         </span>
         <p className="font-display text-[16px] font-semibold text-[var(--color-text)]">
-          {loading
-            ? 'Loading your boards…'
-            : error
-              ? 'Tasks could not authenticate'
-              : 'Setting up your first board…'}
+          {loading ? 'Loading your boards…' : error ? 'Tasks did not load' : 'Setting up your first board…'}
         </p>
         {error ? (
           <>
@@ -559,7 +562,7 @@ function BoardView({
       <div className="grid flex-1 place-items-center px-6 text-center text-[13px] text-[var(--color-text-muted)]">
         {fallbackBoard.isError ? (
           <div className="max-w-sm space-y-3">
-            <p className="font-medium text-[var(--color-text)]">This board could not authenticate</p>
+            <p className="font-medium text-[var(--color-text)]">This board did not load</p>
             <p>
               {fallbackBoard.error instanceof Error
                 ? fallbackBoard.error.message
@@ -717,33 +720,34 @@ function BoardView({
                             >
                               <CardFace card={card} fallbackTitle={item.name} />
                             </button>
-                            {/* Highest-frequency action surfaced on hover; the
-                                full action set still lives in the card panel. */}
-                            {canEdit && card ? (
-                              <button
-                                type="button"
-                                title={done ? 'Mark not done' : 'Mark done'}
-                                // KanbanCard opens from its wrapper's pointerup;
-                                // swallow it so the toggle doesn't also open.
-                                onPointerUp={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void updateCard({
-                                    cardId: cardRef(card.cardId),
-                                    completedAt: done ? null : Date.now(),
-                                  }).catch((err: any) =>
-                                    toast.error(err?.message || 'Could not update card'),
-                                  );
-                                }}
-                                className="absolute -right-1 -top-1 grid size-6 place-items-center rounded-md bg-[var(--color-bg-elevated)] text-[var(--color-text-faint)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity hover:text-[var(--color-accent)] focus-visible:opacity-100 group-hover:opacity-100"
+                            {/* The actions sit in the corner of the card. Their
+                                result, with Undo, is a toast: a finished card
+                                moves to another column. */}
+                            {card ? (
+                              // KanbanCard opens from its wrapper's pointerup, and a
+                              // dialog of an action is a child of the card in React.
+                              // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the events of its own buttons
+                              <div
+                                onPointerUp={(event) => event.stopPropagation()}
+                                onKeyDown={(event) => event.stopPropagation()}
+                                className="empty:hidden"
                               >
-                                {done ? (
-                                  <CircleCheck className="size-4 text-[var(--color-accent)]" />
-                                ) : (
-                                  <Circle className="size-4" />
-                                )}
-                                <span className="sr-only">{done ? 'Mark not done' : 'Mark done'}</span>
-                              </button>
+                                <TaskActions
+                                  card={card}
+                                  canEdit={canEdit}
+                                  save={(patch) => updateCard({ cardId: cardRef(card.cardId), ...patch })}
+                                  move={(to) =>
+                                    moveCard({
+                                      ...to,
+                                      cardId: cardRef(card.cardId),
+                                      columnId: columnRef(to.columnId),
+                                    })
+                                  }
+                                  onOpen={() => setOpenCardId(item.id)}
+                                  menuOnly={false}
+                                  className="absolute -bottom-1.5 -right-1.5 rounded-[var(--radius-control)] bg-[var(--color-bg-elevated)] opacity-0 shadow-[var(--shadow-soft)] transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:mt-2 pointer-coarse:opacity-100 pointer-coarse:shadow-none"
+                                />
+                              </div>
                             ) : null}
                           </div>
                         </KanbanCard>
@@ -910,6 +914,21 @@ function ColumnMenu({
   );
 }
 
+const CHECKBOX_DOES = ['complete', 'reopen'] as const;
+
+/** The two changes of a card that its actions need, on the same mutations as the board. */
+function useCardChanges() {
+  const updateCard = useConvexMutation(boardsApi.updateCard);
+  const moveCard = useConvexMutation(boardsApi.moveCard);
+  return useCallback(
+    (cardId: string): { save: SaveTask; move: MoveTask } => ({
+      save: (patch) => updateCard({ cardId: cardRef(cardId), ...patch }),
+      move: (to) => moveCard({ ...to, cardId: cardRef(cardId), columnId: columnRef(to.columnId) }),
+    }),
+    [updateCard, moveCard],
+  );
+}
+
 // To-do list mode: same data, grouped by column as checkable rows.
 function ListView({
   board,
@@ -922,7 +941,7 @@ function ListView({
   onOpenCard: (cardId: string) => void;
   onAddCard: (columnId: string) => void;
 }) {
-  const updateCard = useConvexMutation(boardsApi.updateCard);
+  const changesOf = useCardChanges();
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-3 pt-3">
       {board.columns.map((column) => {
@@ -953,11 +972,9 @@ function ListView({
                   <Checkbox
                     checked={Boolean(card.completedAt)}
                     disabled={!canEdit}
-                    onCheckedChange={(checked) => {
-                      void updateCard({
-                        cardId: cardRef(card.cardId),
-                        completedAt: checked ? Date.now() : null,
-                      }).catch((err: any) => toast.error(err?.message || 'Could not update'));
+                    onCheckedChange={() => {
+                      const { save, move } = changesOf(card.cardId);
+                      void toggleTask(card, save, move);
                     }}
                   />
                   <button
@@ -975,6 +992,15 @@ function ListView({
                     </span>
                   </button>
                   <CardMetaChips card={card} />
+                  <TaskActions
+                    card={card}
+                    canEdit={canEdit}
+                    {...changesOf(card.cardId)}
+                    onOpen={() => onOpenCard(card.cardId)}
+                    // The checkbox of the row does these.
+                    exclude={CHECKBOX_DOES}
+                    className="shrink-0"
+                  />
                 </li>
               ))}
               {!cards.length ? (
@@ -1070,7 +1096,7 @@ function CardMetaChips({ card, hideAssignees }: { card?: BoardCard; hideAssignee
         <span
           className={cn(
             'inline-flex items-center gap-1 text-[10.5px]',
-            overdue ? 'font-medium text-[var(--color-danger)]' : 'text-[var(--color-text-faint)]',
+            overdue ? 'font-medium text-[var(--color-danger)]' : 'text-[var(--color-text-muted)]',
           )}
         >
           <CalendarClock className="size-3" />
@@ -1155,10 +1181,9 @@ function CardFace({ card, fallbackTitle }: { card?: BoardCard; fallbackTitle: st
       card.assignees?.length);
   return (
     <div className="space-y-2">
-      {/* pr-5 leaves room for the hover "mark done" toggle at the top-right corner. */}
       <p
         className={cn(
-          'pr-5 text-[13.5px] font-semibold leading-snug text-[var(--color-text)]',
+          'text-[13.5px] font-semibold leading-snug text-[var(--color-text)]',
           done && 'text-[var(--color-text-faint)] line-through',
         )}
       >
@@ -1563,6 +1588,7 @@ function CardPanel({
   onClose: () => void;
 }) {
   const updateCard = useConvexMutation(boardsApi.updateCard);
+  const changesOf = useCardChanges();
   const deleteCard = useConvexMutation(boardsApi.deleteCard);
   const addComment = useConvexMutation(boardsApi.addComment);
   const generateUploadUrl = useConvexMutation(boardsApi.generateAttachmentUploadUrl);
@@ -1577,7 +1603,7 @@ function CardPanel({
   const [priority, setPriority] = useState<string>(card.priority || '');
   const [weight, setWeight] = useState(card.weight !== undefined ? String(card.weight) : '');
   const [assignees, setAssignees] = useState<string[]>(card.assignees || []);
-  const [due, setDue] = useState(card.dueAt ? toLocalInputValue(card.dueAt) : '');
+  const [due, setDue] = useDueField(card.dueAt);
   const [commentDraft, setCommentDraft] = useState('');
   const [descriptionMode, setDescriptionMode] = useState<MarkdownMode>('write');
   const [commentMode, setCommentMode] = useState<MarkdownMode>('write');
@@ -1716,7 +1742,8 @@ function CardPanel({
       <motion.button
         type="button"
         aria-label="Close card"
-        className="fixed inset-0 z-[70] cursor-default bg-black/50 backdrop-blur-[2px]"
+        // The layer of the menus and the dialogs: they come later in the page, so they are on top.
+        className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px]"
         onClick={onClose}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -1727,7 +1754,7 @@ function CardPanel({
         role="dialog"
         aria-modal="true"
         aria-label={card.title}
-        className="fixed inset-y-0 right-0 z-[80] flex h-auto w-[calc(100vw-24px)] flex-col overflow-hidden rounded-l-ui border-l border-[var(--color-border)] bg-[var(--color-bg-elevated)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]"
+        className="fixed inset-y-0 right-0 z-50 flex h-auto w-[calc(100vw-24px)] flex-col overflow-hidden rounded-l-ui border-l border-[var(--color-border)] bg-[var(--color-bg-elevated)] shadow-[-24px_0_80px_-12px_rgb(0_0_0/0.45)] sm:w-[min(calc(100vw-72px),1280px)]"
         initial={{ opacity: 0.3, x: 72 }}
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: 56 }}
@@ -1759,17 +1786,21 @@ function CardPanel({
                 size="sm"
                 variant="outline"
                 className="h-8 px-3 text-[12px]"
-                onClick={async () => {
-                  try {
-                    await updateCard({ cardId: cardRef(card.cardId), completedAt: done ? null : Date.now() });
-                  } catch (err: any) {
-                    toast.error(err?.message || 'Could not update card');
-                  }
+                onClick={() => {
+                  const { save: change, move } = changesOf(card.cardId);
+                  void toggleTask(card, change, move);
                 }}
               >
-                {done ? 'Reopen' : 'Mark done'}
+                {done ? 'Mark not done' : 'Mark done'}
               </Button>
             ) : null}
+            <TaskActions
+              card={card}
+              canEdit={canEdit}
+              {...changesOf(card.cardId)}
+              // The button beside the menu does these.
+              exclude={CHECKBOX_DOES}
+            />
             {canEdit ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
@@ -2505,12 +2536,6 @@ function NameDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-function toLocalInputValue(epoch: number): string {
-  const date = new Date(epoch);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 // Current time as an ISO 8601 string carrying the user's local UTC offset, so

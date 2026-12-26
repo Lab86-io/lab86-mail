@@ -39,13 +39,23 @@ import { RateLimitError } from '../lib/rate-limit';
 const NOW = Date.parse('2026-10-30T15:00:00Z');
 
 // The mobile schemas and the shared contract are the same shapes, both ways.
+// The recommendation goes one way: its kinds and its place are plain strings in
+// the contract, so an older build reads a value that it does not know.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-const viewSame: Same<z.infer<typeof ObligationViewSchema>, ObligationView> = true;
-const snapshotSame: Same<z.infer<typeof NeedsYouSnapshotSchema>, NeedsYouSnapshot> = true;
+type Fits<A, B> = [A] extends [B] ? true : false;
+type Plain<T extends { recommendation?: unknown }> = Omit<T, 'recommendation'>;
+type ViewWire = z.infer<typeof ObligationViewSchema>;
+type SnapshotWire = z.infer<typeof NeedsYouSnapshotSchema>;
+type AlbatrossWire = z.infer<typeof ObligationAlbatrossResponseSchema>;
+const viewSame: Same<Plain<ViewWire>, Plain<ObligationView>> = true;
+const viewFits: Fits<ObligationView, ViewWire> = true;
+const snapshotSame: Same<Omit<SnapshotWire, 'items'>, Omit<NeedsYouSnapshot, 'items'>> = true;
+const snapshotFits: Fits<NeedsYouSnapshot, SnapshotWire> = true;
 const albatrossSame: Same<
-  z.infer<typeof ObligationAlbatrossResponseSchema>,
-  ObligationAlbatrossResponse
+  Omit<AlbatrossWire, 'obligation'>,
+  Omit<ObligationAlbatrossResponse, 'obligation'>
 > = true;
+const albatrossFits: Fits<ObligationAlbatrossResponse, AlbatrossWire> = true;
 
 function view(patch: Partial<ObligationView> = {}): ObligationView {
   return {
@@ -180,7 +190,9 @@ async function read(response: Response) {
 
 describe('GET /api/mobile/v1/needs-you', () => {
   test('the contract shapes match the shared types', () => {
-    expect([viewSame, snapshotSame, albatrossSame]).toEqual([true, true, true]);
+    expect([viewSame, viewFits, snapshotSame, snapshotFits, albatrossSame, albatrossFits]).not.toContain(
+      false as never,
+    );
   });
 
   test('no session is 401 and over the rate limit is 429, in the mobile envelope', async () => {

@@ -15,7 +15,6 @@ import {
   NEEDS_YOU_LANE_ID,
   NEEDS_YOU_LANE_TITLE,
   needsYouLaneParts,
-  noiseFooterCopy,
   splitNeedsYouClosedLine,
 } from '@/lib/brief/letter';
 import { briefActionTier, isBriefSteeringAction, isKnownBriefAction } from '@/lib/shared/brief-actions';
@@ -33,8 +32,7 @@ import { payloadForBriefAction } from './brief-action-runtime';
 
 /* The letter keeps its narrative in one column, with weather in the masthead:
  * the lede, lanes as real mail rows, the week
- * ahead with weekday names in the data voice, three area lines, and one
- * footer count. No tiles, no cards, no counts in headings. The same renderer
+ * ahead with weekday names in the data voice, and three area lines. No tiles, no cards, no counts in headings. The same renderer
  * carries the area pulse: lede, pulse lines, one prompt, live open work. */
 
 type EntityListNode = Extract<BriefContentLeaf, { kind: 'entity_list' }>;
@@ -75,14 +73,11 @@ export function BriefLetter({
   document,
   kind,
   context,
-  noiseCount,
 }: {
   document: BriefDocumentV2;
   kind: BriefLetterKind;
   context: BriefNodeContext;
-  noiseCount?: number | null;
 }) {
-  const footer = kind === 'daily' ? noiseFooterCopy(noiseCount) : null;
   const empty = kind === 'daily' && briefLetterHasNoRows(document);
   // The weekly review reads in the same wide layout as the daily letter.
   const wide = kind === 'daily' || kind === 'weekly';
@@ -206,14 +201,6 @@ export function BriefLetter({
             </section>
           );
         })}
-        {footer ? (
-          <p
-            data-brief-letter-footer
-            className="mt-2 border-t border-[var(--color-border)] pt-4 text-[12.5px] text-[var(--color-text-muted)]"
-          >
-            {footer}
-          </p>
-        ) : null}
       </div>
     </div>
   );
@@ -579,7 +566,7 @@ function focusSiblingRow(row: HTMLElement, step: 1 | -1) {
 }
 
 function eventHour(startAt: number | undefined): string {
-  if (typeof startAt !== 'number') return '·';
+  if (typeof startAt !== 'number') return '';
   const hour = new Date(startAt).getHours();
   const twelve = hour % 12 || 12;
   return String(twelve);
@@ -587,7 +574,7 @@ function eventHour(startAt: number | undefined): string {
 
 /* The due weekday of a task, short, in the data voice. */
 function dueDay(dueAt: number | undefined): string {
-  if (typeof dueAt !== 'number' || !Number.isFinite(dueAt)) return '·';
+  if (typeof dueAt !== 'number' || !Number.isFinite(dueAt)) return '';
   return new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(new Date(dueAt)).slice(0, 2);
 }
 
@@ -616,7 +603,7 @@ export function WeekAheadText({ text }: { text: string }) {
   );
 }
 
-/* Three area lines: "name · line". The name opens the area. */
+/* Three area lines: "name: line". The name opens the area. */
 function LetterAreas({ node, context }: { node: EntityListNode; context: BriefNodeContext }) {
   if (!node.items.length) return null;
   return (
@@ -646,7 +633,7 @@ function LetterAreas({ node, context }: { node: EntityListNode; context: BriefNo
                 <span className="font-medium text-[var(--color-text)]">{name}</span>
               )}
               {item.framing.reason ? (
-                <span className="text-[var(--color-text-muted)]"> · {item.framing.reason}</span>
+                <span className="text-[var(--color-text-muted)]">: {item.framing.reason}</span>
               ) : null}
             </li>
           );

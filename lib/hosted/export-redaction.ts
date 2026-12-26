@@ -26,6 +26,7 @@ const TABLE_SECRETS: Record<string, readonly string[]> = {
   webPushSubscriptions: ['endpoint', 'auth'],
   albatrossBrowserSessions: ['liveViewUrl'],
   secureSendGrants: ['tokenHash'],
+  widgetSessions: ['tokenHash'],
 };
 
 function clean(value: unknown, depth: number): unknown {

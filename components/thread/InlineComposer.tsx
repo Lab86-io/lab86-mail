@@ -1389,8 +1389,7 @@ function FileChip({
 
 function DraftAttachmentPreviewDialog({ file }: { file: File }) {
   const url = useObjectUrl(file);
-  const mime = file.type || 'application/octet-stream';
-  const meta = [mime, formatBytes(file.size)].filter(Boolean).join(' · ');
+  const meta = formatBytes(file.size);
 
   return (
     <>

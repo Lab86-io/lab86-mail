@@ -59,6 +59,13 @@ try {
         userCorner: style('[data-message-role="user"] [data-slot="message-bubble-content"]')
           .borderBottomRightRadius,
         thoughtChain: Boolean(document.querySelector('[data-slot="work-log"] [data-slot="thought-chain"]')),
+        // The step around a card cuts its shadow, so the card must have none.
+        cardShadow: style('[data-slot="thought-chain"] .surface-card').boxShadow,
+        textColor: style('[data-slot="shape-card"]').color,
+        dividers: [...document.querySelectorAll('[data-slot="shape-card"] div')]
+          .map((element) => getComputedStyle(element))
+          .filter((css) => css.borderTopWidth !== '0px')
+          .map((css) => css.borderTopColor),
       };
     });
     assert.equal(surfaces.rail, 'rgba(0, 0, 0, 0)');
@@ -66,7 +73,10 @@ try {
     assert.equal(surfaces.railLine, '0px');
     assert.equal(surfaces.curve, 'none');
     assert.notEqual(surfaces.user, surfaces.page);
-    assert.equal(surfaces.userCorner, '4px');
+    // The corner at the speaker is the small one of the scale.
+    assert.equal(surfaces.userCorner, '8px');
+    assert.equal(surfaces.cardShadow, 'none');
+    assert.ok(surfaces.dividers.length && !surfaces.dividers.includes(surfaces.textColor));
     assert.equal(surfaces.thoughtChain, true);
     await page.screenshot({ path: `/tmp/albatross-style-chat-results-${theme}.png` });
   }

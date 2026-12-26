@@ -17,14 +17,8 @@ export default function UpdatesPage() {
           Back to Albatross
         </Link>
         <header className="mb-8 border-b border-[var(--color-border)] pb-7">
-          <div className="mb-3 flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">
-            <span className="font-medium">Albatross</span>
-            <span>v{APP_VERSION}</span>
-          </div>
           <h1 className="font-display text-[34px] tracking-tight">What’s new</h1>
-          <p className="mt-2 text-[13.5px] text-[var(--color-text-muted)]">
-            Little improvements. A little less on your shoulders.
-          </p>
+          <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">Version {APP_VERSION}</p>
         </header>
         <UpdateFeed updates={PRODUCT_UPDATES} />
       </div>

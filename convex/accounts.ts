@@ -1280,6 +1280,8 @@ export const USER_INLINE_TABLES = [
   'webPushSubscriptions',
   'mobilePushDevices',
   'mobileSyncHeads',
+  // One small row for each device with the Inbox widget.
+  'widgetSessions',
   'albatrossDailyCheckins',
   'albatrossBrowserSessions',
   'albatrossStepRuns',

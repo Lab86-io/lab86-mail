@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { addMinutes, format, set } from 'date-fns';
-import { type ReactNode, useEffect, useMemo } from 'react';
+import { Slot } from 'radix-ui';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { useCalendar } from '@/components/calendar/engine/calendar-context';
@@ -39,8 +40,23 @@ function repeatFromRule(rule: string[] | undefined): TEventFormData['repeat'] {
   return frequency === 'daily' || frequency === 'weekly' || frequency === 'monthly' ? frequency : 'none';
 }
 
-export function AddEditEventDialog({ children, startDate, startTime, event }: IProps) {
-  const { isOpen, onClose, onToggle } = useDisclosure();
+/**
+ * Opens the event form from `children`. A week has a form behind each half
+ * hour, 336 in all, so each form is built when the user first opens it and not
+ * with the page.
+ */
+export function AddEditEventDialog({ children, ...form }: IProps) {
+  const [wanted, setWanted] = useState(false);
+  if (wanted) return <EventFormDialog {...form}>{children}</EventFormDialog>;
+  return (
+    <Slot.Root aria-haspopup="dialog" aria-expanded={false} onClick={() => setWanted(true)}>
+      {children}
+    </Slot.Root>
+  );
+}
+
+function EventFormDialog({ children, startDate, startTime, event }: IProps) {
+  const { isOpen, onClose, onToggle } = useDisclosure({ defaultIsOpen: true });
   const { addEvent, updateEvent, writableCalendars } = useCalendar();
   const isEditing = !!event;
   // One occurrence of a series cannot carry its own rule, so Repeats shows

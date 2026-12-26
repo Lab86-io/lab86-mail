@@ -8,6 +8,7 @@
 // with the item as its input. Items come in time order, the oldest first.
 
 import { useState } from 'react';
+import { laterFor } from '@/components/needs-you/entryActions';
 import { ObligationLead } from '@/components/needs-you/NeedsYouRow';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,7 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { ObligationAction, ObligationView } from '@/lib/obligations/contract';
-import { isClosedObligation, laterOptions, threadObligations } from '@/lib/obligations/groups';
+import { isClosedObligation, type LaterOption, threadObligations } from '@/lib/obligations/groups';
 import {
   closeReasonLabel,
   obligationSentence,
@@ -64,7 +65,6 @@ export function ThreadObligations({
 }: ThreadObligationsProps) {
   const ordered = threadObligations(items, now);
   if (!ordered.length) return null;
-  const later = laterOptions(now, timeZone ?? 'UTC');
   return (
     <section
       data-slot="thread-obligations"
@@ -79,7 +79,7 @@ export function ThreadObligations({
           timeZone={timeZone}
           busy={busyId === obligation.id}
           error={error?.id === obligation.id ? error.text : null}
-          laterOptions={later}
+          laterOptions={laterFor(obligation, { now, timezone: timeZone })}
           onAction={(action) => onAction(obligation, action)}
           onHandle={() => onHandle(obligation)}
         />
@@ -103,7 +103,7 @@ export function ThreadObligationCard({
   timeZone?: string;
   busy: boolean;
   error: string | null;
-  laterOptions: ReturnType<typeof laterOptions>;
+  laterOptions: LaterOption[];
   onAction: (action: ObligationAction) => void;
   onHandle: () => void;
 }) {
@@ -116,7 +116,7 @@ export function ThreadObligationCard({
     whenLabel(obligation.createdAt, now, timeZone),
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
   const button = 'h-9 px-3.5';
   return (
     <article
@@ -184,7 +184,7 @@ export function ThreadObligationCard({
             <span className="font-medium text-[var(--color-success)]">
               {closeReasonLabel(obligation.closeReason)}
             </span>
-            {' · '}
+            {', '}
             {whenLabel(obligation.closedAt ?? obligation.updatedAt, now, timeZone)}
           </p>
         ) : (
@@ -234,23 +234,25 @@ export function ThreadObligationCard({
                 </Button>
               </>
             )}
-            <DropdownMenu open={laterOpen} onOpenChange={setLaterOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="ghost" className={button} disabled={busy}>
-                  {THREAD_OBLIGATION_COPY.later}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                {options.map((option) => (
-                  <DropdownMenuItem
-                    key={option.id}
-                    onSelect={() => onAction({ action: 'later', until: option.until })}
-                  >
-                    {option.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {options.length ? (
+              <DropdownMenu open={laterOpen} onOpenChange={setLaterOpen}>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="ghost" className={button} disabled={busy}>
+                    {THREAD_OBLIGATION_COPY.later}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  {options.map((option) => (
+                    <DropdownMenuItem
+                      key={option.id}
+                      onSelect={() => onAction({ action: 'later', until: option.until })}
+                    >
+                      {option.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
             <Button
               size="sm"
               variant="ghost"

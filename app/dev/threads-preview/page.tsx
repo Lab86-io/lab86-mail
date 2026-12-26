@@ -27,12 +27,7 @@ import {
   threadRunFixtures,
 } from '@/lib/albatross/thread-fixtures';
 import { THREAD_LIST_FIXTURE_IDS, threadListFixture } from '@/lib/albatross/thread-list-fixtures';
-import {
-  listCountSentence,
-  listThreadGroups,
-  THREAD_FILTER_LABEL,
-  THREAD_FILTERS,
-} from '@/lib/albatross/thread-list-view';
+import { listThreadGroups, THREAD_FILTER_LABEL, THREAD_FILTERS } from '@/lib/albatross/thread-list-view';
 import { steerNoteMessage } from '@/lib/albatross/thread-notes';
 import { filterThreadRows, type ThreadFilter } from '@/lib/albatross/threads';
 
@@ -284,17 +279,9 @@ function ListScreen({ answer, first }: { answer: boolean; first: boolean }) {
       <header className="px-5 pb-2 pt-8">
         <div className="mx-auto max-w-3xl">
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h1 className="font-display text-[34px] font-normal leading-[1.1] tracking-[-0.015em]">
+            <h1 className="flex-1 font-display text-[34px] font-normal leading-[1.1] tracking-[-0.015em]">
               Albatrosses
             </h1>
-            <p className="flex-1 text-[14px] text-[var(--color-text-muted)]">
-              {first
-                ? null
-                : listCountSentence(
-                    groups.find((group) => group.key === 'needs_you')?.rows.length ?? 0,
-                    groups.find((group) => group.key === 'working')?.rows.length ?? 0,
-                  )}
-            </p>
             <span className="text-[12px] text-[var(--color-text-muted)]">Show finished</span>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-1.5">

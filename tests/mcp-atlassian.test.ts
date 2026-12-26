@@ -192,6 +192,15 @@ describe('Atlassian item normalizers', () => {
     });
   });
 
+  test('a due date of an issue reaches the row and the search text; an issue without one stays the same', () => {
+    const dated = normalizeJiraIssue(issue('11', 'PAY-2', { duedate: '2026-10-20' }), site);
+    expect(dated?.raw).toMatchObject({ due: '2026-10-20' });
+    expect(dated?.searchText).toContain('jira due 2026-10-20');
+    const plain = normalizeJiraIssue(issue('11', 'PAY-2', { duedate: null }), site);
+    expect(plain?.raw).not.toHaveProperty('due');
+    expect(plain?.searchText).not.toContain(' due ');
+  });
+
   test('a Confluence page gets a wiki link and loses search highlight marks', () => {
     const item = normalizeConfluencePage(
       {

@@ -25,8 +25,8 @@ describe('first run asks for the burden before the infrastructure', () => {
   });
 
   test('the connection request explains what it is for', () => {
-    expect(welcome).toContain('Most of what you are carrying arrives by email');
-    expect(welcome).toContain('it can tell when the thing is actually done');
+    expect(welcome).toContain('Most of what you carry arrives by email');
+    expect(welcome).toMatch(/it sees when this is done/);
   });
 
   test('no model, provider or token price appears in first run', () => {
@@ -41,8 +41,8 @@ describe('first run asks for the burden before the infrastructure', () => {
   });
 
   test('a mailbox is still optional', () => {
-    expect(welcome).toContain('Skip for now');
-    expect(welcome).toContain('Albatross keeps working either way');
+    expect(welcome).toContain('Connect later');
+    expect(welcome).toContain('Albatross works on this now, with or without a mailbox.');
   });
 });
 
@@ -95,7 +95,8 @@ describe('important mail on Today', () => {
 
 describe('the bird appears only where it belongs', () => {
   test('it is in first run, empty states and Activity — never on a row', () => {
-    expect(read('components/hosted/FirstBurden.tsx')).toContain('AlbatrossMark');
+    // First run has the companion itself, floating on the field.
+    expect(read('components/hosted/FirstBurden.tsx')).toContain('<Companion');
     expect(read('components/albatross/AlbatrossesSurface.tsx')).toContain('AlbatrossMark');
     expect(read('components/albatross/ActivitySurface.tsx')).toContain('AlbatrossMark');
     // Rows, cards and buttons stay plain.

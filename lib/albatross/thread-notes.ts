@@ -112,7 +112,7 @@ export function noteReceipt(
     if (restarted?.startedAt)
       return {
         kind: 'read',
-        line: `${NOTE_RECEIPT_COPY.read} · ${format.time(restarted.startedAt)}`,
+        line: `${NOTE_RECEIPT_COPY.read}, ${format.time(restarted.startedAt)}`,
         sendAgain: false,
         readAt: restarted.startedAt,
       };
@@ -126,7 +126,7 @@ export function noteReceipt(
   if (read)
     return {
       kind: 'read',
-      line: `${NOTE_RECEIPT_COPY.read} · ${format.time(read)}`,
+      line: `${NOTE_RECEIPT_COPY.read}, ${format.time(read)}`,
       sendAgain: false,
       readAt: read,
     };

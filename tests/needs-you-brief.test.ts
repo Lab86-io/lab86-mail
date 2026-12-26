@@ -102,6 +102,51 @@ function region(patch: Partial<BriefNeedsYouRegion> = {}): BriefNeedsYouRegion {
 }
 
 describe('buildBriefNeedsYouRegion', () => {
+  const pick = (rank: number, place: 'home' | 'list') => ({
+    what: 'Confirm the date',
+    confidence: 0.9,
+    place,
+    rank,
+    step: { kind: 'reply' as const, label: 'Reply', prepared: false },
+    related: [],
+  });
+
+  test('inside one part, the lane shows the picks of Home in their order, and it stores no recommendation', () => {
+    const second = view({ due: 'today', recommendation: pick(2, 'home') });
+    const first = view({ due: 'today', recommendation: pick(1, 'home'), createdAt: NOW - 5 * HOUR });
+    const quiet = view({ due: 'today', recommendation: pick(3, 'list') });
+    // Home puts an item without a recommendation last, and so does the lane.
+    const fresh = view({ due: 'today' });
+    const built = buildBriefNeedsYouRegion({
+      items: [fresh, quiet, second, first],
+      closed: [],
+      now: NOW,
+      timezone: ZONE,
+    });
+    expect(built.items.map((item) => item.id)).toEqual([first.id, second.id, fresh.id]);
+    expect(built.items.some((item) => 'recommendation' in item)).toBe(false);
+  });
+
+  test('a Now item comes before an item due today that Home puts first', () => {
+    const now = { pushLevel: 'time_sensitive' as const };
+    const secondNow = view({ ...now, recommendation: pick(4, 'home') });
+    const firstToday = view({ due: 'today', recommendation: pick(1, 'home') });
+    const firstNow = view({ ...now, recommendation: pick(2, 'home') });
+    const secondToday = view({ due: 'today', recommendation: pick(3, 'home') });
+    const built = buildBriefNeedsYouRegion({
+      items: [secondToday, secondNow, firstToday, firstNow],
+      closed: [],
+      now: NOW,
+      timezone: ZONE,
+    });
+    expect(built.items.map((item) => item.id)).toEqual([
+      firstNow.id,
+      secondNow.id,
+      firstToday.id,
+      secondToday.id,
+    ]);
+  });
+
   test('the Now items, then the items due today; codes never; counts of every open group', () => {
     const urgent = view({ kind: 'change', pushLevel: 'time_sensitive', createdAt: NOW - 3 * HOUR });
     const overdue = view({ dueAt: NOW - HOUR, due: 'today' });

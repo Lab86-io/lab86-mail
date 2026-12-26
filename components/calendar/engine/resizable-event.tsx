@@ -92,8 +92,8 @@ export function ResizableEvent({ event, children, className }: ResizableEventBlo
       minHeight: 15,
       maxHeight: 1440,
       enable: {
-        top: true,
-        bottom: true,
+        top: !event.readOnly,
+        bottom: !event.readOnly,
         topRight: false,
         bottomRight: false,
         bottomLeft: false,
@@ -122,7 +122,7 @@ export function ResizableEvent({ event, children, className }: ResizableEventBlo
       onResizeStop: handleResizeStop,
       className: cn('!w-full transition-all duration-200', isResizing && 'z-50 shadow-lg'),
     }),
-    [handleResizeStart, handleResize, handleResizeStop, isResizing],
+    [handleResizeStart, handleResize, handleResizeStop, isResizing, event.readOnly],
   );
 
   return (

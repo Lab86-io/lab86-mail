@@ -201,7 +201,6 @@ export function MailNavView({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56">
-              <DropdownMenuLabel>Area inboxes · All accounts</DropdownMenuLabel>
               {areas.map((area) => (
                 <DropdownMenuItem key={area._id} onSelect={() => onArea(area._id)}>
                   <span className="truncate">{area.name}</span>
@@ -230,7 +229,7 @@ export function MailNavView({
         </DropdownMenuTrigger>
         {/* The menu takes the height the window has below the trigger and
             scrolls past that, so the last item is always reachable. A fixed
-            share of the window cut off Category settings at 900px. */}
+            share of the window cut off the last item at 900px. */}
         <DropdownMenuContent align="end" collisionPadding={8} className="w-56">
           <DropdownMenuItem onSelect={openAgents}>Agents</DropdownMenuItem>
           <DropdownMenuLabel>Views</DropdownMenuLabel>
@@ -279,7 +278,7 @@ export function MailNavView({
             : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelectAfterClose={onSettings} className="text-[12.5px]">
-            Category settings
+            Labels
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

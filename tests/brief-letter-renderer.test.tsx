@@ -13,7 +13,7 @@ import {
 
 function render(
   value: unknown,
-  extras?: { masthead?: boolean; embedded?: boolean; noiseCount?: number | null; footer?: React.ReactNode },
+  extras?: { masthead?: boolean; embedded?: boolean; footer?: React.ReactNode },
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderToStaticMarkup(
@@ -22,7 +22,6 @@ function render(
         value={value}
         masthead={extras?.masthead}
         embedded={extras?.embedded}
-        noiseCount={extras?.noiseCount}
         footer={extras?.footer}
       />
     </QueryClientProvider>,
@@ -126,27 +125,15 @@ describe('the daily letter', () => {
     expect(html).toContain('data-brief-region="areas"');
     expect(count(html, 'data-brief-letter-area')).toBe(2);
     expect(html).toContain('>Home</button>');
-    expect(html).toContain(' · Choose the lease option before Friday.');
+    expect(html).toContain(': Choose the lease option before Friday.');
     expect(html).toContain('>Product</button>');
   });
 
-  test('the footer prints the noise count once, from stats', () => {
-    expect(render(letterBriefDocumentFixture, { noiseCount: 42 })).toContain(
-      '42 other messages did not need you today.',
-    );
-    expect(render(letterBriefDocumentFixture, { noiseCount: 1 })).toContain(
-      '1 other message did not need you today.',
-    );
-    expect(render(letterBriefDocumentFixture, { noiseCount: 0 })).not.toContain('data-brief-letter-footer');
-    expect(render(letterBriefDocumentFixture)).not.toContain('data-brief-letter-footer');
-  });
-
   test('embedded under Today the letter has no header of its own', () => {
-    const html = render(letterBriefDocumentFixture, { embedded: true, noiseCount: 3 });
+    const html = render(letterBriefDocumentFixture, { embedded: true });
     expect(html).not.toContain('<h1');
     expect(html).not.toContain('<header');
     expect(html).toContain('data-brief-letter="daily"');
-    expect(html).toContain('3 other messages did not need you today.');
   });
 
   test('with the masthead the plate names the edition and the lede is not repeated', () => {
@@ -239,12 +226,12 @@ describe('BriefSkeleton', () => {
     const html = renderToStaticMarkup(<BriefSkeleton rows={3} />);
     expect(html).toContain('data-brief-skeleton');
     expect(html).toContain('max-width:620px');
-    expect(count(html, 'rounded-full shimmer')).toBe(3);
+    expect(count(html, 'size-7 shrink-0')).toBe(3);
     // Standalone, the skeleton has the geometry of the canvas, so nothing moves when the letter lands.
     const page = renderToStaticMarkup(<BriefSkeleton masthead />);
     expect(page).toContain('brief-canvas');
     expect(page).toContain('brief-masthead--canvas');
-    expect(page).toContain('@[680px]:h-[300px]');
+    expect(page).toContain('@[680px]:h-[284px]');
     expect(page).toContain('daily-brief-layout');
     expect(page).not.toContain('max-width:620px');
   });

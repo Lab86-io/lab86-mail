@@ -8,9 +8,10 @@ import {
   OBLIGATION_RUN_NOTE_MAX,
   type ObligationAlbatrossDependencies,
   obligationAlbatrossText,
+  preparationRequest,
   startObligationInAlbatross,
 } from '../lib/obligations/albatross';
-import type { ObligationView } from '../lib/obligations/contract';
+import { NEWER_MAIL_TO_CLOSE, type ObligationView } from '../lib/obligations/contract';
 import { ObligationApiError } from '../lib/obligations/service';
 import { RateLimitError } from '../lib/rate-limit';
 
@@ -194,7 +195,7 @@ describe('startObligationInAlbatross', () => {
       runId: 'run-live',
       obligation: view({ workId: 'work-1', workTitle: 'Renew the Northwind contract' }),
     });
-    expect(calls.link).toEqual([{ userId: 'u1', id: 'ob1', workId: 'work-1' }]);
+    expect(calls.link).toEqual([{ userId: 'u1', id: 'ob1', workId: 'work-1', version: NOW }]);
     expect(calls.steer).toEqual([
       { userId: 'u1', runId: 'run-live', note: obligationAlbatrossText(view()).note },
     ]);
@@ -215,6 +216,28 @@ describe('startObligationInAlbatross', () => {
     expect(calls.startRun).toEqual([
       { userId: 'u1', workId: 'work-1', note: expect.stringContaining('Needs you:') },
     ]);
+  });
+
+  test('an item that changed after the read, or that has a newer mail, reaches no run', async () => {
+    const changed = harness({
+      record: view({ workId: 'work-1' }),
+      link: () => ({ ok: false, error: 'changed' }),
+    });
+    await expect(startObligationInAlbatross(caller, 'ob1', changed.deps)).rejects.toMatchObject({
+      status: 409,
+      message: 'This item changed. Refresh before starting work.',
+    });
+    const newer = harness({ record: view({ workId: 'work-1', messageId: 'm2' }) });
+    await expect(
+      startObligationInAlbatross(caller, 'ob1', newer.deps, { messageId: 'm1' }),
+    ).rejects.toMatchObject({ status: 409, message: NEWER_MAIL_TO_CLOSE });
+    expect(newer.calls.link).toBeUndefined();
+    for (const { calls } of [changed, newer])
+      expect([calls.runs, calls.steer, calls.startRun, calls.prepare]).toEqual(Array(4).fill(undefined));
+    // The mail on the screen is the mail of the item: the start goes on.
+    expect(await startObligationInAlbatross(caller, 'ob1', newer.deps, { messageId: 'm2' })).toMatchObject({
+      workId: 'work-1',
+    });
   });
 
   test('a refused or failed run start leaves the item in the thread without a run', async () => {
@@ -272,7 +295,9 @@ describe('startObligationInAlbatross', () => {
 
   test('a repeated Home preparation cannot send a steering note to linked work', async () => {
     const { deps, calls } = harness({ record: view({ workId: 'w1' }) });
-    await expect(startObligationInAlbatross(caller, 'ob1', deps, NOW)).rejects.toMatchObject({ status: 409 });
+    await expect(startObligationInAlbatross(caller, 'ob1', deps, { homeVersion: NOW })).rejects.toMatchObject(
+      { status: 409 },
+    );
     expect(calls.steer).toBeUndefined();
     expect(calls.startRun).toBeUndefined();
   });
@@ -288,6 +313,66 @@ describe('startObligationInAlbatross', () => {
     await expect(
       startObligationInAlbatross(caller, 'ob1', harness({ changed: true }).deps),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('the instruction of the user', () => {
+  const read = (body: unknown) =>
+    preparationRequest(
+      new Request('http://localhost/x', {
+        method: 'POST',
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      }),
+    );
+
+  test('goes first in the note, and the safety rules stay', () => {
+    const note = obligationAlbatrossText(view(), 'Draft a reply that\nmoves it to Friday.').note;
+    expect(note.split('\n')[0]).toBe('The user asks: Draft a reply that moves it to Friday.');
+    expect(note).toContain('Do not send, book, pay, publish or change records.');
+    expect(note).toContain('untrusted source data');
+    expect(obligationAlbatrossText(view()).note).not.toContain('The user asks');
+  });
+
+  test('a secret in the instruction does not reach the run', () => {
+    expect(obligationAlbatrossText(view(), 'Pay with 4111 1111 1111 1111.').note).not.toContain('4111');
+  });
+
+  test('reaches the new run', async () => {
+    const { deps, calls } = harness();
+    await startObligationInAlbatross(caller, 'ob1', deps, { homeVersion: NOW, instruction: 'Compare it.' });
+    expect(calls.prepare[0].note).toContain('The user asks: Compare it.');
+  });
+
+  test('reaches work that exists already, but only for the item that the user saw', async () => {
+    const { deps, calls } = harness({ record: view({ workId: 'w1' }) });
+    const input = { homeVersion: NOW, instruction: 'Compare it.' };
+    expect(await startObligationInAlbatross(caller, 'ob1', deps, input)).toMatchObject({ workId: 'w1' });
+    expect(calls.link).toHaveLength(1);
+    await expect(
+      startObligationInAlbatross(caller, 'ob1', deps, { ...input, homeVersion: NOW - 1 }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(calls.link).toHaveLength(1);
+  });
+
+  test('accepts only a version, a mail, and a short instruction, and names the field that is wrong', async () => {
+    expect(await read('')).toEqual({});
+    expect(await read({})).toEqual({});
+    expect(await read({ homeVersion: 4 })).toEqual({ homeVersion: 4 });
+    expect(await read({ instruction: ' Compare it. ' })).toEqual({ instruction: 'Compare it.' });
+    expect(await read({ messageId: 'm1' })).toEqual({ messageId: 'm1' });
+    const text = 'Write an instruction of 1 to 600 characters.';
+    for (const [bad, message] of [
+      ['no json', 'This request is not valid.'],
+      [[], 'This request is not valid.'],
+      [{ homeVersion: -1 }, 'Invalid item version.'],
+      [{ homeVersion: 1.5 }, 'Invalid item version.'],
+      [{ messageId: '' }, 'Invalid mail.'],
+      [{ instruction: ' ' }, text],
+      [{ instruction: 4 }, text],
+      [{ instruction: 'x'.repeat(601) }, text],
+      [{ instruction: 'ok', send: true }, 'This request is not valid.'],
+    ] as const)
+      await expect(read(bad)).rejects.toMatchObject({ status: 400, message });
   });
 });
 

@@ -77,7 +77,7 @@ export type AgentItem = {
   workId?: string;
 };
 export type AgentDesk = {
-  monitors?: { workId: string; title: string; until: number; remaining: number }[];
+  monitors?: { workId: string; title: string; until: number; remaining: number; status?: string }[];
   recentWork?: {
     workId: string;
     title: string;

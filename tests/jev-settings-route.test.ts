@@ -78,7 +78,7 @@ describe('Jev settings HTTP contract', () => {
     ).GET();
     expect(await broken.json()).toMatchObject({
       configured: false,
-      configurationMessage: 'Jev is unavailable.',
+      configurationMessage: 'Mail sorting is unavailable.',
     });
   });
   test('authentication and strict input validation prevent cross-user writes and a model picker', async () => {
