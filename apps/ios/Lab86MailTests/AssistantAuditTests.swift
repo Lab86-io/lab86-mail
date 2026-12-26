@@ -327,6 +327,128 @@ struct AssistantAuditTests {
     }
 
     @Test
+    func aMailShowsAllItsWordsBeforeAYes() throws {
+        let chat = AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil)
+        let reply = chat.appendAssistantReply()
+        let words = "Hi Sam,\n\nWe are 24 people.\n\nCasey"
+        chat.apply(event: event([
+            "type": .string("tool-input-available"), "toolCallId": .string("c1"),
+            "toolName": .string("schedule_send"),
+            "input": .object(["to": .string("sam@example.com"), "body": .string(words)]),
+        ]), to: reply)
+        chat.apply(event: event([
+            "type": .string("tool-approval-request"), "toolCallId": .string("c1"), "approvalId": .string("ap1"),
+        ]), to: reply)
+        // The words of the call show before the server's text arrives.
+        #expect(approvals(chat).first?.message == words)
+
+        chat.apply(event: event([
+            "type": .string("data-tool-approval"), "id": .string("c1"),
+            "data": .object([
+                "approvalId": .string("ap1"), "toolName": .string("schedule_send"),
+                "title": .string("Schedule this email?"), "metadata": .array([]),
+                "message": .string(words + "\nhttps://example.com/map"),
+                "confirmLabel": .string("Schedule"), "denyLabel": .string("Cancel"), "intent": .string("default"),
+            ]),
+        ]), to: reply)
+        #expect(approvals(chat).first?.message == words + "\nhttps://example.com/map")
+    }
+
+    // A run can stop before the server's text arrives. The call names who gets it.
+    @Test
+    func aCallWithNoServerTextStillNamesWhoGetsIt() throws {
+        let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        func facts(_ tool: String, _ input: [String: JSONValue]) -> ApprovalFacts {
+            ApprovalFacts(toolName: tool, input: .object(input), timeZone: zone)
+        }
+        let mail = facts("schedule_send", [
+            "to": .string("sam@example.com"), "cc": .string("kim@example.com"), "bcc": .string("lee@example.com"),
+            "subject": .string("Friday"), "scheduledFor": .string("2031-01-02T18:00:00Z"), "body": .string("See you."),
+            "attachments": .array([.object(["name": .string("menu.pdf")])]), "includeSignature": .bool(false),
+        ])
+        #expect(mail.rows.map(\.label) == ["To", "Cc", "Bcc", "Subject", "Send at", "Files", "Signature"])
+        #expect(mail.rows[2].value == "lee@example.com")
+        #expect(mail.rows[4].value.contains("10:00"))
+        #expect(mail.rows.last?.value == "Left off")
+        #expect(mail.message == "See you.")
+
+        let people: JSONValue = .array([.object(["email": .string("sam@example.com"), "name": .string("Sam Lee")]), .string("kim@example.com")])
+        let invite = facts("calendar_create_event", [
+            "title": .string("Standup"), "attendees": people, "startIso": .string("2031-01-02T09:00"),
+            "recurrence": .array([.string("RRULE:FREQ=WEEKLY")]),
+        ])
+        #expect(invite.rows.first { $0.label == "Invitees" }?.value == "Sam Lee <sam@example.com>, kim@example.com")
+        #expect(invite.rows.first { $0.label == "Starts" }?.value == "2031-01-02 09:00")
+        #expect(invite.rows.first { $0.label == "Repeats" }?.value == "Every week")
+        #expect(!invite.hidesPeople)
+        // The server also runs a list that comes as text.
+        #expect(ApprovalFacts.people(.string(#"["kim@example.com"]"#)) == ["kim@example.com"])
+        #expect(facts("calendar_delete_event", ["title": .string("Standup")]).description?.contains("cancellation") == true)
+    }
+
+    // Nobody says yes to people that the card cannot name.
+    @Test
+    func anInviteWithUnreadablePeopleWaitsForTheServerText() throws {
+        let chat = AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil)
+        let reply = chat.appendAssistantReply()
+        chat.apply(event: event([
+            "type": .string("tool-input-available"), "toolCallId": .string("c1"), "toolName": .string("calendar_create_event"),
+            "input": .object(["title": .string("Standup"), "attendees": .array([.object(["id": .number(7)])])]),
+        ]), to: reply)
+        chat.apply(event: event([
+            "type": .string("tool-approval-request"), "toolCallId": .string("c1"), "approvalId": .string("ap1"),
+        ]), to: reply)
+        #expect(approvals(chat).first?.hiddenNote == ApprovalFacts.hiddenPeopleNote)
+        chat.apply(event: event([
+            "type": .string("data-tool-approval"), "id": .string("c1"),
+            "data": .object([
+                "approvalId": .string("ap1"), "toolName": .string("calendar_create_event"), "title": .string("Send invitations"),
+                "metadata": .array([.object(["label": .string("Invitees"), "value": .string("sam@example.com")])]),
+            ]),
+        ]), to: reply)
+        #expect(approvals(chat).first?.hiddenNote == nil)
+    }
+
+    @Test
+    func onlyTheWordsThatGoOutShowOnAnApproval() {
+        // The sender uses the HTML, so the plain body is not what goes out.
+        let mail: JSONValue = .object(["body": .string("Old words"), "html": .string("<p>New words</p>")])
+        #expect(AssistantInlineApproval.plainMessage(toolName: "schedule_send", input: mail) == nil)
+        #expect(AssistantInlineApproval.plainMessage(toolName: "forget", input: .object(["body": .string("x")])) == nil)
+        #expect(AssistantInlineApproval.plainMessage(toolName: "schedule_send", input: .object(["body": .string("  ")])) == nil)
+    }
+
+    // A yes to a mail needs its words. Files and a signature are not in them.
+    @Test
+    func aMailWithoutItsWordsCannotBeScheduled() {
+        func card(_ input: [String: JSONValue], rows: [JSONValue] = []) -> AssistantInlineApproval {
+            var approval = AssistantInlineApproval(
+                id: "ap1", toolCallID: "c1", toolName: "schedule_send", input: .object(input),
+                usesApprovalResponse: true, title: "Schedule", description: nil, metadata: [],
+                confirmLabel: "Schedule", denyLabel: "Cancel", destructive: false, decision: nil
+            )
+            approval.apply(summary: .object(["metadata": .array(rows)]))
+            return approval
+        }
+        let hidden = card(["body": .string("Old words"), "html": .string("<p>New words</p>")])
+        #expect(hidden.hidesOutgoingWords)
+        let plain = card([
+            "body": .string("We are 24 people."),
+            "attachments": .array([.object(["name": .string("menu.pdf")])]),
+        ])
+        #expect(!plain.hidesOutgoingWords)
+        #expect(plain.metadata.map(\.label) == ["Files", "Signature"])
+        #expect(plain.metadata.first?.value == "menu.pdf")
+        // The server names an empty mail, its files, and its signature itself.
+        let named = card(
+            ["body": .string(""), "attachments": .array([.object([:])])],
+            rows: ["Files", "Signature", "Message"].map { .object(["label": .string($0), "value": .string("x")]) }
+        )
+        #expect(!named.hidesOutgoingWords)
+        #expect(named.metadata.count == 3)
+    }
+
+    @Test
     func aDeclinedCallSaysNothingRan() throws {
         let chat = AssistantChatModel(backend: BackendClient(baseURL: nil), baseURL: nil)
         let reply = chat.appendAssistantReply()

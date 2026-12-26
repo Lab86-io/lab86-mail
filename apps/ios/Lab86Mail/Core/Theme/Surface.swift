@@ -45,6 +45,12 @@ extension ThemeStore {
 
     var hairlineColor: Color { Color.primary.opacity(0.08) }
 
+    /// Quiet text that still reads: 5 to 1 or better on the paper. The system
+    /// grey has 3.9 to 1 in light mode, and a list header fades it a second
+    /// time, to 1.7 to 1.
+    var quietTextColor: Color { Color.primary.opacity(Self.quietTextStrength) }
+    nonisolated static let quietTextStrength = 0.6
+
     enum LadderRung: Sendable {
         case paper
         case elevated

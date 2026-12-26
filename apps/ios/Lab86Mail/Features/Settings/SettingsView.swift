@@ -27,8 +27,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledContent("Albatross", value: "Signed in")
+                Section("Account") {
                     PlanSettingsRows()
                     NavigationLink("Mailboxes") { MailboxesSettingsView() }
                     NavigationLink("Connections") { ConnectionsSettingsView() }
@@ -38,29 +37,11 @@ struct SettingsView: View {
                     if environment.secureDetails.sectionVisible(ownerID: environment.sessionStore.ownerID) {
                         NavigationLink(SecureDetailsCopy.title) { SecureDetailsSettingsView() }
                     }
-                    DataExportButton()
-                    Button("Sign out", role: .destructive) {
-                        Task { await signOut() }
-                    }
-                    .disabled(isSigningOut)
-                    Button("Delete account and data", role: .destructive) {
-                        showsAccountDeletion = true
-                    }
-                    if let signOutError {
-                        Text(signOutError).font(.footnote).foregroundStyle(.red)
-                    }
-                } header: {
-                    Text("Account")
-                } footer: {
-                    Text(DataExport.description)
                 }
 
-                Section("Daily brief") {
-                    NavigationLink("Delivery and schedule") { BriefSettingsView() }
-                }
-
-                Section("Notifications") {
-                    NavigationLink("Delivery and schedule") { NotificationSettingsView() }
+                Section("What reaches you") {
+                    NavigationLink("Daily brief") { BriefSettingsView() }
+                    NavigationLink("Notifications") { NotificationSettingsView() }
                     NavigationLink("Mail alerts") { MailAlertsSettingsView() }
                 }
 
@@ -68,6 +49,9 @@ struct SettingsView: View {
                     NavigationLink("Signatures") { SignaturesSettingsView() }
                     NavigationLink("Saved replies") { SavedRepliesSettingsView() }
                     NavigationLink("How you write") { VoiceProfileSettingsView() }
+                    #if os(iOS)
+                    AddInboxWidgetRow(theme: environment.theme)
+                    #endif
                 }
 
                 Section {
@@ -120,13 +104,6 @@ struct SettingsView: View {
                     Text("Files and the document editor show in the sidebar. Deliverables stay on the Work page either way.")
                 }
 
-                Section("Intelligence") {
-                    Label(modelStatus, systemImage: "apple.intelligence")
-                    Text("Small, private transformations prefer the phone. Large-context planning and connected-source work use Lab86’s server models.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
                 Section("Build") {
                     NavigationLink {
                         WhatsNewView()
@@ -137,8 +114,29 @@ struct SettingsView: View {
                     if let refresh = environment.store.lastRefresh {
                         LabeledContent("Last sync", value: refresh.formatted(.relative(presentation: .named)))
                     }
+                    LabeledContent("On this device", value: modelStatus)
+                }
+
+                // The way out stands last, away from the rows of each day.
+                Section {
+                    DataExportButton()
+                    Button("Sign out", role: .destructive) {
+                        Task { await signOut() }
+                    }
+                    .disabled(isSigningOut)
+                    Button("Delete account and data", role: .destructive) {
+                        showsAccountDeletion = true
+                    }
+                    if let signOutError {
+                        Text(signOutError).font(.footnote).foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("Your data")
+                } footer: {
+                    Text(DataExport.description)
                 }
             }
+            .paperPage()
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -279,6 +277,7 @@ private struct AccountDeletionView: View {
                     }
                 }
             }
+            .paperPage()
             .navigationTitle("Delete account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

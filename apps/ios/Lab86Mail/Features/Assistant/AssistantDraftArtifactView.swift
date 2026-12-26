@@ -185,7 +185,7 @@ struct AssistantDraftArtifactContent: View {
         case .pending:
             return "Sending"
         case .scheduled(let sendAt):
-            return "Scheduled · \(sendAt.formatted(date: .abbreviated, time: .shortened))"
+            return "Scheduled for \(sendAt.formatted(date: .abbreviated, time: .shortened))"
         case .sent:
             return "Sent"
         case .unconfirmed:
@@ -199,7 +199,7 @@ struct AssistantDraftArtifactContent: View {
         switch store.saveState(for: key) {
         case .saving: return "Saving…"
         case .saved: return "Saved"
-        case .failed: return "Couldn’t save · kept here"
+        case .failed: return "Not saved yet. Your text is here."
         case .idle: return record.isEdited ? "Edited" : "Draft"
         }
     }
@@ -340,7 +340,7 @@ struct AssistantDraftArtifactContent: View {
                                 Task { await store.removeAttachment(at: offset, from: key, ownerID: ownerID) }
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(.secondary)
                                     .frame(width: 44, height: 44)
                                     .contentShape(.rect)
                             }

@@ -226,7 +226,7 @@ final class WorkThreadModel {
         }
     }
 
-    /// "To the run · Step 2, Renew online" above the field while the route
+    /// "To the run: Step 2, Renew online" above the field while the route
     /// is Run (lead decision 5).
     var runRouteLine: String? {
         guard chat.route == .run, let view = redirectArmed ?? openRun else { return nil }

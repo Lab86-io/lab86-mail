@@ -9,18 +9,18 @@ enum ChatLayout {
 }
 
 // A full-page conversation with Albatross. Before the first message, the
-// desk: the user's day as one sentence and four asks. After it, the
+// desk: the bird and three offers from the user's own day. After it, the
 // transcript: user turns in the accent-soft tint, replies as plain text with
-// their work line and their inserts, and one glass composer. The message row
-// and the composer are shared with the Albatross thread.
+// their work line and their inserts, the bird at the foot of the newest one,
+// and one glass composer. The message row and the composer are shared with
+// the Albatross thread.
 struct AssistantChatView: View {
     @Environment(AppEnvironment.self) private var environment
     @Bindable var model: AssistantChatModel
-    @State private var draft = ""
-    @State private var pendingFiles: [ComposeAttachment] = []
     @State private var attachRequest: ComposerAttachSource?
     @State private var showsHistory = false
     @FocusState private var composerFocused: Bool
+    @Environment(\.showsPlaceSwitch) private var showsPlaceSwitch
 
     static let newChatLabel = "New chat"
     static let historyLabel = "History"
@@ -31,12 +31,20 @@ struct AssistantChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarItems }
             .onAppear {
-                if !model.hasStarted && !model.presentsVoice { composerFocused = true }
+                // The offers show first. The keyboard comes only when the
+                // person asked to write (the Ask bar of Home, Command-K).
+                takeRequest()
+                #if os(macOS)
+                // A Mac has its keyboard already: the cursor waits in the bar.
+                if !model.hasStarted, !model.presentsVoice { composerFocused = true }
+                #endif
             }
-            .onChange(of: model.sessionID) { _, _ in
-                // Another conversation took the page: its bar starts empty.
-                draft = ""
-                pendingFiles = []
+            // Another conversation took the page, or the person asked to write
+            // while Ask was open.
+            .onChange(of: model.sessionID) { _, _ in takeRequest() }
+            .onChange(of: model.composerFiles.count) { _, _ in model.clearHoldError() }
+            .onChange(of: environment.navigation.wantsComposerFocus) { _, wants in
+                if wants { takeRequest() }
             }
             .sheet(isPresented: $model.presentsVoice) {
                 VoiceConversationView(model: model)
@@ -44,11 +52,21 @@ struct AssistantChatView: View {
             }
             .sheet(isPresented: $showsHistory) {
                 AssistantHistorySheet(model: model) { session in
+                    environment.keepDraft()
                     await model.restore(sessionID: session.id)
+                    environment.returnDraft(to: model)
                     showsHistory = false
                 }
             }
-            .composerAttachmentSources(request: $attachRequest, files: $pendingFiles)
+            .composerAttachmentSources(request: $attachRequest, files: $model.composerFiles)
+    }
+
+    private func takeRequest() {
+        // Words that wait for this conversation stay above the new ones.
+        if let words = environment.navigation.consumeComposerWords() {
+            model.composerText = HoldUndo.restoredDraft(current: model.composerText, held: words)
+        }
+        if environment.navigation.consumeComposerFocus(), !model.presentsVoice { composerFocused = true }
     }
 
     private var page: some View {
@@ -62,7 +80,12 @@ struct AssistantChatView: View {
         .background(environment.theme.paperColor)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.holdCards.isEmpty {
-                composer
+                VStack(spacing: 0) {
+                    // The transcript shows these lines itself. A first Hold has
+                    // no transcript, so they stand over the bar of the desk.
+                    if !model.hasStarted { deskReceipts }
+                    composer
+                }
             } else {
                 holdLanding
             }
@@ -70,25 +93,24 @@ struct AssistantChatView: View {
     }
 
     @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Text(model.conversationTitle)
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 240)
+        // On the phone the place switch stands here; the title is in History.
+        if !showsPlaceSwitch {
+            ToolbarItem(placement: .principal) {
+                Text(model.conversationTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 240)
+            }
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                composerFocused = false
-                model.presentsVoice = true
-            } label: {
-                Label("Talk to Albatross", systemImage: "waveform")
-            }
-            .disabled(model.isStreaming || model.isUploading || model.isHolding || !draft.isEmpty || !pendingFiles.isEmpty)
-            Button {
-                environment.startAssistantChat()
-            } label: {
-                Label(Self.newChatLabel, systemImage: "square.and.pencil")
+            // A chat about one mail has a way back to the open desk.
+            if model.hasStarted || model.scope != .global {
+                Button {
+                    environment.startAssistantChat()
+                } label: {
+                    Label(Self.newChatLabel, systemImage: "square.and.pencil")
+                }
             }
             Button {
                 showsHistory = true
@@ -101,10 +123,39 @@ struct AssistantChatView: View {
     // MARK: - The desk
 
     private var desk: some View {
-        ChatDeskView(desk: ChatDesk.forInbox(model.scope) ?? ChatDesk.make(
-            input: ChatDesk.Input(store: environment.store), now: .now
-        )) { ask in
-            model.send(ask)
+        // The minutes to the next event move while the page is open.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            ChatDeskView(
+                desk: ChatDesk.forInbox(model.scope) ?? ChatDesk.make(
+                    input: ChatDesk.Input(store: environment.store), now: context.date, calendar: deskCalendar
+                ),
+                listening: !model.composerText.isEmpty,
+                progress: Double(model.composerText.count) / 60,
+                onStart: start
+            )
+        }
+    }
+
+    /// The zone that Home uses for its times.
+    private var deskCalendar: Calendar {
+        var calendar = Calendar.autoupdatingCurrent
+        if let zone = NeedsYouClock.safeTimeZone(environment.needsYou.timezone) { calendar.timeZone = zone }
+        return calendar
+    }
+
+    /// An offer starts with the item that it names, and not only with the
+    /// words: two mails can have one sender and one subject.
+    private func start(_ offer: ChatDesk.Offer) {
+        composerFocused = false
+        switch offer.target {
+        case .chat:
+            environment.startNow(offer.ask, about: model.scope)
+        case .mail(let route):
+            environment.startNow(offer.ask, about: .mail(route, subject: offer.subject ?? offer.title))
+        case .area(let id, let name):
+            environment.startNow(offer.ask, about: AssistantChatScope(kind: .area, contextID: id, label: name))
+        case .work(let id, let title):
+            environment.navigation.openWork(id: id, title: title)
         }
     }
 
@@ -137,6 +188,17 @@ struct AssistantChatView: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
+    @ViewBuilder private var deskReceipts: some View {
+        if !model.receipts.isEmpty || model.holdError != nil {
+            VStack(alignment: .leading, spacing: 0) { receipts }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 6)
+                .frame(maxWidth: ChatLayout.measure, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .background(environment.theme.paperColor)
+        }
+    }
+
     @ViewBuilder private var receipts: some View {
         ForEach(model.receipts) { receipt in
             HoldReceiptRow(
@@ -163,12 +225,12 @@ struct AssistantChatView: View {
                     if model.canRetry {
                         Button("Retry", action: model.retryLastTurn)
                             .buttonStyle(.bordered)
-                            .buttonBorderShape(.roundedRectangle(radius: 8))
+                            .actionShape()
                     }
                     if model.canContinue {
                         Button("Continue", action: model.continueResponse)
                             .buttonStyle(.bordered)
-                            .buttonBorderShape(.roundedRectangle(radius: 8))
+                            .actionShape()
                     }
                 }
             }
@@ -180,9 +242,13 @@ struct AssistantChatView: View {
     private var composer: some View {
         AssistantComposer(
             model: model,
-            draft: $draft,
-            pendingFiles: $pendingFiles,
+            draft: $model.composerText,
+            pendingFiles: $model.composerFiles,
             focus: $composerFocused,
+            onTalk: {
+                composerFocused = false
+                model.presentsVoice = true
+            },
             onSubmit: submitDraft,
             onAttach: { attachRequest = $0 }
         )
@@ -205,7 +271,7 @@ struct AssistantChatView: View {
     }
 
     private var canSend: Bool {
-        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingFiles.isEmpty)
+        (!model.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.composerFiles.isEmpty)
             && !model.isUploading
     }
 
@@ -213,10 +279,19 @@ struct AssistantChatView: View {
     /// produces no reply.
     private func submitDraft() {
         guard canSend, !model.isStreaming, !model.isHolding else { return }
-        if model.route == .hold, pendingFiles.isEmpty {
-            let text = draft
-            draft = ""
-            Task { await model.hold(text) }
+        if model.route == .hold {
+            guard model.composerFiles.isEmpty else {
+                model.refuseHoldWithFiles()
+                return
+            }
+            let text = model.composerText
+            model.composerText = ""
+            Task {
+                guard await !model.hold(text) else { return }
+                // The words come back, under newer ones, with the same choice.
+                model.composerText = HoldUndo.restoredDraft(current: model.composerText, held: text)
+                model.presetRoute(.hold)
+            }
             return
         }
         sendDraft()
@@ -233,7 +308,7 @@ struct AssistantChatView: View {
     private func undoHold(_ receipt: HoldCardModel) {
         Task {
             guard let text = await model.undoHold(receipt) else { return }
-            draft = HoldUndo.restoredDraft(current: draft, held: text)
+            model.composerText = HoldUndo.restoredDraft(current: model.composerText, held: text)
             model.presetRoute(.ask)
             composerFocused = true
         }
@@ -243,19 +318,20 @@ struct AssistantChatView: View {
     /// failed upload keeps both, so the send control is the retry (C10).
     private func sendDraft() {
         guard canSend, !model.isStreaming else { return }
-        let text = draft
-        let files = pendingFiles
+        model.clearHoldError()
+        let text = model.composerText
+        let files = model.composerFiles
         guard !files.isEmpty else {
             model.send(text)
-            draft = ""
+            model.composerText = ""
             // The pin belonged to that message; the next one starts on Ask.
             model.clearRoute()
             return
         }
         Task {
             guard await model.sendDraft(text, attachments: files) else { return }
-            if draft == text { draft = "" }
-            pendingFiles = []
+            if model.composerText == text { model.composerText = "" }
+            model.composerFiles = []
             model.clearRoute()
         }
     }

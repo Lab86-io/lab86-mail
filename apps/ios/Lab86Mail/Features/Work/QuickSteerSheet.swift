@@ -104,7 +104,7 @@ struct QuickSteerForm: View {
                         if let at = row.live?.lastActivityAt {
                             Text(at.formatted(date: .omitted, time: .shortened))
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                         }
                         Text(preview)
                             .font(.caption)
@@ -168,12 +168,12 @@ enum QuickSteerCopy {
     static let openAlbatross = "Open the Albatross"
     static let sendFailed = "Could not send. Try again."
 
-    /// "In progress · Pay the bill on the city site", or the redirect line.
+    /// "In progress: Pay the bill on the city site", or the redirect line.
     static func subtitle(row: ThreadListRow, redirect: Bool) -> String {
         if redirect { return redirectLine }
         let word = ThreadRowPresentation.word(row) ?? "In progress"
         guard let step = row.live?.stepTitle?.nilIfBlank else { return word }
-        return "\(word) · \(step)"
+        return "\(word): \(step)"
     }
 
     static func accessibilityLabel(row: ThreadListRow) -> String {

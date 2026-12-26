@@ -91,7 +91,7 @@ struct RunBlockView: View {
             if continues {
                 Text(RunBlockCopy.continuedLine(at: run.createdAt))
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             header
             switch state {
@@ -136,14 +136,14 @@ struct RunBlockView: View {
                 if showsBlanks {
                     Text(StepRunCopy.triggerLine(run))
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(RunBlockCopy.headline(run))
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(headlineColor)
-                    Text("· \(StepRunCopy.triggerLine(run))")
+                    Text(StepRunCopy.triggerLine(run))
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             // A goal run never repeats the Work title; at work, while the
@@ -238,7 +238,7 @@ struct RunBlockView: View {
         )
     }
 
-    /// "Albatross is on the page · firstaidclass.example.com" with "Open" or "Hide the page".
+    /// "Albatross is on firstaidclass.example.com" with "Open" or "Hide the page".
     @ViewBuilder private var pageRow: some View {
         if run.browserSessionID != nil {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -385,17 +385,19 @@ struct RunBlockView: View {
         case .next(let behaviour, let label):
             // Command-Return does the one action that waits on the Mac: the
             // done label of a page handoff, else the primary button.
-            Button(label) { actions.primary(view, behaviour) }
+            Button { actions.primary(view, behaviour) } label: { Text(label).onSolidAccent() }
                 .buttonStyle(.borderedProminent)
                 .disabled(busy)
                 .waitingActionShortcut(ownsWaitingShortcut && !StepRunNextBehaviour.showsContinue(run.next))
                 .frame(minHeight: 44)
         case .markDone:
-            Button(busy ? RunBlockCopy.markStepDoneBusy : RunBlockCopy.secondButtonLabel(run)) { actions.markDone(view) }
-                .buttonStyle(.borderedProminent)
-                .disabled(busy)
-                .waitingActionShortcut(ownsWaitingShortcut)
-                .frame(minHeight: 44)
+            Button { actions.markDone(view) } label: {
+                Text(busy ? RunBlockCopy.markStepDoneBusy : RunBlockCopy.secondButtonLabel(run)).onSolidAccent()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy)
+            .waitingActionShortcut(ownsWaitingShortcut)
+            .frame(minHeight: 44)
         case .none:
             EmptyView()
         }
@@ -517,11 +519,13 @@ struct RunBlockView: View {
             checklistDisclosure
             logDisclosure
             if !hasContinuation {
-                Button(busy ? RunBlockCopy.continueBusy : RunBlockCopy.continueButton) { actions.resume(view) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(busy)
-                    .waitingActionShortcut(ownsWaitingShortcut)
-                    .frame(minHeight: 44)
+                Button { actions.resume(view) } label: {
+                    Text(busy ? RunBlockCopy.continueBusy : RunBlockCopy.continueButton).onSolidAccent()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy)
+                .waitingActionShortcut(ownsWaitingShortcut)
+                .frame(minHeight: 44)
             }
             dismissRow
         }
@@ -555,10 +559,12 @@ struct RunBlockView: View {
             messagesPart
             checklistDisclosure
             logDisclosure
-            Button(busy ? RunBlockCopy.handleItBusy : RunBlockCopy.tryAgain) { actions.tryAgain(view) }
-                .buttonStyle(.borderedProminent)
-                .disabled(busy)
-                .frame(minHeight: 44)
+            Button { actions.tryAgain(view) } label: {
+                Text(busy ? RunBlockCopy.handleItBusy : RunBlockCopy.tryAgain).onSolidAccent()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy)
+            .frame(minHeight: 44)
         }
     }
 
@@ -625,13 +631,15 @@ struct RunBlockView: View {
                 StepRunLogView(lines: run.log, limit: nil)
                     .padding(.top, 6)
             } label: {
+                // The label of a disclosure takes the tint, so "secondary"
+                // is a pale green here. It has a colour of its own.
                 HStack(spacing: 6) {
                     Text(RunBlockCopy.logTitle)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(environment.theme.quietTextColor)
                     Text("\(run.log.count)")
                         .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(environment.theme.quietTextColor)
                 }
             }
         }

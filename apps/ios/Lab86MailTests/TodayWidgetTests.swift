@@ -122,8 +122,13 @@ struct InboxWidgetTests {
             thread("b", "same", 2), thread("a", "a&b /?", 1), thread("a", "read", 0, unread: false),
             thread("disconnected", "new", 0)
         ], accounts: ["a", "b"], fetchedAt: now)
-        #expect(snapshot.rows.map(\.accountID) == ["a", "b", "a"])
-        #expect(snapshot.rows.map(\.threadID) == ["a&b /?", "same", "same"])
+        #expect(snapshot.rows.map(\.accountID) == ["a", "b", "a", "a"])
+        #expect(snapshot.rows.map(\.threadID) == ["a&b /?", "same", "same", "old"])
+        // The large widget has room for eight rows. The newest ones stay.
+        let many = InboxWidgetSnapshot.make(
+            threads: (0..<12).map { thread("a", "t\($0)", Double($0)) }, accounts: ["a"], fetchedAt: now
+        )
+        #expect(many.rows.map(\.threadID) == ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"])
         let navigation = NavigationModel()
         navigation.open(try #require(snapshot.rows.first?.link))
         #expect(navigation.threadRoute == ThreadRoute(accountID: "a", threadID: "a&b /?"))
@@ -134,11 +139,12 @@ struct InboxWidgetTests {
         #expect(navigation.selectedTab == .chat)
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { InboxWidgetSnapshot.remove(at: url) }
-        InboxWidgetBridge.update(snapshot, at: url)
+        let files = WidgetInboxFiles(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        InboxWidgetBridge.update(snapshot, at: url, files: files)
         #expect(InboxWidgetSnapshot.read(from: url, at: now) == snapshot)
         #expect(try !String(contentsOf: url, encoding: .utf8).contains("Private body"))
         #expect(InboxWidgetSnapshot.read(from: url, at: snapshot.expiresAt) == nil)
-        InboxWidgetBridge.update(nil, at: url)
+        InboxWidgetBridge.update(nil, at: url, files: files)
         #expect(InboxWidgetSnapshot.read(from: url, at: now) == nil)
     }
 
@@ -168,7 +174,7 @@ struct InboxWidgetTests {
         let restored = try AssistantChatScope.restored(from: session, inboxName: "Studio")
         #expect(restored.contextID == "studio")
         #expect(restored.inboxLinkIDs == ["proofs"])
-        #expect(restored.label == "Studio · 1 selected")
+        #expect(restored.label == "Studio, 1 selected")
         #expect(try AssistantChatScope.restored(from: .object([:]), inboxName: nil) == .global)
     }
 

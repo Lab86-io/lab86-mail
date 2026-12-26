@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         }
         // Read once here: the payload names the domain the wake refreshes (K2).
         let payload = RemoteWakePayload(userInfo: userInfo)
+        InboxWidgetBridge.woke(by: payload)
         Task { @MainActor in
             await BackgroundRefreshCoordinator.shared.runRemoteNotification(payload, completion: completionHandler)
         }

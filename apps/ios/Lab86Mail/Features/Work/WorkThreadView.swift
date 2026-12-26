@@ -35,6 +35,7 @@ struct WorkThreadView: View {
     @State private var showsReleaseSheet = false
     @State private var signInOffer: SignInSaveOffer?
     @State private var atBottom = true
+    @State private var isLongThread = false
     @State private var announced: String?
     @FocusState private var composerFocused: Bool
 
@@ -153,6 +154,20 @@ struct WorkThreadView: View {
 
     // MARK: - Content
 
+    /// A lazy stack guesses the height of a row that it did not draw. A form is
+    /// taller than the guess, and then the page can open on an empty place. So
+    /// only a long thread is lazy. The choice stays while the page is open:
+    /// a change makes each row new, and the words in a form go with it.
+    @ViewBuilder private func threadStack(@ViewBuilder rows: () -> some View) -> some View {
+        if isLongThread {
+            LazyVStack(alignment: .leading, spacing: 20, content: rows)
+        } else {
+            VStack(alignment: .leading, spacing: 20, content: rows)
+        }
+    }
+
+    private static let longThread = 40
+
     private func content(_ model: WorkThreadModel) -> some View {
         // Computed once for the list (C7): the timeline merge and the
         // streaming flags do not run again for each row.
@@ -162,7 +177,7 @@ struct WorkThreadView: View {
         let latestReplyID = model.chat.latestReplyID
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                threadStack {
                     ForEach(items) { item in
                         itemView(item, model: model, streaming: streaming, lastID: lastID, latestReplyID: latestReplyID)
                             .id(item.id)
@@ -176,9 +191,10 @@ struct WorkThreadView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
-            } action: { _, isAtBottom in
+            .onChange(of: model.detail != nil, initial: true) { _, loaded in
+                if loaded { isLongThread = items.count > Self.longThread }
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.isAtEnd } action: { _, isAtBottom in
                 atBottom = isAtBottom
             }
             .onChange(of: items.count) { _, _ in
@@ -406,7 +422,7 @@ struct WorkThreadView: View {
                 Text(error).font(.footnote).foregroundStyle(.red)
                 Button("Retry") { Task { await model.loadDetail() } }
                     .buttonStyle(.bordered)
-                    .buttonBorderShape(.roundedRectangle(radius: 8))
+                    .actionShape()
             }
         }
         if model.chat.errorMessage != nil || model.chat.canContinue {
@@ -548,12 +564,21 @@ struct WorkThreadView: View {
             Task { await model.steer(text) }
             return
         }
-        if model.chat.route == .hold, pendingFiles.isEmpty {
+        if model.chat.route == .hold {
+            guard pendingFiles.isEmpty else {
+                model.chat.refuseHoldWithFiles()
+                return
+            }
             let text = draft
             clearDraft()
-            Task { await model.chat.hold(text) }
+            Task {
+                guard await !model.chat.hold(text) else { return }
+                draft = HoldUndo.restoredDraft(current: draft, held: text)
+                model.chat.presetRoute(.hold)
+            }
             return
         }
+        model.chat.clearHoldError()
         // The draft and the files leave once the turn has started; a failed
         // upload keeps both, so the send control is the retry (C10).
         let text = draft
@@ -740,10 +765,20 @@ struct WorkThreadView: View {
 
 // MARK: - The jump control and the load states
 
+extension ScrollGeometry {
+    /// The last 80 points are in view. The container size leaves out the
+    /// insets, so the height of the top bar is added. Without it a phone,
+    /// with a top bar of more than 80 points, was never at the end.
+    nonisolated var isAtEnd: Bool {
+        contentOffset.y + contentInsets.top + containerSize.height >= contentSize.height - 80
+    }
+}
+
 /// The jump control over the composer: a glass circle with a down arrow
 /// when the user is above the newest item, or the answer line while a
 /// pending form is off screen. iOS and the Mac share it.
 struct ThreadJumpControl: View {
+    @Environment(AppEnvironment.self) private var environment
     let text: String
     let action: () -> Void
 
@@ -764,13 +799,17 @@ struct ThreadJumpControl: View {
             } else {
                 Text(text)
                     .font(.footnote.weight(.medium))
+                    .lineLimit(1)
                     .padding(.horizontal, 14)
-                    .frame(height: 36)
+                    .frame(minHeight: 36)
                     .contentShape(Capsule())
             }
         }
         .buttonStyle(.plain)
+        // Paper under the glass: a row does not show through the words.
+        .paperUnderGlass(environment.theme.paperColor, in: .capsule)
         .glassEffect(.regular.interactive(), in: .capsule)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityLabel(Self.showsGlyph(text) ? Self.jumpLabel : text)
     }
 }
@@ -791,7 +830,7 @@ struct ThreadLoadFailureView: View {
         } actions: {
             Button(Self.retry, action: onRetry)
                 .buttonStyle(.bordered)
-                .buttonBorderShape(.roundedRectangle(radius: 8))
+                .actionShape()
         }
     }
 }

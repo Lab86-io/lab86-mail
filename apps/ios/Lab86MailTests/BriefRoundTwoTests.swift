@@ -422,7 +422,7 @@ struct BriefRoundTwoTests {
             "lastSyncOkAt": .number(5), "itemCount": .number(8),
         ])))
         #expect(!partial.needsReconnect)
-        #expect(partial.statusText.hasPrefix("Connected"))
+        #expect(partial.statusText == nil)
         #expect(partial.syncProblemText == "Last sync had a problem: account check: rate limited. It will try again.")
 
         let broken = try #require(ConnectedSourceConnection(json: .object([

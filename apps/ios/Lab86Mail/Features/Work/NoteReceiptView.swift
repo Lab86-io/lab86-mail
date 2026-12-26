@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The receipt under a note the user sent to a run (docs/albatross-threads.md,
-// T7 and T9): "Sent to the run", "Read by Albatross · 10:40", "Not read: the
+// T7 and T9): "Sent to the run", "Read by Albatross at 10:40", "Not read: the
 // run ended first" with "Send again". The rule is pure; the view is one line.
 
 /// What a sent note's receipt says.
@@ -82,7 +82,7 @@ enum NoteReceiptPresentation {
             return "Sent to the run"
         case .read(let at):
             guard let at else { return "Read by Albatross" }
-            return "Read by Albatross · " + at.formatted(.dateTime.hour().minute().locale(locale))
+            return "Read by Albatross at " + at.formatted(.dateTime.hour().minute().locale(locale))
         case .notRead:
             return "Not read: the run ended first"
         case .notSent:
@@ -102,15 +102,12 @@ struct NoteReceiptView: View {
     var onSendAgain: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 10) {
             Spacer(minLength: 56)
             Text(NoteReceiptPresentation.line(receipt))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             if receipt.offersSendAgain, let onSendAgain {
-                Text("·")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
                 Button(NoteReceiptPresentation.sendAgain, action: onSendAgain)
                     .buttonStyle(.borderless)
                     .font(.caption2.weight(.medium))

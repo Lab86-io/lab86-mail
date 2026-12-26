@@ -143,7 +143,7 @@ struct BarRouteTests {
             shapeWord: "Quick",
             horizonLine: "Back on Nov 1"
         )
-        #expect(withHorizon.secondLine == "Quick · Back on Nov 1")
+        #expect(withHorizon.secondLine == "Quick. Back on Nov 1")
         let plain = HoldCardModel(id: "w2", title: "Book the dentist", shapeWord: "Quick", horizonLine: nil)
         #expect(plain.secondLine == "Quick")
     }

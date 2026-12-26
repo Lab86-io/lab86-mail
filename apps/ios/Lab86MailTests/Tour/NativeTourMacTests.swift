@@ -33,6 +33,13 @@ final class NativeTourMacTests: XCTestCase {
             environment.navigation.needsYouEnabled = true
         }
         try await tour(screen)
+        // A window of the tour is never in front, so its solid buttons are
+        // grey. This picture shows the first button as a person sees it.
+        screen.id = "mac-today-live-front"
+        screen.title = "Today, the live page, in the front window"
+        screen.inFront = true
+        screen.appearances = [true]
+        try await tour(screen)
     }
 
     func testMacTour02Mail() async throws {
@@ -360,10 +367,14 @@ final class NativeTourMacTests: XCTestCase {
     // MARK: - Screens
 
     private struct Screen {
-        let id: String
-        let title: String
+        var id: String
+        var title: String
         let section: String
         var tab: PrimaryTab = .today
+        /// Light is false, dark is true.
+        var appearances = [false, true]
+        /// The window looks like the front window of the front app.
+        var inFront = false
         var calendarMode: String?
         /// The fixture scenario, when it is not the screen id. The thread
         /// screens share the iOS scenarios.
@@ -388,7 +399,7 @@ final class NativeTourMacTests: XCTestCase {
     private static let windowSize = NSSize(width: 1_440, height: 900)
 
     private static let screenOrder = [
-        "mac-today", "mac-today-live", "mac-needs-you", "mac-mail", "mac-compose", "mac-calendar-week", "mac-calendar-month", "mac-tasks", "mac-work",
+        "mac-today", "mac-today-live", "mac-today-live-front", "mac-needs-you", "mac-mail", "mac-compose", "mac-calendar-week", "mac-calendar-month", "mac-tasks", "mac-work",
         "mac-work-detail", "mac-work-detail-run", "mac-work-detail-handoff", "mac-work-thread-run",
         "mac-work-thread-form", "mac-work-thread-handoff", "mac-work-thread-narrow", "mac-work-thread-allow",
         "mac-work-thread-receipt", "mac-work-thread-goal-run", "mac-work-thread-goal-package", "mac-document-mode-package",
@@ -404,9 +415,9 @@ final class NativeTourMacTests: XCTestCase {
             throw XCTSkip("Set TOUR_DIR (TEST_RUNNER_TOUR_DIR in CI) to render the screenshot tour.")
         }
         let fixtures = try TourFixtures.load()
-        for (index, dark) in [false, true].enumerated() {
+        for dark in screen.appearances {
             do {
-                try await render(screen, dark: dark, variantOrder: index, fixtures: fixtures, directory: directory)
+                try await render(screen, dark: dark, variantOrder: dark ? 1 : 0, fixtures: fixtures, directory: directory)
             } catch {
                 XCTFail("\(screen.id) \(dark ? "dark" : "light"): \(error)")
             }
@@ -449,7 +460,8 @@ final class NativeTourMacTests: XCTestCase {
         await environment.store.bootstrap(cacheOwner: ownerID)
         if let setUp = screen.setUp { await setUp(environment) }
 
-        let root = screen.rootView?() ?? AnyView(MacShellView())
+        var root = screen.rootView?() ?? AnyView(MacShellView())
+        if screen.inFront { root = AnyView(root.environment(\.appearsActive, true)) }
         let controller = NSHostingController(rootView: AnyView(
             root
                 .tint(environment.theme.accentColor)
@@ -466,6 +478,7 @@ final class NativeTourMacTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.looksInFront = screen.inFront
         window.isReleasedWhenClosed = false
         window.title = "Albatross"
         window.toolbarStyle = .unified
@@ -611,6 +624,11 @@ final class NativeTourMacTests: XCTestCase {
 /// A window that keeps its size when it does not fit the runner's display.
 /// AppKit would otherwise shrink it to the screen as it orders it front.
 private final class TourMacWindow: NSWindow {
+    /// The runner's app is not the front app. The controls read these two.
+    var looksInFront = false
+    override var isKeyWindow: Bool { looksInFront || super.isKeyWindow }
+    override var isMainWindow: Bool { looksInFront || super.isMainWindow }
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
     }

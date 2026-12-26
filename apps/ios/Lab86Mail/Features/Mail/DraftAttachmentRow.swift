@@ -26,7 +26,7 @@ struct DraftAttachmentRow: View {
             if let onRemove {
                 Button("Remove", systemImage: "xmark.circle.fill", action: onRemove)
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
                     .accessibilityLabel("Remove \(attachment.name)")
             }

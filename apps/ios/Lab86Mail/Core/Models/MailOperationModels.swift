@@ -84,12 +84,9 @@ struct RecentOperation: Identifiable, Equatable, Sendable {
         accountID = json["target"]?["accountId"]?.stringValue?.nilIfBlank
     }
 
-    static let surfaceLabels = ["mail": "Mail", "calendar": "Calendar", "tasks": "Tasks", "albatross": "Albatross"]
-
-    /// "Albatross did this · Mail · 9:14 AM".
+    /// "Albatross, 9:14 AM": who and when. The summary says what.
     func metaLine(now: Date = .now, calendar: Calendar = .autoupdatingCurrent) -> String {
-        var parts = [byAlbatross ? "Albatross did this" : "You did this"]
-        parts.append(Self.surfaceLabels[surface] ?? surface.capitalized)
+        var parts = [byAlbatross ? "Albatross" : "You"]
         if let createdAt {
             parts.append(
                 calendar.isDate(createdAt, inSameDayAs: now)
@@ -97,7 +94,7 @@ struct RecentOperation: Identifiable, Equatable, Sendable {
                     : createdAt.formatted(.dateTime.month(.abbreviated).day())
             )
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     /// "Undone", "Undoing…", or "Could not be undone". Nil while applied.

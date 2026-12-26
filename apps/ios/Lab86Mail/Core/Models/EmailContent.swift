@@ -177,7 +177,7 @@ enum EmailTextNormalizer {
         }
     }
 
-    private static func decodeHTMLEntities(_ value: String) -> String {
+    static func decodeHTMLEntities(_ value: String) -> String {
         let source = value as NSString
         let matches = entityPattern.matches(in: value, range: NSRange(location: 0, length: source.length))
         guard !matches.isEmpty else { return value }

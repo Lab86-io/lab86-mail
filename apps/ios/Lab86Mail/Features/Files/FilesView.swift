@@ -33,32 +33,13 @@ struct FilesView: View {
     private var store: DocumentStore { environment.documents }
 
     var body: some View {
-        Group {
-            if store.isLoading && store.documents.isEmpty && store.uploads.isEmpty {
-                ProgressView("Loading files…")
-            } else if isLoadingCloud && visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
-                // A drive that is still reading shows its spinner, not an
-                // empty state (F3).
-                ProgressView(locationID == "all" ? "Loading your drives…" : "Loading \(locationTitle)…")
-            } else if visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
-                ContentUnavailableView {
-                    Label(emptyTitle, systemImage: "folder")
-                } description: {
-                    Text(emptyDetail)
-                } actions: {
-                    Menu("New file", systemImage: "plus") {
-                        creationButtons
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button("Add a drive", systemImage: "externaldrive.badge.plus") {
-                        showsDriveMenu = true
-                    }
-                    .buttonStyle(.bordered)
-                }
-            } else {
-                fileList
-            }
+        VStack(spacing: 0) {
+            #if os(iOS)
+            locationPicker
+            #endif
+            page
         }
+        .paperPage()
         .navigationTitle("Files")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search files")
@@ -88,9 +69,11 @@ struct FilesView: View {
                 }
             }
         }
+        #if os(macOS)
         .safeAreaInset(edge: .top, spacing: 0) {
             locationPicker
         }
+        #endif
         .task {
             await store.loadFiles()
         }
@@ -113,7 +96,7 @@ struct FilesView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Connected drives stay private to your account. Albatross requests write access so you can publish and sync edits.")
+            Text("An edit here changes the original file in your drive.")
         }
         #if os(iOS)
         .sheet(isPresented: $showsFileImporter) {
@@ -169,6 +152,36 @@ struct FilesView: View {
         }
     }
 
+    private var page: some View {
+        Group {
+            if store.isLoading && store.documents.isEmpty && store.uploads.isEmpty {
+                ProgressView("Loading files…")
+            } else if isLoadingCloud && visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
+                // A drive that is still reading shows its spinner, not an
+                // empty state (F3).
+                ProgressView(locationID == "all" ? "Loading your drives…" : "Loading \(locationTitle)…")
+            } else if visibleDocuments.isEmpty && visibleUploads.isEmpty && visibleCloudItems.isEmpty {
+                ContentUnavailableView {
+                    Label(emptyTitle, systemImage: "folder")
+                } description: {
+                    Text(emptyDetail)
+                } actions: {
+                    Menu("New file", systemImage: "plus") {
+                        creationButtons
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Add a drive", systemImage: "externaldrive.badge.plus") {
+                        showsDriveMenu = true
+                    }
+                    .buttonStyle(.bordered)
+                }
+            } else {
+                fileList
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var fileList: some View {
         Group {
             if showsGrid {
@@ -181,68 +194,72 @@ struct FilesView: View {
 
     private var fileListRows: some View {
         List {
-            if folderStack.count > 1 {
-                Button {
-                    folderStack.removeLast()
-                } label: {
-                    Label("Back to \(folderStack.dropLast().last?.name ?? "Drive")", systemImage: "chevron.left")
+            Group {
+                if folderStack.count > 1 {
+                    Button {
+                        folderStack.removeLast()
+                    } label: {
+                        Label("Back to \(folderStack.dropLast().last?.name ?? "Drive")", systemImage: "chevron.left")
+                    }
                 }
-            }
 
-            if !visibleDocuments.isEmpty {
-                Section("Albatross") {
-                    ForEach(visibleDocuments) { document in
-                        Button {
-                            environment.navigation.openDocument(id: document.id)
-                        } label: {
-                            FileRow(
-                                symbol: document.kind.symbol,
-                                title: document.title,
-                                detail: documentDetail(document),
-                                tint: tint(document.kind)
-                            )
+                if !visibleDocuments.isEmpty {
+                    Section("Albatross") {
+                        ForEach(visibleDocuments) { document in
+                            Button {
+                                environment.navigation.openDocument(id: document.id)
+                            } label: {
+                                FileRow(
+                                    symbol: document.kind.symbol,
+                                    title: document.title,
+                                    detail: documentDetail(document),
+                                    tint: tint(document.kind)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens the editable \(document.kind.title.lowercased())")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Opens the editable \(document.kind.title.lowercased())")
+                    }
+                }
+
+                if !visibleUploads.isEmpty {
+                    Section("Uploads") {
+                        ForEach(visibleUploads) { item in
+                            Button {
+                                if let url = item.webURL { openURL(url) }
+                            } label: {
+                                FileRow(
+                                    symbol: "doc",
+                                    title: item.name,
+                                    detail: fileDetail(item),
+                                    tint: .secondary
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if !visibleCloudItems.isEmpty {
+                    Section(locationTitle) {
+                        ForEach(visibleCloudItems) { item in
+                            Button {
+                                Task { await openCloudItem(item) }
+                            } label: {
+                                FileRow(
+                                    symbol: item.isFolder ? "folder.fill" : cloudSymbol(item),
+                                    title: item.name,
+                                    detail: fileDetail(item),
+                                    tint: item.provider == "google_drive" ? .blue : .cyan
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
-
-            if !visibleUploads.isEmpty {
-                Section("Uploads") {
-                    ForEach(visibleUploads) { item in
-                        Button {
-                            if let url = item.webURL { openURL(url) }
-                        } label: {
-                            FileRow(
-                                symbol: "doc",
-                                title: item.name,
-                                detail: fileDetail(item),
-                                tint: .secondary
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            if !visibleCloudItems.isEmpty {
-                Section(locationTitle) {
-                    ForEach(visibleCloudItems) { item in
-                        Button {
-                            Task { await openCloudItem(item) }
-                        } label: {
-                            FileRow(
-                                symbol: item.isFolder ? "folder.fill" : cloudSymbol(item),
-                                title: item.name,
-                                detail: fileDetail(item),
-                                tint: item.provider == "google_drive" ? .blue : .cyan
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            // The rows stand on the paper of the page.
+            .listRowBackground(Color.clear)
         }
         .listStyle(.plain)
     }
@@ -363,8 +380,12 @@ struct FilesView: View {
             .padding(.vertical, 8)
         }
         .scrollIndicators(.hidden)
+        // On the phone the row stands on the paper, as in Mail. A bar there
+        // was a second colour, and it covered its own words.
+        #if os(macOS)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+        #endif
     }
 
     @ViewBuilder private var creationButtons: some View {
@@ -565,7 +586,6 @@ struct FilesView: View {
 
     private func fileDetail(_ item: CloudFileItem) -> String {
         var parts: [String] = []
-        if let size = item.size { parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)) }
         if let date = item.modifiedAt { parts.append(date.formatted(.relative(presentation: .named))) }
         return parts.isEmpty ? (item.isFolder ? "Folder" : "File") : parts.joined(separator: ", ")
     }
@@ -652,6 +672,7 @@ private enum CloudBrowseOutcome: Sendable {
 }
 
 private struct LocationChip: View {
+    @Environment(AppEnvironment.self) private var environment
     let title: String
     let symbol: String
     let selected: Bool
@@ -660,18 +681,31 @@ private struct LocationChip: View {
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: warning ? "exclamationmark.triangle" : symbol)
+            name
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
-                .background(selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
+                .background(selected ? environment.theme.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
                 .foregroundStyle(
-                    warning ? Color.orange : selected ? Color.accentColor : Color.primary
+                    warning ? Color.orange : selected ? environment.theme.accentColor : Color.primary
                 )
                 .clipShape(.capsule)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Words only on the phone, as in Mail. The Mac also has a symbol.
+    @ViewBuilder private var name: some View {
+        #if os(macOS)
+        Label(title, systemImage: warning ? "exclamationmark.triangle" : symbol)
+        #else
+        if warning {
+            Label(title, systemImage: "exclamationmark.triangle")
+        } else {
+            Text(title)
+        }
+        #endif
     }
 }
 

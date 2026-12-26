@@ -52,6 +52,7 @@ struct SignaturesSettingsView: View {
                 Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
             }
         }
+        .paperPage()
         .navigationTitle("Signatures")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -131,6 +132,7 @@ struct SignatureEditorView: View {
                 Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
             }
         }
+        .paperPage()
         .navigationTitle(signature.mailboxLabel)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -207,6 +209,7 @@ struct SavedRepliesSettingsView: View {
             }
         }
         .overlay { if !didLoad { ProgressView("Loading saved replies…") } }
+        .paperPage()
         .navigationTitle("Saved replies")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -301,6 +304,7 @@ private struct SavedReplyEditor: View {
                     Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
                 }
             }
+            .paperPage()
             .navigationTitle(draft.id == nil ? "New saved reply" : "Saved reply")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

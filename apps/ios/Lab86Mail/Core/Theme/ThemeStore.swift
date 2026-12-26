@@ -252,6 +252,16 @@ final class ThemeStore {
     // The highlight voice (--color-accent-3): badges, lanes, blanks for the user.
     var accent3Color: Color { Self.adaptiveColor(hue: accent3Hue, chroma: accent3Chroma) }
 
+    /// The words on a solid accent. The dark accent is light, so white words on
+    /// it have a contrast of 2.3 to 1. Dark words have more than 8 to 1.
+    nonisolated static let onAccentColor = dynamicColor(onAccent)
+
+    nonisolated static func onAccent(isDark: Bool) -> PlatformNativeColor {
+        isDark
+            ? PlatformNativeColor(red: 0.07, green: 0.07, blue: 0.07, alpha: 1)
+            : PlatformNativeColor(red: 1, green: 1, blue: 1, alpha: 1)
+    }
+
     func accentColor(for scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color(Self.oklch(l: 0.73, c: accentChroma * 0.78, h: accentHue))

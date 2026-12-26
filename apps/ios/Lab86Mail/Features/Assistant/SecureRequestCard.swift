@@ -134,7 +134,7 @@ struct SecureRequestCard: View {
         if answer["skipped"]?.boolValue == true {
             Text(SecureRequestCopy.skipped)
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         } else {
             Text(replaced ? SecureRequestCopy.replaced : SecureRequestCopy.saved(site: input.site))
                 .font(.footnote)

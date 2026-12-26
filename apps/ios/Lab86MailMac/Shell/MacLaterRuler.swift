@@ -325,10 +325,10 @@ struct MacLaterCard: View {
         .padding(14)
         .frame(width: width, alignment: .topLeading)
         .frame(maxWidth: width == nil ? .infinity : nil, minHeight: 104, alignment: .topLeading)
-        .surfaceCard(cornerRadius: 14)
+        .surfaceCard(cornerRadius: MacCorner.control)
         .shadow(color: .black.opacity(hovering && colorScheme != .dark ? 0.08 : 0), radius: 10, y: 6)
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous)
                 .strokeBorder(isFocused ? environment.theme.accentColor : .clear, lineWidth: 1)
         }
         .scaleEffect(hovering ? 1.01 : 1, anchor: .center)

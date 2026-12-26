@@ -285,7 +285,7 @@ enum AssistantWorkLog {
         case .done(let count, let seconds):
             let base = "Did \(count) thing\(count == 1 ? "" : "s")"
             guard let seconds else { return base }
-            return "\(base) · \(seconds)s"
+            return "\(base) in \(seconds)s"
         case .failed(let count):
             return "\(count) step\(count == 1 ? "" : "s") failed"
         case .paused(let count):

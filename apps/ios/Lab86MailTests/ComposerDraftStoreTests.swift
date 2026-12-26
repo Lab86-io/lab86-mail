@@ -81,4 +81,26 @@ struct ComposerDraftStoreTests {
         #expect(store.draft(for: "w-water") == "Pay it today")
         #expect(store.files(for: "w-water").map(\.filename) == ["w9.pdf"])
     }
+
+    @Test("The words and the files of one person never show to the next one")
+    func eachPersonHasTheirOwnDrafts() {
+        var person: String? = "ada"
+        let store = ComposerDraftStore { person }
+        let file = ComposeAttachment(filename: "lease.pdf", contentType: "application/pdf", data: Data([1]))
+        store.set("My passport number is X1234567", files: [file], for: "ask")
+        #expect(store.draft(for: "ask").hasPrefix("My passport"))
+        // The session ends, and the open page keeps its words when it closes.
+        person = nil
+        #expect(store.draft(for: "ask").isEmpty)
+        store.set("My passport number is X7654321", files: [file], for: "ask")
+        // The next person reads nothing, and their first word removes the rest.
+        person = "ben"
+        #expect(store.draft(for: "ask").isEmpty)
+        #expect(store.files(for: "ask").isEmpty)
+        store.set("Hello", files: [], for: "other")
+        #expect(store.count == 1)
+        person = "ada"
+        #expect(store.draft(for: "ask").isEmpty)
+        #expect(store.draft(for: "other").isEmpty)
+    }
 }

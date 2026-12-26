@@ -68,17 +68,22 @@ struct RouteControl: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .foregroundStyle(selected ? tint : Color.secondary)
+                .frame(minWidth: 24)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(
                     selected ? tint.opacity(0.14) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    in: Capsule()
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    Capsule()
                         .strokeBorder(tint.opacity(selected && isPinned ? 0.45 : 0), lineWidth: 1)
                 )
+                // A 44 pt touch above and below. Each word keeps its own width,
+                // so a tap near the line never takes the other word.
+                .padding(.vertical, 8)
                 .contentShape(.rect)
+                .padding(.vertical, -8)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.word)

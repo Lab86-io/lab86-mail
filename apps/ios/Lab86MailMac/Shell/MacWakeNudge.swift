@@ -47,9 +47,9 @@ struct MacWakeNudgeBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(width: 360, alignment: .leading)
-        .background(environment.theme.elevatedColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(environment.theme.elevatedColor, in: RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: MacCorner.control, style: .continuous)
                 .strokeBorder(environment.theme.hairlineColor, lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.08), radius: 12, y: 6)

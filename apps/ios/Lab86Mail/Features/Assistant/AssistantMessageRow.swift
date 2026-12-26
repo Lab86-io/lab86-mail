@@ -11,6 +11,7 @@ struct AssistantMessageRow: View {
     // The thread this row renders inside, when it renders inside one: a note
     // to a run gets its receipt from it (docs/albatross-threads.md, T7).
     @Environment(\.workThread) private var workThread
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: AssistantChatModel
     let message: AssistantChatMessage
     /// The reply that streams now.
@@ -108,19 +109,34 @@ struct AssistantMessageRow: View {
             if !message.sources.isEmpty {
                 AssistantSourcesLine(sources: message.sources)
             }
-            if isStreamingReply, message.parts.isEmpty {
-                WorkLineView(line: AssistantWorkLine.Line(text: AssistantWorkLine.workingText, tone: .live))
-            }
-            if showsActions {
+            if isLatestReply { foot }
+        }
+        .environment(\.openURL, linkAction)
+    }
+
+    /// The bird stands at the foot of the newest reply. It flies while the
+    /// reply comes, lands when the reply ends, and then the two actions show.
+    private var foot: some View {
+        HStack(alignment: .center, spacing: 12) {
+            ConversationCompanion(working: isStreamingReply, size: 34)
+            if isStreamingReply {
+                if message.parts.isEmpty {
+                    Text(AssistantWorkLine.workingText)
+                        .font(environment.theme.displayType.displayItalicFont(size: 15))
+                        .foregroundStyle(.secondary)
+                }
+            } else if showsActions {
                 ReplyActions(
                     isHeld: isHeld,
                     isHolding: model.holdingMessageID == message.id,
                     onCopy: copy,
                     onHold: hold
                 )
+                .transition(.opacity)
             }
         }
-        .environment(\.openURL, linkAction)
+        .frame(minHeight: 44)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isStreamingReply)
     }
 
     @ViewBuilder private func blockView(_ block: AssistantTranscriptBlock) -> some View {
@@ -200,7 +216,7 @@ extension AssistantChatModel {
     }
 }
 
-/// "Copy" and "Hold this" under the newest reply, as footnote text. Copy
+/// "Copy" and "Hold this" beside the bird, as text. Copy
 /// reads "Copied" for a moment; Hold this becomes "Kept".
 struct ReplyActions: View {
     let isHeld: Bool
@@ -233,10 +249,9 @@ struct ReplyActions: View {
             .disabled(isHeld || isHolding)
             .accessibilityHint("Keeps this reply as Work")
         }
-        .buttonStyle(.plain)
-        .font(.footnote)
+        .buttonStyle(WordButtonStyle(alignment: .leading))
+        .font(.subheadline)
         .foregroundStyle(.secondary)
-        .padding(.top, 2)
     }
 }
 
@@ -339,6 +354,7 @@ struct TrailingBubbleLayout: Layout {
 }
 
 struct AssistantApprovalCard: View {
+    @Environment(AppEnvironment.self) private var environment
     let approval: AssistantInlineApproval
     let onDecision: (Bool) -> Void
 
@@ -357,6 +373,20 @@ struct AssistantApprovalCard: View {
                 LabeledContent(row.label, value: row.value)
                     .font(.caption)
             }
+            if let message = approval.message {
+                // All the words, never cut: a yes sends exactly this text.
+                Divider()
+                Text(message)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Divider()
+            }
+            if let note = approval.hiddenNote, approval.decision == nil {
+                Text(note)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let decision = approval.decision {
                 Text(decision ? "Approved" : "Declined")
                     .font(.footnote.weight(.medium))
@@ -367,20 +397,32 @@ struct AssistantApprovalCard: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                HStack {
-                    Button(approval.denyLabel) { onDecision(false) }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.roundedRectangle(radius: 8))
-                    Button(approval.confirmLabel) { onDecision(true) }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.roundedRectangle(radius: 8))
-                        .tint(approval.destructive ? .red : .accentColor)
+                // At a large text size the two answers stand one above the other.
+                ViewThatFits(in: .horizontal) {
+                    HStack { answers }
+                    VStack(alignment: .leading) { answers }
                 }
+                #if os(iOS)
+                .controlSize(.large)
+                #endif
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .insetPanel(cornerRadius: 12)
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var answers: some View {
+        Button(approval.denyLabel) { onDecision(false) }
+            .buttonStyle(.bordered)
+            .actionShape()
+        Button { onDecision(true) } label: {
+            Text(approval.confirmLabel).onSolidAccent(destructive: approval.destructive)
+        }
+        .buttonStyle(.borderedProminent)
+        .actionShape()
+        .tint(approval.destructive ? .red : environment.theme.accentColor)
+        .disabled(approval.hiddenNote != nil)
     }
 }

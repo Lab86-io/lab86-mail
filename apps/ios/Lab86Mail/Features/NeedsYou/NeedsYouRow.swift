@@ -28,7 +28,7 @@ struct NeedsYouObligationRow: View {
                 if obligation.kind == .code, let code = obligation.code {
                     NeedsYouCodeLine(value: code.value)
                 } else {
-                    Text(obligation.title)
+                    Text(TodayPage.rowLine(obligation.title))
                         .font(.subheadline)
                         .foregroundStyle(.primary)
                         .lineLimit(2)
@@ -183,8 +183,8 @@ struct NeedsYouDueColumn: View {
     private var tone: Color {
         switch label.tone {
         case .plain, .done: .secondary
-        case .today: environment.theme.accent3Color
-        case .hot: environment.theme.accent2Color
+        // Time is short: the same colour here and on Home.
+        case .today, .hot: environment.theme.accent2Color
         }
     }
 }

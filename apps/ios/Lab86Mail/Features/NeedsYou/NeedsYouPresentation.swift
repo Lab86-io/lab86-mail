@@ -28,6 +28,47 @@ enum NeedsYouPrimaryAction: Equatable, Sendable {
     }
 }
 
+/// The reply on the detail screen. The words, the prepared draft, and the
+/// receiver belong to one mail. When a newer mail came, they go together: the
+/// screen must not name one person and send to another.
+struct ObligationReply: Hashable, Sendable {
+    var text = ""
+    private(set) var draft: ObligationDraft?
+    /// The mail that the person read before they wrote the reply.
+    private(set) var messageID: String?
+    private(set) var isPreparing = false
+    private var isRequested = false
+
+    var isEdited: Bool { draft.map { text != $0.body } ?? false }
+
+    /// The mail on the screen. True when its words are still to prepare.
+    mutating func show(_ item: ObligationView) -> Bool {
+        guard NeedsYouPresentation.canSendReply(item), !item.isClosed else { return false }
+        if messageID == nil { messageID = item.messageID }
+        guard item.draftReady, !isRequested else { return false }
+        isRequested = true
+        isPreparing = true
+        return true
+    }
+
+    /// The prepared words, or nil when there are none. The person's own words stay.
+    mutating func fill(_ prepared: ObligationDraft?, for messageID: String?) {
+        guard messageID == self.messageID else { return }
+        isPreparing = false
+        guard let prepared else { return }
+        draft = prepared
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = prepared.body }
+    }
+
+    /// The server refused the reply. The next look is for the newer mail. The
+    /// prepared words answer the old one, so they go; the person's words stay.
+    mutating func newerMailCame() {
+        self = ObligationReply(text: draft?.body == text ? "" : text)
+    }
+
+    init(text: String = "") { self.text = text }
+}
+
 enum NeedsYouPresentation {
     /// The SF Symbol of one source, for the lead circle and the source line.
     static func sourceGlyph(_ source: ObligationSource) -> String {
@@ -61,9 +102,9 @@ enum NeedsYouPresentation {
         }
     }
 
-    /// "Mail · Northwind Legal", "Slack · #release", "GitHub".
+    /// "Mail, Northwind Legal", "Slack, #release", "GitHub".
     static func sourceLine(_ obligation: ObligationView) -> String {
-        [obligation.source.label, obligation.sourceLabel].compactMap { $0?.nilIfBlank }.joined(separator: " · ")
+        [obligation.source.label, obligation.sourceLabel].compactMap { $0?.nilIfBlank }.joined(separator: ", ")
     }
 
     /// The small line under the title: when, the kind word, "Draft ready".
@@ -80,7 +121,7 @@ enum NeedsYouPresentation {
         } else if obligation.draftReady, !obligation.isClosed {
             parts.append("Draft ready")
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     /// The source line of the detail: source, place, asker, kind, due.
@@ -93,7 +134,7 @@ enum NeedsYouPresentation {
             NeedsYouLabels.dueSentence(obligation, now: now, timezone: timezone).nilIfBlank,
         ]
         .compactMap { $0?.nilIfBlank }
-        .joined(separator: " · ")
+        .joined(separator: ", ")
     }
 
     /// A mail reply is the only reply the app sends, with a prepared draft
@@ -139,7 +180,7 @@ enum NeedsYouPresentation {
     /// "Open in Mail" for a mail thread, "Open in Slack" for a link.
     static func openInLabel(_ obligation: ObligationView) -> String? {
         if obligation.hasMailThread { return "Open in Mail" }
-        if obligation.url != nil { return "Open in \(obligation.source.label)" }
+        if obligation.hasLink { return "Open in \(obligation.source.label)" }
         return nil
     }
 
@@ -148,17 +189,17 @@ enum NeedsYouPresentation {
         obligation.source == .mail ? "From the mail" : "From \(obligation.source.label)"
     }
 
-    /// The head of the draft card: "Draft reply · To Dana Whitfield".
+    /// The head of the draft card: "Draft reply to Dana Whitfield".
     static func draftHeading(_ draft: ObligationDraft?, obligation: ObligationView, edited: Bool) -> String {
         let recipient = draft?.to.first?.nilIfBlank ?? obligation.asker
-        return edited ? "Edited · To \(recipient)" : "Draft reply · To \(recipient)"
+        return edited ? "Edited reply to \(recipient)" : "Draft reply to \(recipient)"
     }
 
-    /// The closed line of a detail: "Replied · Yesterday 4:48 PM".
+    /// The closed line of a detail: "Replied, Yesterday 4:48 PM".
     static func closedLine(_ obligation: ObligationView, now: ObligationMillis, timezone: String?) -> String {
-        let reason = NeedsYouLabels.closeReasonLabel(obligation.closeReason)
+        let reason = NeedsYouLabels.closedLabel(obligation)
         guard let closedAt = obligation.closedAt else { return reason }
-        return "\(reason) · \(NeedsYouLabels.whenLabel(closedAt, now: now, timezone: timezone))"
+        return "\(reason), \(NeedsYouLabels.whenLabel(closedAt, now: now, timezone: timezone))"
     }
 
     /// The Albatross questions and approvals the page lists beside the
@@ -198,7 +239,7 @@ enum NeedsYouPresentation {
         if obligation.kind == .code, let code = obligation.code {
             parts.append("Sign-in code \(NeedsYouLabels.spacedCode(code.value))")
         } else {
-            parts.append(obligation.title)
+            parts.append(TodayPage.rowLine(obligation.title))
         }
         let due = NeedsYouLabels.dueLabel(obligation, now: now, timezone: timezone)
         if !due.text.isEmpty { parts.append([due.text, due.sub].compactMap { $0 }.joined(separator: " ")) }

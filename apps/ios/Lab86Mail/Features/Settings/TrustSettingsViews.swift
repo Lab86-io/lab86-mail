@@ -48,6 +48,7 @@ struct StandingOrdersView: View {
                 Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
             }
         }
+        .paperPage()
         .navigationTitle("Standing orders")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }

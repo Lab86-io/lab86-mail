@@ -17,7 +17,7 @@ struct ConnectedSourceIdentityTests {
         #expect(row.authKind == "oauth")
         #expect(row.accountEmail == "ann@example.com")
         #expect(row.workspaceName == "Acme, Beta")
-        #expect(row.identityText == "Acme, Beta · ann@example.com")
+        #expect(row.identityText == "Acme, Beta, ann@example.com")
         #expect(row.sourceName(serverLabel: "Atlassian") == "Atlassian")
         // The default display name is no nickname.
         #expect(row.nickname(serverLabel: "Atlassian") == nil)

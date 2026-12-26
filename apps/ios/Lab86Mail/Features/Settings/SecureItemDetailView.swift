@@ -40,6 +40,7 @@ struct SecureItemDetailView: View {
                 )
             }
         }
+        .paperPage()
         .navigationTitle(item?.label ?? SecureDetailsCopy.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

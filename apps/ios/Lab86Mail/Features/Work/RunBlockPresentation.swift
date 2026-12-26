@@ -108,25 +108,25 @@ enum RunBlockCopy {
         return run.state == .queued ? "Starts soon." : "Albatross works on this step."
     }
 
-    /// "Done · Verified on the page", from the step's verification word.
+    /// "Done. Verified on the page", from the step's verification word.
     static func doneLine(verification: String?) -> String {
         guard let verification = verification?.nilIfBlank else { return "Done" }
-        return "Done · \(verification)"
+        return "Done. \(verification)"
     }
 
     /// The log disclosure: "What Albatross did" with the count as a quiet number.
     static let logTitle = "What Albatross did"
 
-    /// "Continued · 9:41" between a run and its continuation.
+    /// "Continued at 9:41" between a run and its continuation.
     static func continuedLine(at date: Date?, locale: Locale = .current) -> String {
         guard let date else { return "Continued" }
-        return "Continued · " + date.formatted(.dateTime.hour().minute().locale(locale))
+        return "Continued at " + date.formatted(.dateTime.hour().minute().locale(locale))
     }
 
-    /// The page row: "Albatross is on the page · firstaidclass.example.com".
+    /// The page row: "Albatross is on firstaidclass.example.com".
     static func pageLine(host: String?) -> String {
         guard let host = host?.nilIfBlank else { return "Albatross is on the page" }
-        return "Albatross is on the page · \(host)"
+        return "Albatross is on \(host)"
     }
 
     /// The done label of a page handoff: `next.doneLabel`, else "Continue".
@@ -153,13 +153,13 @@ enum RunBlockCopy {
     static let replyInProgressPlaceholder = "Albatross writes a reply"
     static let askWhileRunPlaceholder = "Ask Albatross a question"
 
-    /// "To the run · Step 2, Renew online" (lead decision 5). A goal run says
+    /// "To the run: Step 2, Renew online" (lead decision 5). A goal run says
     /// "To the run" alone, as on the web: its checklist names the current
     /// item, and the goal's title is already the page title.
     static func runRouteLine(stepNumber: Int?, title: String, goal: Bool = false) -> String {
         if goal { return "To the run" }
-        guard let stepNumber else { return "To the run · \(title)" }
-        return "To the run · Step \(stepNumber), \(title)"
+        guard let stepNumber else { return "To the run: \(title)" }
+        return "To the run: Step \(stepNumber), \(title)"
     }
     static let continueButton = "Continue"
     static let continueBusy = "Continuing…"
@@ -255,7 +255,7 @@ enum ThreadState: Equatable, Sendable {
         return .ready
     }
 
-    /// The plan line under the title: "Step 1 of 2 · Your turn". A goal Work
+    /// The plan line under the title: "Step 1 of 2: Your turn". A goal Work
     /// has no position, and at work it reads "Albatross works on it".
     func planLine(stepNumber: Int?, total: Int, goal: Bool = false) -> String {
         let position: String? = {
@@ -285,7 +285,7 @@ enum ThreadState: Equatable, Sendable {
 
     private static func join(_ position: String?, _ word: String) -> String {
         guard let position else { return word }
-        return "\(position) · \(word)"
+        return "\(position): \(word)"
     }
 }
 

@@ -1019,9 +1019,9 @@ struct AreaOverviewCounts: Hashable, Codable, Sendable {
         if tasks > 0 { parts.append("\(tasks) task\(tasks == 1 ? "" : "s")") }
         if parts.isEmpty {
             let waiting = candidateFacts
-            return waiting > 0 ? "\(verifiedFacts) verified · \(waiting) suggested" : "Quiet right now"
+            return waiting > 0 ? "\(verifiedFacts) verified, \(waiting) suggested" : "Quiet right now"
         }
-        return parts.prefix(3).joined(separator: " · ")
+        return parts.prefix(3).joined(separator: ", ")
     }
 
     var needsAttention: Bool { needsYou > 0 || overdueTasks > 0 }

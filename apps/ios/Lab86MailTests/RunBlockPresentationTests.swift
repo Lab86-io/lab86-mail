@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Lab86Mail
 
@@ -110,9 +111,9 @@ struct RunBlockPresentationTests {
         #expect(RunBlockCopy.title(Self.run(state: .done).run) == "Register for the course")
         #expect(RunBlockCopy.limitLine(.cost) == "Albatross stopped at its cost limit.")
         #expect(RunBlockCopy.limitLine(nil) == nil)
-        #expect(RunBlockCopy.doneLine(verification: "Verified on the page") == "Done · Verified on the page")
+        #expect(RunBlockCopy.doneLine(verification: "Verified on the page") == "Done. Verified on the page")
         #expect(RunBlockCopy.doneLine(verification: nil) == "Done")
-        #expect(RunBlockCopy.pageLine(host: "firstaidclass.example.com") == "Albatross is on the page · firstaidclass.example.com")
+        #expect(RunBlockCopy.pageLine(host: "firstaidclass.example.com") == "Albatross is on firstaidclass.example.com")
         #expect(RunBlockCopy.pageLine(host: nil) == "Albatross is on the page")
         // A redirect note is text only: with a file attached, the strip says why Send waits.
         #expect(RunBlockCopy.redirectStripLine(hasFiles: false) == RunBlockCopy.redirectArmedLine)
@@ -128,7 +129,7 @@ struct RunBlockPresentationTests {
 
     @Test func theContinuedLineNamesTheTime() {
         #expect(RunBlockCopy.continuedLine(at: nil) == "Continued")
-        #expect(RunBlockCopy.continuedLine(at: Date(timeIntervalSince1970: 1_791_392_640), locale: Locale(identifier: "en_US")).hasPrefix("Continued · "))
+        #expect(RunBlockCopy.continuedLine(at: Date(timeIntervalSince1970: 1_791_392_640), locale: Locale(identifier: "en_US")).hasPrefix("Continued at "))
     }
 
     // MARK: - The thread
@@ -192,10 +193,10 @@ struct RunBlockPresentationTests {
     @Test func thePlanLineNamesTheStepAndTheState() {
         #expect(ThreadState.planning.planLine(stepNumber: nil, total: 0) == "Albatross makes the plan")
         #expect(ThreadState.ready.planLine(stepNumber: 1, total: 2) == "Step 1 of 2")
-        #expect(ThreadState.running.planLine(stepNumber: 1, total: 2) == "Step 1 of 2 · Albatross works")
-        #expect(ThreadState.yourTurn.planLine(stepNumber: 1, total: 2) == "Step 1 of 2 · Your turn")
-        #expect(ThreadState.needsAnswer.planLine(stepNumber: 2, total: 3) == "Step 2 of 3 · Needs your answer")
-        #expect(ThreadState.readyForYou.planLine(stepNumber: 1, total: 2) == "Step 1 of 2 · Ready for you")
+        #expect(ThreadState.running.planLine(stepNumber: 1, total: 2) == "Step 1 of 2: Albatross works")
+        #expect(ThreadState.yourTurn.planLine(stepNumber: 1, total: 2) == "Step 1 of 2: Your turn")
+        #expect(ThreadState.needsAnswer.planLine(stepNumber: 2, total: 3) == "Step 2 of 3: Needs your answer")
+        #expect(ThreadState.readyForYou.planLine(stepNumber: 1, total: 2) == "Step 1 of 2: Ready for you")
         #expect(ThreadState.done.planLine(stepNumber: 2, total: 2) == "Done")
         #expect(ThreadState.putDown.planLine(stepNumber: 1, total: 2) == "Put down")
         #expect(ThreadState.yourTurn.planLine(stepNumber: nil, total: 0) == "Your turn")
@@ -216,6 +217,19 @@ struct RunBlockPresentationTests {
         #expect(ThreadJumpPill.text(atBottom: true, pendingFormOffscreen: false) == nil)
         #expect(ThreadJumpPill.text(atBottom: false, pendingFormOffscreen: false) == "Newest")
         #expect(ThreadJumpPill.text(atBottom: false, pendingFormOffscreen: true) == "Albatross needs an answer")
+        // A phone at the end of its page: 874 points high, a top bar of 116,
+        // and a composer of 100. The container size leaves both out.
+        func phone(offset: CGFloat) -> ScrollGeometry {
+            ScrollGeometry(
+                contentOffset: CGPoint(x: 0, y: offset),
+                contentSize: CGSize(width: 402, height: 2_000),
+                contentInsets: EdgeInsets(top: 116, leading: 0, bottom: 100, trailing: 0),
+                containerSize: CGSize(width: 402, height: 658)
+            )
+        }
+        #expect(phone(offset: 1_226).isAtEnd)
+        #expect(phone(offset: 1_160).isAtEnd)
+        #expect(!phone(offset: 1_100).isAtEnd)
     }
 
     @Test func theStepWordsSayWhoseTurnItIs() throws {

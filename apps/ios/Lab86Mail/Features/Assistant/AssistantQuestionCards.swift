@@ -311,7 +311,7 @@ struct UnsupportedQuestionCard: View {
             if question.isAnswered {
                 Text(Self.skipped)
                     .font(.footnote)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             } else {
                 HStack {
                     Spacer(minLength: 0)
@@ -408,9 +408,9 @@ struct SubmitButton: View {
     var body: some View {
         HStack {
             Spacer(minLength: 0)
-            Button(label, action: action)
+            Button(action: action) { Text(label).onSolidAccent() }
                 .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 8))
+                .actionShape()
                 .tint(environment.theme.accentColor)
                 .disabled(!enabled)
                 .keyboardShortcut(shortcut)

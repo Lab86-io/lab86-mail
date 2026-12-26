@@ -427,9 +427,7 @@ struct MacWorkThreadView: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
-        } action: { _, isAtBottom in
+        .onScrollGeometryChange(for: Bool.self) { $0.isAtEnd } action: { _, isAtBottom in
             atBottom = isAtBottom
         }
         .onChange(of: items.count) { _, _ in
@@ -923,12 +921,23 @@ struct MacWorkThreadView: View {
             Task { await model.steer(text) }
             return
         }
-        if model.chat.route == .hold, pendingFiles.isEmpty {
+        if model.chat.route == .hold {
+            // New Work takes words only. The files never go to Ask instead.
+            guard pendingFiles.isEmpty else {
+                model.chat.refuseHoldWithFiles()
+                return
+            }
             let text = draft
             clearDraft()
-            Task { await model.chat.hold(text) }
+            Task {
+                guard await !model.chat.hold(text) else { return }
+                // Nothing was made, so the words come back.
+                draft = HoldUndo.restoredDraft(current: draft, held: text)
+                model.chat.presetRoute(.hold)
+            }
             return
         }
+        model.chat.clearHoldError()
         // The draft and the files leave once the turn has started; a failed
         // upload keeps both, so the send control is the retry (C10).
         let text = draft

@@ -192,6 +192,8 @@ struct ObligationView: Identifiable, Hashable, Sendable {
     var sourceKey: String
     var sourceLabel: String?
     var url: URL?
+    /// The row has a link, and this copy does not hold it (`NeedsYouCache`).
+    var linkIsMissing = false
     var accountID: String?
     var threadID: String?
     var messageID: String?
@@ -320,7 +322,13 @@ struct ObligationView: Identifiable, Hashable, Sendable {
             closedAt: json["closedAt"]?.doubleValue,
             closeReason: ObligationCloseReason.from(json["closeReason"]?.stringValue)
         )
+        linkIsMissing = url == nil && json[Self.linkFlag]?.boolValue == true
     }
+
+    /// The mark of a link in the copy on this device.
+    static let linkFlag = "hasLink"
+
+    var hasLink: Bool { url != nil || linkIsMissing }
 
     /// Only an https link with a host opens in another app. Anything else
     /// is a readable label at most.
@@ -373,7 +381,9 @@ enum ObligationAction: Hashable, Sendable {
     case later(until: ObligationMillis)
     case notMine
     case undo
-    case rsvp(RSVPResponse)
+    /// `version` is the `updatedAt` of the event on the screen. The server
+    /// refuses the answer when the event changed since.
+    case rsvp(RSVPResponse, version: ObligationMillis? = nil)
 
     enum RSVPResponse: String, Hashable, Sendable, CaseIterable {
         case yes
@@ -396,7 +406,23 @@ enum ObligationAction: Hashable, Sendable {
         case .later(let until): .object(["action": .string("later"), "until": .number(until)])
         case .notMine: .object(["action": .string("not_mine")])
         case .undo: .object(["action": .string("undo")])
-        case .rsvp(let response): .object(["action": .string("rsvp"), "response": .string(response.rawValue)])
+        case .rsvp(let response, let version):
+            .object(
+                ["action": .string("rsvp"), "response": .string(response.rawValue)]
+                    .merging(version.map { ["version": .number($0)] } ?? [:]) { _, new in new }
+            )
+        }
+    }
+
+    /// The same body for one item of the list. A close is for the mail that the
+    /// person saw: the server refuses it when a newer one came.
+    func body(seen item: ObligationView?) -> JSONValue {
+        switch self {
+        case .done, .later, .notMine:
+            guard let messageID = item?.messageID, case .object(let fields) = body else { return body }
+            return .object(fields.merging(["messageId": .string(messageID)]) { _, new in new })
+        case .undo, .rsvp:
+            return body
         }
     }
 
@@ -407,7 +433,7 @@ enum ObligationAction: Hashable, Sendable {
         case .later: "Later"
         case .notMine: "Not mine"
         case .undo: "Undone"
-        case .rsvp(let response): "Answered \(response.label.lowercased())"
+        case .rsvp(let response, _): "Answered \(response.label.lowercased())"
         }
     }
 }

@@ -5,115 +5,59 @@ import WidgetKit
 @main
 struct AlbatrossWidgets: WidgetBundle {
     var body: some Widget {
-        AlbatrossTodayWidget()
         AlbatrossInboxWidget()
+        AlbatrossTodayWidget()
         DecisionWidget()
         WorkLiveActivity()
     }
 }
 
 private struct InboxEntry: TimelineEntry {
-    let date: Date
-    let snapshot: InboxWidgetSnapshot?
+    let board: WidgetInboxBoard
+    var date: Date { board.date }
+    var relevance: TimelineEntryRelevance? { TimelineEntryRelevance(score: board.relevance) }
 }
 
-private struct InboxProvider: TimelineProvider {
-    func placeholder(in context: Context) -> InboxEntry {
-        InboxEntry(date: .now, snapshot: nil)
+/// Each timeline reads the server, so the rows are new when the app is closed.
+private struct InboxProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> InboxEntry { InboxEntry(board: .sample()) }
+
+    func snapshot(for settings: InboxWidgetSettings, in context: Context) async -> InboxEntry {
+        if context.isPreview { return InboxEntry(board: .sample()) }
+        if let board = await WidgetInboxService.shared.snapshot(for: settings.scope) { return InboxEntry(board: board) }
+        return InboxEntry(board: await WidgetInboxService.shared.plan(for: settings.scope).boards[0])
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (InboxEntry) -> Void) {
-        completion(current())
-    }
-
-    private func current() -> InboxEntry {
-        let now = Date.now
-        return InboxEntry(date: now, snapshot: .read(from: InboxWidgetSnapshot.containerURL(), at: now))
-    }
-
-    func getTimeline(in context: Context, completion: @escaping (Timeline<InboxEntry>) -> Void) {
-        let entry = current()
-        var entries = [entry]
-        if let snapshot = entry.snapshot {
-            entries.append(InboxEntry(date: snapshot.expiresAt, snapshot: nil))
-        }
-        completion(Timeline(entries: entries, policy: .atEnd))
+    func timeline(for settings: InboxWidgetSettings, in context: Context) async -> Timeline<InboxEntry> {
+        let plan = await WidgetInboxService.shared.plan(for: settings.scope)
+        return Timeline(entries: plan.boards.map(InboxEntry.init), policy: .after(plan.reloadAt))
     }
 }
 
 private struct AlbatrossInboxWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: InboxWidgetSnapshot.kind, provider: InboxProvider()) { entry in
-            InboxWidgetView(entry: entry)
+        AppIntentConfiguration(
+            kind: InboxWidgetSnapshot.kind, intent: InboxWidgetSettings.self, provider: InboxProvider()
+        ) { entry in
+            InboxWidgetEntryView(board: entry.board)
         }
         .configurationDisplayName("Inbox")
-        .description("Your latest unread conversations and a shortcut to ask Albatross.")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+        .description("The mail that needs you, with Reply and Done. Choose all mail, one account, or one Area.")
+        .supportedFamilies([
+            .systemSmall, .systemMedium, .systemLarge,
+            .accessoryCircular, .accessoryRectangular, .accessoryInline,
+        ])
+        // Mail text is not for the screen of a car.
+        .disfavoredLocations([.carPlay], for: [.systemSmall])
     }
 }
 
-private struct InboxWidgetView: View {
+private struct InboxWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let entry: InboxEntry
+    let board: WidgetInboxBoard
 
-    private var first: InboxWidgetSnapshot.Row? { entry.snapshot?.rows.first }
-    private var emptyText: String {
-        entry.snapshot == nil ? "Open Albatross to refresh mail." : "No unread mail in recent threads."
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Label("Inbox", systemImage: "tray.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 2)
-                if family == .systemMedium, let url = InboxWidgetSnapshot.askLink {
-                    Link(destination: url) {
-                        Label("Ask Albatross", systemImage: "bubble.left").font(.caption.weight(.medium))
-                    }
-                }
-            }
-            if let snapshot = entry.snapshot, let first {
-                if family == .systemMedium {
-                    ForEach(snapshot.rows.prefix(typeSize.isAccessibilitySize ? 1 : 3), id: \.link) { row in
-                        if let link = row.link {
-                            Link(destination: link) {
-                                HStack(spacing: 6) {
-                                    Text(row.sender).fontWeight(.semibold).frame(maxWidth: 100, alignment: .leading)
-                                    Text(row.subject).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(row.date, style: .time).font(.caption2).foregroundStyle(.secondary)
-                                }
-                                .font(.subheadline)
-                                .lineLimit(1)
-                                .frame(maxHeight: .infinity, alignment: .leading)
-                                .privacySensitive()
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                    }
-                } else {
-                    Text(first.sender).font(.subheadline.weight(.semibold)).lineLimit(1).privacySensitive()
-                    Text(first.subject).font(.footnote).lineLimit(family == .systemSmall ? 3 : 1).privacySensitive()
-                }
-            } else {
-                Text(emptyText).font(.footnote).foregroundStyle(.secondary)
-            }
-            if family != .accessoryRectangular {
-                Spacer(minLength: 0)
-                if let snapshot = entry.snapshot {
-                    Text("Updated \(snapshot.fetchedAt, style: .relative) ago")
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .widgetURL(family == .systemMedium ? InboxWidgetSnapshot.mailLink : first?.link ?? InboxWidgetSnapshot.mailLink)
-        .containerBackground(.fill.tertiary, for: .widget)
-    }
+    var body: some View { InboxWidgetView(board: board, family: family) }
 }
-
 
 private struct DecisionEntry: TimelineEntry {
     let date: Date

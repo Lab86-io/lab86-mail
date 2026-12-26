@@ -63,16 +63,16 @@ struct NeedsYouPresentationTests {
 
     @Test func theLinesOfARow() {
         #expect(NeedsYouPresentation.sourceLine(item()) == "Mail")
-        #expect(NeedsYouPresentation.sourceLine(item(source: .slack, sourceLabel: "#release")) == "Slack · #release")
-        #expect(NeedsYouPresentation.metaLine(item(), now: Self.now, timezone: Self.tz) == "11:03 AM · Reply")
-        #expect(NeedsYouPresentation.metaLine(item(draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM · Reply · Draft ready")
+        #expect(NeedsYouPresentation.sourceLine(item(source: .slack, sourceLabel: "#release")) == "Slack, #release")
+        #expect(NeedsYouPresentation.metaLine(item(), now: Self.now, timezone: Self.tz) == "11:03 AM, Reply")
+        #expect(NeedsYouPresentation.metaLine(item(draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM, Reply, Draft ready")
         #expect(NeedsYouPresentation.metaLine(item(kind: .code, code: ObligationCode(value: "482913")), now: Self.now, timezone: Self.tz)
-            == "11:03 AM · 2 min ago")
-        #expect(NeedsYouPresentation.metaLine(item(state: .done, draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM · Reply")
+            == "11:03 AM, 2 min ago")
+        #expect(NeedsYouPresentation.metaLine(item(state: .done, draftReady: true), now: Self.now, timezone: Self.tz) == "11:03 AM, Reply")
         #expect(NeedsYouPresentation.detailSourceLine(item(sourceLabel: "Northwind Legal"), now: Self.now, timezone: Self.tz)
-            == "Mail · Northwind Legal · Dana Whitfield · Reply")
+            == "Mail, Northwind Legal, Dana Whitfield, Reply")
         #expect(NeedsYouPresentation.accessibilityLabel(item(), now: Self.now, timezone: Self.tz)
-            == "Dana Whitfield, Mail, Asks you to confirm the start date.")
+            == "Dana Whitfield, Mail, Asks you to confirm the start date")
         #expect(NeedsYouPresentation.accessibilityLabel(
             item(kind: .code, code: ObligationCode(value: "482913", expiresAt: Self.now + 480_000)),
             now: Self.now,
@@ -134,14 +134,14 @@ struct NeedsYouPresentationTests {
 
     @Test func theDraftHeadAndTheClosedLine() {
         let draft = ObligationDraft(to: ["dana@northwindlegal.example.com"], subject: "Re: SOW", body: "Hi Dana,")
-        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: false) == "Draft reply · To dana@northwindlegal.example.com")
-        #expect(NeedsYouPresentation.draftHeading(nil, obligation: item(), edited: false) == "Draft reply · To Dana Whitfield")
-        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: true) == "Edited · To dana@northwindlegal.example.com")
+        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: false) == "Draft reply to dana@northwindlegal.example.com")
+        #expect(NeedsYouPresentation.draftHeading(nil, obligation: item(), edited: false) == "Draft reply to Dana Whitfield")
+        #expect(NeedsYouPresentation.draftHeading(draft, obligation: item(), edited: true) == "Edited reply to dana@northwindlegal.example.com")
         #expect(NeedsYouPresentation.closedLine(
             item(state: .done, closedAt: Self.now - 3_600_000, closeReason: .sentReply),
             now: Self.now,
             timezone: Self.tz
-        ) == "Replied · 10:05 AM")
+        ) == "Replied, 10:05 AM")
         #expect(NeedsYouPresentation.closedLine(item(state: .expired, closeReason: .expired), now: Self.now, timezone: Self.tz) == "Expired")
     }
 
@@ -195,5 +195,40 @@ struct NeedsYouPresentationTests {
         let groups = NeedsYouGrouping.groups(items: [], extras: extras, now: Self.now, timezone: Self.tz)
         #expect(groups.map(\.id) == [.now])
         #expect(groups[0].entries.map(\.id) == ["approval:ap1", "question:q1"])
+    }
+
+    // MARK: - The reply on the detail screen
+
+    @Test func theReplyAndItsReceiverStayTogether() {
+        var mail = item(draftReady: true)
+        mail.messageID = "m-1"
+        var newer = mail
+        newer.messageID = "m-2"
+        let first = ObligationDraft(to: ["dana@example.com"], subject: "Re: Date", body: "Monday works.")
+        let second = ObligationDraft(to: ["priya@example.com"], subject: "Re: Date", body: "Yes, Priya.")
+
+        var reply = ObligationReply()
+        let asks = reply.show(mail)
+        let asksAgain = reply.show(mail)
+        #expect(asks && !asksAgain)
+        reply.fill(first, for: "m-1")
+        #expect(reply.text == "Monday works." && !reply.isEdited && !reply.isPreparing)
+        // The list reads again. The screen still answers the mail that it names.
+        let asksForNewer = reply.show(newer)
+        #expect(!asksForNewer)
+        #expect(reply.messageID == "m-1" && reply.draft == first)
+        // The server refused it: the prepared words, the receiver, and the mail change together.
+        reply.newerMailCame()
+        #expect(reply.text.isEmpty && reply.draft == nil && reply.messageID == nil)
+        let asksAfterRefusal = reply.show(newer)
+        #expect(asksAfterRefusal)
+        reply.fill(first, for: "m-1")
+        #expect(reply.draft == nil && reply.isPreparing)
+        reply.fill(second, for: "m-2")
+        #expect(reply.draft?.to == ["priya@example.com"])
+        // The person's own words stay for the newer mail.
+        reply.text = "I will call you."
+        reply.newerMailCame()
+        #expect(reply.text == "I will call you." && reply.draft == nil)
     }
 }

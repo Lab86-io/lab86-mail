@@ -215,6 +215,18 @@ enum HourAxis {
         return date.formatted(.dateTime.hour())
     }
 
+    /// The time beside the now line. The gutter has room for an hour label
+    /// ("10 AM"), so the hours and minutes stand without AM or PM: the hour
+    /// labels above and below say which half of the day it is.
+    static func nowLabel(_ now: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        // The style without AM and PM writes "04:24" in American English, so
+        // the usual short time loses only that part.
+        let style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)
+        let words = now.formatted(style.attributedStyle)
+        let digits = words.runs.filter { $0.dateField != .amPM }.map { String(words[$0.range].characters) }
+        return digits.joined().trimmingCharacters(in: .whitespaces)
+    }
+
     static func labels(on day: Date, calendar: Calendar) -> [String] {
         (0..<24).map { label(hour: $0, on: day, calendar: calendar) }
     }

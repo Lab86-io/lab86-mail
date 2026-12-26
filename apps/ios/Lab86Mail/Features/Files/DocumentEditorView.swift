@@ -727,7 +727,7 @@ private struct NativeDocEditor: View {
                                         .font(.body)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .textSelection(.enabled)
-                                    Text("Formatted block · edit in the web editor")
+                                    Text("Formatted block. Edit it on the web.")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 } else {
